@@ -44,11 +44,11 @@ never a linked component's); and five pieces of our own.
   built for those chips converts each frame in software first. Revision 3 and
   later take the image's RGB565 as esp-vision does.
 
-Two build details follow from esp-vision's code. The prebuilt RTSP library calls
-`ESP_ERROR_CHECK`'s handler, which nothing else references with MicroPython's
-assertions off, so `vision` links it with `-u _esp_error_check_failed`, the way
-the port does for `abort_`. And ESP-DL's headers are C++20, so the module's C++
-compiles with `-std=gnu++2b`, esp-vision's own setting.
+One build detail follows from esp-vision's code: ESP-DL's headers are C++20, so
+the module's C++ compiles with `-std=gnu++2b`, esp-vision's own setting.
+
+esp-vision's `rtsp` module isn't built: it wraps a prebuilt library. castif's
+[`Rtsp`](../../modules/castif/README.md) streams a camera over RTSP from source.
 
 ## What was checked on hardware
 
@@ -59,7 +59,6 @@ compiles with `-std=gnu++2b`, esp-vision's own setting.
 | `vision`: [`examples/vision_smoke.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/vision/examples/vision_smoke.py) (draw, read back, `find_blobs`, JPEG out and in, `flush`) | pass; JPEG 42 ms | pass; JPEG 84 ms |
 | `espdl`: ESP-DL's pedestrian example photo, against ESP-DL's published boxes | pass, 68 ms, IoU ≥ 0.90 | pass, 176 ms, IoU ≥ 0.92 |
 | `h264`: 30 frames decoded on the PC by ffmpeg | Constrained Baseline, frames as drawn | (P4 only) |
-| `rtsp`: ffmpeg on the PC pulls the stream | 151 frames in 10 s at 15 fps | (P4 only) |
 
 Each test fails when it should: the hello-world test with its inputs offset, the
 pedestrian test with one person blacked out.

@@ -19,9 +19,8 @@ or missing for you, open an
 
 ## Watching a board
 
-- **An RTSP server built from source.** Point VLC or a recorder at an ESP32-P4
-  and watch its camera in H.264, with G.711 sound, without the prebuilt library
-  the `rtsp` module uses today.
+- **Sound with the RTSP camera.** `castif.Rtsp` sends the board's microphone
+  as G.711 beside the video, so a recorder keeps both.
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or
   Windows Wireless Display with `castif.Cast`.
 

@@ -4,8 +4,8 @@
 picture, find blobs, lines, circles, QR codes and AprilTags, convert and save
 JPEG or PNG. The same module adds `espdl`, which runs ESP-DL models for
 detection, pose, classification and faces, and on the P4 `h264`, the hardware
-H.264 encoder, and `rtsp`, a server that streams its output. They are
-esp-vision's modules.
+H.264 encoder. They are esp-vision's modules. To stream a camera over RTSP,
+use [`castif.Rtsp`](../castif/README.md), which is built from source.
 
 It is opt-in: `--modules all` leaves it out because ESP-DL makes the image about
 2 MB bigger on the S3 and 3 MB on the P4. Name it, and ulab, which `image`
@@ -33,10 +33,8 @@ found the red, and saves the picture as a JPEG you can look at. No camera or
 display is needed.
 
 More examples: [`espdl_face_landmarks.py`](examples/espdl_face_landmarks.py)
-finds faces and marks their eyes, nose and mouth, and
-[`rtsp_stream.py`](examples/rtsp_stream.py) streams a moving test pattern as
-H.264 over RTSP.
+finds faces and marks their eyes, nose and mouth.
 
-`image.pyi`, `espdl.pyi`, `h264.pyi` and `rtsp.pyi` list the names, with
+`image.pyi`, `espdl.pyi` and `h264.pyi` list the names, with
 their arguments. [Use esp-vision's modules](../../docs/guides/use-esp-vision-modules.md)
 has the build notes, including the P4 before chip revision 3.
