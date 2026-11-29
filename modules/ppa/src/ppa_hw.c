@@ -112,6 +112,14 @@ static bool hw_scales_exactly(uint32_t n, uint32_t want, bool even_frag) {
     return n * i + n * f / 16 == want;
 }
 
+// Whether n pixels scaled toward want come out an odd number (YUV output:
+// even sixteenths).
+static bool hw_scaled_odd(uint32_t n, uint32_t want) {
+    float sc = (float)want / (float)n;
+    uint32_t i = (uint32_t)sc, f = (uint32_t)(sc * 16) & 14;
+    return (n * i + n * f / 16) & 1;
+}
+
 static ppa_client_handle_t hw_client(ppa_client_handle_t *slot, ppa_operation_t type) {
     if (*slot == NULL) {
         ppa_client_config_t cfg = { .oper_type = type, .max_pending_trans_num = 1 };
@@ -194,13 +202,28 @@ static const char *hw_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) {
     if (!op->approx && (!hw_scales_exactly(sw, turn ? bh : bw, yuv420 || yuv422) || !hw_scales_exactly(sh, turn ? bw : bh, yuv420))) {
         return "the PPA scales in sixteenths, and this ratio isn't one (approx=True takes the nearest)";
     }
+    uint32_t sx = op->sx, sy = op->sy;
+    if (yuv420) {
+        // YUV420 comes in 2x2 pixels: a scaled block of odd size never
+        // finishes. Trim the source a line at a time, from alternate ends,
+        // until what the sixteenths make of it is even.
+        uint32_t ow = turn ? bh : bw, oh = turn ? bw : bh;
+        for (int k = 0; k < 32 && hw_scaled_odd(sw, ow); k++) {
+            sx += k & 1;
+            sw--;
+        }
+        for (int k = 0; k < 32 && hw_scaled_odd(sh, oh); k++) {
+            sy += k & 1;
+            sh--;
+        }
+    }
     ppa_color_range_t range = op->yuv_limited ? PPA_COLOR_RANGE_LIMIT : PPA_COLOR_RANGE_FULL;
     ppa_srm_oper_config_t cfg = {
         .in = {
             .buffer = op->src,
             .pic_w = op->src_w, .pic_h = op->src_h,
             .block_w = sw, .block_h = sh,
-            .block_offset_x = op->sx, .block_offset_y = op->sy,
+            .block_offset_x = sx, .block_offset_y = sy,
             .srm_cm = hw_srm_cm(op->src_fmt, false),
             .yuv_range = range,
             .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601,
