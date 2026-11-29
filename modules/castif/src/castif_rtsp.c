@@ -53,6 +53,8 @@
 #define RTP_UDP_BASE 6970     // our RTP port over UDP, and RTCP on the next
 #define RTSP_TIMEOUT_S 60     // a viewer silent this long is gone
 #define RTSP_SR_US 2000000    // an RTCP sender report this often
+#define RTSP_A_PKT 160        // samples in a sound packet: 20 ms at 8 kHz
+#define RTSP_A_SLOTS 50       // sound packets waiting for the task: a second
 
 typedef struct {
     int sock;                 // the RTSP connection, -1 when the slot is free
@@ -74,7 +76,19 @@ typedef struct {
     bool synced;              // has had a keyframe since PLAY or a loss
     int64_t last_seen, last_sr;
     uint32_t packets, octets, drops;
+    // which tracks SETUP chose, and the sound track's own channels or ports
+    bool v_setup, a_setup;
+    uint8_t a_ch_rtp, a_ch_rtcp;
+    uint16_t a_port_rtp, a_port_rtcp;
+    uint32_t a_packets, a_octets;
+    int64_t a_last_sr;
 } rtsp_client_t;
+
+// A sound packet waiting for the task: its RTP time and 20 ms of mu-law.
+typedef struct {
+    uint32_t ts;
+    uint8_t ulaw[RTSP_A_PKT];
+} rtsp_a_slot_t;
 
 typedef struct _castif_rtsp_obj_t {
     mp_obj_base_t base;
@@ -105,6 +119,18 @@ typedef struct _castif_rtsp_obj_t {
     volatile bool running;
     volatile uint32_t frames, offers, enc_us, ppa_us, requests, drops, sessions;
     volatile int udp_errno;     // the last error a UDP send gave
+    // sound: G.711 mu-law at 8 kHz in its own RTP stream. offer_audio()
+    // fills slots, the task sends them: one writer, one reader.
+    uint8_t a_div;              // the offered rate / 8000; 0: no sound track
+    uint32_t a_ssrc, a_ts_base;
+    uint16_t a_seq;
+    rtsp_a_slot_t *a_slots;     // RTSP_A_SLOTS of them
+    volatile uint32_t a_head, a_tail;
+    rtsp_a_slot_t a_stage;      // the packet being filled
+    uint32_t a_staged, a_next_ts;   // samples in it; RTP time of the next sample
+    int32_t a_acc;
+    uint8_t a_accn;             // samples summed toward the next 8 kHz one
+    volatile uint32_t a_packets, a_lost;
 } castif_rtsp_obj_t;
 
 static int64_t rtsp_now_us(void) {
@@ -283,7 +309,120 @@ static void rtsp_pack_nal(castif_rtsp_obj_t *h, const uint8_t *nal, uint32_t len
     }
 }
 
-// One access unit to every viewer that can take it whole.
+// --- sound -----------------------------------------------------------------------
+
+// G.711 mu-law, as every RTP viewer decodes payload type 0.
+static uint8_t rtsp_ulaw(int s) {
+    int sign = 0;
+    if (s < 0) {
+        sign = 0x80;
+        s = -s;
+    }
+    if (s > 32635) {
+        s = 32635;
+    }
+    s += 0x84;
+    int e = 7;
+    for (int m = 0x4000; (s & m) == 0 && e > 0; m >>= 1) {
+        e--;
+    }
+    int code = sign | (e << 4) | ((s >> (e + 3)) & 0x0f);
+    #ifdef CASTIF_RTSP_PLANT_AUDIO
+    return code;              // planted fault: the bits go out uninverted
+    #else
+    return ~code & 0xff;
+    #endif
+}
+
+// The 8 kHz RTP clock of the sound track, from the task's start.
+static uint32_t rtsp_a_now(castif_rtsp_obj_t *h, int64_t now_us) {
+    return h->a_ts_base + (uint32_t)(((now_us - h->t0) * 8) / 1000);
+}
+
+// Takes n 16-bit samples at a_div * 8 kHz that ended at now_us: averages
+// each a_div of them to one 8 kHz sample, encodes it, and queues each full
+// 20 ms packet for the task. Their RTP time follows the samples, and jumps
+// to the clock's only when the two drift 100 ms apart. Returns how many
+// samples it took; the rest didn't fit.
+static uint32_t rtsp_audio_put(castif_rtsp_obj_t *h, const int16_t *pcm, uint32_t n, int64_t now_us) {
+    uint32_t out = (h->a_accn + n) / h->a_div;
+    uint32_t start = rtsp_a_now(h, now_us) - out - h->a_staged;
+    int32_t gap = (int32_t)(start - (h->a_next_ts - h->a_staged));
+    if (h->a_packets + h->a_staged == 0 || gap > 800 || gap < -800) {
+        h->a_next_ts = start + h->a_staged;
+    }
+    uint32_t i = 0;
+    for (; i < n; i++) {
+        h->a_acc += pcm[i];
+        if (++h->a_accn < h->a_div) {
+            continue;
+        }
+        if (h->a_staged == 0) {
+            h->a_stage.ts = h->a_next_ts;
+        }
+        h->a_stage.ulaw[h->a_staged++] = rtsp_ulaw(h->a_acc / h->a_div);
+        h->a_acc = 0;
+        h->a_accn = 0;
+        h->a_next_ts++;
+        if (h->a_staged == RTSP_A_PKT) {
+            uint32_t head = h->a_head;
+            if (head - h->a_tail >= RTSP_A_SLOTS) {
+                h->a_lost++;      // the task is a second behind: lose this one
+            } else {
+                h->a_slots[head % RTSP_A_SLOTS] = h->a_stage;
+                __sync_synchronize();
+                h->a_head = head + 1;
+            }
+            h->a_packets++;
+            h->a_staged = 0;
+        }
+    }
+    return i;
+}
+
+// Sends every waiting sound packet to each viewer playing the sound track.
+// Sound is small beside video, and video's own half-second rule keeps the
+// queue short, so only a full queue loses any.
+static void rtsp_audio_send(castif_rtsp_obj_t *h) {
+    while (h->a_tail != h->a_head) {
+        __sync_synchronize();
+        rtsp_a_slot_t *sl = &h->a_slots[h->a_tail % RTSP_A_SLOTS];
+        uint8_t *p = h->pkt;
+        uint32_t len = 12 + RTSP_A_PKT;
+        p[0] = '$';
+        p[2] = len >> 8;
+        p[3] = len & 255;
+        uint8_t *r = p + 4;
+        r[0] = 0x80;
+        r[1] = 0;                 // PCMU
+        r[2] = h->a_seq >> 8;
+        r[3] = h->a_seq & 255;
+        uint32_t v[2] = { sl->ts, h->a_ssrc };
+        for (int k = 0; k < 2; k++) {
+            r[4 + k * 4] = v[k] >> 24;
+            r[5 + k * 4] = v[k] >> 16;
+            r[6 + k * 4] = v[k] >> 8;
+            r[7 + k * 4] = v[k];
+        }
+        memcpy(r + 12, sl->ulaw, RTSP_A_PKT);
+        h->a_seq++;
+        for (int i = 0; i < h->max_clients; i++) {
+            rtsp_client_t *c = &h->cl[i];
+            if (c->sock < 0 || !c->playing || !c->a_setup) {
+                continue;
+            }
+            if (RTSP_QUEUE - c->q_used < 4 + len) {
+                continue;             // no room: this 20 ms is lost to it
+            }
+            p[1] = c->a_ch_rtp;
+            rtsp_q_put(c, p, 4 + len);
+            c->a_packets++;
+            c->a_octets += RTSP_A_PKT;
+        }
+        h->a_tail++;
+    }
+}
+
 // Half a second of the stream, between 64 KB and half the queue: how far
 // behind a viewer may be and still take frames.
 static uint32_t rtsp_backlog(uint32_t bitrate) {
@@ -297,6 +436,7 @@ static uint32_t rtsp_backlog(uint32_t bitrate) {
     return b;
 }
 
+// One access unit to every viewer that can take it whole.
 static void rtsp_send_au(castif_rtsp_obj_t *h, const uint8_t *au, uint32_t len, bool idr, uint32_t ts) {
     if (idr) {
         rtsp_each_nal(h, au, len, rtsp_keep_ps, NULL);
@@ -307,7 +447,7 @@ static void rtsp_send_au(castif_rtsp_obj_t *h, const uint8_t *au, uint32_t len, 
     bool any = false;
     for (int i = 0; i < h->max_clients; i++) {
         rtsp_client_t *c = &h->cl[i];
-        if (c->sock < 0 || !c->playing) {
+        if (c->sock < 0 || !c->playing || !c->v_setup) {
             continue;
         }
         if (!c->synced && !idr) {
@@ -332,17 +472,18 @@ static void rtsp_send_au(castif_rtsp_obj_t *h, const uint8_t *au, uint32_t len, 
 }
 
 // An RTCP sender report with the CNAME the RFC asks for, to one viewer.
-static void rtsp_sender_report(castif_rtsp_obj_t *h, rtsp_client_t *c, int64_t now_us) {
+static void rtsp_sender_report(castif_rtsp_obj_t *h, rtsp_client_t *c, int64_t now_us, bool sound) {
     if (RTSP_QUEUE - c->q_used < 64) {
         return;
     }
+    uint32_t ssrc = sound ? h->a_ssrc : h->ssrc;
     uint8_t p[4 + 28 + 20];
     uint8_t *r = p + 4;
     // NTP time: seconds since 1900, and a 32-bit fraction
     uint32_t sec = (uint32_t)(now_us / 1000000) + 2208988800u;
     uint32_t frac = (uint32_t)((((uint64_t)(now_us % 1000000)) << 32) / 1000000);
-    uint32_t ts = rtsp_rtp_now(h, now_us);
-    uint32_t v[6] = { h->ssrc, sec, frac, ts, c->packets, c->octets };
+    uint32_t ts = sound ? rtsp_a_now(h, now_us) : rtsp_rtp_now(h, now_us);
+    uint32_t v[6] = { ssrc, sec, frac, ts, sound ? c->a_packets : c->packets, sound ? c->a_octets : c->octets };
     r[0] = 0x80;
     r[1] = 200;
     r[2] = 0;
@@ -357,17 +498,21 @@ static void rtsp_sender_report(castif_rtsp_obj_t *h, rtsp_client_t *c, int64_t n
     uint8_t *s = r + 28;
     static const uint8_t sdes[20] = { 0x81, 202, 0, 4, 0, 0, 0, 0, 1, 6, 'c', 'a', 's', 't', 'i', 'f', 0, 0, 0, 0 };
     memcpy(s, sdes, sizeof(sdes));
-    s[4] = h->ssrc >> 24;
-    s[5] = h->ssrc >> 16;
-    s[6] = h->ssrc >> 8;
-    s[7] = h->ssrc;
+    s[4] = ssrc >> 24;
+    s[5] = ssrc >> 16;
+    s[6] = ssrc >> 8;
+    s[7] = ssrc;
     uint32_t len = 28 + 20;
     p[0] = '$';
-    p[1] = c->ch_rtcp;
+    p[1] = sound ? c->a_ch_rtcp : c->ch_rtcp;
     p[2] = 0;
     p[3] = len;
     rtsp_q_put(c, p, 4 + len);
-    c->last_sr = now_us;
+    if (sound) {
+        c->a_last_sr = now_us;
+    } else {
+        c->last_sr = now_us;
+    }
 }
 
 // --- RTSP ---------------------------------------------------------------------------
@@ -458,7 +603,7 @@ static bool rtsp_handle(castif_rtsp_obj_t *h, rtsp_client_t *c, char *req) {
         char sps64[100], pps64[48];
         rtsp_b64(h->sps, h->sps_len, sps64);
         rtsp_b64(h->pps, h->pps_len, pps64);
-        char sdp[700];
+        char sdp[800];
         int n = snprintf(sdp, sizeof(sdp),
             "v=0\r\no=- %u 1 IN IP4 %u.%u.%u.%u\r\ns=castif\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
             "a=control:*\r\na=range:npt=0-\r\n"
@@ -467,11 +612,20 @@ static bool rtsp_handle(castif_rtsp_obj_t *h, rtsp_client_t *c, char *req) {
             "a=framerate:%u\r\na=control:track1\r\n",
             (unsigned)h->ssrc, (unsigned)(ip & 255), (unsigned)((ip >> 8) & 255), (unsigned)((ip >> 16) & 255),
             (unsigned)(ip >> 24), h->sps[1], h->sps[2], h->sps[3], sps64, pps64, (unsigned)h->fps);
+        if (h->a_div) {
+            n += snprintf(sdp + n, sizeof(sdp) - n, "m=audio 0 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=control:track2\r\n");
+        }
         k = rtsp_status(h, c, "200 OK", cseq, cl);
         bool slash = ulen > 0 && url[ulen - 1] == '/';
         k += snprintf(c->resp + k, RTSP_RESP - k, "Content-Base: %.*s%s\r\n", ulen, url, slash ? "" : "/");
         rtsp_end(c, k, sdp, n, "application/sdp");
     } else if (IS("SETUP")) {
+        bool sound = ulen >= 6 && memcmp(url + ulen - 6, "track2", 6) == 0;
+        if (sound && !h->a_div) {
+            k = rtsp_status(h, c, "404 Not Found", cseq, cl);
+            rtsp_end(c, k, NULL, 0, NULL);
+            return true;
+        }
         int tl = 0;
         const char *t = rtsp_header(req, "Transport", &tl);
         char tr[160];
@@ -482,18 +636,31 @@ static bool rtsp_handle(castif_rtsp_obj_t *h, rtsp_client_t *c, char *req) {
             int a = 0, b = 1;
             sscanf(il + 12, "%d-%d", &a, &b);
             c->tcp = true;
-            c->ch_rtp = a;
-            c->ch_rtcp = b;
+            if (sound) {
+                c->a_ch_rtp = a;
+                c->a_ch_rtcp = b;
+            } else {
+                c->ch_rtp = a;
+                c->ch_rtcp = b;
+            }
         } else if (t && !strstr(tr, "/TCP") && cp && !strstr(tr, "multicast")) {
             int a = 0, b = 0;
             if (sscanf(cp + 12, "%d-%d", &a, &b) < 2) {
                 b = a + 1;
             }
+            // over UDP the channels only tell the queue's records apart
             c->tcp = false;
-            c->port_rtp = a;
-            c->port_rtcp = b;
-            c->ch_rtp = 0;
-            c->ch_rtcp = 1;
+            if (sound) {
+                c->a_port_rtp = a;
+                c->a_port_rtcp = b;
+                c->a_ch_rtp = 2;
+                c->a_ch_rtcp = 3;
+            } else {
+                c->port_rtp = a;
+                c->port_rtcp = b;
+                c->ch_rtp = 0;
+                c->ch_rtcp = 1;
+            }
         } else {
             k = rtsp_status(h, c, "461 Unsupported Transport", cseq, cl);
             rtsp_end(c, k, NULL, 0, NULL);
@@ -504,14 +671,21 @@ static bool rtsp_handle(castif_rtsp_obj_t *h, rtsp_client_t *c, char *req) {
             h->sessions++;
         }
         c->setup = true;
+        if (sound) {
+            c->a_setup = true;
+        } else {
+            c->v_setup = true;
+        }
         k = rtsp_status(h, c, "200 OK", cseq, cl);
+        unsigned ssrc = sound ? h->a_ssrc : h->ssrc;
         if (c->tcp) {
             k += snprintf(c->resp + k, RTSP_RESP - k, "Transport: RTP/AVP/TCP;unicast;interleaved=%u-%u;ssrc=%08X\r\n",
-                c->ch_rtp, c->ch_rtcp, (unsigned)h->ssrc);
+                sound ? c->a_ch_rtp : c->ch_rtp, sound ? c->a_ch_rtcp : c->ch_rtcp, ssrc);
         } else {
             k += snprintf(c->resp + k, RTSP_RESP - k,
                 "Transport: RTP/AVP;unicast;client_port=%u-%u;server_port=%u-%u;ssrc=%08X\r\n",
-                c->port_rtp, c->port_rtcp, RTP_UDP_BASE, RTP_UDP_BASE + 1, (unsigned)h->ssrc);
+                sound ? c->a_port_rtp : c->port_rtp, sound ? c->a_port_rtcp : c->port_rtcp,
+                RTP_UDP_BASE, RTP_UDP_BASE + 1, ssrc);
         }
         k += snprintf(c->resp + k, RTSP_RESP - k, "Session: %08X;timeout=%d\r\n", (unsigned)c->session, RTSP_TIMEOUT_S);
         rtsp_end(c, k, NULL, 0, NULL);
@@ -523,13 +697,24 @@ static bool rtsp_handle(castif_rtsp_obj_t *h, rtsp_client_t *c, char *req) {
         }
         int64_t now = rtsp_now_us();
         k = rtsp_status(h, c, "200 OK", cseq, cl);
-        k += snprintf(c->resp + k, RTSP_RESP - k,
-            "Range: npt=0.000-\r\nSession: %08X;timeout=%d\r\nRTP-Info: url=%.*s;seq=%u;rtptime=%u\r\n",
-            (unsigned)c->session, RTSP_TIMEOUT_S, ulen, url, h->seq, (unsigned)rtsp_rtp_now(h, now));
+        // RTP-Info names each track by its URL: the aggregate's plus trackN
+        bool slash = ulen > 0 && url[ulen - 1] == '/';
+        k += snprintf(c->resp + k, RTSP_RESP - k, "Range: npt=0.000-\r\nSession: %08X;timeout=%d\r\nRTP-Info: ",
+            (unsigned)c->session, RTSP_TIMEOUT_S);
+        if (c->v_setup) {
+            k += snprintf(c->resp + k, RTSP_RESP - k, "url=%.*s%strack1;seq=%u;rtptime=%u%s", ulen, url, slash ? "" : "/",
+                h->seq, (unsigned)rtsp_rtp_now(h, now), c->a_setup ? "," : "");
+        }
+        if (c->a_setup) {
+            k += snprintf(c->resp + k, RTSP_RESP - k, "url=%.*s%strack2;seq=%u;rtptime=%u", ulen, url, slash ? "" : "/",
+                h->a_seq, (unsigned)rtsp_a_now(h, now));
+        }
+        k += snprintf(c->resp + k, RTSP_RESP - k, "\r\n");
         rtsp_end(c, k, NULL, 0, NULL);
         c->playing = true;
         c->synced = false;
         c->last_sr = 0;
+        c->a_last_sr = 0;
         rtsp_request_idr(h);
     } else if (IS("PAUSE")) {
         c->playing = false;
@@ -650,8 +835,10 @@ static bool rtsp_flush(castif_rtsp_obj_t *h, rtsp_client_t *c) {
             rtsp_q_get(c, 0, hdr, 4);
             uint32_t n = hdr[2] << 8 | hdr[3];
             rtsp_q_get(c, 4, h->pkt, n);
-            bool rtcp = hdr[1] == c->ch_rtcp;
-            to.sin_port = htons(rtcp ? c->port_rtcp : c->port_rtp);
+            uint8_t ch = hdr[1];
+            bool rtcp = ch == c->ch_rtcp || (c->a_setup && ch == c->a_ch_rtcp);
+            to.sin_port = htons(ch == c->ch_rtcp ? c->port_rtcp : ch == c->ch_rtp ? c->port_rtp
+                : ch == c->a_ch_rtcp ? c->a_port_rtcp : c->a_port_rtp);
             int r = sendto(rtcp ? h->udp_rtcp : h->udp_rtp, h->pkt, n, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to));
             if (r < 0) {
                 // Wi-Fi's transmit queue is full (ENOMEM, ENOBUFS, EAGAIN or,
@@ -771,8 +958,11 @@ static void rtsp_serve(castif_rtsp_obj_t *h, int wait_ms) {
         if (c->sock < 0) {
             continue;
         }
-        if (c->playing && now - c->last_sr >= RTSP_SR_US) {
-            rtsp_sender_report(h, c, now);
+        if (c->playing && c->v_setup && now - c->last_sr >= RTSP_SR_US) {
+            rtsp_sender_report(h, c, now, false);
+        }
+        if (c->playing && c->a_setup && now - c->a_last_sr >= RTSP_SR_US) {
+            rtsp_sender_report(h, c, now, true);
         }
         bool readable = n > 0 && FD_ISSET(c->sock, &rd);
         if (!rtsp_client_step(h, c, readable, now) || now - c->last_seen > (int64_t)RTSP_TIMEOUT_S * 1000000) {
@@ -892,6 +1082,9 @@ static void rtsp_task(void *arg) {
             int64_t left = (last_enc + gap - esp_timer_get_time()) / 1000;
             wait = left < 1 ? 1 : (left > 4 ? 4 : (int)left);
         }
+        if (h->a_div) {
+            rtsp_audio_send(h);
+        }
         rtsp_serve(h, wait);
     }
     rtsp_unlisten(h);
@@ -916,6 +1109,10 @@ static void rtsp_free(castif_rtsp_obj_t *h) {
         heap_caps_free(h->cl);
         h->cl = NULL;
     }
+    if (h->a_slots) {
+        heap_caps_free(h->a_slots);
+        h->a_slots = NULL;
+    }
     if (h->front) {
         heap_caps_free(h->front);
         h->front = NULL;
@@ -927,7 +1124,7 @@ static void rtsp_free(castif_rtsp_obj_t *h) {
 }
 
 static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    enum { ARG_width, ARG_height, ARG_fps, ARG_gop, ARG_bitrate, ARG_port, ARG_clients, ARG_yuv420 };
+    enum { ARG_width, ARG_height, ARG_fps, ARG_gop, ARG_bitrate, ARG_port, ARG_clients, ARG_yuv420, ARG_audio_rate };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_width, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_height, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -937,6 +1134,7 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
         { MP_QSTR_port, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 8554} },
         { MP_QSTR_clients, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 4} },
         { MP_QSTR_yuv420, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
+        { MP_QSTR_audio_rate, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed), allowed, args);
@@ -950,6 +1148,10 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     if (fps < 1 || fps > 60 || gop < 1 || gop > 255 || clients < 1 || clients > RTSP_MAX_CLIENTS) {
         mp_raise_ValueError(MP_ERROR_TEXT("castif.Rtsp: fps 1..60, gop 1..255, clients 1..8"));
     }
+    mp_int_t arate = args[ARG_audio_rate].u_int;
+    if (arate < 0 || arate > 48000 || arate % 8000) {
+        mp_raise_ValueError(MP_ERROR_TEXT("castif.Rtsp: audio_rate is 0 or 8000, 16000 .. 48000"));
+    }
     castif_rtsp_obj_t *h = mp_obj_malloc_with_finaliser(castif_rtsp_obj_t, type);
     memset((char *)h + sizeof(mp_obj_base_t), 0, sizeof(*h) - sizeof(mp_obj_base_t));
     h->ls = h->udp_rtp = h->udp_rtcp = -1;
@@ -960,6 +1162,10 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     h->port = args[ARG_port].u_int;
     h->max_clients = clients;
     h->ssrc = esp_random();
+    h->a_div = arate / 8000;
+    h->a_ssrc = esp_random();
+    h->a_ts_base = esp_random();
+    h->a_seq = esp_random() & 0xffff;
     h->ts_base = esp_random();
     h->seq = esp_random() & 0xffff;
     const char *why = h264enc_open(&h->enc, h->w, h->h, 0, 0, fps, gop, args[ARG_bitrate].u_int, 10, 45, 0);
@@ -978,7 +1184,10 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     h->front = heap_caps_aligned_calloc(128, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
     h->back = heap_caps_aligned_calloc(128, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
     h->cl = heap_caps_calloc(clients, sizeof(rtsp_client_t), MALLOC_CAP_SPIRAM);
-    bool ok = h->front && h->back && h->cl;
+    if (h->a_div) {
+        h->a_slots = heap_caps_calloc(RTSP_A_SLOTS, sizeof(rtsp_a_slot_t), MALLOC_CAP_SPIRAM);
+    }
+    bool ok = h->front && h->back && h->cl && (h->a_slots || !h->a_div);
     for (int i = 0; ok && i < clients; i++) {
         h->cl[i].sock = -1;
         h->cl[i].q = heap_caps_malloc(RTSP_QUEUE, MALLOC_CAP_SPIRAM);
@@ -1060,6 +1269,22 @@ static mp_obj_t castif_rtsp_offer(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(castif_rtsp_offer_obj, 1, 2, castif_rtsp_offer);
 
+// offer_audio(samples): 16-bit native mono at audio_rate, just captured.
+// Returns how many samples it took.
+static mp_obj_t castif_rtsp_offer_audio(mp_obj_t self_in, mp_obj_t buf_in) {
+    castif_rtsp_obj_t *h = MP_OBJ_TO_PTR(self_in);
+    if (!h->a_div) {
+        mp_raise_ValueError(MP_ERROR_TEXT("castif.Rtsp: open it with audio_rate to offer sound"));
+    }
+    mp_buffer_info_t b;
+    mp_get_buffer_raise(buf_in, &b, MP_BUFFER_READ);
+    if (!h->running) {
+        return MP_OBJ_NEW_SMALL_INT(0);
+    }
+    return mp_obj_new_int_from_uint(rtsp_audio_put(h, b.buf, b.len / 2, rtsp_now_us()));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(castif_rtsp_offer_audio_obj, castif_rtsp_offer_audio);
+
 static mp_obj_t castif_rtsp_stop(mp_obj_t self_in) {
     castif_rtsp_obj_t *h = MP_OBJ_TO_PTR(self_in);
     if (h->task) {
@@ -1100,6 +1325,8 @@ static mp_obj_t castif_rtsp_stats(mp_obj_t self_in) {
     PUT(MP_QSTR_sessions, h->sessions);
     PUT(MP_QSTR_drops, h->drops);
     PUT(MP_QSTR_udp_errno, h->udp_errno);
+    PUT(MP_QSTR_audio_packets, h->a_packets);
+    PUT(MP_QSTR_audio_lost, h->a_lost);
     PUT(MP_QSTR_enc_us, h->enc_us);
     PUT(MP_QSTR_ppa_us, h->ppa_us);
     PUT(MP_QSTR_running, h->task != NULL);
@@ -1121,6 +1348,7 @@ static const mp_rom_map_elem_t castif_rtsp_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&castif_rtsp_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_buffer), MP_ROM_PTR(&castif_rtsp_buffer_obj) },
     { MP_ROM_QSTR(MP_QSTR_offer), MP_ROM_PTR(&castif_rtsp_offer_obj) },
+    { MP_ROM_QSTR(MP_QSTR_offer_audio), MP_ROM_PTR(&castif_rtsp_offer_audio_obj) },
     { MP_ROM_QSTR(MP_QSTR_force_idr), MP_ROM_PTR(&castif_rtsp_force_idr_obj) },
     { MP_ROM_QSTR(MP_QSTR_stop), MP_ROM_PTR(&castif_rtsp_stop_obj) },
     { MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&castif_rtsp_stats_obj) },

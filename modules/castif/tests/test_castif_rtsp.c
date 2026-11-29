@@ -3,7 +3,7 @@
 //
 // From modules/castif:
 //
-//   cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castif_rtsp tests/test_castif_rtsp.c
+//   cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castif_rtsp tests/test_castif_rtsp.c -lm
 //   ./test_castif_rtsp PORT SECONDS
 //
 // It compiles src/castif_rtsp.c itself, everything but the encoder task and
@@ -13,11 +13,16 @@
 // RTP_MAX=200 splits most frames into FU-A fragments, the part of RFC 6184 a
 // small stream would otherwise never reach. Built with -DCASTIF_RTSP_PLANT,
 // every fragment claims to start a NAL unit, and the check must fail.
+//
+// Beside the video it offers a 1 kHz tone at 16 kHz, 20 ms at a time, as a
+// microphone would: the sound track. Built with -DCASTIF_RTSP_PLANT_AUDIO,
+// the mu-law bits go out uninverted, and the check must fail.
 
 #define NO_QSTR
 #define CASTIF_HOST_TEST
 #include "../src/castif_rtsp.c"
 
+#include <math.h>
 #include <signal.h>
 
 #ifndef CANNED
@@ -92,6 +97,11 @@ int main(int argc, char **argv) {
     h->ssrc = 0x12345678;
     h->ts_base = 1000;
     h->seq = 65000;               // wraps during the run
+    h->a_div = 2;                 // 16 kHz in
+    h->a_ssrc = 0x9abcdef0;
+    h->a_ts_base = 4000000000u;   // wraps during the run
+    h->a_seq = 65500;
+    h->a_slots = calloc(RTSP_A_SLOTS, sizeof(rtsp_a_slot_t));
     h->ls = h->udp_rtp = h->udp_rtcp = -1;
     h->cl = calloc(h->max_clients, sizeof(rtsp_client_t));
     for (int i = 0; i < h->max_clients; i++) {
@@ -106,6 +116,9 @@ int main(int argc, char **argv) {
     h->t0 = rtsp_now_us();
     int64_t end = h->t0 + (int64_t)atoi(argv[2]) * 1000000;
     int64_t next = h->t0;
+    int64_t next_a = h->t0 + 20000;
+    uint32_t phase = 0;
+    int16_t tone[320];
     int i = 0;
     printf("serving rtsp://127.0.0.1:%u/ (%d frames)\n", h->port, n_aus);
     fflush(stdout);
@@ -117,11 +130,20 @@ int main(int argc, char **argv) {
             rtsp_send_au(h, a->p, a->len, a->idr, rtsp_rtp_now(h, now));
             h->frames++;
         }
-        int64_t left = (next - rtsp_now_us()) / 1000;
+        if (now >= next_a) {
+            next_a += 20000;
+            for (int k = 0; k < 320; k++, phase++) {
+                tone[k] = (int16_t)(12000 * sin(2 * M_PI * 1000 * phase / 16000.0));
+            }
+            rtsp_audio_put(h, tone, 320, now);
+            rtsp_audio_send(h);
+        }
+        int64_t left = ((next < next_a ? next : next_a) - rtsp_now_us()) / 1000;
         rtsp_serve(h, left < 1 ? 1 : (left > 20 ? 20 : (int)left));
     }
-    printf("{\"frames\": %u, \"requests\": %u, \"sessions\": %u, \"drops\": %u}\n",
-        (unsigned)h->frames, (unsigned)h->requests, (unsigned)h->sessions, (unsigned)h->drops);
+    printf("{\"frames\": %u, \"requests\": %u, \"sessions\": %u, \"drops\": %u, \"audio_packets\": %u, \"audio_lost\": %u}\n",
+        (unsigned)h->frames, (unsigned)h->requests, (unsigned)h->sessions, (unsigned)h->drops,
+        (unsigned)h->a_packets, (unsigned)h->a_lost);
     rtsp_unlisten(h);
     return 0;
 }

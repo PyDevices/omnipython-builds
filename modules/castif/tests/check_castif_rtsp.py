@@ -6,11 +6,15 @@
 
 ffmpeg plays it over TCP and over UDP, then two viewers at once, and each must
 decode every frame with no errors. A raw RTSP client checks the SDP and the
-answers to a bad transport and an unknown method. Exit status 0 when all pass.
+answers to a bad transport and an unknown method. Then ffmpeg plays the sound
+track over each transport, and what it decodes must be the server's 1 kHz tone,
+nearly a second of it per second. Exit status 0 when all pass.
 
     python check_castif_rtsp.py ./test_castif_rtsp [PORT]
 """
 
+import array
+import math
 import re
 import socket
 import subprocess
@@ -29,6 +33,20 @@ def play(url, transport, out):
     m = re.search(r"(\d+) frames decoded; (\d+) decode errors", r.stderr)
     errors = [ln for ln in r.stderr.splitlines() if re.search(r"error while decoding|corrupt|concealing|RTP: missed|Invalid", ln)]
     out.append((transport, int(m.group(1)) if m else 0, int(m.group(2)) if m else -1, errors[:3]))
+
+
+def tone(url, transport, out):
+    """How much of the decoded sound is 1 kHz, and how many samples came."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-v", "error", "-rtsp_transport", transport,
+           "-i", url, "-t", str(SECONDS), "-map", "0:a", "-f", "s16le", "-ac", "1", "-ar", "8000", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=60)
+    pcm = array.array("h", r.stdout[: len(r.stdout) // 2 * 2])
+    pcm = pcm[len(pcm) // 4:]   # past the start
+    total = sum(x * x for x in pcm) or 1
+    c = sum(x * math.cos(2 * math.pi * 1000 * k / 8000) for k, x in enumerate(pcm))
+    s = sum(x * math.sin(2 * math.pi * 1000 * k / 8000) for k, x in enumerate(pcm))
+    share = 2 * (c * c + s * s) / len(pcm) / total if pcm else 0.0
+    out.append((transport, len(r.stdout) // 2, share))
 
 
 def rtsp(sock, req):
@@ -51,7 +69,8 @@ def raw_checks(port):
     if "200 OK" not in head or "DESCRIBE" not in head or "CSeq: 1" not in head:
         bad.append("OPTIONS: " + head)
     head, sdp = rtsp(s, "DESCRIBE rtsp://127.0.0.1:%d/cam RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\n\r\n" % port)
-    for want in ("packetization-mode=1", "sprop-parameter-sets=", "a=rtpmap:96 H264/90000", "a=control:track1"):
+    for want in ("packetization-mode=1", "sprop-parameter-sets=", "a=rtpmap:96 H264/90000", "a=control:track1",
+                 "m=audio 0 RTP/AVP 0", "a=rtpmap:0 PCMU/8000", "a=control:track2"):
         if want not in sdp:
             bad.append("DESCRIBE: no %s" % want)
     if "Content-Base: rtsp://127.0.0.1:%d/cam/" % port not in head:
@@ -73,7 +92,7 @@ def raw_checks(port):
 def main():
     server, port = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 18554
     url = "rtsp://127.0.0.1:%d/" % port
-    srv = subprocess.Popen([server, str(port), "40"], stdout=subprocess.PIPE, text=True)
+    srv = subprocess.Popen([server, str(port), "60"], stdout=subprocess.PIPE, text=True)
     time.sleep(1)
     bad = raw_checks(port)
     results = []
@@ -86,6 +105,14 @@ def main():
     for t in threads:
         t.join()
     results += both
+    sounds = []
+    for transport in ("tcp", "udp"):
+        tone(url, transport, sounds)
+    for transport, n, share in sounds:
+        ok = n >= SECONDS * 8000 * 0.8 and share > 0.95
+        print("%s %s sound: %d samples, %.3f of it 1 kHz" % ("ok  " if ok else "FAIL", transport, n, share))
+        if not ok:
+            bad.append(transport + " sound")
     for transport, frames, errors, lines in results:
         ok = frames >= MIN_FRAMES and errors == 0 and not lines
         print("%s %s: %d frames, %d decode errors %s" % ("ok  " if ok else "FAIL", transport, frames, errors, lines or ""))
