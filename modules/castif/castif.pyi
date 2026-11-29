@@ -130,7 +130,9 @@ class Rtsp:
             A dict with `frames` encoded, `offers` taken, `requests` and
             `sessions` seen, `drops` (frames a slow viewer lost), `viewers`
             playing and clients `connected`, the PPA's and encoder's times
-            `ppa_us` and `enc_us` in microseconds, and `running`.
+            `ppa_us` and `enc_us` in microseconds, `udp_errno` (the last
+            error a UDP send gave, which only delays the packet; 0 if none),
+            and `running`.
         """
     def stop(self) -> None:
         """Stop serving and disconnect every viewer."""

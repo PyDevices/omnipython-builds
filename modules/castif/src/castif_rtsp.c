@@ -103,6 +103,7 @@ typedef struct _castif_rtsp_obj_t {
     TaskHandle_t task;
     volatile bool running;
     volatile uint32_t frames, offers, enc_us, ppa_us, requests, drops, sessions;
+    volatile int udp_errno;     // the last error a UDP send gave
 } castif_rtsp_obj_t;
 
 static int64_t rtsp_now_us(void) {
@@ -637,10 +638,12 @@ static bool rtsp_flush(castif_rtsp_obj_t *h, rtsp_client_t *c) {
             to.sin_port = htons(rtcp ? c->port_rtcp : c->port_rtp);
             int r = sendto(rtcp ? h->udp_rtcp : h->udp_rtp, h->pkt, n, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof(to));
             if (r < 0) {
-                if (errno == ENOMEM || errno == EAGAIN || errno == EWOULDBLOCK) {
-                    return true;
-                }
-                return false;
+                // Wi-Fi's transmit queue is full (ENOMEM, ENOBUFS, EAGAIN or,
+                // through some drivers, EIO): try again on the next pass. A
+                // UDP send never ends the session; a full viewer queue drops
+                // frames, and a viewer that has gone times out.
+                h->udp_errno = errno;
+                return true;
             }
             rtsp_q_drop(c, 4 + n);
         }
@@ -1079,6 +1082,7 @@ static mp_obj_t castif_rtsp_stats(mp_obj_t self_in) {
     PUT(MP_QSTR_requests, h->requests);
     PUT(MP_QSTR_sessions, h->sessions);
     PUT(MP_QSTR_drops, h->drops);
+    PUT(MP_QSTR_udp_errno, h->udp_errno);
     PUT(MP_QSTR_enc_us, h->enc_us);
     PUT(MP_QSTR_ppa_us, h->ppa_us);
     PUT(MP_QSTR_running, h->task != NULL);
