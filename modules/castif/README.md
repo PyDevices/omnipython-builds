@@ -97,11 +97,11 @@ Give it `audio_rate`, the rate your microphone reads at, and it serves a
 sound track too, as G.711 mu-law at 8 kHz: the sound every RTSP viewer and
 recorder plays. Hand it each 20 ms or so of sound with `offer_audio(samples)`
 as soon as you read it, since it stamps the sound with the time it arrives.
-A viewer that asks for the video alone gets that. On a board whose
-`machine.I2S` read holds the interpreter while it waits, read only sound that
-is already there, as
-[`castif_rtsp_camera.py`](examples/castif_rtsp_camera.py) does, or the camera
-waits with it.
+A viewer that asks for the video alone gets that. Read only the sound that
+is already there: a `machine.I2S` read that waits holds the interpreter, and
+the camera with it. Polling the `I2S` object once makes its reads return at
+once with what has come in, as
+[`castif_rtsp_camera.py`](examples/castif_rtsp_camera.py) does.
 
 `stats()` counts frames, offers, requests, sessions and the frames slow
 viewers lost (`drops`), with `viewers` playing now, the PPA's and

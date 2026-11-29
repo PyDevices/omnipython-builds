@@ -380,8 +380,9 @@ static uint32_t rtsp_audio_put(castif_rtsp_obj_t *h, const int16_t *pcm, uint32_
     return i;
 }
 
-// Sends every waiting sound packet to each viewer playing the sound track,
-// unless it's half a second behind.
+// Sends every waiting sound packet to each viewer playing the sound track.
+// Sound is small beside video, and video's own half-second rule keeps the
+// queue short, so only a full queue loses any.
 static void rtsp_audio_send(castif_rtsp_obj_t *h) {
     while (h->a_tail != h->a_head) {
         __sync_synchronize();
@@ -410,8 +411,8 @@ static void rtsp_audio_send(castif_rtsp_obj_t *h) {
             if (c->sock < 0 || !c->playing || !c->a_setup) {
                 continue;
             }
-            if (c->q_used > h->backlog || RTSP_QUEUE - c->q_used < 4 + len) {
-                continue;             // behind: this 20 ms is lost to it
+            if (RTSP_QUEUE - c->q_used < 4 + len) {
+                continue;             // no room: this 20 ms is lost to it
             }
             p[1] = c->a_ch_rtp;
             rtsp_q_put(c, p, 4 + len);

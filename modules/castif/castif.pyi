@@ -133,8 +133,7 @@ class Rtsp:
         """Give the server sound that has just come in.
 
         Its time on the stream is now, so offer each piece as soon as it is
-        read, 20 ms or so at a time. Sound offered while no one listens is
-        dropped.
+        read, 20 to 40 ms at a time.
 
         Args:
             samples: 16-bit native-order mono at `audio_rate`.

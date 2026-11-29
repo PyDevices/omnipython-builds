@@ -18,10 +18,12 @@ Run it:
     mpremote run castif_rtsp_camera.py
     ffplay -rtsp_transport tcp rtsp://BOARD-IP:8554/
 
-Tested on: ESP32-P4-EYE (OV2710 at 1920x1080), 1280x720 at 24 fps over Wi-Fi
-to VLC, ffplay, Frigate and VLC on Android.
+Tested on: ESP32-P4-EYE (OV2710 at 1920x1080, PDM microphone at 16 kHz),
+1280x720 at 25 fps over Wi-Fi to VLC, ffplay, Frigate and VLC on Android;
+the sound to VLC, ffplay and Frigate.
 """
 
+import select
 import time
 
 import board_config
@@ -45,12 +47,16 @@ if camera.width >= WIDTH and camera.height >= HEIGHT:
 else:
     crop = None
 
-# The microphone, at its own rate, read only when 20 ms of it is waiting:
-# a read that has to wait for sound holds up the camera too.
+# The microphone, at its own rate. Polling its machine.I2S once makes each
+# read return only the sound already there, so the camera never waits on it.
 if SOUND:
-    mic = board_config.pcm_in()
+    mic = board_config.pcm_in().open()
+    poller = select.poll()
+    poller.register(mic.i2s, select.POLLIN)
+    poller.poll(0)
     rate = mic.format.rate
-    chunk = bytearray(rate // 50 * 2)  # 20 ms of 16-bit mono
+    chunk = bytearray(rate // 25 * 2)  # up to 40 ms of 16-bit mono a read
+    sound = memoryview(chunk)
 else:
     rate = 0
 
@@ -60,15 +66,14 @@ print("rtsp://%s:8554/" % network.WLAN(network.STA_IF).ifconfig()[0])
 
 try:
     last = time.ticks_ms()
-    if SOUND:
-        mic.readinto(chunk)  # starts the capture
-        heard = time.ticks_ms()
     while True:
-        # Send each 20 ms of sound that has come in since the last pass.
-        while SOUND and time.ticks_diff(time.ticks_ms(), heard) >= 40:
-            mic.readinto(chunk)
-            rtsp.offer_audio(chunk)
-            heard = time.ticks_add(heard, 20)
+        # Send the sound that has come in since the last pass, all of it.
+        while SOUND:
+            n = mic.readinto(chunk)
+            if n:
+                rtsp.offer_audio(sound[:n])
+            if n < len(chunk):
+                break
 
         # Fill the frame the server encodes next, when it's ready for one.
         # It asks for frames only while someone watches.
