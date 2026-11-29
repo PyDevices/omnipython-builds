@@ -16,7 +16,7 @@ __revision__: str
 
 #: Hardware-accelerated H.264 video encoder.
 #: Feed it images frame by frame with encode(); it returns Annex-B NAL units
-#: ready to mux into a file or stream over the network (see the rtsp module).
+#: ready to mux into a file or send over the network.
 class H264Encoder:
     #: Open an encoder for a fixed frame size.
     #: width: frame width in pixels.

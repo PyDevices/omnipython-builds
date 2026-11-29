@@ -59,7 +59,8 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32
         idf_component_get_property(_h264 espressif__esp_h264 COMPONENT_DIR)
         # Our encoder file, not esp-vision's platform/h264.c: it also feeds a
         # pre-revision-3 P4, which takes only YUV420 (src/vision_h264.c).
-        list(APPEND _src ${CMAKE_CURRENT_LIST_DIR}/src/vision_h264.c ${EV}/modules/py_h264.c)
+        list(APPEND _src ${CMAKE_CURRENT_LIST_DIR}/src/vision_h264.c ${EV}/modules/py_h264.c
+            ${CMAKE_CURRENT_LIST_DIR}/src/vision_revision_p4.c)
         list(APPEND _inc ${_h264}/interface/include ${_h264}/sw/include ${_h264}/port/include ${_h264}/hw/include)
         list(APPEND _libs idf::espressif__esp_h264)
     endif()
@@ -103,24 +104,10 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32
     endif()
     list(APPEND _libs idf::espressif__esp-dl)
 
-    # rtsp (P4): an RTSP server for h264's output.
-    if(IDF_TARGET STREQUAL "esp32p4")
-        idf_component_get_property(_mp espressif__esp_media_protocols COMPONENT_DIR)
-        idf_component_get_property(_sal espressif__media_lib_sal COMPONENT_DIR)
-        list(APPEND _src ${EV}/modules/py_rtsp.c ${CMAKE_CURRENT_LIST_DIR}/src/vision_revision_p4.c)
-        list(APPEND _inc ${_mp}/include ${_sal}/include ${_sal}/include/port)
-        list(APPEND _libs idf::espressif__esp_media_protocols idf::espressif__media_lib_sal)
-        # The prebuilt RTSP library calls ESP_ERROR_CHECK's handler, which
-        # nothing else references with MicroPython's assertions off, so the
-        # linker has passed esp_system's archive before it's asked for (the
-        # port does the same for abort_).
-        list(APPEND _libs "-u _esp_error_check_failed")
-    endif()
-
     # --- which vision this firmware was built from -----------------------
     # Computed at build time from this repo's own git, never stored; "unknown"
     # when there is no git (a tarball). Read on a target as
-    # image.__revision__ (and espdl, h264 and rtsp the same).
+    # image.__revision__ (and espdl and h264 the same).
     execute_process(
         COMMAND git -C ${CMAKE_CURRENT_LIST_DIR} describe --always --dirty --abbrev=7
         OUTPUT_VARIABLE VISION_REVISION

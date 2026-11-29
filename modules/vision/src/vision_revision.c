@@ -1,6 +1,5 @@
 // vision.__revision__: which vision this firmware was built from, read as
-// image.__revision__, espdl.__revision__, h264.__revision__ or
-// rtsp.__revision__. The modules are esp-vision's, compiled as they are, so
+// image.__revision__, espdl.__revision__ or h264.__revision__. The modules are esp-vision's, compiled as they are, so
 // their globals tables can't carry the attribute; each module's attribute
 // delegation answers for it instead. The build passes VISION_REVISION
 // (git describe) as a compile definition; a build with no git says "unknown"
