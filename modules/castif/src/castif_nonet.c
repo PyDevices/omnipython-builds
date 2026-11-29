@@ -69,6 +69,15 @@ CASTIF_NONET ssize_t lwip_sendto(int s, const void *dataptr, size_t size, int fl
     return castif_nonet();
 }
 
+CASTIF_NONET ssize_t lwip_recvfrom(int s, void *mem, size_t len, int flags,
+    struct sockaddr *from, socklen_t *fromlen) {
+    (void)s; (void)mem; (void)len; (void)flags; (void)from; (void)fromlen;
+    return castif_nonet();
+}
+CASTIF_NONET int lwip_getsockname(int s, struct sockaddr *name, socklen_t *namelen) {
+    (void)s; (void)name; (void)namelen;
+    return castif_nonet();
+}
 // A little-endian chip: network order is the bytes swapped.
 CASTIF_NONET u16_t lwip_htons(u16_t n) {
     return (u16_t)((n << 8) | (n >> 8));

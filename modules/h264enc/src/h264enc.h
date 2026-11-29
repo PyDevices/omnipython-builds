@@ -28,6 +28,12 @@ const char *h264enc_open(h264enc_session_t **out, int width, int height, int can
 // until the next call), with its length and whether it is an IDR frame.
 int h264enc_encode(h264enc_session_t *s, const uint8_t *rgb565, const uint8_t **data, uint32_t *len, bool *idr);
 
+// The same from a picture already in the encoder's format: packed YUV420
+// (U Y Y on even lines, V Y Y on odd), studio range, canvas-sized, 128-byte
+// aligned, so no PPA pass runs here. A camera's capture_scaled(yuv420=True)
+// writes one. Returns -3 if the buffer isn't aligned.
+int h264enc_encode_yuv(h264enc_session_t *s, const uint8_t *yuv, const uint8_t **data, uint32_t *len, bool *idr);
+
 // Next frame is an IDR; a new target bitrate from the next frame on. Call
 // from the thread that encodes.
 void h264enc_force_idr(h264enc_session_t *s);

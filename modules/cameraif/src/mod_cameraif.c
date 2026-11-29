@@ -115,6 +115,7 @@ extern bool ppa_mod_used_hw(ppa_mod_client_t *c) __attribute__((weak));
 #define CAMERAIF_PPA_RGB565 0
 #define CAMERAIF_PPA_GRAY8 3
 #define CAMERAIF_PPA_YUY2 4
+#define CAMERAIF_PPA_YUV420 6
 
 extern mp_obj_t jpegio_encode(const void *pixels, size_t len, int width, int height, size_t stride,
     int format, bool swap, int quality, bool subsample, int hardware, bool exact, bool *used_hw) __attribute__((weak));
@@ -2422,7 +2423,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(cameraif_test_pattern_obj, 1, 2,
     cameraif_test_pattern);
 
 // capture_scaled(dst, pic_w, pic_h, *, x, y, w, h, rotate, mirror, timeout,
-//                src_rect, swap)
+//                src_rect, swap, yuv420)
 //
 // Scale the next frame into a rectangle of a destination picture, using the
 // P4's Pixel Processing Accelerator. Nothing here touches a pixel with the
@@ -2440,7 +2441,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(cameraif_test_pattern_obj, 1, 2,
 static mp_obj_t cameraif_capture_scaled(size_t n_args, const mp_obj_t *pos,
     mp_map_t *kw) {
     enum { ARG_dst, ARG_pic_w, ARG_pic_h, ARG_x, ARG_y, ARG_w, ARG_h,
-           ARG_rotate, ARG_mirror, ARG_timeout, ARG_src_rect, ARG_swap };
+           ARG_rotate, ARG_mirror, ARG_timeout, ARG_src_rect, ARG_swap, ARG_yuv420 };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_dst,     MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = mp_const_none} },
         { MP_QSTR_pic_w,   MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -2457,6 +2458,8 @@ static mp_obj_t cameraif_capture_scaled(size_t n_args, const mp_obj_t *pos,
         // Byte-swap each pixel on the way, for a panel that takes RGB565
         // big-endian (most SPI panels), in the same pass.
         { MP_QSTR_swap,     MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
+        // The P4's packed YUV420, studio range: what its H.264 encoder reads.
+        { MP_QSTR_yuv420,   MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
     cameraif_obj_t *c = MP_OBJ_TO_PTR(pos[0]);
@@ -2496,9 +2499,14 @@ static mp_obj_t cameraif_capture_scaled(size_t n_args, const mp_obj_t *pos,
         || x + w > pic_w || y + h > pic_h) {
         mp_raise_ValueError(MP_ERROR_TEXT("block does not fit the picture"));
     }
-    if (dst.len < (size_t)pic_w * pic_h * 2) {
+    const bool yuv = a[ARG_yuv420].u_bool;
+    if (yuv && ((pic_w | pic_h | x | y | w | h) & 1)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("yuv420 needs even sizes and edges"));
+    }
+    const size_t need = yuv ? (size_t)pic_w * pic_h * 3 / 2 : (size_t)pic_w * pic_h * 2;
+    if (dst.len < need) {
         mp_raise_msg_varg(&mp_type_ValueError,
-            MP_ERROR_TEXT("dst must be at least %d bytes"), (int)(pic_w * pic_h * 2));
+            MP_ERROR_TEXT("dst must be at least %d bytes"), (int)need);
     }
     size_t align = 0;
     esp_cache_get_alignment(0, &align);
@@ -2522,7 +2530,8 @@ static mp_obj_t cameraif_capture_scaled(size_t n_args, const mp_obj_t *pos,
     ppa_mod_srm_t op = {
         .src = c->frame, .src_w = c->width, .src_h = c->height, .src_fmt = CAMERAIF_PPA_RGB565,
         .sx = (uint32_t)sx, .sy = (uint32_t)sy, .sw = (uint32_t)sw, .sh = (uint32_t)sh,
-        .dst = dst.buf, .dst_len = dst.len, .dst_w = pic_w, .dst_h = pic_h, .dst_fmt = CAMERAIF_PPA_RGB565,
+        .dst = dst.buf, .dst_len = dst.len, .dst_w = pic_w, .dst_h = pic_h,
+        .dst_fmt = yuv ? CAMERAIF_PPA_YUV420 : CAMERAIF_PPA_RGB565, .yuv_limited = yuv,
         .x = x, .y = y, .w = w, .h = h,
         .rotate = ((rot / 90) % 4 + 4) % 4 * 90,
         .mirror_x = a[ARG_mirror].u_bool,

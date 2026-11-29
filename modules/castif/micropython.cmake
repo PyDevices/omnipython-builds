@@ -21,9 +21,10 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
     target_sources(usermod_castif INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/src/mod_castif.c
         ${CMAKE_CURRENT_LIST_DIR}/src/castif_hls.c
+        ${CMAKE_CURRENT_LIST_DIR}/src/castif_rtsp.c
     )
     target_include_directories(usermod_castif INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src)
-    target_link_libraries(usermod_castif INTERFACE idf::freertos idf::esp_timer idf::lwip)
+    target_link_libraries(usermod_castif INTERFACE idf::freertos idf::esp_timer idf::esp_hw_support idf::lwip)
     target_link_libraries(usermod INTERFACE usermod_castif)
 elseif(ESP_PLATFORM)
     message(STATUS

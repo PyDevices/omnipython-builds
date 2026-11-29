@@ -35,6 +35,7 @@
 // The QSTR pass only preprocesses, with this module's include paths, not
 // IDF's: the IDF headers stay out of it.
 #ifndef NO_QSTR
+#include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_task.h"
 #include "esp_timer.h"
@@ -396,6 +397,24 @@ int h264enc_encode(h264enc_session_t *s, const uint8_t *rgb565, const uint8_t **
         return err;
     }
     err = h264enc_run(s, s->yuv, len, idr);
+    if (err != 0) {
+        return err;
+    }
+    *data = s->out;
+    return 0;
+}
+
+int h264enc_encode_yuv(h264enc_session_t *s, const uint8_t *yuv, const uint8_t **data, uint32_t *len, bool *idr) {
+    if (s->pipeline) {
+        return -2;
+    }
+    if ((uintptr_t)yuv & 127) {
+        return -3;
+    }
+    // the caller may have drawn on it with the CPU; the encoder reads by DMA
+    esp_cache_msync((void *)yuv, s->in_len, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    s->ppa_us = 0;
+    int err = h264enc_run(s, (uint8_t *)yuv, len, idr);
     if (err != 0) {
         return err;
     }

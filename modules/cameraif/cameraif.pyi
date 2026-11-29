@@ -289,6 +289,7 @@ class Camera:
         mirror: bool = False,
         src_rect: tuple[int, int, int, int] | None = None,
         swap: bool = False,
+        yuv420: bool = False,
         timeout: int = 1000,
     ) -> tuple[int, int] | None:
         """Scale the next frame into a block of a picture, such as a panel's buffer.
@@ -298,7 +299,8 @@ class Camera:
         buffer. It should start on a cache line, or the scale runs in software.
 
         Args:
-            dst: The destination buffer, `pic_w` x `pic_h` RGB565.
+            dst: The destination buffer, `pic_w` x `pic_h` RGB565 (or
+                YUV420 with `yuv420`).
             pic_w: The destination picture's width.
             pic_h: The destination picture's height.
             x: Left edge of the block to write.
@@ -311,6 +313,10 @@ class Camera:
                 digital zoom.
             swap: Swap the two bytes of each pixel, for a panel that takes
                 big-endian RGB565.
+            yuv420: Write the P4's packed YUV420 instead (U Y Y on even
+                lines, V Y Y on odd, studio range), 12 bits a pixel: what
+                the H.264 encoder reads, such as `castif.Rtsp(yuv420=True)`'s
+                buffer. The block's edges must be even.
             timeout: Milliseconds to wait for a frame.
 
         Returns:

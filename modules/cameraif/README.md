@@ -217,7 +217,7 @@ With a buffer, fills it and returns the byte count — the zero-allocation form
 for a loop. With no buffer, returns a fresh `bytes`, for a one-shot still
 where making the caller size 1.28 MB first is a poor introduction.
 
-**`capture_scaled(dst, pic_w, pic_h, *, x=0, y=0, w=None, h=None, rotate=0, mirror=False, src_rect=None, swap=False, timeout=1000)`**
+**`capture_scaled(dst, pic_w, pic_h, *, x=0, y=0, w=None, h=None, rotate=0, mirror=False, src_rect=None, swap=False, yuv420=False, timeout=1000)`**
 
 Scale the frame into a rectangle of a destination picture, using the P4's
 Pixel Processing Accelerator through
@@ -250,6 +250,11 @@ cam.capture_scaled(fb, 240, 240, src_rect=(690, 270, 540, 540))
 `swap=True` byte-swaps each pixel on the way, for a panel that takes RGB565
 big-endian, as most SPI panels do. Without either, the call behaves as it
 always has.
+
+`yuv420=True` writes the P4's packed YUV420 instead (U Y Y on even lines,
+V Y Y on odd, studio range, `pic_w * pic_h * 3 // 2` bytes), which is what
+its H.264 encoder reads, so a stream like `castif.Rtsp(yuv420=True)` needs no
+second pass. The block's size and edges must be even.
 
 `dst` should be cache-line aligned, since the PPA writes it by DMA. A panel
 framebuffer already is. A misaligned buffer still gets the right picture, but

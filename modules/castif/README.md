@@ -6,8 +6,10 @@ encodes H.264 in hardware, muxes MPEG-TS and sends it, all from a FreeRTOS
 task on core 0. Your app keeps core 1 and its frame rate, and a long redraw
 can't starve the stream.
 
-There are two ways out:
+There are three ways out:
 
+- `castif.Rtsp` serves RTSP, as a network camera does, for VLC, ffplay, a
+  phone, a monitoring app or a recorder. It takes a camera's frames too.
 - `castif.Hls` serves HLS over HTTP, for anything that plays it: VLC,
   ffplay, a browser with hls.js, a Roku.
 - `castif.Cast` sends RTP to a Miracast (Wi-Fi Display) receiver, such as a
@@ -23,7 +25,9 @@ while True:
 ```
 
 [`examples/castif_simpletest.py`](examples/castif_simpletest.py) draws a
-moving square and serves it for VLC or ffplay to watch.
+moving square and serves it for VLC or ffplay to watch, and
+[`examples/castif_rtsp_camera.py`](examples/castif_rtsp_camera.py) serves the
+board's camera over RTSP.
 
 ## Build
 
@@ -38,6 +42,11 @@ boards' ESP32-C6 radio yet, so there's no network, and `start()` raises
 
 ## Tests
 
+[`tests/test_castif_rtsp.c`](tests/test_castif_rtsp.c) runs the RTSP server
+on a PC with tsmux's canned stream, and
+[`tests/check_castif_rtsp.py`](tests/check_castif_rtsp.py) has ffmpeg play
+it over TCP and UDP, two viewers at once, and checks its answers.
+
 [`tests/test_castif_hls.c`](tests/test_castif_hls.c) runs on a PC. It
 compiles `Hls`'s segmenter, playlist and HTTP server against tsmux, feeds
 them tsmux's canned stream, and fetches a segment over loopback. Then
@@ -45,6 +54,52 @@ them tsmux's canned stream, and fetches a segment over loopback. Then
 every segment and the playlist it served. Each step's command is in
 [`castif.yml`](../../.github/workflows/castif.yml), which runs both on every
 change. The encoder task and the RTSP cast need an ESP32-P4.
+
+## `castif.Rtsp(width, height, *, fps=25, gop=0, bitrate=2_000_000, port=8554, clients=4, yuv420=False)`
+
+`start()` serves `rtsp://<board>:8554/`, under any path. The stream is H.264
+Constrained Baseline in RTP, packed as RFC 6184 says, so recorders and phones
+take it as well as VLC and ffplay. Each viewer gets RTP over UDP or interleaved
+in its RTSP connection, whichever it asks for. Interleaved gets through
+firewalls and NAT, where UDP often doesn't: `ffplay -rtsp_transport tcp`
+asks for it.
+
+```python
+import board_config, castif
+camera = board_config.camera
+rtsp = castif.Rtsp(1280, 720, fps=25, yuv420=True)
+rtsp.start()
+while True:
+    buf = rtsp.buffer()     # the frame to fill next, or None while busy
+    if buf is not None and camera.capture_scaled(buf, 1280, 720, yuv420=True):
+        rtsp.offer()
+```
+
+`buffer()` lends the frame the task encodes next, so a camera's PPA scales
+into it and the CPU copies nothing; `offer()` then hands it over. With
+`yuv420=True` the frame is in the encoder's own packed YUV420, which
+`capture_scaled(yuv420=True)` writes in the same pass, so the task runs no
+conversion of its own. That is what lets a 1280x720 camera reach 25 fps;
+in RGB565 the extra pass holds it near 18.
+`offer(framebuffer)` copies a frame you drew instead. The task takes a new
+frame only while someone watches, so a loop like this one rests when no one
+does.
+
+Every viewer shares one encode, so they cost the board one encoder's work and
+the network their bitrate each. A viewer that falls half a second behind
+loses whole frames up to the next keyframe rather than lagging further, and
+the others never notice; one that starts
+playing, or has lost a frame, gets a keyframe at once. `gop` (0: two seconds'
+worth) sets how often keyframes come anyway. `clients` caps how many may
+connect.
+
+`stats()` counts frames, offers, requests, sessions and the frames slow
+viewers lost (`drops`), with `viewers` playing now and the PPA's and
+encoder's times. `force_idr()` makes the next frame a keyframe. `stop()` ends
+every session. `close()` frees the encoder.
+
+The encoder is the P4's only one, so `Rtsp`, `Hls`, `Cast` and an
+`h264enc.Encoder` exclude each other.
 
 ## `castif.Hls(width, height, *, fps=20, bitrate=2_000_000, segments=3, target=900, port=8090, path=None)`
 

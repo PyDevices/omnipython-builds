@@ -1,6 +1,7 @@
 # castif on a PC: its HLS segmenter, playlist and HTTP server compiled against
 # tsmux's muxer, fed tsmux's canned stream, and ffprobe decoding what it
-# served. The encoder task and the Python API need an ESP32-P4.
+# served; and its RTSP server fed the same stream, with ffmpeg playing it over
+# TCP and UDP. The encoder task and the Python API need an ESP32-P4.
 name: castif
 
 on:
@@ -61,3 +62,15 @@ jobs:
       - name: ffprobe decodes each segment and the playlist
         working-directory: modules/castif
         run: python3 tests/check_castif_hls.py out
+
+      - name: Build the RTSP test, and its planted fault
+        working-directory: modules/castif
+        run: |
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castif_rtsp tests/test_castif_rtsp.c
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIF_RTSP_PLANT -Itests/host -o test_castif_rtsp_plant tests/test_castif_rtsp.c
+
+      - name: ffmpeg plays the RTSP server over TCP and UDP (and the planted fault fails)
+        working-directory: modules/castif
+        run: |
+          ! timeout 300 python3 tests/check_castif_rtsp.py ./test_castif_rtsp_plant 18555
+          timeout 300 python3 tests/check_castif_rtsp.py ./test_castif_rtsp 18554
