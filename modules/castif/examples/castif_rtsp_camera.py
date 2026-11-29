@@ -20,7 +20,7 @@ Run it:
 
 Tested on: ESP32-P4-EYE (OV2710 at 1920x1080, PDM microphone at 16 kHz),
 1280x720 at 25 fps over Wi-Fi to VLC, ffplay, Frigate and VLC on Android;
-the sound to VLC, ffplay and Frigate.
+the sound to all four.
 """
 
 import select
