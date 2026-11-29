@@ -20,6 +20,7 @@ typedef struct h264enc_session h264enc_session_t;
 extern const char *h264enc_open(h264enc_session_t **out, int width, int height, int canvas_w, int canvas_h,
     int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size) __attribute__((weak));
 extern int h264enc_encode(h264enc_session_t *s, const uint8_t *rgb565, const uint8_t **data, uint32_t *len, bool *idr) __attribute__((weak));
+extern int h264enc_encode_yuv(h264enc_session_t *s, const uint8_t *yuv, const uint8_t **data, uint32_t *len, bool *idr) __attribute__((weak));
 extern void h264enc_force_idr(h264enc_session_t *s) __attribute__((weak));
 extern void h264enc_set_bitrate(h264enc_session_t *s, uint32_t bps) __attribute__((weak));
 extern void h264enc_timing(h264enc_session_t *s, uint32_t *ppa_us, uint32_t *enc_us) __attribute__((weak));

@@ -55,7 +55,7 @@ every segment and the playlist it served. Each step's command is in
 [`castif.yml`](../../.github/workflows/castif.yml), which runs both on every
 change. The encoder task and the RTSP cast need an ESP32-P4.
 
-## `castif.Rtsp(width, height, *, fps=25, gop=0, bitrate=2_000_000, port=8554, clients=4)`
+## `castif.Rtsp(width, height, *, fps=25, gop=0, bitrate=2_000_000, port=8554, clients=4, yuv420=False)`
 
 `start()` serves `rtsp://<board>:8554/`, under any path. The stream is H.264
 Constrained Baseline in RTP, packed as RFC 6184 says, so recorders and phones
@@ -67,16 +67,20 @@ asks for it.
 ```python
 import board_config, castif
 camera = board_config.camera
-rtsp = castif.Rtsp(1280, 720, fps=25)
+rtsp = castif.Rtsp(1280, 720, fps=25, yuv420=True)
 rtsp.start()
 while True:
     buf = rtsp.buffer()     # the frame to fill next, or None while busy
-    if buf is not None and camera.capture_scaled(buf, 1280, 720):
+    if buf is not None and camera.capture_scaled(buf, 1280, 720, yuv420=True):
         rtsp.offer()
 ```
 
 `buffer()` lends the frame the task encodes next, so a camera's PPA scales
-into it and the CPU copies nothing; `offer()` then hands it over.
+into it and the CPU copies nothing; `offer()` then hands it over. With
+`yuv420=True` the frame is in the encoder's own packed YUV420, which
+`capture_scaled(yuv420=True)` writes in the same pass, so the task runs no
+conversion of its own. That is what lets a 1280x720 camera reach 25 fps;
+in RGB565 the extra pass holds it near 18.
 `offer(framebuffer)` copies a frame you drew instead. The task takes a new
 frame only while someone watches, so a loop like this one rests when no one
 does.

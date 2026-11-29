@@ -23,7 +23,7 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
     target_sources(usermod_h264enc INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src/mod_h264enc.c)
     target_include_directories(usermod_h264enc INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_link_libraries(usermod_h264enc INTERFACE idf::espressif__esp_h264
-        idf::esp_timer)
+        idf::esp_timer idf::esp_mm)
     target_link_libraries(usermod INTERFACE usermod_h264enc)
 elseif(ESP_PLATFORM)
     message(STATUS

@@ -36,11 +36,12 @@ class Rtsp:
     encode. A viewer that falls behind loses whole frames up to the next
     keyframe, and the others don't notice.
 
-    A camera fills `buffer` on the PPA, with no copy on the CPU::
+    A camera fills `buffer` on the PPA, with no copy on the CPU, and in the
+    encoder's own format when the server was opened with `yuv420=True`::
 
         buf = rtsp.buffer()
         if buf is not None:
-            camera.capture_scaled(buf, 1280, 720)
+            camera.capture_scaled(buf, 1280, 720, yuv420=True)
             rtsp.offer()
 
     A frame you drew is copied in with `offer(framebuffer)`. The task takes a
@@ -61,6 +62,7 @@ class Rtsp:
         bitrate: int = 2_000_000,
         port: int = 8554,
         clients: int = 4,
+        yuv420: bool = False,
     ) -> None:
         """Open the encoder and the buffers. Nothing is served until `start`.
 
@@ -74,6 +76,10 @@ class Rtsp:
             bitrate: Target bits per second, shared by every viewer.
             port: The RTSP port. RTP over UDP goes from ports 6970 and 6971.
             clients: How many viewers may connect at once, 1 to 8.
+            yuv420: Frames come in the encoder's own packed YUV420, as
+                `capture_scaled(..., yuv420=True)` writes them, rather than
+                RGB565. That saves the task a PPA pass on every frame: a
+                1280x720 camera runs at 25 fps this way.
 
         Raises:
             ValueError: An argument is out of range.
@@ -96,15 +102,16 @@ class Rtsp:
         `offer` with no argument.
 
         Returns:
-            `width * height * 2` bytes of native-order RGB565, or None while
-            the task still holds the last frame.
+            `width * height * 2` bytes of native-order RGB565
+            (`width * height * 3 // 2` of YUV420 with `yuv420`), or None
+            while the task still holds the last frame.
         """
     def offer(self, framebuffer: bytes | bytearray | memoryview | None = None, /) -> bool:
         """Give the task a finished frame to encode.
 
         Args:
-            framebuffer: Native-order RGB565 pixels, at least
-                `width * height * 2` bytes, copied in. Leave it out to hand
+            framebuffer: A frame in the same format as `buffer`, at least
+                as long, copied in. Leave it out to hand
                 over what you filled through `buffer`.
 
         Returns:

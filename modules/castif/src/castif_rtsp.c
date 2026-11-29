@@ -26,6 +26,9 @@
 #include <strings.h>
 #include "py/runtime.h"
 #include "py/objstr.h"
+#ifndef CASTIF_HOST_TEST
+#include "py/objarray.h"
+#endif
 
 #ifndef NO_QSTR
 #include <sys/time.h>
@@ -83,6 +86,7 @@ typedef struct _castif_rtsp_obj_t {
     // the two frame buffers: the task encodes front, offer() fills back
     uint8_t *front, *back;
     uint32_t frame_bytes;
+    bool yuv;                   // the buffers hold the encoder's own YUV420
     volatile bool want, fresh, lent;
     // the stream every viewer shares
     uint32_t ssrc, ts_base;
@@ -816,57 +820,60 @@ static void rtsp_unlisten(castif_rtsp_obj_t *h) {
 
 static void rtsp_task(void *arg) {
     castif_rtsp_obj_t *h = arg;
-    int64_t next = esp_timer_get_time();
     int64_t last_enc = 0;
-    bool changed = true;
+    // frames come at most fps a second: a little slack, so a camera running
+    // at exactly fps isn't held back a whole frame by jitter
+    int64_t gap = (int64_t)h->frame_us * 9 / 10;
     h->t0 = rtsp_now_us();
     while (h->running) {
         int64_t now = esp_timer_get_time();
-        if (now >= next) {
-            next += h->frame_us;
-            if (now - next > 1000000) {
-                next = now;                         // far behind: don't chase it
-            }
-            int viewers = rtsp_playing(h);
-            // a new frame is taken only while someone watches, so a camera
-            // loop that waits on buffer() rests when no one does
-            if (h->fresh && (viewers || h->sps_len == 0)) {
+        int viewers = rtsp_playing(h);
+        // a new frame is taken only while someone watches, so a camera loop
+        // that waits on buffer() rests when no one does
+        bool fresh = h->fresh && (viewers || h->sps_len == 0);
+        bool idr = h->idr_wanted && now - h->last_idr_req > 300000;
+        // encode a new frame as soon as it's offered, a keyframe when asked
+        // (a DESCRIBE waits for the SPS), and an unchanged picture once a
+        // second so players don't call the stream stalled
+        bool go = (fresh && now - last_enc >= gap) || h->sps_len == 0 || idr ||
+            (viewers && now - last_enc >= 1000000);
+        if (go) {
+            if (fresh) {
                 uint8_t *t = h->front;
                 h->front = h->back;
                 h->back = t;
                 h->fresh = false;
                 __sync_synchronize();
                 h->want = true;
-                changed = true;
             }
-            bool idr = h->idr_wanted && now - h->last_idr_req > 300000;
-            // encode for the viewers, for the SPS a DESCRIBE waits on, and an
-            // unchanged picture once a second so players don't call it stalled
-            bool go = h->sps_len == 0 || idr || (viewers && (changed || now - last_enc >= 1000000));
-            if (go) {
-                if (idr) {
-                    h264enc_force_idr(h->enc);
-                    h->idr_wanted = false;
-                    h->last_idr_req = now;
-                }
-                changed = false;
-                last_enc = now;
-                int64_t at = rtsp_now_us();
-                const uint8_t *au;
-                uint32_t len;
-                bool key;
-                if (h264enc_encode(h->enc, h->front, &au, &len, &key) == 0) {
-                    uint32_t ppa, enc;
-                    h264enc_timing(h->enc, &ppa, &enc);
-                    h->ppa_us = ppa;
-                    h->enc_us = enc;
-                    rtsp_send_au(h, au, len, key, rtsp_rtp_now(h, at));
-                    h->frames++;
-                }
+            if (idr) {
+                h264enc_force_idr(h->enc);
+                h->idr_wanted = false;
+                h->last_idr_req = now;
+            }
+            last_enc = now;
+            int64_t at = rtsp_now_us();
+            const uint8_t *au;
+            uint32_t len;
+            bool key;
+            int err = h->yuv ? h264enc_encode_yuv(h->enc, h->front, &au, &len, &key)
+                : h264enc_encode(h->enc, h->front, &au, &len, &key);
+            if (err == 0) {
+                uint32_t ppa, enc;
+                h264enc_timing(h->enc, &ppa, &enc);
+                h->ppa_us = ppa;
+                h->enc_us = enc;
+                rtsp_send_au(h, au, len, key, rtsp_rtp_now(h, at));
+                h->frames++;
             }
         }
-        int64_t left = (next - esp_timer_get_time()) / 1000;
-        rtsp_serve(h, left < 1 ? 1 : (left > 20 ? 20 : (int)left));
+        // short waits, so an offered frame is picked up within a few ms
+        int wait = 4;
+        if (fresh && !go) {
+            int64_t left = (last_enc + gap - esp_timer_get_time()) / 1000;
+            wait = left < 1 ? 1 : (left > 4 ? 4 : (int)left);
+        }
+        rtsp_serve(h, wait);
     }
     rtsp_unlisten(h);
     h->task = NULL;
@@ -901,7 +908,7 @@ static void rtsp_free(castif_rtsp_obj_t *h) {
 }
 
 static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    enum { ARG_width, ARG_height, ARG_fps, ARG_gop, ARG_bitrate, ARG_port, ARG_clients };
+    enum { ARG_width, ARG_height, ARG_fps, ARG_gop, ARG_bitrate, ARG_port, ARG_clients, ARG_yuv420 };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_width, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_height, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -910,10 +917,11 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
         { MP_QSTR_bitrate, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 2000000} },
         { MP_QSTR_port, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 8554} },
         { MP_QSTR_clients, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 4} },
+        { MP_QSTR_yuv420, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed), allowed, args);
-    if (h264enc_open == NULL) {
+    if (h264enc_open == NULL || (args[ARG_yuv420].u_bool && h264enc_encode_yuv == NULL)) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castif.Rtsp needs h264enc in this firmware"));
     }
     mp_int_t fps = args[ARG_fps].u_int, gop = args[ARG_gop].u_int, clients = args[ARG_clients].u_int;
@@ -943,10 +951,12 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
         }
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("castif.Rtsp: %s"), why);
     }
-    h->frame_bytes = (uint32_t)h->w * h->h * 2;
-    // the PPA reads and writes these, so they start on a cache line
-    h->front = heap_caps_aligned_calloc(64, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
-    h->back = heap_caps_aligned_calloc(64, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
+    h->yuv = args[ARG_yuv420].u_bool;
+    h->frame_bytes = (uint32_t)h->w * h->h * (h->yuv ? 3 : 4) / 2;
+    // the PPA reads and writes these, and the encoder reads a YUV one
+    // straight, so they start on 128 bytes (a cache line is 64)
+    h->front = heap_caps_aligned_calloc(128, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
+    h->back = heap_caps_aligned_calloc(128, 1, h->frame_bytes, MALLOC_CAP_SPIRAM);
     h->cl = heap_caps_calloc(clients, sizeof(rtsp_client_t), MALLOC_CAP_SPIRAM);
     bool ok = h->front && h->back && h->cl;
     for (int i = 0; ok && i < clients; i++) {
@@ -997,7 +1007,8 @@ static mp_obj_t castif_rtsp_buffer(mp_obj_t self_in) {
         return mp_const_none;
     }
     h->lent = true;
-    return mp_obj_new_memoryview('B', h->frame_bytes, h->back);
+    // writable, so a camera can fill it
+    return mp_obj_new_memoryview('B' | MP_OBJ_ARRAY_TYPECODE_FLAG_RW, h->frame_bytes, h->back);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(castif_rtsp_buffer_obj, castif_rtsp_buffer);
 

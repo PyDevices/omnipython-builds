@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: MIT
 """Stream the board's camera over RTSP, as a network camera does.
 
-The camera's frames are scaled into the server's own buffer by the PPA, so
-the CPU copies nothing, and the server encodes H.264 and sends it from a task
-on core 0. Open the address it prints in VLC, ffplay, a phone's VLC app, or a
+The PPA scales each camera frame straight into the server's own buffer, in
+the encoder's YUV420, so the CPU copies nothing and converts nothing. The
+server encodes H.264 and sends it from a task on core 0. Open the address it prints in VLC, ffplay, a phone's VLC app, or a
 recorder that takes an RTSP address.
 
 Needs: an ESP32-P4 board with a MIPI-CSI camera, set up in board_config, on
@@ -32,7 +32,7 @@ FPS = 25
 BITRATE = 2_000_000  # bits per second, shared by every viewer
 
 camera = board_config.camera
-rtsp = castif.Rtsp(WIDTH, HEIGHT, fps=FPS, bitrate=BITRATE)
+rtsp = castif.Rtsp(WIDTH, HEIGHT, fps=FPS, bitrate=BITRATE, yuv420=True)
 rtsp.start()
 print("rtsp://%s:8554/" % network.WLAN(network.STA_IF).ifconfig()[0])
 
@@ -44,7 +44,7 @@ try:
         buf = rtsp.buffer()
         if buf is None:
             time.sleep_ms(5)
-        elif camera.capture_scaled(buf, WIDTH, HEIGHT):
+        elif camera.capture_scaled(buf, WIDTH, HEIGHT, yuv420=True):
             rtsp.offer()
 
         # Every ten seconds, say how many are watching and how it's going.
