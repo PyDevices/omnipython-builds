@@ -48,7 +48,7 @@ One build detail follows from esp-vision's code: ESP-DL's headers are C++20, so
 the module's C++ compiles with `-std=gnu++2b`, esp-vision's own setting.
 
 esp-vision's `rtsp` module isn't built: it wraps a prebuilt library. castif's
-[`Rtsp`](../../modules/castif/README.md) streams a camera over RTSP from source.
+[`Rtsp`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/castif/README.md) streams a camera over RTSP from source.
 
 ## What was checked on hardware
 
