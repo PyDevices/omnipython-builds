@@ -21,7 +21,7 @@ ifeq ($(IDF_TARGET),esp32p4)
 
 CASTIF_MOD_DIR := $(USERMOD_DIR)
 
-SRC_USERMOD_C += $(CASTIF_MOD_DIR)/src/mod_castif.c $(CASTIF_MOD_DIR)/src/castif_hls.c
+SRC_USERMOD_C += $(CASTIF_MOD_DIR)/src/mod_castif.c $(CASTIF_MOD_DIR)/src/castif_hls.c $(CASTIF_MOD_DIR)/src/castif_rtsp.c
 CFLAGS_USERMOD += -I$(CASTIF_MOD_DIR)/src
 
 # Which castif this firmware was built from: castif.__revision__.

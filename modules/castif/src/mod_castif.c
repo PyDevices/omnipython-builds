@@ -727,6 +727,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     make_new, castif_make_new, locals_dict, &castif_locals_dict);
 
 extern const mp_obj_type_t castif_hls_type;     // castif_hls.c: live HLS from a framebuffer
+extern const mp_obj_type_t castif_rtsp_type;    // castif_rtsp.c: an RTSP server for a camera or a framebuffer
 
 // castif.__revision__: which castif this firmware was built from. The build
 // passes CASTIF_REVISION (git describe) as a compile definition; a build with no
@@ -741,6 +742,7 @@ static const mp_rom_map_elem_t castif_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&castif_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_Cast), MP_ROM_PTR(&castif_cast_type) },
     { MP_ROM_QSTR(MP_QSTR_Hls), MP_ROM_PTR(&castif_hls_type) },
+    { MP_ROM_QSTR(MP_QSTR_Rtsp), MP_ROM_PTR(&castif_rtsp_type) },
 };
 static MP_DEFINE_CONST_DICT(castif_module_globals, castif_module_globals_table);
 

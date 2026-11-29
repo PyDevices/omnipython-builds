@@ -8,8 +8,10 @@ and converts it with the PPA, encodes H.264 in hardware, muxes MPEG-TS and
 sends it, so your program keeps core 1 and its frame rate, and a long redraw
 can't starve the stream.
 
-There are two ways out:
+There are three ways out:
 
+- `Rtsp` serves RTSP, as a network camera does, for VLC, ffplay, a phone, a
+  monitoring app or a recorder. It takes a camera's frames as well as yours.
 - `Hls` serves HLS over HTTP, for anything that plays it: VLC, ffplay, a
   browser with hls.js, a Roku.
 - `Cast` sends RTP to a Miracast (Wi-Fi Display) receiver, such as a TV, once
@@ -17,12 +19,116 @@ There are two ways out:
 
 The encoding and the muxing are the `h264enc` and `tsmux` modules', so a
 firmware needs all of castif, h264enc, tsmux and ppa; without one of them,
-`Cast()` and `Hls()` say which is missing. Only the ESP32-P4 has castif.
+`Cast()` and `Hls()` say which is missing (`Rtsp` needs only h264enc and
+ppa). Only the ESP32-P4 has castif.
 """
 
 __revision__: str
 """Which source this firmware was built from, from `git describe`: a release
 tag, or the nearest one and the commit. "unknown" when the build had no git."""
+
+class Rtsp:
+    """Serves a camera, or what you draw, over RTSP.
+
+    Point a viewer at `rtsp://<board>:8554/` (any path works). Each viewer
+    takes RTP over UDP or interleaved in its RTSP connection, whichever it
+    asks for; the second gets through firewalls. All viewers share one
+    encode. A viewer that falls behind loses whole frames up to the next
+    keyframe, and the others don't notice.
+
+    A camera fills `buffer` on the PPA, with no copy on the CPU::
+
+        buf = rtsp.buffer()
+        if buf is not None:
+            camera.capture_scaled(buf, 1280, 720)
+            rtsp.offer()
+
+    A frame you drew is copied in with `offer(framebuffer)`. The task takes a
+    new frame only while someone watches, so `buffer` returns None, and a
+    loop like the one above rests, when no one does.
+
+    Only one H.264 encoder exists, so `Rtsp`, `Hls`, `Cast` and an
+    `h264enc.Encoder` exclude each other: the second raises `OSError`.
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        *,
+        fps: int = 25,
+        gop: int = 0,
+        bitrate: int = 2_000_000,
+        port: int = 8554,
+        clients: int = 4,
+    ) -> None:
+        """Open the encoder and the buffers. Nothing is served until `start`.
+
+        Args:
+            width: Frame width, a multiple of 16.
+            height: Frame height, a multiple of 16.
+            fps: Frames per second, 1 to 60.
+            gop: Frames from one keyframe to the next, 1 to 255; 0 means two
+                seconds' worth. A viewer that joins gets a keyframe at once
+                whatever this is.
+            bitrate: Target bits per second, shared by every viewer.
+            port: The RTSP port. RTP over UDP goes from ports 6970 and 6971.
+            clients: How many viewers may connect at once, 1 to 8.
+
+        Raises:
+            ValueError: An argument is out of range.
+            OSError: The H.264 encoder is busy, or `h264enc` is not in the
+                firmware.
+            MemoryError: The buffers did not fit.
+        """
+    def start(self) -> None:
+        """Start serving.
+
+        Raises:
+            RuntimeError: It is already running.
+            OSError: A port can't be listened on, or the firmware has no
+                network.
+        """
+    def buffer(self) -> memoryview | None:
+        """Lend the frame the task will encode next, to fill in place.
+
+        Fill it, for example with `cameraif.Camera.capture_scaled`, then call
+        `offer` with no argument.
+
+        Returns:
+            `width * height * 2` bytes of native-order RGB565, or None while
+            the task still holds the last frame.
+        """
+    def offer(self, framebuffer: bytes | bytearray | memoryview | None = None, /) -> bool:
+        """Give the task a finished frame to encode.
+
+        Args:
+            framebuffer: Native-order RGB565 pixels, at least
+                `width * height * 2` bytes, copied in. Leave it out to hand
+                over what you filled through `buffer`.
+
+        Returns:
+            True when the frame was taken, False when the task was busy.
+
+        Raises:
+            ValueError: The framebuffer is too small, or there is none and
+                `buffer` wasn't called.
+        """
+    def force_idr(self) -> None:
+        """Make the next frame a keyframe."""
+    def stats(self) -> dict[str, int | bool]:
+        """Count what the task has done.
+
+        Returns:
+            A dict with `frames` encoded, `offers` taken, `requests` and
+            `sessions` seen, `drops` (frames a slow viewer lost), `viewers`
+            playing and clients `connected`, the PPA's and encoder's times
+            `ppa_us` and `enc_us` in microseconds, and `running`.
+        """
+    def stop(self) -> None:
+        """Stop serving and disconnect every viewer."""
+    def close(self) -> None:
+        """Stop serving and free the encoder and the buffers."""
 
 class Hls:
     """Serves what you draw as live HLS over HTTP.
