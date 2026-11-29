@@ -87,6 +87,7 @@ typedef struct _castif_rtsp_obj_t {
     uint8_t *front, *back;
     uint32_t frame_bytes;
     bool yuv;                   // the buffers hold the encoder's own YUV420
+    uint32_t backlog;           // bytes a viewer may have waiting and still take a frame
     volatile bool want, fresh, lent;
     // the stream every viewer shares
     uint32_t ssrc, ts_base;
@@ -283,6 +284,19 @@ static void rtsp_pack_nal(castif_rtsp_obj_t *h, const uint8_t *nal, uint32_t len
 }
 
 // One access unit to every viewer that can take it whole.
+// Half a second of the stream, between 64 KB and half the queue: how far
+// behind a viewer may be and still take frames.
+static uint32_t rtsp_backlog(uint32_t bitrate) {
+    uint32_t b = bitrate / 16;
+    if (b < 65536) {
+        b = 65536;
+    }
+    if (b > RTSP_QUEUE / 2) {
+        b = RTSP_QUEUE / 2;
+    }
+    return b;
+}
+
 static void rtsp_send_au(castif_rtsp_obj_t *h, const uint8_t *au, uint32_t len, bool idr, uint32_t ts) {
     if (idr) {
         rtsp_each_nal(h, au, len, rtsp_keep_ps, NULL);
@@ -299,7 +313,9 @@ static void rtsp_send_au(castif_rtsp_obj_t *h, const uint8_t *au, uint32_t len, 
         if (!c->synced && !idr) {
             continue;             // waiting for a keyframe
         }
-        if (RTSP_QUEUE - c->q_used < need) {
+        // Live video drops rather than lags: a viewer takes a frame only while
+        // what waits for it is under the backlog (half a second of bitrate).
+        if (c->q_used > h->backlog || RTSP_QUEUE - c->q_used < need) {
             c->drops++;           // behind: lose this frame, and the rest up to a keyframe
             h->drops++;
             c->synced = false;
@@ -955,6 +971,7 @@ static mp_obj_t castif_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("castif.Rtsp: %s"), why);
     }
     h->yuv = args[ARG_yuv420].u_bool;
+    h->backlog = rtsp_backlog(args[ARG_bitrate].u_int);
     h->frame_bytes = (uint32_t)h->w * h->h * (h->yuv ? 3 : 4) / 2;
     // the PPA reads and writes these, and the encoder reads a YUV one
     // straight, so they start on 128 bytes (a cache line is 64)

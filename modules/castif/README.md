@@ -86,8 +86,9 @@ frame only while someone watches, so a loop like this one rests when no one
 does.
 
 Every viewer shares one encode, so they cost the board one encoder's work and
-the network their bitrate each. A viewer that falls behind loses whole frames
-up to the next keyframe, and the others never notice; one that starts
+the network their bitrate each. A viewer that falls half a second behind
+loses whole frames up to the next keyframe rather than lagging further, and
+the others never notice; one that starts
 playing, or has lost a frame, gets a keyframe at once. `gop` (0: two seconds'
 worth) sets how often keyframes come anyway. `clients` caps how many may
 connect.

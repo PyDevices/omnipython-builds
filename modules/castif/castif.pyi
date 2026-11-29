@@ -33,8 +33,9 @@ class Rtsp:
     Point a viewer at `rtsp://<board>:8554/` (any path works). Each viewer
     takes RTP over UDP or interleaved in its RTSP connection, whichever it
     asks for; the second gets through firewalls. All viewers share one
-    encode. A viewer that falls behind loses whole frames up to the next
-    keyframe, and the others don't notice.
+    encode. A viewer that falls half a second behind loses whole frames up
+    to the next keyframe rather than lagging further, and the others don't
+    notice.
 
     A camera fills `buffer` on the PPA, with no copy on the CPU, and in the
     encoder's own format when the server was opened with `yuv420=True`::

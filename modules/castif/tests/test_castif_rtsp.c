@@ -88,6 +88,7 @@ int main(int argc, char **argv) {
     h->fps = 30;
     h->frame_us = 1000000 / 30;
     h->max_clients = 4;
+    h->backlog = rtsp_backlog(2000000);
     h->ssrc = 0x12345678;
     h->ts_base = 1000;
     h->seq = 65000;               // wraps during the run
