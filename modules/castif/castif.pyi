@@ -49,6 +49,10 @@ class Rtsp:
     new frame only while someone watches, so `buffer` returns None, and a
     loop like the one above rests, when no one does.
 
+    Opened with `audio_rate`, it serves a sound track beside the video, as
+    G.711 mu-law at 8 kHz, which every RTSP viewer and recorder plays. Hand
+    it each piece of microphone sound with `offer_audio` as it comes in.
+
     Only one H.264 encoder exists, so `Rtsp`, `Hls`, `Cast` and an
     `h264enc.Encoder` exclude each other: the second raises `OSError`.
     """
@@ -64,6 +68,7 @@ class Rtsp:
         port: int = 8554,
         clients: int = 4,
         yuv420: bool = False,
+        audio_rate: int = 0,
     ) -> None:
         """Open the encoder and the buffers. Nothing is served until `start`.
 
@@ -81,6 +86,8 @@ class Rtsp:
                 `capture_scaled(..., yuv420=True)` writes them, rather than
                 RGB565. That saves the task a PPA pass on every frame: a
                 1280x720 camera runs at 25 fps this way.
+            audio_rate: The rate of the sound you will offer, 8000, 16000,
+                24000, 32000, 40000 or 48000; 0 serves video alone.
 
         Raises:
             ValueError: An argument is out of range.
@@ -122,6 +129,22 @@ class Rtsp:
             ValueError: The framebuffer is too small, or there is none and
                 `buffer` wasn't called.
         """
+    def offer_audio(self, samples: bytes | bytearray | memoryview, /) -> int:
+        """Give the server sound that has just come in.
+
+        Its time on the stream is now, so offer each piece as soon as it is
+        read, 20 ms or so at a time. Sound offered while no one listens is
+        dropped.
+
+        Args:
+            samples: 16-bit native-order mono at `audio_rate`.
+
+        Returns:
+            How many samples it took; 0 while the server isn't running.
+
+        Raises:
+            ValueError: The server was opened without `audio_rate`.
+        """
     def force_idr(self) -> None:
         """Make the next frame a keyframe."""
     def stats(self) -> dict[str, int | bool]:
@@ -133,7 +156,8 @@ class Rtsp:
             playing and clients `connected`, the PPA's and encoder's times
             `ppa_us` and `enc_us` in microseconds, `udp_errno` (the last
             error a UDP send gave, which only delays the packet; 0 if none),
-            and `running`.
+            `audio_packets` of sound made (20 ms each) and `audio_lost`
+            (those the task fell a second behind on), and `running`.
         """
     def stop(self) -> None:
         """Stop serving and disconnect every viewer."""
