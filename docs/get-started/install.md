@@ -8,7 +8,7 @@ packages your port's compiler needs. Nothing is published to PyPI.
 On Linux, WSL, or Git Bash on Windows:
 
 ```bash
-curl -fsSL https://pydevices.github.io/install.sh | sh
+curl -fsSL https://omnipython.org/install.sh | sh
 ```
 
 It clones the repository into `omnipython-builds` in the current directory
