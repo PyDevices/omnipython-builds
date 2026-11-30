@@ -5,6 +5,7 @@
               [--board BOARD] [--variant VARIANT] [--modules MODULES]
               [--flash FLASH] [--no-autosize] [--keep-fs SIZE] [--coredump] [--clean]
               [--library-checkout PATH] [--library-source NAME=PATH]
+              [--sources DIR] [--venv-cache DIR]
               [make arguments]
 ```
 
@@ -28,6 +29,8 @@ optional. Leave out `--modules` and it lists [`modules/`](https://github.com/PyD
 | `--clean` | Delete this target's build directory first. |
 | `--library-checkout` | Build the library of Python-only packages from this checkout of the omnipython repository, at whatever commit it's on, instead of the pinned one. |
 | `--library-source` | `NAME=PATH`: freeze a package the library takes from another repository (`applibs`, `audioinstruments`...) from this checkout instead of its pinned tag. Repeat it for more. |
+| `--sources` | A directory of checkouts you already have, each named as `DEPENDENCIES.lock` names it (`micropython`, `circuitpython`, `emsdk`, `esp-idf`...). MicroPython, CircuitPython, the modules and their submodules are still cloned at their pins, from those checkouts' objects, and only what they lack comes from the network. A toolchain is linked, and the build stops if it isn't the locked version. Repeat it for more. |
+| `--venv-cache` | Keep CircuitPython's build venvs in this directory, one for each set of requirements, shared by every tree that builds, instead of one in each tree's `deps/`. |
 
 Arguments it doesn't recognise go to make, such as `-j4` or `V=1`. On a
 CircuitPython build they are part of the build record.
@@ -41,6 +44,8 @@ CircuitPython build they are part of the build record.
 | `MODULES_DIR` | [`modules/`](https://github.com/PyDevices/omnipython-builds/tree/main/modules) | Where modules are found. |
 | `JOBS` | every core | The parallelism handed to make. |
 | `MSYS2_ROOT` | `C:\msys64` | On Windows, the MSYS2 whose make and MinGW gcc build the windows port. |
+| `SOURCES_DIR` | none | What `--sources` gives, as a list like `PATH`. |
+| `VENV_CACHE_DIR` | none | What `--venv-cache` gives. |
 | `IDF_TOOLS_PATH` | `~/.espressif` | Where an esp32 build installs ESP-IDF's toolchains. |
 
 ## Output
