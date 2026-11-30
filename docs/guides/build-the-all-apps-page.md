@@ -48,6 +48,7 @@ the compiler cache warm, took about 6 minutes on 12 cores.
 | `manifest.webmanifest`, `icon.svg`, `icon-maskable.svg` | What makes the page an installable web app: its name, icons and window. |
 | `sw.js` | The service worker, which keeps the page and its runtime so it opens offline. The build writes its id into it. |
 | `detect.mjs`, `ort/`, `models/` | Object detection: the page side of its `espdl`, ONNX Runtime Web 1.31.1, and the YOLOX-nano model it runs, with YOLOX's licence. |
+| `backline-drums.sf2` | Backline's drum kit, 1.6 MB, fetched at build time and checked against the SHA-256 Backline carries. A browser can't download it from GitHub's release files, which send no CORS header, so Backline reads it from here. |
 
 The page takes `?width=` and `?height=` to size the screen, and `?app=clock`
 to start in an app, as a restart into one does.
