@@ -1904,5 +1904,154 @@ class BuildPyShim(unittest.TestCase):
         self.assertIn("--interpreter", got.stdout)
 
 
+class LocalSources(unittest.TestCase):
+    """--sources: a build clones from checkouts on disk and asks the network
+    only for what they lack; toolchains are linked, at the locked version only."""
+
+    URL = "https://example.invalid/upstream.git"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        patches = [mock.patch.object(build_mp, "REPO", self.root), mock.patch.object(build_mp, "DEPS", self.root / "deps"),
+                   mock.patch.dict(os.environ), mock.patch.object(build_mp, "LOCAL_SOURCES", [self.root / "src"])]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        for k in [k for k in os.environ if k.startswith("GIT_CONFIG_")]:
+            del os.environ[k]
+        self.addCleanup(self.dir.cleanup)
+
+    def git(self, path, *args):
+        return subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t",
+                               "-c", "protocol.file.allow=always", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def repo(self, path, commits=1):
+        GitRepo.git_repo(path)
+        for i in range(commits - 1):
+            self.git(path, "commit", "-q", "--allow-empty", "-m", str(i))
+        return self.git(path, "rev-parse", "HEAD")
+
+    def quiet(self, fn, *args, **kw):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            return fn(*args, **kw), out.getvalue()
+
+    def test_a_commit_the_source_has_needs_no_network(self):
+        head = self.repo(self.root / "src" / "micropython")
+        dest = self.root / "micropython"
+        self.quiet(build_mp.clone_at, self.URL, head, dest, source=build_mp.local_source("micropython"))
+        self.assertEqual(self.git(dest, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.git(dest, "remote", "get-url", "origin"), self.URL)
+        self.assertEqual(self.git(dest, "for-each-ref", "refs/heads", "refs/remotes"), "")
+        self.assertFalse((dest / ".git" / "objects" / "info" / "alternates").exists())
+
+    def test_a_tag_the_source_lacks_comes_from_upstream(self):
+        upstream = self.root / "upstream"
+        first = self.repo(upstream)
+        self.git(self.root, "clone", "-q", str(upstream), str(self.root / "src" / "circuitpython"))
+        self.git(upstream, "commit", "-q", "--allow-empty", "-m", "two")
+        self.git(upstream, "tag", "-a", "-m", "v2", "v2")
+        second = self.git(upstream, "rev-parse", "HEAD")
+        self.assertNotEqual(first, second)
+        dest = self.root / "deps" / "circuitpython"
+        _, said = self.quiet(build_mp.clone_at, str(upstream), "v2", dest, commit=second,
+                             source=build_mp.local_source("circuitpython"))
+        self.assertIn("has no v2; fetching it from", said)
+        self.assertEqual(self.git(dest, "describe", "--tags", "--exact-match"), "v2")
+
+    def _with_submodule(self, source_has_it=True):
+        sub = self.root / "sub"
+        self.repo(sub)
+        sub_url = "https://example.invalid/sub.git"
+        top = self.root / "top"
+        self.repo(top)
+        self.git(top, "submodule", "add", "-q", str(sub), "lib/sub")
+        self.git(top, "commit", "-qm", "sub")
+        src = self.root / "src" / "top"
+        self.git(self.root, "clone", "-q", "--recurse-submodules", str(top), str(src))
+        self.git(src / "lib" / "sub", "remote", "set-url", "origin", sub_url)
+        # From here the submodule's only URL is one no test can reach.
+        self.git(top, "config", "--file", ".gitmodules", "submodule.lib/sub.url", sub_url)
+        self.git(top, "commit", "-qam", "upstream URL")
+        if not source_has_it:
+            # The superproject moves the submodule on to a commit the source's copy never fetched.
+            self.git(sub, "commit", "-q", "--allow-empty", "-m", "new")
+            self.git(top / "lib" / "sub", "pull", "-q", "origin", "HEAD")
+            self.git(top, "commit", "-qam", "sub moved")
+        private = self.root / "private"
+        self.git(self.root, "clone", "-q", str(top), str(private))
+        return private, src
+
+    def test_a_submodule_comes_from_the_source_copy(self):
+        private, src = self._with_submodule()
+        _, said = self.quiet(build_mp.use_local_submodules, private, src)
+        self.assertIn("1 submodules at their pinned commits", said)
+        # The URL is unreachable: only the rewrite lets this succeed.
+        subprocess.run(["git", "-C", str(private), "submodule", "update", "--init", "--depth", "1", "-q"],
+                       check=True, capture_output=True)
+        # The stored URL: get-url would show it rewritten.
+        self.assertEqual(self.git(private / "lib" / "sub", "config", "remote.origin.url"),
+                         "https://example.invalid/sub.git")
+
+    def test_a_submodule_commit_the_source_lacks_is_left_to_upstream(self):
+        private, src = self._with_submodule(source_has_it=False)
+        self.quiet(build_mp.use_local_submodules, private, src)
+        self.assertNotIn("GIT_CONFIG_COUNT", os.environ)
+
+    def _emsdk(self, have):
+        f = self.root / "src" / "emsdk" / "upstream" / "emscripten" / "emscripten-version.txt"
+        f.parent.mkdir(parents=True)
+        f.write_text('"%s"\n' % have)
+        p = build_mp.pins.Pin("emsdk", "https://example.invalid/emsdk.git", A, "6.0.1")
+        with mock.patch.object(build_mp, "pin", lambda name: p):
+            return self.quiet(build_mp.ensure_dep, "emsdk", None)[0]
+
+    def test_a_toolchain_at_the_locked_version_is_linked(self):
+        self.assertEqual(self._emsdk("6.0.1"), (self.root / "src" / "emsdk").resolve())
+        self.assertTrue((self.root / "deps" / "emsdk").is_symlink())
+
+    def test_a_toolchain_at_another_version_stops_the_build(self):
+        with self.assertRaises(SystemExit) as e:
+            self._emsdk("7.0.0")
+        self.assertIn("is 7.0.0, but", str(e.exception))
+        self.assertFalse((self.root / "deps" / "emsdk").is_symlink())
+
+
+class SharedVenv(unittest.TestCase):
+    """--venv-cache: one venv per set of requirements, built once."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        self.addCleanup(self.dir.cleanup)
+        self.made = []
+
+        def run(cmd, **kw):
+            if "venv" in cmd:
+                Path(cmd[-1]).mkdir(parents=True, exist_ok=True)
+                self.made.append(cmd[-1])
+        for p in (mock.patch.object(build_mp, "VENV_CACHE", self.root / "cache"), mock.patch.object(build_mp, "run", run)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def venv(self, text):
+        reqs = self.root / "requirements-dev.txt"
+        reqs.write_text(text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return build_mp.shared_venv([(reqs, None)])
+
+    def test_same_requirements_share_one_venv(self):
+        first = self.venv("jinja2\n")
+        self.assertTrue((first / ".complete").exists())
+        self.assertEqual(self.venv("jinja2\n"), first)
+        self.assertEqual(len(self.made), 1)
+
+    def test_other_requirements_get_their_own(self):
+        self.assertNotEqual(self.venv("jinja2\n"), self.venv("jinja2\ntyper\n"))
+        self.assertEqual(len(self.made), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

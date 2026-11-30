@@ -34,9 +34,17 @@ read by scripts/pins.py; esp32 settings live in sdkconfig fragments found by
 convention. See docs/build-plan.md.
 
 Environment: OUT_DIR (default builds/), VARIANTS_DIR (default variants/),
-MODULES_DIR (default modules/), JOBS (default: every core), and on Windows
-MSYS2_ROOT (default C:\\msys64), the MSYS2 whose make and MinGW gcc build the
-windows port.
+MODULES_DIR (default modules/), JOBS (default: every core), SOURCES_DIR and
+VENV_CACHE_DIR (--sources and --venv-cache), and on Windows MSYS2_ROOT
+(default C:\\msys64), the MSYS2 whose make and MinGW gcc build the windows
+port.
+
+Building in a fresh tree often? --sources DIR takes MicroPython, CircuitPython
+and the toolchains from checkouts you already have, and --venv-cache DIR keeps
+one CircuitPython venv for every tree:
+
+    ./build_mp.py --sources ~/src --venv-cache ~/.cache/omnipython-builds \\
+        --port unix --variant omnipython --modules all
 """
 
 import argparse
@@ -205,40 +213,182 @@ def link(dest, target):
     say(f"linked {dest.relative_to(REPO)} -> {target}")
 
 
-def clone_at(url, ref, dest, recursive=False, commit=None):
+def clone_at(url, ref, dest, recursive=False, commit=None, source=None):
     """A depth-1 checkout of a tag or a full commit. With commit, a tag that
-    is now another commit is refused, and the checkout removed."""
-    say(f"cloning {url} at {ref} into {dest.relative_to(REPO)}")
-    run(["git", "init", "-q", str(dest)])
-    # Git for Windows defaults core.autocrlf=true: patches checked out CRLF don't apply.
-    run(["git", "-C", str(dest), "config", "core.autocrlf", "false"])
-    run(["git", "-C", str(dest), "remote", "add", "origin", url])
+    is now another commit is refused, and the checkout removed.
+
+    With source, a local checkout of the same repository (see --sources), the
+    clone takes that checkout's objects first and asks url only for a tag or
+    commit the source lacks, which then costs only what changed since. The
+    clone is still a private copy with url as its origin: nothing done to it
+    reaches the source."""
+    tag = not re.fullmatch(r"[0-9a-f]{40}", ref)
     # A tag is fetched as a tag, so the checkout can still say which one it is.
-    spec = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else f"refs/tags/{ref}:refs/tags/{ref}"
-    run(["git", "-C", str(dest), "fetch", "-q", "--depth", "1", "origin", spec])
-    run(["git", "-C", str(dest), "-c", "advice.detachedHead=false", "checkout", "-q", ref if spec != ref else "FETCH_HEAD"])
+    spec = f"refs/tags/{ref}:refs/tags/{ref}" if tag else ref
+    if source:
+        say(f"cloning {url} at {ref} into {dest.relative_to(REPO)}, from the objects in {source}")
+        seed_from(source, dest, url)
+        have = git_out(dest, "rev-parse", "-q", "--verify", (f"refs/tags/{ref}" if tag else ref) + "^{commit}")
+        if not have or (commit and have != commit) or not complete_at(dest / ".git", have):
+            say(f"{source} has no {ref}; fetching it from {url}")
+            # + replaces a tag of that name the source had at another commit.
+            run(["git", "-C", str(dest), "fetch", "-q", "--depth", "1", "origin", "+" + spec])
+    else:
+        say(f"cloning {url} at {ref} into {dest.relative_to(REPO)}")
+        run(["git", "init", "-q", str(dest)])
+        # Git for Windows defaults core.autocrlf=true: patches checked out CRLF don't apply.
+        run(["git", "-C", str(dest), "config", "core.autocrlf", "false"])
+        run(["git", "-C", str(dest), "remote", "add", "origin", url])
+        run(["git", "-C", str(dest), "fetch", "-q", "--depth", "1", "origin", spec])
+    run(["git", "-C", str(dest), "-c", "advice.detachedHead=false", "checkout", "-q", ref])
     head = git_out(dest, "rev-parse", "HEAD")
     if commit and head != commit:
         shutil.rmtree(dest)
         die(f"{url} {ref} is {head}, but {pins.LOCK} pins {commit}")
+    if source:
+        use_local_submodules(dest, source)
     if recursive:
         run(["git", "-C", str(dest), "submodule", "update", "--init", "--recursive", "--depth", "1", "-q"])
 
 
+# ---- local sources: --sources ----------------------------------------------
+#
+# Directories holding checkouts of the repositories DEPENDENCIES.lock pins,
+# under their lock names (micropython/, emsdk/, esp-idf/...), from --sources
+# and SOURCES_DIR. A source lends a build its objects and its toolchains, never
+# its working tree: MicroPython and CircuitPython are still private clones at
+# their pins, which a build can patch freely.
+LOCAL_SOURCES = []
+# Where CircuitPython's build venvs are kept for every tree to share
+# (--venv-cache, VENV_CACHE_DIR); None keeps one in each tree's deps/.
+VENV_CACHE = None
+
+
+def local_source(name, url=None, git=True):
+    """The first source directory's checkout of name, or of the repository
+    url names (omnipython for omnipython-lib), or None. With git=False any
+    directory will do, for a toolchain that isn't a git checkout."""
+    names = [name] + ([url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")] if url else [])
+    for d in LOCAL_SOURCES:
+        for n in names:
+            p = d / n
+            if (p / ".git").exists() if git else p.is_dir():
+                return p
+    return None
+
+
+def git_dir(checkout):
+    """The directory holding a checkout's objects and modules/: .git, or the
+    main checkout's for a worktree."""
+    return Path(git_out(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+
+
+def complete_at(gd, commit):
+    """Whether git dir gd holds commit and every file in it. A partial clone
+    (--filter=blob:none, as CircuitPython's ci_fetch_deps.py makes them) can
+    hold a commit without its files; turning its promisor off keeps the check
+    from fetching them."""
+    r = subprocess.run(["git", f"--git-dir={gd}", "-c", "remote.origin.promisor=false", "rev-list", "--objects",
+                        "--no-walk", "--missing=print", commit], text=True, capture_output=True)
+    return r.returncode == 0 and not any(line.startswith("?") for line in r.stdout.splitlines())
+
+
+def seed_from(source, dest, url):
+    """dest: a clone of source's objects (hard links where git can), with url as
+    its origin and none of source's branches."""
+    run(["git", "clone", "-q", "--no-checkout", str(source), str(dest)])
+    run(["git", "-C", str(dest), "config", "core.autocrlf", "false"])
+    run(["git", "-C", str(dest), "remote", "set-url", "origin", url])
+    refs = git_out(dest, "for-each-ref", "--format=delete %(refname)", "refs/remotes", "refs/heads")
+    if refs:
+        run(["git", "-C", str(dest), "update-ref", "--no-deref", "--stdin"], input=refs + "\n", text=True)
+
+
+def same_repo(url):
+    return url.strip().rstrip("/").removesuffix(".git").lower()
+
+
+def use_local_submodules(checkout, source):
+    """Make every git command this build runs (make submodules, ci_fetch_deps.py)
+    take each submodule from source's own copy of it, where that copy holds the
+    pinned commit and all its files, and from upstream as before where not.
+
+    It is a URL rewrite in the environment (url.<source's copy>.insteadOf), so
+    the tools that fetch submodules need no change, and a submodule's origin is
+    still its upstream."""
+    copies = {}
+
+    def gather(modules):
+        for d in sorted(p for p in modules.iterdir() if p.is_dir()) if modules.is_dir() else ():
+            if (d / "HEAD").is_file() and (d / "objects").is_dir():
+                url = subprocess.run(["git", "config", "--file", str(d / "config"), "remote.origin.url"],
+                                     text=True, capture_output=True).stdout
+                if url.strip():
+                    copies.setdefault(same_repo(url), d)
+                gather(d / "modules")
+            else:
+                gather(d)  # a submodule path's directories: lib/ of lib/tinyusb
+    gather(git_dir(source) / "modules")
+
+    rewrites, urls = {}, set()
+
+    def visit(gd, commit):
+        def git(*a):
+            return subprocess.run(["git", f"--git-dir={gd}", *a], text=True, capture_output=True).stdout
+        entries = {}
+        for line in git("config", "--blob", f"{commit}:.gitmodules", "--get-regexp", r"^submodule\..*\.(path|url)$").splitlines():
+            key, _, value = line.partition(" ")
+            name, _, field = key[len("submodule."):].rpartition(".")
+            entries.setdefault(name, {})[field] = value
+        links = {}
+        for line in git("ls-tree", "-r", commit).splitlines():
+            meta, _, path = line.partition("\t")
+            if meta.startswith("160000 commit "):
+                links[path] = meta.split()[2]
+        for e in entries.values():
+            url, sha = e.get("url", ""), links.get(e.get("path"))
+            if not sha or "://" not in url:
+                continue  # not in the tree at this commit, or a relative URL
+            urls.add(url)
+            copy = copies.get(same_repo(url))
+            if copy and complete_at(copy, sha):
+                rewrites[url] = copy
+                visit(copy, sha)
+    visit(git_dir(checkout), "HEAD")
+    # insteadOf matches a prefix: a rewrite of one URL would also catch a longer
+    # one that starts with it and has no copy of its own.
+    rewrites = {u: c for u, c in rewrites.items() if not any(o != u and o.startswith(u) and o not in rewrites for o in urls)}
+    if not rewrites:
+        return
+    n = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    # Git refuses a local path for a submodule unless told to (CVE-2022-39253):
+    # these are the build's own trusted sources.
+    pairs = [("protocol.file.allow", "always")] + [(f"url.{c}.insteadOf", u) for u, c in sorted(rewrites.items())]
+    for key, value in pairs:
+        os.environ[f"GIT_CONFIG_KEY_{n}"], os.environ[f"GIT_CONFIG_VALUE_{n}"] = key, value
+        n += 1
+    os.environ["GIT_CONFIG_COUNT"] = str(n)
+    say(f"{len(rewrites)} submodules at their pinned commits in {source}; any other the build needs comes from upstream")
+
+
 def ensure_micropython(ws):
     if MP.exists():
+        if LOCAL_SOURCES and MP.is_dir() and not MP.is_symlink():
+            src = local_source("micropython")
+            if src:
+                use_local_submodules(MP, src)
         return
     if MP == MP_S31:
         # Its own clone, in a workspace too: the sibling checkout is every
         # other build's, and preparing this one rewrites the tree.
         mp = pin(pins.MICROPYTHON)
-        clone_at(mp.url, mp.ref, MP)
+        clone_at(mp.url, mp.ref, MP, source=local_source("micropython"))
         fetch_history(MP)
     elif ws:
         link(MP, ws / "micropython")
     else:
         mp = pin(pins.MICROPYTHON)
-        clone_at(mp.url, mp.ref, MP)
+        clone_at(mp.url, mp.ref, MP, source=local_source("micropython"))
         fetch_history(MP)
 
 
@@ -254,6 +404,9 @@ def fetch_history(mp):
     version, vX.Y.Z at a release and vX.Y.Z-preview at the start of a cycle."""
     if git_out(mp, "describe", "--tags", "--exact-match"):
         return  # the pin is a tag
+    if git_out(mp, "rev-parse", "--is-shallow-repository") == "false" and \
+            git_out(mp, "describe", "--tags", "--match", "v[1-9].*", "HEAD"):
+        return  # cloned from a local source with its history (--sources)
     text = (mp / "py" / "mpconfig.h").read_text()
     n = [re.search(rf"define MICROPY_VERSION_{k} (\d+)", text) for k in ("MAJOR", "MINOR", "MICRO", "PRERELEASE")]
     if not all(n):
@@ -384,7 +537,7 @@ def ensure_modules(ws):
         elif ws and (ws / name).is_dir():
             link(dest, ws / name)
         else:
-            clone_at(url, commit, dest)
+            clone_at(url, commit, dest, source=local_source(name, url))
         patch_module(name, dest, commit)
 
 
@@ -509,7 +662,7 @@ def library_checkout(ws):
         if (sibling / "tools" / "libbuild.py").is_file():
             link(dest, sibling)
             return dest
-    clone_at(url, commit, dest)
+    clone_at(url, commit, dest, source=local_source(LIBRARY, url))
     return dest
 
 
@@ -625,9 +778,13 @@ def ensure_dep(name, ws):
     p = pin(name)
     url, version = p.url, p.tag or p.ref
     dest = DEPS / name
+    linked = None
     if not (dest.exists() or dest.is_symlink()):
         if ws and (ws / name).is_dir():
             link(dest, ws / name)
+        elif local_source(name, git=False):
+            linked = local_source(name, git=False)
+            link(dest, linked)
         elif name in ESP_IDFS:
             clone_at(url, version, dest, recursive=True, commit=p.ref)
             run([BASH, "-c", f"cd {dest} && ./install.sh all"])
@@ -660,6 +817,11 @@ def ensure_dep(name, ws):
     have = dep_version(name, dest.resolve())
     # ESP-IDF tags its first release of a minor version v6.1, and records it as 6.1.0.
     if have != version and not (name in ESP_IDFS and have == version + ".0"):
+        if linked:
+            # Left in place, the link would fail every later build the same way.
+            dest.unlink()
+            die(f"{linked} is {have or 'unreadable'}, but {pins.LOCK} wants {version}: bring it to {version}, "
+                f"or build with a --sources that holds {name} at {version}")
         die(f"deps/{name} is {have or 'unreadable'}, but {pins.LOCK} wants {version}")
     return dest.resolve()
 
@@ -1933,11 +2095,15 @@ def ensure_circuitpython():
     sibling is at whatever version its owner needs, and may carry other
     repositories' patches. Only the submodules a target needs are fetched,
     by CircuitPython's own tools/ci_fetch_deps.py, at build time."""
+    global CP_VENV
     p = pin("circuitpython")
     url, version = p.url, p.tag
+    source = local_source("circuitpython", url)
     if not CP.exists():
         DEPS.mkdir(exist_ok=True)
-        clone_at(url, version, CP, commit=p.ref)
+        clone_at(url, version, CP, commit=p.ref, source=source)
+    elif source:
+        use_local_submodules(CP, source)
     have = dep_version("circuitpython", CP)
     if have != version:
         die(f"deps/circuitpython is {have or 'not at a tag'}, but {pins.LOCK} wants {version}")
@@ -1954,12 +2120,42 @@ def ensure_circuitpython():
     # (cascadetoml, jinja2, typer, ...). The venv is redone when they change.
     reqs = CP / "requirements-dev.txt"
     stamp = CP_VENV / "requirements-dev.txt"
-    if not (stamp.exists() and stamp.read_text() == reqs.read_text()):
+    if VENV_CACHE:
+        CP_VENV = shared_venv([(reqs, None)])
+    elif not (stamp.exists() and stamp.read_text() == reqs.read_text()):
         say(f"setting up {CP_VENV.relative_to(REPO)} with CircuitPython's requirements-dev.txt")
         run([sys.executable, "-m", "venv", "--clear", str(CP_VENV)])
         run([str(CP_VENV / "bin" / "pip"), "install", "-q", "-r", str(reqs)])
         shutil.copy(reqs, stamp)
     return CP
+
+
+def shared_venv(installs):
+    """A venv in --cache-dir with these (requirements, constraints or None)
+    installed, shared by every tree whose builds ask for the same ones.
+
+    Its name is a hash of the Python and the files, so different requirements
+    get a venv of their own, and one is never changed once it is complete. It
+    is built where it stays, under a lock, with the stamp written last: a venv
+    can't be moved after it is made (its scripts name its path), so a
+    concurrent build waits for the lock instead of seeing half of one."""
+    key = hashlib.sha256(sys.version.encode())
+    for reqs, constraints in installs:
+        key.update(reqs.read_bytes() + b"\0" + (constraints.read_bytes() if constraints else b"") + b"\0")
+    venv = VENV_CACHE / f"circuitpython-venv-{key.hexdigest()[:16]}"
+    done = venv / ".complete"
+    if done.exists():
+        return venv
+    VENV_CACHE.mkdir(parents=True, exist_ok=True)
+    with lock_beside(venv):
+        if not done.exists():
+            say(f"setting up {venv} with {', '.join(str(r.name) for r, _ in installs)}, for every build that needs them")
+            run([sys.executable, "-m", "venv", "--clear", str(venv)])
+            for reqs, constraints in installs:
+                run([str(venv / "bin" / "python"), "-m", "pip", "install", "-q", "-r", str(reqs)]
+                    + (["-c", str(constraints)] if constraints else []))
+            done.write_text("".join(f"{r}\n" for r, _ in installs))
+    return venv
 
 
 def prepare_circuitpython(cp):
@@ -2178,6 +2374,7 @@ def cp_espressif_env(port_dir, board):
     IDF_TOOLS_PATH), shared with any other ESP-IDF of the same version. ESP-IDF's
     Python packages go into our CircuitPython venv, pinned by the constraints
     file its install.sh fetched, so nothing else's Python environment changes."""
+    global CP_VENV
     idf = port_dir / "esp-idf"
     mk = (port_dir / "boards" / board / "mpconfigboard.mk").read_text()
     target = re.search(r"^IDF_TARGET\s*=\s*(\S+)", mk, re.M)
@@ -2191,12 +2388,17 @@ def cp_espressif_env(port_dir, board):
     constraints = tools / f"espidf.constraints.v{major}.{minor}.txt"
     reqs = idf / "tools" / "requirements" / "requirements.core.txt"
     stamp = CP_VENV / f"esp-idf-{major}.{minor}-requirements.core.txt"
-    if not (stamp.exists() and stamp.read_text() == reqs.read_text()):
+    if VENV_CACHE:
+        # A venv of its own, CircuitPython's requirements and these: a shared
+        # one is never changed under a build that is using it.
+        CP_VENV = shared_venv([(CP / "requirements-dev.txt", None),
+                               (reqs, constraints if constraints.exists() else None)])
+    elif not (stamp.exists() and stamp.read_text() == reqs.read_text()):
         say(f"installing ESP-IDF {major}.{minor}'s Python requirements into {CP_VENV.relative_to(REPO)}")
         run([str(CP_VENV / "bin" / "pip"), "install", "-q", "-r", str(reqs)]
             + (["-c", str(constraints)] if constraints.exists() else []))
         shutil.copy(reqs, stamp)
-    return f'. "{idf}/export.sh" >/dev/null && export PATH="{CP_VENV / "bin"}:$PATH" && '
+    return f'. "{idf}/export.sh" >/dev/null && export PATH="{CP_VENV / "bin"}:$PATH" VIRTUAL_ENV="{CP_VENV}" && '
 
 
 def build_dir_for(build, want, clean, revisions):
@@ -2453,7 +2655,7 @@ recognise go to make (-j4, V=1). The guide: docs/newcomers.md."""
 
 
 def main():
-    global MP
+    global MP, LOCAL_SOURCES, VENV_CACHE
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=EXAMPLES)
     ap.add_argument("--interpreter", choices=("micropython", "circuitpython"), default="micropython",
@@ -2480,7 +2682,22 @@ def main():
     ap.add_argument("--library-source", action="append", default=[], metavar="NAME=PATH",
                     help="freeze a package the library pins from another repository (applibs, audioinstruments...) "
                     "from this checkout instead of its lib-lock.json tag; repeat for more")
+    ap.add_argument("--sources", action="append", default=[], metavar="DIR",
+                    help="a directory of checkouts named as DEPENDENCIES.lock names them (micropython, emsdk, esp-idf...): "
+                    "MicroPython, CircuitPython, the modules and their submodules are cloned from their objects, and only "
+                    "what they lack is fetched; toolchains at the locked version are linked; repeat for more "
+                    "(default: SOURCES_DIR, a list like PATH)")
+    ap.add_argument("--venv-cache", metavar="DIR",
+                    help="keep CircuitPython's build venvs here, shared by every tree that needs the same requirements, "
+                    "instead of one in each tree's deps/ (default: VENV_CACHE_DIR)")
     args, make_extra = ap.parse_known_args()
+    for d in args.sources or [d for d in os.environ.get("SOURCES_DIR", "").split(os.pathsep) if d]:
+        path = Path(d).expanduser().resolve()
+        if not path.is_dir():
+            die(f"--sources: {d} is not a directory")
+        LOCAL_SOURCES.append(path)
+    cache = args.venv_cache or os.environ.get("VENV_CACHE_DIR")
+    VENV_CACHE = Path(cache).expanduser().resolve() if cache else None
     if args.coredump and args.interpreter != "micropython":
         die("--coredump is for MicroPython on esp32")
 
