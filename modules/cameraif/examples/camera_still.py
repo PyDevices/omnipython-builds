@@ -27,9 +27,12 @@ Needs: an ESP32-P4 board with a MIPI-CSI camera, a display and a BOOT
 button, set up in board_config, firmware built with cameraif, and the
 ``appdev`` and ``keypad_gpio`` modules.
 
-Run it, then press BOOT:
+Run it:
 
     mpremote run camera_still.py
+
+Press BOOT to take a photo, then fetch it:
+
     mpremote ls
     mpremote cp :photo_001.jpg .
 """

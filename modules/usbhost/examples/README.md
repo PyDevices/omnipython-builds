@@ -8,7 +8,7 @@ pairing is the same scripts on two boards, not a special `pair_*` file.
 
 | Class | Device (board presents as…) | Host (board drives…) |
 |---|---|---|
-| **UAC** | [`usb_soundcard.py`](usb_soundcard.py) (through audiodsp's pump) | [`usb_speaker.py`](usb_speaker.py), [`usb_host_audio_simpletest.py`](usb_host_audio_simpletest.py) (record a second and print its level), [`usb_mic.py`](usb_mic.py) |
+| **UAC** | [`usb_soundcard.py`](usb_soundcard.py) (through audiodsp's pump); a microphone and a headset in OmniPython's [`usb_device_audio_simpletest.py`](https://github.com/PyDevices/omnipython/blob/main/examples/usb_device_audio_simpletest.py) and [`usb_device_audio_headset.py`](https://github.com/PyDevices/omnipython/blob/main/examples/usb_device_audio_headset.py) | [`usb_speaker.py`](usb_speaker.py), [`usb_host_audio_simpletest.py`](usb_host_audio_simpletest.py) (record a second and print its level), [`usb_mic.py`](usb_mic.py) |
 | **UVC** | [`usb_webcam.py`](usb_webcam.py) (MJPEG or YUY2, at the size the host picks) | [`usb_host_video_simpletest.py`](usb_host_video_simpletest.py) (save one frame), [`uvc_display.py`](uvc_display.py) (MJPEG via `jpegio` when present; its machinery is in [`uvc_display_helpers.py`](uvc_display_helpers.py)) |
 | **MIDI** | [`midi_harmonizer.py`](midi_harmonizer.py), [`midi_harmonizer_ui.py`](midi_harmonizer_ui.py), [`midi_device_in.py`](midi_device_in.py) | [`usb_host_midi_simpletest.py`](usb_host_midi_simpletest.py), [`midi_host.py`](midi_host.py) (a keyboard, or an Android phone in USB MIDI mode) |
 | **HID** | [`usb_device_hid_simpletest.py`](usb_device_hid_simpletest.py), [`hid_mouse.py`](hid_mouse.py) | [`usb_host_hid_simpletest.py`](usb_host_hid_simpletest.py) (print the keys pressed), [`hid_host.py`](hid_host.py) |
@@ -42,8 +42,9 @@ A PC can replace either end. That is the point of standard classes.
 1. Console on each board's **UART bridge**, not on the OTG port under test.
 2. P4: `mcuctl run examples/usb_soundcard.py` -- enumerates as Speakers, played
    by audiodsp's pump into the ES8311.
-3. S3: OTG adapter or powered hub on the host port (the Waveshare S3 touch
-   boards do not switch VBUS; see also [usbif#5](https://github.com/PyDevices/usbif/issues/5)).
+3. S3: OTG adapter or hub on the host port. The Waveshare S3 touch boards
+   power the port from their 5 V rail with no switch and no current limit,
+   so an unpowered hub works, and a powered one protects the board.
 4. S3: `mcuctl run examples/usb_speaker.py` -- finds the P4, plays a 440 Hz tone.
 5. Hear it on the P4's speaker.
 
@@ -58,8 +59,6 @@ wedged board.
 
 | Hole | Issue | Consequence for examples |
 |---|---|---|
-| Device UAC is speaker-only (no mic endpoint) | [Planned](https://github.com/PyDevices/omnipython/blob/main/ROADMAP.md) | [`usb_mic.py`](usb_mic.py) hosts a commercial mic; no device-side capture script |
-| P4 or S31 behind a hub: ESP-IDF's host has no transaction translator, so a full-speed device is refused at high speed | [#120](https://github.com/PyDevices/omnipython-builds/issues/120) | A keyboard or MIDI controller behind a hub needs `usb.core.start(full_speed=True)` (`FULL_SPEED = True` in [`hid_host.py`](hid_host.py), [`midi_host.py`](midi_host.py) and [`host_enum.py`](host_enum.py)); plugged straight into the port it needs nothing. At full speed the whole port is full speed, so a webcam on the same hub drops to full-speed bandwidth and the two cannot be mixed. On the DEV-KIT the speed can't change between two starts in one run: its hub can't be power-cycled, so a restart at the other speed can leave it dead until the board loses power, and `usb.core.start()` refuses it; reset the board to change speed ([#121](https://github.com/PyDevices/omnipython-builds/issues/121), [host.md](../docs/host.md#change-speed-across-a-reset-on-the-wifi6-dev-kit)) |
 | Host FIFO split is per session | [Planned](../ROADMAP.md) | `usb.core.start(classes=...)` decides it: `uvc` leans IN (600 B), `uac` without `uvc` gives periodic OUT 200 B and IN 528 B on an S3, four times that on a P4 (800 B and 2136 B); a camera and a 2.0 speaker cannot share one `start()` |
 
 ## Conventions

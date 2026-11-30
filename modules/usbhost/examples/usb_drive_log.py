@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Append readings to a USB flash drive on the host port and read them back.
+"""Append readings to a USB flash drive on the host port, then read them.
 
 A datalogger case: the board writes what it produced onto a stick, then
 carries on. The program mounts the stick's FAT filesystem read-write, appends
