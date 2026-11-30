@@ -122,8 +122,8 @@ Windows answers only where its DNS Client service holds 5353 on IPv4. If
 another program had `0.0.0.0:5353` first, that service holds it on IPv6 alone
 and never hears the questions boards ask over IPv4: a board sees a Windows
 service only in the announcement Windows sends when it's added, `find()` on
-the board comes back empty, and Windows doesn't resolve its own name from the
-board. The adb server is one such program; so are some browsers and assistants.
+the board comes back empty, and Windows can't resolve a board's `.local`
+name. The adb server is one such program; so are some browsers and assistants.
 In PowerShell, `Get-NetUDPEndpoint -LocalPort 5353` shows which programs hold it.
 
 Close the other program and Windows takes IPv4 again within seconds; it can
