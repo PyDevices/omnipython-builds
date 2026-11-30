@@ -20,7 +20,10 @@ On the ESP32-P4 (ppa.HARDWARE), the PPA against the software path:
      against software's (software samples 4:2:0 chroma as the PPA does:
      fitted on the P4);
   7. fill: exact; blend: within one RGB565 step a channel of the formula;
-  8. ms per operation at 1280x720 (M5), PPA and software.
+  8. what the CPU last wrote around a block -- in the block's rows, or past a
+     blend's picture in its last cache line -- is still there after srm, fill
+     and blend; the block itself against software, PSNR >= 30 dB;
+  9. ms per operation at 1280x720 (M5), PPA and software.
 
     micropython test_ppa.py
 """
@@ -174,6 +177,36 @@ def aligned(n):
         return raw
     off = (-addr) % 64
     return mv[off:off + n]
+
+
+def cpu_paint(buf, n, v):
+    """Write v to every RGB565 pixel of buf[:n] from the CPU."""
+    pat = bytes((v & 255, v >> 8)) * 256
+    for i in range(0, n, len(pat)):
+        k = min(len(pat), n - i)
+        buf[i:i + k] = pat[:k]
+
+
+def lost_around(buf, pw, ph, bx, by, bw, bh, first, last):
+    """Pixels outside the block (bx, by, bw, bh) that don't hold what the CPU
+    wrote there last: last in the block's rows, first in the others."""
+    b = bytes(buf)
+    n = 0
+    for y in range(ph):
+        inrows = by <= y < by + bh
+        want = last if inrows else first
+        row = 2 * y * pw
+        for x in range(pw):
+            if inrows and bx <= x < bx + bw:
+                continue
+            if b[row + 2 * x] | (b[row + 2 * x + 1] << 8) != want:
+                n += 1
+    return n
+
+
+def block_of(buf, pw, bx, by, bw, bh):
+    b = bytes(buf)
+    return b"".join(b[2 * ((by + j) * pw + bx):2 * ((by + j) * pw + bx + bw)] for j in range(bh))
 
 
 def main():
@@ -368,7 +401,59 @@ def main():
     print("blend at alpha 96: worst %.2f steps from the formula (<= 1)" % worst)
     assert worst <= 1
 
-    print("== 8. ms per operation at 1280x720 (M5)")
+    print("== 8. the CPU's writes around a block survive the PPA")
+    # The CPU paints the picture, then the block's rows again in another
+    # colour just before the PPA runs, so those rows are still in the cache,
+    # not yet in memory: a cache line dropped instead of written back shows
+    # as the first colour.
+    pw, ph = 240, 240
+    yuv = bytearray(ppa.size(ppa.YUV420, big_w, big_h))
+    ppa.convert(smooth, big_w, big_h, yuv, ppa.RGB565, ppa.YUV420, hardware=False)
+    dst = aligned(pw * ph * 2)
+    for label, fmt, s, bx, by, bw, bh, rot in (
+        ("srm RGB565, 1/2", ppa.RGB565, smooth, 40, 60, 160, 120, 0),
+        ("srm YUV420, 1/2", ppa.YUV420, yuv, 40, 60, 160, 120, 0),
+        ("srm RGB565, 1/2 turned 90", ppa.RGB565, smooth, 40, 40, 120, 160, 90),
+    ):
+        lost, us = 0, []
+        for k in range(3):
+            first, last = 0x1111 * (2 * k + 1), 0x0F0F * (k + 1)
+            cpu_paint(dst, pw * ph * 2, first)
+            cpu_paint(memoryview(dst)[2 * by * pw:2 * (by + bh) * pw], 2 * bh * pw, last)
+            t = time.ticks_us()
+            assert ppa.srm(s, big_w, big_h, dst, pw, ph, src_fmt=fmt, x=bx, y=by, w=bw, h=bh, rotate=rot, hardware=True)
+            us.append(time.ticks_diff(time.ticks_us(), t))
+            lost += lost_around(dst, pw, ph, bx, by, bw, bh, first, last)
+        sw = bytearray(bw * bh * 2)
+        ppa.srm(s, big_w, big_h, sw, bw, bh, src_fmt=fmt, rotate=rot, hardware=False)
+        p = psnr565(block_of(dst, pw, bx, by, bw, bh), sw)
+        print("%-26s %d pixels lost around the block in 3 runs, %d us; the block %.1f dB against software (>= 30)" % (label, lost, min(us), p))
+        assert lost == 0, (label, lost)
+        assert p >= 30, (label, p)
+    lost, us = 0, []
+    for k in range(3):
+        first, last = 0x2222 * (k + 1), 0x0707 * (k + 1)
+        cpu_paint(dst, pw * ph * 2, first)
+        cpu_paint(memoryview(dst)[2 * 60 * pw:2 * 180 * pw], 2 * 120 * pw, last)
+        t = time.ticks_us()
+        ppa.fill(dst, pw, ph, 0xFF8000, x=40, y=60, w=160, h=120)
+        us.append(time.ticks_diff(time.ticks_us(), t))
+        lost += lost_around(dst, pw, ph, 40, 60, 160, 120, first, last)
+    print("%-26s %d pixels lost around the block in 3 runs, %d us" % ("fill", lost, min(us)))
+    assert lost == 0, lost
+    # a 10x3 blend is 60 bytes: its last cache line runs on past the picture
+    bg, fg = bytearray(60), bytearray(b"\xff" * 60)
+    out = aligned(128)
+    lost = 0
+    for k in range(3):
+        cpu_paint(out, 128, 0x1357 + k)
+        cpu_paint(out, 128, 0x2468 + k)
+        ppa.blend(bg, fg, out, 10, 3, 128)
+        lost += sum(1 for i in range(60, 128, 2) if out[i] | (out[i + 1] << 8) != 0x2468 + k)
+    print("%-26s %d pixels lost past the picture in 3 runs" % ("blend 10x3", lost))
+    assert lost == 0, lost
+
+    print("== 9. ms per operation at 1280x720 (M5)")
     hd = bytearray(1280 * 720 * 2)
     out = aligned(1280 * 720 * 2)
     out2 = aligned(720 * 1280 * 2)

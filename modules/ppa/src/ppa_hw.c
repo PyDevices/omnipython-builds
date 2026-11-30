@@ -100,6 +100,24 @@ static uint32_t hw_dma_len(size_t len, size_t pic) {
     return n >= pic ? (uint32_t)n : 0;
 }
 
+// Before the PPA writes rows of the destination by DMA, IDF's srm and blend
+// invalidate the cache lines over those rows, the whole width of the picture,
+// without writing them back. Anything the CPU wrote there that is still only
+// in the cache -- left and right of the block, or past the picture's end in
+// its last line -- would be lost, so this writes those lines back first.
+// start and len are bytes from buf; dma_len bounds the window, as IDF's does.
+static void hw_write_back(void *buf, uint32_t dma_len, size_t start, size_t len) {
+    size_t a = hw_align();
+    size_t lo = start - start % a;
+    size_t hi = (start + len + a - 1) / a * a;
+    if (hi > dma_len) {
+        hi = dma_len;
+    }
+    if (hi > lo) {
+        esp_cache_msync((uint8_t *)buf + lo, hi - lo, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    }
+}
+
 // What the PPA makes of scaling n pixels to want: the driver turns the
 // factor into a whole part and sixteenths (even sixteenths for YUV output),
 // so only some ratios come out at exactly the size asked for.
@@ -276,6 +294,10 @@ static const char *hw_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) {
         .byte_swap = op->swap && op->src_fmt == PPA_MOD_RGB565,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
+    // the rows IDF will invalidate: as many as the scaled block, the way it counts them
+    uint32_t rows = turn ? (uint32_t)(scale_x * sw) : (uint32_t)(scale_y * sh);
+    hw_write_back(op->dst, dma_len, ppa_mod_size(op->dst_fmt, op->dst_w, op->y),
+        ppa_mod_size(op->dst_fmt, op->dst_w, rows));
     if (ppa_do_scale_rotate_mirror(c->srm, &cfg) != ESP_OK) {
         return "the PPA refused this operation";
     }
@@ -318,6 +340,8 @@ const char *ppa_hw_fill(ppa_mod_client_t *c, void *dst, size_t dst_len, uint32_t
         .fill_argb_color = { .val = argb },
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
+    // IDF's fill writes the rows back before it invalidates them, so the
+    // CPU's writes around the block are safe here without hw_write_back
     c->used_hw = true;
     return ppa_do_fill(c->fill, &cfg) == ESP_OK ? NULL : "the PPA refused this fill";
 }
@@ -345,6 +369,8 @@ const char *ppa_hw_blend(ppa_mod_client_t *c, const void *bg, const void *fg, vo
         .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE, .fg_alpha_fix_val = fg_alpha,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
+    // blend writes the whole picture; its last cache line may run past it
+    hw_write_back(dst, dma_len, 0, (size_t)w * h * 2);
     c->used_hw = true;
     return ppa_do_blend(c->blend, &cfg) == ESP_OK ? NULL : "the PPA refused this blend";
 }
