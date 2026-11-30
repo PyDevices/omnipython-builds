@@ -174,9 +174,9 @@ class Table(unittest.TestCase):
             self.assertEqual(args[args.index("--modules") + 1].split(","),
                              ["all", "btclassic", "openthread", "tflite", "vision", "picotts", "pdwidgets"], cell_id)
 
-    def test_the_audio_kit_keeps_its_board_table(self):
+    def test_the_audio_kit_autosizes(self):
         args = rf.build_args(rf.cell("mp-esp32-audiokit"))
-        self.assertIn("--no-autosize", args)
+        self.assertNotIn("--no-autosize", args)
         self.assertNotIn("--keep-fs", args)
         self.assertEqual((args[args.index("--variant") + 1], args[args.index("--flash") + 1]), ("AUDIO_KIT", "4MB"))
         for c in rf.CELLS:
@@ -184,7 +184,7 @@ class Table(unittest.TestCase):
                 self.assertNotIn("--no-autosize", rf.build_args(c), c["id"])
 
     def test_board_table_on_a_cell_that_also_autosizes_is_caught(self):
-        cells = [dict(c, autosize=True) if c["id"] == "mp-esp32-audiokit" else c for c in rf.CELLS]
+        cells = [dict(c, board_table=True) if c["id"] == "mp-esp32-audiokit" else c for c in rf.CELLS]
         with mock.patch.object(rf, "CELLS", cells):
             with self.assertRaisesRegex(rf.Failed, "mp-esp32-audiokit: board_table is for"):
                 rf.check_cells()
@@ -195,7 +195,7 @@ class Table(unittest.TestCase):
         self.assertEqual(len(kept), 8)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")],
                          ["mp-s31-box", "mp-s31-zero", "mp-s3-lcd7", "mp-s3-lcd43", "mp-s3-octal", "mp-s3-16mb", "mp-s3",
-                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-pico2"])
+                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-esp32-audiokit", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
             if c.get("fs"):

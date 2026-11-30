@@ -1895,6 +1895,11 @@ def esp32_autosize(log_text, build, port_dir, dest):
         named = rows[-1] if len(rows) > idx + 1 and rows[-1][1] == "data" and rows[-1][2] in ("fat", "littlefs", "spiffs") else None
         between = sum(num(r[4]) for r in rows[idx + 1:] if r is not named)
         room = flash_bytes - num(rows[idx][3]) - between
+        # Only an app partition's offset needs 64 KB alignment. When nothing
+        # after this one is an app, its size can end on any 4 KB sector, which
+        # on a 4 MB flash is the difference between fitting and not.
+        if room - fitted < ESP32_MIN_VFS and not any(r[1] == "app" for r in rows[idx + 1:]):
+            fitted = (image + 0xFFF) & ~0xFFF
         if room - fitted < ESP32_MIN_VFS:
             die(f"autosize: an image of {hex(image)} needs an app partition of {hex(fitted)}, which leaves "
                 f"{max(0, room - fitted) // 1024} KB for the filesystem in {flash.group(1)} MB, under the "

@@ -1,16 +1,16 @@
 # Ai-Thinker ESP32-Audio-Kit, 4 MB flash. A 3.8 MB app slot: Bluetooth Classic
 # with every profile, LVGL, the audio stack and the frozen app libraries take
-# most of the chip. Then 16 KB of ROMFS for compiled packages, which run from
-# flash without loading into RAM (docs/guides/run-packages-from-romfs.md).
-# The 152 KB filesystem after it holds boot.py, main.py, the board config,
-# Bluetooth Receiver, settings and data.
+# most of the chip. The 152 KB filesystem after it holds boot.py, main.py, the
+# board config, Bluetooth Receiver, settings and data, and fills it.
 #
-# The app slot grows into the ROMFS, never the filesystem, so the filesystem
-# stays at 0x3DA000 and keeps its files when a new table is written. App
-# partitions need only 4 KB alignment here (no secure boot).
+# The app slot took the 16 KB that was a ROMFS partition, so the filesystem
+# stays at 0x3DA000 and keeps its files when this table is written. When the
+# image outgrows the slot again, build_mp.py grows it into the filesystem,
+# which then moves and shrinks (to 128 KB at the least): a board flashed with
+# that table comes up with an empty one. App partitions need only 4 KB
+# alignment here (no secure boot).
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x3C6000,
-romfs,    data, 0x8f,    0x3D6000, 0x4000,
+factory,  app,  factory, 0x10000,  0x3CA000,
 vfs,      data, fat,     0x3DA000, 0x26000,

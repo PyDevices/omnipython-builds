@@ -1236,6 +1236,25 @@ class Esp32Autosize(unittest.TestCase):
             self.grow(0x3D8000)
         self.assertIn("filesystem", str(caught.exception))
 
+    def test_the_last_app_ends_on_a_sector_when_64_kb_would_not_fit(self):
+        # A 4 MB table with a ROMFS between app and filesystem, as the Audio
+        # Kit's had: rounding 0x3c9460 up to 64 KB leaves 112 KB of filesystem;
+        # to a 4 KB sector it leaves the minimum, and the ROMFS keeps its size.
+        table = ("nvs, data, nvs, 0x9000, 0x6000\n"
+                 "phy_init, data, phy, 0xf000, 0x1000\n"
+                 "factory, app, factory, 0x10000, 0x3C6000\n"
+                 "romfs, data, 0x8f, 0x3D6000, 0x4000\n"
+                 "vfs, data, fat, 0x3DA000, 0x26000\n")
+        parts = self.grow(0x3C9460, table=table)
+        self.assertEqual(parts["factory"], (0x10000, 0x3CC000))
+        self.assertEqual(parts["romfs"], (0x3DC000, 0x4000))
+        self.assertEqual(parts["vfs"], (0x3E0000, build_mp.ESP32_MIN_VFS))
+
+    def test_an_app_with_another_after_it_keeps_64_kb_alignment(self):
+        table = self.TABLE + "ota_1, app, ota_1, 0x200000, 0x10000\n"
+        with self.assertRaises(SystemExit):
+            self.grow(0x3C9460, table=table)
+
     def test_a_named_filesystem_partition_keeps_the_minimum(self):
         table = self.TABLE + "vfs, data, fat, 0x200000, 0x600000\n"
         parts = self.grow(0x7C0000, mb=8, table=table)
