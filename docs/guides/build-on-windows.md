@@ -47,6 +47,6 @@ shell, MSYS2 or not.
   only that variant freezes, so on `dev` or the default they fail to import.
 - Only the windows port builds natively. Build esp32, rp2, webassembly and
   unix from WSL, as on Linux.
-- The installer, `curl -fsSL https://pydevices.github.io/install.sh | sh`, runs
+- The installer, `curl -fsSL https://omnipython.org/install.sh | sh`, runs
   in Git Bash (Start menu, Git Bash), not PowerShell. A plain `git clone`, as
   above, does the same job.

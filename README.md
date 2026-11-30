@@ -5,7 +5,7 @@ CircuitPython-compatible interpreters with the OmniPython C modules compiled in,
 for boards, desktops and the browser, with one command.
 
 ```bash
-curl -fsSL https://pydevices.github.io/install.sh | sh
+curl -fsSL https://omnipython.org/install.sh | sh
 ```
 
 That clones this repository into `omnipython-builds` in the current

@@ -19,8 +19,6 @@ or missing for you, open an
 
 ## Watching a board
 
-- **Sound with the RTSP camera.** `castif.Rtsp` sends the board's microphone
-  as G.711 beside the video, so a recorder keeps both.
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or
   Windows Wireless Display with `castif.Cast`.
 
