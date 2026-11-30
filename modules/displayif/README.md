@@ -15,7 +15,7 @@ MicroPython board configs in `omnipython` that raise `NotImplementedError` on im
 
 Use this repo when a `omnipython` board config needs a native display interface that is not available in the stock MicroPython port. In practice, you usually start with the target board’s port and the relevant display backend (for example `mipidsi`, `dotclockframebuffer`, or `picodvi`), then build the firmware with this module in it (see [Build](#-build)). If you are debugging a bring-up problem, begin with [docs/soft-reset-and-bring-up.md](docs/soft-reset-and-bring-up.md) and the port notes in [docs/port-matrix.md](docs/port-matrix.md).
 
-**Agents:** start at [AGENTS.md](AGENTS.md). Soft-reset / idempotent lifecycle
+**Contributors:** soft-reset / idempotent lifecycle
 (**implemented**): [docs/idempotent-lifecycle.md](docs/idempotent-lifecycle.md). Bring-up /
 failure modes (P4 `mipidsi`, Qualia `dotclockframebuffer.DotClockFramebuffer`):
 [docs/soft-reset-and-bring-up.md](docs/soft-reset-and-bring-up.md).

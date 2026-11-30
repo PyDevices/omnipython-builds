@@ -7,7 +7,7 @@ plus LVGL, exercised through `mcuctl`'s soft reset.
 These patterns apply when porting **any** displayif interface on **any** MCU port
 (esp32 / rp2 / mimxrt / samd). Lifecycle contract:
 [idempotent-lifecycle.md](idempotent-lifecycle.md). Matrix:
-[port-matrix.md](port-matrix.md). Entry: [AGENTS.md](../AGENTS.md).
+[port-matrix.md](port-matrix.md).
 
 ### Boards these patterns were verified on
 
@@ -21,7 +21,7 @@ These patterns apply when porting **any** displayif interface on **any** MCU por
 
 ### DotClock: bounce vs panel double-FB vs `auto_refresh` (do not conflate)
 
-These are **three** knobs. Agents repeatedly mixed them up.
+These are **three** knobs. They are easy to mix up.
 
 | Mechanism | What it is | Why | Policy |
 |-----------|------------|-----|--------|
@@ -65,7 +65,7 @@ On MicroPython MCU ports the soft-reset exit path is typically:
 
 **Do not** add soft-reset teardown by patching `micropython/ports/*/main.c` when
 these wraps suffice. Temporary upstream patches are easy to leave behind and
-hard for the next agent to find.
+hard for the next person to find.
 
 Teardowns must only touch **non-GC** host state (ESP-IDF handles, DMA, PIO,
 SPIRAM buffers owned via `heap_caps_*`, etc.). Never rely on `__del__` alone.
@@ -162,7 +162,7 @@ approach. Do not stack silent fallbacks.
 | Crash / corruption if the app timer runs during LVGL DisplayDriver setup | Tick into half-initialized LVGL | Stop the app timer around setup; arm loop only when ready (`display_driver`) |
 | Touch down never seen / stuck pressed | indev `read_cb` polls but does not always write PRESSED/RELEASED | Always call the touch callback after poll so LVGL sees edges |
 | Touch mirrored / inverted | GT911 (or similar) axis flags wrong for panel orientation | `board_config` `reverse_axis` / `reverse_y` (validate by tapping known UI targets) |
-| Flicker only while “debugging” | Flash writes from agent NDJSON / probe files on the hot path | Delete instrumentation; keep functional fixes |
+| Flicker only while “debugging” | Flash writes from NDJSON logging or probe files on the hot path | Delete instrumentation; keep functional fixes |
 | Faint flicker / black with one edge while UI animates (DotClock + LVGL) | Painting the **live** bounce-source FB mid-scan (single panel FB); or full-frame / per-blit msync fighting bounce on SPI0 | Keep bounce; **double panel FBs** + `refresh()`/`show()` present; skip FB msync when bounce on; `auto_refresh=False`. Do **not** “fix” by dropping bounce |
 | Black / white panel but FB memory has color (DotClock) | Double-FB: paint hit back buffer; panel still scanning front; no `show()`/`refresh()` | Call `display_drv.show()` after paint; LVGL must use `refresh_cb=show` (`display_driver`) |
 | LVGL seconds stuck at 0 after `import display_driver` then `import lv_test_timer` | `lv_test_timer` top-level `app.stop_timer()` wipes `on_tick` subs; `event_loop._timer_sub` left dangling so `_arm_sync_timer` no-ops | Only `stop_timer` before first `display_driver` import; `_arm_sync_timer` must re-arm if `app._timer` is gone |

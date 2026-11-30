@@ -8,4 +8,4 @@
 | [qstrs-and-usermod-defines.md](qstrs-and-usermod-defines.md) | Why an `MP_QSTR_` name must never sit behind a define this usermod supplies, and the check that enforces it |
 | [ports/](ports/) | Per-port notes; currently just [ports/esp32.md](ports/esp32.md) (Qualia DotClock + P4 mipidsi behavioral notes) — see [ports/README.md](ports/README.md) for the `src/ports/` layout rules |
 
-**Start here for agents:** [../AGENTS.md](../AGENTS.md) → [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
+**Start here:** [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
