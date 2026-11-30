@@ -85,6 +85,20 @@ static struct {
     int16_t rs_prev[2];
 } s;
 
+// Where Bluedroid's A2DP is: esp_a2d_source_init() and _deinit() each finish
+// on its task and say so with ESP_A2D_PROF_STATE_EVT. Outside `s`, which
+// start clears.
+#define PROF_PENDING (-1)
+static volatile int prof_state = PROF_PENDING;
+
+// Wait up to `ms` for Bluedroid to report `state`.
+static bool wait_prof(int state, int ms) {
+    for (int i = 0; i < ms / 10 && prof_state != state; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return prof_state == state;
+}
+
 static void mark(uint32_t bits) {
     BTC_LOCK();
     s.changes |= bits;
@@ -138,8 +152,9 @@ static void start_stream(void) {
 static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
     switch (event) {
         case ESP_A2D_PROF_STATE_EVT:
-            // esp_a2d_source_init() finishes on Bluedroid's task, and until
-            // then a connect is refused. One asked for meanwhile goes now.
+            prof_state = param->a2d_prof_stat.init_state;
+            // Until init finishes a connect is refused. One asked for
+            // meanwhile goes now.
             if (param->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS && s.started) {
                 btc_addr_t a;
                 BTC_LOCK();
@@ -416,6 +431,7 @@ int btc_source_start(size_t ring_frames) {
     avrcp_start();
     esp_a2d_register_callback(a2d_cb);
     esp_a2d_source_register_data_callback(a2d_data_cb);
+    prof_state = PROF_PENDING;
     esp_err_t err = esp_a2d_source_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "A2DP source didn't start: %s", esp_err_to_name(err));
@@ -427,6 +443,12 @@ int btc_source_start(size_t ring_frames) {
         return btc_err(err);
     }
     btc_radio_profile(BTC_PROFILE_SOURCE, true, 0);
+    // A stop straight after this, or a connect, is refused until Bluedroid
+    // has finished; and a deinit while the init is still under way leaves
+    // A2DP refusing every later init until a reset. It takes milliseconds.
+    if (!wait_prof(ESP_A2D_INIT_SUCCESS, 2000)) {
+        ESP_LOGW(TAG, "source: A2DP is slow to start");
+    }
     return BTC_OK;
 }
 
@@ -442,7 +464,13 @@ void btc_source_stop(void) {
         }
     }
     s.started = false;
+    wait_prof(ESP_A2D_INIT_SUCCESS, 2000);
+    prof_state = PROF_PENDING;
     esp_a2d_source_deinit();
+    // A start before the deinit finishes is refused.
+    if (!wait_prof(ESP_A2D_DEINIT_SUCCESS, 2000)) {
+        ESP_LOGW(TAG, "source: A2DP is slow to stop");
+    }
     avrcp_stop();
     btc_radio_profile(BTC_PROFILE_SOURCE, false, 0);
     // Bluedroid's encoder task may still be in the data callback.
