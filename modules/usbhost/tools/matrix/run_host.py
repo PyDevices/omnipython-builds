@@ -101,8 +101,8 @@ def sh(cmd, timeout=120):
 
 
 class Board:
-    """One held REPL, always named by its device: another agent's holder may
-    be running beside this one, and an unnamed hold command would find it."""
+    """One held REPL, always named by its device: another holder may be
+    running beside this one, and an unnamed hold command would find it."""
 
     def __init__(self, dev):
         self.dev = dev

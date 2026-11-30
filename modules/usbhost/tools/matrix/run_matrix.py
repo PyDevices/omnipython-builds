@@ -225,7 +225,7 @@ def main():
 
     if not (args.ws or args.dev):
         ap.error("--ws or --dev is needed")
-    # Every hold command names this board: another agent's holder may be
+    # Every hold command names this board: another holder may be
     # running beside this one, and an unnamed command would find that one.
     global DEV
     DEV = args.dev or "ws://" + args.ws

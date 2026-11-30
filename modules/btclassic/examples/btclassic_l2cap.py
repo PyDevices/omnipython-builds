@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Talk between two boards over an L2CAP channel of your own.
 
-Run it on two boards. The first waits on PSM 0x1001 and sends back every
+Use two boards. The first waits on PSM 0x1001 and sends back every
 line in upper case. On the second, set SERVER to the first board's address
 (it prints it): that one calls, sends a line each second, and prints what
 comes back.
