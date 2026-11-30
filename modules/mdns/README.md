@@ -118,6 +118,13 @@ which holds 5353 and answers for them, and finds with `DnsServiceBrowse` and
 `DnsServiceResolve`. Windows may answer for a withdrawn service for a second
 or so after `deinit()`.
 
+Windows answers only where its DNS Client service holds 5353. If another
+program had `0.0.0.0:5353` first, that service holds it on IPv6 alone and
+never hears the questions boards ask over IPv4: a board sees a Windows
+service only in the announcement Windows sends when it's added, and `find()`
+on the board comes back empty. In PowerShell, `Get-NetUDPEndpoint -LocalPort 5353`
+shows which programs hold it.
+
 **esp32** shares ESP-IDF's mDNS component with the port, which starts it
 when the network gets an address. A `Server` starts it only if the port
 hasn't, and never stops it.
