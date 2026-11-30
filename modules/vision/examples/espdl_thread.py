@@ -19,6 +19,9 @@ the photo and model espdl_pedestrian_test.py uses, copied to the board:
 Run it:
 
     mcuctl run espdl_thread.py
+
+Tested on: ESP32-P4X-EYE on OmniPython firmware v1.30.0-preview.322: 124 ms
+a detection, and the main loop's longest pause 5.3 ms.
 """
 
 import _thread

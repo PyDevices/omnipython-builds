@@ -21,6 +21,9 @@ Run it:
 
     mcuctl run espdl_face_landmarks.py
     mcuctl get /faces.jpg faces.jpg
+
+Tested on: ESP32-P4X-EYE on OmniPython firmware v1.30.0-preview.322, with
+ESP-DL's human_face.jpg: one face in 22 ms, its five points on the photo.
 """
 
 import time

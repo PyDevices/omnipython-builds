@@ -12,23 +12,26 @@ printed values say: flatter and punchier, grey and vivid, darker and
 lighter, then its colours turning round the wheel.
 
 Needs: an ESP32-P4 board with a MIPI-CSI camera and a display, both set up
-in board_config, and firmware built with cameraif and ppa.
+in board_config (an SPI panel works too, a little slower), and firmware
+built with cameraif and ppa.
 
 Run it:
 
     mpremote run camera_color.py
 
-Tested on: not yet run on a board.
+Tested on: ESP32-P4X-EYE (OV2710 camera, 240x240 ST7789 SPI panel) on
+OmniPython firmware v1.30.0-preview.322.
 """
 
 import time
+import uctypes
 
 import board_config
 from board_config import display_drv as display
 
 # Change these to match your setup.
 HOLD_MS = 1500  # how long each value stays on the panel
-SWAP = False  # True for a panel that takes RGB565 big-endian (most SPI panels)
+SWAP = False  # True for a panel buffer that takes RGB565 big-endian
 
 # Each setting and the values to show, in the colour block's own units.
 STEPS = (
@@ -39,7 +42,17 @@ STEPS = (
 )
 
 cam = board_config.camera
-framebuffer = display.framebuffers()[0]
+# Draw into the panel's own buffer where it has one (MIPI DSI, RGB), or into
+# one of ours that is copied to the panel (SPI). The PPA writes only to
+# memory that starts on a 64-byte boundary.
+buffers = display.framebuffers()
+if buffers:
+    framebuffer = buffers[0]
+else:
+    size = display.width * display.height * 2
+    memory = bytearray(size + 64)
+    start = -uctypes.addressof(memory) % 64
+    framebuffer = memoryview(memory)[start : start + size]
 
 
 def show(ms):
@@ -48,6 +61,8 @@ def show(ms):
     while time.ticks_diff(end, time.ticks_ms()) > 0:
         if cam.capture_scaled(framebuffer, display.width, display.height,
                               swap=SWAP, timeout=500) is not None:
+            if not buffers:
+                display.blit_rect(framebuffer, 0, 0, display.width, display.height)
             display.show()
 
 

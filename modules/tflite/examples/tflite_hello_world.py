@@ -18,6 +18,9 @@ copied to the board:
 Run it:
 
     mcuctl run tflite_hello_world.py
+
+Tested on: ESP32-P4X-EYE on OmniPython firmware v1.30.0-preview.322, which
+printed PASS.
 """
 
 import math
