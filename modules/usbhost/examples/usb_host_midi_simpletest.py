@@ -11,9 +11,9 @@ MIDI transport. ``midi_host.py`` parses the messages and names each one.
 Needs: a board with USB host support (firmware built with usbhost), the
 ``midiports`` package, and a MIDI instrument in the host port. For an Android
 phone, pick MIDI in its USB notification and open a pad or keyboard app.
-Behind a hub on an ESP32-P4, set ``FULL_SPEED = True`` for a keyboard: the P4's
-high-speed port can't reach a full-speed device through a hub. A phone needs
-no change.
+On an ESP32-P4 or S31, a full-speed keyboard works plugged into the port or
+behind a high-speed hub; set ``FULL_SPEED = True`` only on firmware built on
+ESP-IDF's own host library, which refuses one behind a hub.
 
 Run it:
 

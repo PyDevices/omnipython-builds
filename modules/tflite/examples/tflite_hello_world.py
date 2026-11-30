@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Run TensorFlow Lite Micro's hello-world test through the ``tflite`` module.
+"""Run TensorFlow Lite Micro's hello-world test through ``tflite``.
 
 Uses the same int8 model, the same four raw inputs and the same 0.05
 tolerance against ``math.sin`` as TFLM's own ``hello_world_test.cc``
@@ -18,6 +18,9 @@ copied to the board:
 Run it:
 
     mcuctl run tflite_hello_world.py
+
+Tested on: ESP32-P4X-EYE on OmniPython firmware v1.30.0-preview.322, which
+printed PASS.
 """
 
 import math

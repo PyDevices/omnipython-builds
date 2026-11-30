@@ -1,0 +1,7 @@
+# AGENTS.md
+
+- Run the build code's unit tests from the repo root with `PYTHONPATH=tests python3 -m unittest test_build_mp test_freeze_list -v`; they need no toolchain. The other suites are listed in [CONTRIBUTING.md](CONTRIBUTING.md#run-the-tests). Each module keeps its own tests under `modules/<name>/tests`.
+- Never edit a patched upstream tree by hand: change the patch under `patches/` and prepare again. Pins move only in `DEPENDENCIES.lock` ([the rules](CONTRIBUTING.md#rules)).
+- Opt-in modules (`modules/<name>/OPT_IN`) are left out of `--modules all`; name them to build them.
+- A frozen module wins over `/lib` on the board, so a copied module never runs until you rebuild or put `/lib` first on `sys.path`.
+- Examples follow one style. Start a file under `examples/` with the three REUSE licence lines the repo's other files use, then a docstring: a one-line imperative summary under 72 characters, a short paragraph on what it shows, then `Needs:`, `Run it:` and `Tested on:` in that order. `Tested on:` names only where the file ran, so run it before you write the line. Put the settings a reader may change in UPPER_CASE constants under a `# Change these to match your setup.` comment, and put a full-sentence comment above each step. Leave out issue numbers, bench port names and session history. If an example draws, use pygraphics, never `framebuf`. A style-only rewrite changes comments, docstrings and layout, never behaviour: compare the code with docstrings and comments stripped, before and after.

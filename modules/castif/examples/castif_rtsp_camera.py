@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Stream the board's camera and microphone over RTSP, as a network camera does.
+"""Stream the camera and microphone over RTSP, like a network camera.
 
 The PPA puts each camera frame straight into the server's own buffer, in the
 encoder's YUV420, so the CPU copies nothing and converts nothing. The server

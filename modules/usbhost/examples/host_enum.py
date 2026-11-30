@@ -11,10 +11,10 @@ print as ``-``). Plug and unplug devices while it runs: each attach and
 detach is printed, along with the host's counters from ``usb.core.stats()``.
 
 Needs: a board with USB host support (firmware built with usbhost). An
-ESP32-S3 needs a powered hub or OTG adapter, because the Waveshare touch
-boards don't switch VBUS. An ESP32-P4 hosts on a port that supplies 5 V.
-Behind a hub, a P4 sees full- and low-speed devices only when the host runs
-at full speed, so set ``FULL_SPEED = True`` below.
+ESP32-S3 needs an OTG adapter or a hub. An ESP32-P4 hosts on a port that
+supplies 5 V, and reaches full- and low-speed devices behind a high-speed
+hub with split transactions. Firmware built on ESP-IDF's own host library
+has none: there, set ``FULL_SPEED = True`` below.
 
 Run it:
 
@@ -31,8 +31,8 @@ import time
 import usb.core
 
 # Change these to match your setup.
-# True when devices are behind a hub on an ESP32-P4: the host then runs at
-# full speed, so the hub passes full- and low-speed devices through.
+# True runs the host at full speed, so a hub passes full- and low-speed
+# devices straight through. Only firmware without split transactions needs it.
 FULL_SPEED = False
 
 _SPEEDS = {1: "low", 2: "full", 3: "high"}

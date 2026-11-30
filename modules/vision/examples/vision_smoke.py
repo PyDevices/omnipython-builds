@@ -18,6 +18,9 @@ H.264 step runs only on a P4, and is skipped elsewhere. No camera or display.
 Run it:
 
     mcuctl run vision_smoke.py
+
+Tested on: ESP32-P4X-EYE on OmniPython firmware v1.30.0-preview.322,
+which printed PASS.
 """
 
 import time
