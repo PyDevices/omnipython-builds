@@ -280,6 +280,14 @@ static mp_obj_t src_deinit(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(src_deinit_obj, src_deinit);
 
+// running() -> whether the source runs, which a soft reset doesn't stop.
+// A program can ask before making one, which would start it.
+static mp_obj_t src_running(void) {
+    return mp_obj_new_bool(btc_source_started());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(src_running_fun_obj, src_running);
+static MP_DEFINE_CONST_STATICMETHOD_OBJ(src_running_obj, MP_ROM_PTR(&src_running_fun_obj));
+
 static mp_obj_t src_exit(size_t n_args, const mp_obj_t *args) {
     btc_source_stop();
     return mp_const_none;
@@ -413,6 +421,7 @@ static const mp_rom_map_elem_t src_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_suspend), MP_ROM_PTR(&src_suspend_obj) },
     { MP_ROM_QSTR(MP_QSTR_track), MP_ROM_PTR(&src_track_obj) },
     { MP_ROM_QSTR(MP_QSTR_link), MP_ROM_PTR(&src_link_obj) },
+    { MP_ROM_QSTR(MP_QSTR_running), MP_ROM_PTR(&src_running_obj) },
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&src_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
     { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&src_exit_obj) },

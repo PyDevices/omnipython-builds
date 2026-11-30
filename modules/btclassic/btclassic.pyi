@@ -903,6 +903,10 @@ class AudioSource:
     def deinit(self) -> None:
         """Drop the receiver and stop the source. The radio stays on, and an
         `AudioSink` can start now."""
+    @staticmethod
+    def running() -> bool:
+        """A source is running, perhaps from before a soft reset. Asking
+        starts nothing, where making an `AudioSource` would start one."""
     def __enter__(self) -> AudioSource: ...
     def __exit__(self, *args: object) -> None:
         """`deinit`."""
