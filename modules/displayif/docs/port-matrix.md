@@ -2,7 +2,7 @@
 
 Native display **interface** modules for OmniPython `displaydev`. Portable code in `src/ports/common/`; SoC-specific code under `src/ports/<mp-port>/` (names from `micropython/ports/`).
 
-**Start here for agents:** [AGENTS.md](../AGENTS.md) → [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md) (soft-reset wraps, symptom table, bring-up methods).
+**Start here:** [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md) (soft-reset wraps, symptom table, bring-up methods).
 
 Several `omnipython` MicroPython `board_config.py` files raise `NotImplementedError` until the matching displayif module exists — **that is what this repo builds**.
 

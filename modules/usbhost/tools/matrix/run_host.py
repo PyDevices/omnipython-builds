@@ -65,6 +65,7 @@ if every plant was caught.
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -73,7 +74,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS_HOST = os.path.join(HERE, "..", "host")
 EXAMPLES = os.path.join(HERE, "..", "..", "examples")
-MCUCTL = os.path.expanduser("~/gh/pydevices/mcuctl/scripts/mcuctl")
+MCUCTL = None  # set from --mcuctl in main()
 CHECKS = ("enumerate", "msc", "hid", "hid_typed", "cdc", "midi", "audio", "video")
 NEEDS_PEER = {"hid_typed", "cdc", "midi", "audio", "video"}
 WHAT_PEER = {
@@ -280,7 +281,12 @@ def main():
     ap.add_argument("--only", help="comma list of checks to run")
     ap.add_argument("--plant", help="'all' or a comma list of checks whose planted fault is on")
     ap.add_argument("--no-put", action="store_true", help="the board files are already in place")
+    ap.add_argument("--mcuctl", help="path to the mcuctl command (default: the one on PATH)")
     args = ap.parse_args()
+    global MCUCTL
+    MCUCTL = args.mcuctl or shutil.which("mcuctl")
+    if not MCUCTL or not os.path.exists(MCUCTL):
+        ap.error("mcuctl not found: put it on PATH or pass --mcuctl PATH")
     if args.peer and args.host_only:
         ap.error("--peer and --host-only contradict each other")
     if not args.peer and not args.host_only:

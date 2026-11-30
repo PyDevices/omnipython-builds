@@ -5,8 +5,11 @@
 """The device-class proof matrix: every combination enumerates on Windows and
 moves data. Runs in WSL; drives the board over WebREPL with ``mcuctl hold``.
 
-    python3 tools/matrix/run_matrix.py --ws 192.168.1.159 --serial DCDA0C48AC0C [--only msc,hid]
-    python3 tools/matrix/run_matrix.py --dev COM4 --serial E8F60AE0F070 --in-max 7   # the P4 panel
+    python3 tools/matrix/run_matrix.py --ws 192.168.1.159 --serial DCDA0C48AC0C [--only msc,hid] \\
+        --win-tmp /mnt/c/Users/<you>/AppData/Local/Temp/usbhost-matrix \\
+        --midi-roundtrip midi_roundtrip.py --midiports omnipython/midiports/midiports \\
+        --uwin32 omnipython/utils/uwin32.py --adafruit-midi path/to/adafruit_midi
+    python3 tools/matrix/run_matrix.py --dev COM4 --serial E8F60AE0F070 --in-max 7 ...   # the P4 panel, same paths
 
 The board needs ``matrix_board.py`` at its root, micropython-lib's
 usb-device-cdc, -hid and -midi, ``usb_hid``, ``usb-device-msc``, ``midiports``
@@ -34,13 +37,14 @@ import argparse
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MCUCTL = os.path.expanduser("~/gh/pydevices/mcuctl/scripts/mcuctl")
-WIN_TMP = "/mnt/c/Users/bradb/AppData/Local/Temp/usbhost-matrix"
+MCUCTL = None  # set from --mcuctl in main()
+WIN_TMP = None  # set from --win-tmp in main()
 CLASSES = ("cdc", "hid", "midi", "msc")
 # IN endpoints each function takes; the board's own serial port takes two.
 IN_EPS = {"cdc": 2, "hid": 1, "midi": 1, "msc": 1}
@@ -193,16 +197,31 @@ def main():
     ap.add_argument("--only", help="comma list: test only combinations of these classes")
     ap.add_argument("--in-max", type=int, default=4, help="the controller's highest IN endpoint")
     ap.add_argument("--plant", action="store_true")
+    ap.add_argument("--mcuctl", help="path to the mcuctl command (default: the one on PATH)")
+    ap.add_argument("--win-tmp", required=True,
+                    help="a folder Windows Python can run from, as WSL sees it (/mnt/c/Users/<you>/AppData/Local/Temp/usbhost-matrix)")
+    ap.add_argument("--midi-roundtrip", required=True, help="path to midi_roundtrip.py, copied to the Windows folder")
+    ap.add_argument("--midiports", required=True, help="the midiports package folder, copied to the Windows folder")
+    ap.add_argument("--uwin32", required=True, help="path to uwin32.py, copied to the Windows folder")
+    ap.add_argument("--adafruit-midi", required=True, help="the adafruit_midi package folder, copied to the Windows folder")
     args = ap.parse_args()
+    global MCUCTL, WIN_TMP
+    MCUCTL = args.mcuctl or shutil.which("mcuctl")
+    if not MCUCTL or not os.path.exists(MCUCTL):
+        ap.error("mcuctl not found: put it on PATH or pass --mcuctl PATH")
+    for name in ("midi_roundtrip", "midiports", "uwin32", "adafruit_midi"):
+        if not os.path.exists(getattr(args, name)):
+            ap.error("%s does not exist: %s" % (name.replace("_", "-"), getattr(args, name)))
+    WIN_TMP = args.win_tmp
 
     os.makedirs(WIN_TMP, exist_ok=True)
     for f in ("rawinput_count.py", "cdc_echo.py", "usb_desc.py"):
         sh(["cp", os.path.join(HERE, f), WIN_TMP])
-    sh(["cp", os.path.expanduser("~/gh/pydevices/.toolbox/scripts/midi_roundtrip.py"), WIN_TMP])
+    sh(["cp", args.midi_roundtrip, WIN_TMP])
     if not os.path.isdir(os.path.join(WIN_TMP, "midiports")):
-        sh(["cp", "-r", os.path.expanduser("~/gh/pydevices/omnipython/midiports/midiports"), WIN_TMP])
-        sh(["cp", os.path.expanduser("~/gh/pydevices/omnipython/utils/uwin32.py"), WIN_TMP])
-        sh(["cp", "-r", "/tmp/midiports-adafruit_midi/1.6.0/adafruit_midi", WIN_TMP])
+        sh(["cp", "-r", args.midiports, WIN_TMP])
+        sh(["cp", args.uwin32, WIN_TMP])
+        sh(["cp", "-r", args.adafruit_midi, WIN_TMP])
 
     if not (args.ws or args.dev):
         ap.error("--ws or --dev is needed")

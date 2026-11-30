@@ -1,8 +1,8 @@
 # Idempotent init / deinit — displayif contract
 
-**Audience:** Agents and humans changing host-owning displayif backends.  
+**Audience:** Anyone changing host-owning displayif backends.  
 **Module:** [`modules/displayif`](..) in omnipython-builds (the standalone repository is archived).
-**Companions:** [AGENTS.md](../AGENTS.md), [port-matrix.md](port-matrix.md), [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md), [README.md](../README.md).
+**Companions:** [port-matrix.md](port-matrix.md), [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md), [README.md](../README.md).
 **Related OmniPython package:** `displaydev` expects idempotent `deinit()` — native modules must match.
 
 **Status (2026-07):** Implemented for all real backends listed below. Soft-reset + reconstruct is the acceptance test. This doc is the **contract and inventory**, not a todo brief.
