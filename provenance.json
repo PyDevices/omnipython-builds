@@ -271,6 +271,9 @@
   },
   "0091-micropython-webassembly-os-dupterm-fed-to-the-event-repl.patch": {
    "sha256": "3ae94ef6aa0dae604af561fc34bb4fcdb097f59cb9f4b1f9a0d98692aaced119"
+  },
+  "0092-micropython-extmod-webrepl-put-keeps-the-first-byte-of-a-chunk-when-the-socket-has-no-more.patch": {
+   "sha256": "fee3ebb8ece1921276c47e3e680efb6d99017d2b1ed8523a1045ef58a60173b7"
   }
  },
  "tinyusb_patches": {

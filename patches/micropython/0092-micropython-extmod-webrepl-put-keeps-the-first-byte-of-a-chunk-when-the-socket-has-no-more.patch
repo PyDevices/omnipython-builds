@@ -1,0 +1,41 @@
+From ed6d6002bdb6dfa4b8a25018ca57607ddcdfcd5f Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 18:49:05 -0600
+Subject: [PATCH] extmod/modwebrepl: a PUT keeps the first byte of a chunk when
+ the socket has no more yet
+
+A WebREPL file upload is read a chunk at a time: one byte first, then up to
+511 more. The first byte has already been counted off the bytes still to
+come, and the second read can fail with EAGAIN when the Wi-Fi link has
+delivered only that byte. Returning the error there threw the byte away, so
+a transfer that finished cleanly left the file one byte short. A 2,861,408
+byte upload to an ESP32-P4 did exactly that.
+
+Treat the would-block as no more bytes for now: write the byte, and read
+the rest on the next call.
+---
+ extmod/modwebrepl.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/extmod/modwebrepl.c b/extmod/modwebrepl.c
+index 7823578..6d4c506 100644
+--- a/extmod/modwebrepl.c
++++ b/extmod/modwebrepl.c
+@@ -262,7 +262,13 @@ static mp_uint_t _webrepl_read(mp_obj_t self_in, void *buf, mp_uint_t size, int
+             size_t to_read = MIN(sizeof(filebuf) - 1, self->data_to_recv);
+             mp_uint_t sz = sock_stream->read(self->sock, filebuf + 1, to_read, errcode);
+             if (sz == MP_STREAM_ERROR) {
+-                return sz;
++                if (!mp_is_nonblocking_error(*errcode)) {
++                    return sz;
++                }
++                // Only the first byte of this chunk has arrived. It is already
++                // counted off data_to_recv, so write it now; returning here
++                // would drop it and leave the file one byte short.
++                sz = 0;
+             }
+             self->data_to_recv -= sz;
+             buf_sz += sz;
+-- 
+2.43.0
+
