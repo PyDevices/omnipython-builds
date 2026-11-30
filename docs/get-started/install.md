@@ -40,7 +40,7 @@ your distribution's packages. On Debian or Ubuntu (WSL included):
 | unix | `pkg-config libsdl2-dev libffi-dev` (the desktop display) |
 | esp32 | `ninja-build python3-venv libusb-1.0-0` (ESP-IDF's installer checks the openocd it fetches, which needs libusb) |
 | rp2 | `gcc-arm-none-eabi libnewlib-arm-none-eabi` |
-| stm32 | `gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev` (MicroPython builds a format-checking plugin for the Arm compiler, and the plugin needs GMP, MPFR and MPC) |
+| stm32 | `gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev` (MicroPython builds a format-checking plugin against the compiler's plugin headers, and those headers need GMP) |
 | windows, cross-built from Linux | `gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool libltdl-dev autoconf automake` (the binutils package has `windres`) |
 | webassembly | `nodejs` |
 
