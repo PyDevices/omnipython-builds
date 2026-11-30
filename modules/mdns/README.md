@@ -118,12 +118,20 @@ which holds 5353 and answers for them, and finds with `DnsServiceBrowse` and
 `DnsServiceResolve`. Windows may answer for a withdrawn service for a second
 or so after `deinit()`.
 
-Windows answers only where its DNS Client service holds 5353. If another
-program had `0.0.0.0:5353` first, that service holds it on IPv6 alone and
-never hears the questions boards ask over IPv4: a board sees a Windows
-service only in the announcement Windows sends when it's added, and `find()`
-on the board comes back empty. In PowerShell, `Get-NetUDPEndpoint -LocalPort 5353`
-shows which programs hold it.
+Windows answers only where its DNS Client service holds 5353 on IPv4. If
+another program had `0.0.0.0:5353` first, that service holds it on IPv6 alone
+and never hears the questions boards ask over IPv4: a board sees a Windows
+service only in the announcement Windows sends when it's added, `find()` on
+the board comes back empty, and Windows doesn't resolve its own name from the
+board. The adb server is one such program; so are some browsers and assistants.
+In PowerShell, `Get-NetUDPEndpoint -LocalPort 5353` shows which programs hold it.
+
+Close the other program and Windows takes IPv4 again within seconds; it can
+start again afterward, since the two share the port from then on. Check the
+other direction with `ping <board>.local`: unlike `Resolve-DnsName`, which
+doesn't use mDNS, `ping` and browsers ask the DNS Client service. Programs
+that open their own mDNS socket, such as python-zeroconf and so a CPython
+`mdns` on Windows, find boards whatever holds 5353.
 
 **esp32** shares ESP-IDF's mDNS component with the port, which starts it
 when the network gets an address. A `Server` starts it only if the port
