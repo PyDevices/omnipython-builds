@@ -56,7 +56,7 @@ def drive(*argv, override=None):
     """Run main() with the fake board; return (exit code, printed lines)."""
     out = io.StringIO()
     FakeBoard.override = override or {}
-    with mock.patch.object(sys, "argv", ["run_host.py", "--no-put", *argv]), \
+    with mock.patch.object(sys, "argv", ["run_host.py", "--no-put", "--mcuctl", sys.executable, *argv]), \
             mock.patch.object(run_host, "Board", FakeBoard), \
             mock.patch.object(run_host, "judge_enumerate", passing_enumerate), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
@@ -69,6 +69,15 @@ def drive(*argv, override=None):
 
 
 class Verdict(unittest.TestCase):
+    def test_no_mcuctl_stops_before_touching_a_board(self):
+        with mock.patch.object(run_host, "Board", side_effect=AssertionError("touched a board")), \
+                mock.patch.object(run_host.shutil, "which", return_value=None), \
+                mock.patch.object(sys, "argv", ["run_host.py", "--host", "X", "--host-only"]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                run_host.main()
+        self.assertEqual(raised.exception.code, 2)
+
     def test_host_only_pass_says_what_it_left_out(self):
         code, lines = drive("--host", "X", "--host-only")
         self.assertEqual(code, 0)
