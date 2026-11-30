@@ -29,6 +29,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -150,6 +151,25 @@ def fetch_checked(url, sha256, cache):
         cache.unlink()
         die("%s is not the file this build expects (sha256 %s, not %s)" % (url, got, sha256))
     return data
+
+
+def fetch_kit(apps_dir, work):
+    """Backline's default drum kit, the file its own code names, checked
+    against the SHA-256 it carries. A browser can't download it from GitHub's
+    release files, which send no CORS header, so the page serves it from its
+    own folder. Returns (file name, bytes, sha256)."""
+    text = (apps_dir / "apps" / "backline" / "kits.py").read_text()
+    found = {}
+    for name in ("DEFAULT_BANK", "DEFAULT_SHA256"):
+        m = re.search(r'^%s = "([^"]+)"' % name, text, re.M)
+        if m is None:
+            die("apps/backline/kits.py has no %s" % name)
+        found[name] = m.group(1)
+    m = re.search(r'^DEFAULT_URL = "([^"]+)"', text, re.M)
+    if m is None:
+        die("apps/backline/kits.py has no DEFAULT_URL")
+    url = m.group(1) + found["DEFAULT_BANK"]
+    return found["DEFAULT_BANK"], fetch_checked(url, found["DEFAULT_SHA256"], work / found["DEFAULT_BANK"]), found["DEFAULT_SHA256"]
 
 
 def fetch_model(work):
@@ -274,12 +294,15 @@ def main():
     (out / DETECT_FILE).parent.mkdir()
     (out / DETECT_FILE).write_bytes(model)
     (out / DETECT_LICENSE).write_bytes(licence)
+    kit_name, kit, kit_sha256 = fetch_kit(apps_dir, work)
+    (out / kit_name).write_bytes(kit)
     # In a container the checkout may belong to another user, and git won't
     # read it; CI says its commit in GITHUB_SHA.
     r = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True)
     builds = {"commit": r.stdout.strip() if r.returncode == 0 else os.environ.get("GITHUB_SHA")}
     record = {"apps": apps_rec, "omnipython": omni_rec, "omnipython-builds": builds,
               "variant": VARIANT, "modules": MODULES, "build": build_id, "models": sorted(n for n, _, _ in MODELS),
+              "backline_kit": {"file": kit_name, "sha256": kit_sha256},
               "onnxruntime-web": ort_version,
               "detect_model": {"url": model_pin.url, "release": model_pin.ref, "sha256": DETECT_SHA256},
               "bytes": {name: (out / name).stat().st_size for name in RUNTIME}}
