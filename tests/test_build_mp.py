@@ -956,6 +956,92 @@ class BoardManifest(unittest.TestCase):
         self.assertIn("elif options.base:", text[board:port])
 
 
+class ModulePatches(unittest.TestCase, GitRepo):
+    """patches/<module>/ goes on a cloned module checkout as one local commit on the pin, and a sibling is left alone."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.mod = self.git_repo(self.root / "mod")
+        self.pin = subprocess.run(["git", "-C", str(self.mod), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.patches = self.root / "patches"
+        (self.patches / "mod").mkdir(parents=True)
+        (self.patches / "mod" / "0001-x.patch").write_text(
+            "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n")
+        patcher = mock.patch.object(build_mp, "REPO", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def head(self):
+        return subprocess.run(["git", "-C", str(self.mod), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def test_the_series_is_one_commit_on_the_pin_and_still_counts_as_the_pin(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_mp.patch_module("mod", self.mod, self.pin)
+        self.assertEqual((self.mod / "f.py").read_text(), "x = 2\n")
+        self.assertNotEqual(self.head(), self.pin)
+        self.assertTrue(build_mp.patched_on(self.mod, self.pin))
+        pin = build_mp.pins.Pin("mod", "https://example.invalid/mod.git", self.pin)
+        with mock.patch.object(build_mp, "lock", lambda: {"mod": pin}):
+            self.assertIsNone(build_mp.off_pin("mod", self.mod, self.head()))
+
+    def test_applying_it_again_changes_nothing(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_mp.patch_module("mod", self.mod, self.pin)
+            first = self.head()
+            build_mp.patch_module("mod", self.mod, self.pin)
+        self.assertEqual(self.head(), first)
+
+    def test_a_series_that_is_gone_puts_the_checkout_back_on_the_pin(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_mp.patch_module("mod", self.mod, self.pin)
+            (self.patches / "mod" / "0001-x.patch").unlink()
+            build_mp.patch_module("mod", self.mod, self.pin)
+        self.assertEqual(self.head(), self.pin)
+        self.assertEqual((self.mod / "f.py").read_text(), "x = 1\n")
+
+    def test_a_sibling_checkout_is_not_touched(self):
+        link = self.root / "link"
+        link.symlink_to(self.mod)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build_mp.patch_module("mod", link, self.pin)
+        self.assertEqual(self.head(), self.pin)
+        self.assertIn("sibling checkout", out.getvalue())
+
+
+class PluginHeaders(unittest.TestCase):
+    """A compiler that ships GCC's plugin headers makes MicroPython build its checks plugin, which needs GMP, MPFR and MPC."""
+
+    def run_check(self, header_exists, g_plus_plus_stderr):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if "-print-file-name=plugin/include/gcc-plugin.h" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=str(self.header) + "\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 1 if g_plus_plus_stderr else 0, stdout="", stderr=g_plus_plus_stderr)
+
+        self.header = Path(tempfile.mkdtemp()) / "gcc-plugin.h"
+        if header_exists:
+            self.header.write_text("")
+        with mock.patch.object(build_mp.subprocess, "run", fake_run), \
+                mock.patch.object(build_mp.shutil, "which", lambda name: "/usr/bin/" + name):
+            build_mp.check_plugin_headers("arm-none-eabi-gcc")
+        return calls
+
+    def test_a_missing_gmp_stops_with_the_package_names(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_check(True, "plugin/include/system.h:700:10: fatal error: gmp.h: No such file or directory")
+        self.assertRegex(str(cm.exception), r"gmp\.h.*libgmp-dev libmpfr-dev libmpc-dev")
+
+    def test_a_compiler_without_plugin_headers_is_not_checked(self):
+        self.assertEqual(len(self.run_check(False, "gmp.h: No such file")), 1)
+
+    def test_the_headers_present_pass(self):
+        self.assertEqual(len(self.run_check(True, "")), 2)
+
+
 class Rp2BoardDir(unittest.TestCase):
     """Every rp2 build gets a board directory: upstream's, linked through
     unchanged, with what every build of ours adds and a variant's files where

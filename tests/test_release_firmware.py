@@ -94,8 +94,9 @@ def fake_cell(root, c, version="v1.30.0-preview"):
                 flash_bytes=int(c["flash"][:-2]) * rf.MB, files=files, build_seconds=61,
                 interpreter_version=version if c["interpreter"] == "micropython" else "11.0.0-alpha.1-dirty",
                 module_revisions={"omnipython": {"commit": COMMIT, "dirty": False}})
-    if c["kind"] == "rp2" and c.get("fs"):
-        meta["rp2_storage_bytes"] = rf.size_bytes(c["fs"])
+    if c["kind"] == "rp2" and (c.get("fs") or c.get("autosize")):
+        # An autosize cell has no size to keep: what the build ended up with is recorded.
+        meta["rp2_storage_bytes"] = rf.size_bytes(c["fs"]) if c.get("fs") else 704 * 1024
     (d / "cell.json").write_text(json.dumps(meta))
     return d
 
@@ -191,10 +192,10 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 9)
+        self.assertEqual(len(kept), 8)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")],
                          ["mp-s31-box", "mp-s31-zero", "mp-s3-lcd7", "mp-s3-lcd43", "mp-s3-octal", "mp-s3-16mb", "mp-s3",
-                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico"])
+                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
             if c.get("fs"):
@@ -214,7 +215,7 @@ class Table(unittest.TestCase):
     def test_an_autosize_cell_that_also_names_a_filesystem_is_caught(self):
         cells = [dict(c, fs="2688K") if c["id"] == "mp-s3-lcd7" else c for c in rf.CELLS]
         with mock.patch.object(rf, "CELLS", cells):
-            with self.assertRaisesRegex(rf.Failed, "mp-s3-lcd7: autosize is for an esp32 cell that names no fs"):
+            with self.assertRaisesRegex(rf.Failed, "mp-s3-lcd7: autosize is for an esp32 or rp2 cell that names no fs"):
                 rf.check_cells()
 
     def test_a_filesystem_on_a_cell_that_cannot_keep_one_is_caught(self):
@@ -562,19 +563,18 @@ class Assemble(unittest.TestCase):
         head = struct.pack("<IIIIIIII", 0x0A324655, 0x9E5D5157, 0x2000, addr, 256, 0, 1, family)
         return head + b"\x00" * 476 + struct.pack("<I", 0x0AB16F30)
 
-    def test_a_pico2_set_keeps_its_filesystems(self):
+    def test_a_pico2_set_records_the_filesystem_its_build_ended_with(self):
         self.pico2_set()
         doc = self.run_assemble(pico2=True)
         pico2 = next(b for b in doc["builds"] if b["id"] == "mp-pico2")
         self.assertEqual((pico2["fs_offset"], pico2["fs_bytes"]), ("0x350000", 704 * 1024))
 
     def test_an_rp2_filesystem_that_moved_is_caught(self):
-        d = self.pico2_set()
+        d = self.indir / "mp-pico-plus2-w"
         meta = json.loads((d / "cell.json").read_text())
-        meta["rp2_storage_bytes"] = 640 * 1024
+        meta["rp2_storage_bytes"] = 11520 * 1024
         (d / "cell.json").write_text(json.dumps(meta))
-        with self.assertRaisesRegex(rf.Failed, "mp-pico2: the filesystem is 640 KB at 0x360000, not the 704K"):
-            self.run_assemble(pico2=True)
+        self.fails_with("mp-pico-plus2-w: the filesystem is 11520 KB at 0x4c0000, not the 11584K at 0x4b0000")
 
     def test_an_rp2_build_that_recorded_no_filesystem_is_caught(self):
         d = self.pico2_set()

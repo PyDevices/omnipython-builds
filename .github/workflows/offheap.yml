@@ -11,6 +11,8 @@ on:
       - '!modules/offheap/examples/**'
       - 'build_mp.py'
       - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
       - '.github/workflows/offheap.yml'
   pull_request:
     paths:
@@ -19,6 +21,8 @@ on:
       - '!modules/offheap/examples/**'
       - 'build_mp.py'
       - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
       - '.github/workflows/offheap.yml'
   # Everything, weekly: the path filters skip what a change can't reach.
   schedule:

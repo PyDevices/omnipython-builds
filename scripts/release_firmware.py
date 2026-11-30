@@ -82,7 +82,7 @@ MB = 1024 * 1024
 # empty one. Changing `fs` moves the filesystem on that board, so it is done on
 # purpose, and the notes of the release that ships it say so (`notes --previous`).
 # A cell with `autosize=True` and no `fs` lets build_mp.py grow the app slot to
-# the image instead, so the filesystem is whatever flash is left: it can move
+# the image instead (on rp2, the firmware's part of the flash), so the filesystem is whatever flash is left: it can move
 # with any release, and the notes say so whenever it does. A cell with
 # `board_table=True` builds with --no-autosize, in the partition table its board
 # variant names: an image that outgrows the app slot there fails its build, and the
@@ -217,7 +217,7 @@ CELLS = [
     # Off by default: no board runs it yet.
     dict(id="mp-pico2", label="Raspberry Pi Pico 2", interpreter="micropython", port="rp2",
          board="RPI_PICO2", variant=None, flash="4MB", modules="all",
-         chip="rp2350", offset=None, kind="rp2", deps="none", fs="704K", optional=True),
+         chip="rp2350", offset=None, kind="rp2", deps="none", autosize=True, optional=True),
     dict(id="mp-pico-plus2-w", label="Pimoroni Pico Plus 2 W", interpreter="micropython", port="rp2",
          board="RPI_PICO2_W", variant="PIMORONI_PICO_PLUS2_W", flash="16MB", modules="all,btclassic,pdwidgets",
          chip="rp2350", offset=None, kind="rp2", deps="none", fs="11584K"),
@@ -339,8 +339,8 @@ def check_cells():
         stems[key] = c["id"]
         if c.get("board_table") and (c.get("fs") or c.get("autosize") or c["kind"] != "esp32"):
             problems.append(f"{c['id']}: board_table is for an esp32 cell that names no fs and doesn't autosize")
-        elif c.get("autosize") and (c.get("fs") or c["kind"] != "esp32"):
-            problems.append(f"{c['id']}: autosize is for an esp32 cell that names no fs")
+        elif c.get("autosize") and (c.get("fs") or c["kind"] not in ("esp32", "rp2")):
+            problems.append(f"{c['id']}: autosize is for an esp32 or rp2 cell that names no fs")
         elif keeps_fs(c) and not c.get("autosize") and not c.get("board_table") and not size_bytes(c.get("fs")):
             problems.append(f"{c['id']}: names no filesystem to keep (fs={c.get('fs')!r}), so a release "
                             "could move it and empty every board that updates")

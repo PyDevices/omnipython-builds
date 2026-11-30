@@ -141,6 +141,28 @@ def windows_toolchain():
     return root
 
 
+def check_plugin_headers(cc):
+    """MicroPython's format-checking plugin is built with the host's C++
+    compiler whenever `cc` ships GCC's plugin headers, and those headers
+    include GMP's, MPFR's and MPC's. Without them the build fails in the
+    plugin, before any firmware is compiled, with an error that names only
+    gmp.h: stop here and name the packages instead."""
+    found = subprocess.run([cc, "-print-file-name=plugin/include/gcc-plugin.h"], capture_output=True, text=True)
+    if found.returncode or not Path(found.stdout.strip()).is_file():
+        return
+    host = shutil.which("g++") or shutil.which("c++")
+    if not host:
+        die(f"{cc} ships GCC plugin headers, and building MicroPython's checks plugin needs a host g++ "
+            "(apt: g++)")
+    probe = "#include <gmp.h>\n#include <mpfr.h>\n#include <mpc.h>\n"
+    got = subprocess.run([host, "-E", "-x", "c++", "-"], input=probe, capture_output=True, text=True)
+    if got.returncode:
+        absent = [h for h in ("gmp.h", "mpfr.h", "mpc.h") if f"{h}: No such file" in got.stderr] or ["gmp.h"]
+        die(f"{cc} ships GCC plugin headers, so MicroPython builds its format-checking plugin, and that needs "
+            f"{', '.join(absent)}, which this machine lacks. On Debian or Ubuntu: "
+            "sudo apt-get install libgmp-dev libmpfr-dev libmpc-dev")
+
+
 def check_windows_tools():
     missing = [t for t in ("make", "gcc") if not shutil.which(t)] + ([] if BASH else ["bash (not WSL's)"])
     if missing:
@@ -279,13 +301,63 @@ LVGL_MODULE = "lvgl"
 LVGL_OLD_NAMES = ("lvgl-micropython", "lvgl-circuitpython", "lvgl-bindings")
 
 
+def module_patches(name):
+    return sorted((REPO / "patches" / name).glob("*.patch"))
+
+
+def patch_series(patches):
+    digest = hashlib.sha256()
+    for patch in patches:
+        digest.update(patch.read_bytes())
+    return "Patch-Series: " + digest.hexdigest()[:16]
+
+
+def patched_on(dest, commit):
+    """Whether the checkout's HEAD is our local patch commit on top of `commit`."""
+    head = git_out(dest, "log", "-1", "--format=%s")
+    return head.startswith("PyDevices patches applied to ") and git_out(dest, "rev-parse", "HEAD^") == commit
+
+
+def patch_module(name, dest, commit):
+    """patches/<name>/ applied to a module checkout we cloned, as one local commit
+    on `commit` (the commit the lock pins). A module that is not ours and a fix
+    of ours that the pinned release doesn't carry yet go this way: the checkout
+    is then at the pin plus a recorded series, never at an edited tree. A
+    sibling checkout in the workspace wins as it is, and isn't touched."""
+    patches = module_patches(name)
+    if dest.is_symlink():
+        if patches:
+            say(f"{name}: {dest.resolve()} is a sibling checkout, so patches/{name}/ isn't applied to it; "
+                "it needs those fixes itself")
+        return
+    sid = patch_series(patches)
+    if patched_on(dest, commit):
+        if patches and sid in git_out(dest, "log", "-1", "--format=%b").splitlines():
+            return
+        run(["git", "-C", str(dest), "-c", "advice.detachedHead=false", "checkout", "-q", "--force", commit])
+    if not patches or git_out(dest, "rev-parse", "HEAD") != commit:
+        return
+    if git_out(dest, "status", "--porcelain", "--untracked-files=no"):
+        die(f"{dest} has local changes, so patches/{name}/ can't be applied to it: commit or discard them "
+            f"(git -C {dest} status), or delete {dest} to clone it again")
+    for patch in patches:
+        if subprocess.run(["git", "-C", str(dest), "apply", str(patch)]).returncode != 0:
+            die(f"{patch.relative_to(REPO)} does not apply to {name} {commit[:12]}")
+        say(f"{name}: applied {patch.relative_to(REPO)}")
+    run(["git", "-C", str(dest), "add", "-A"])
+    when = "2026-01-01T00:00:00+00:00"  # a fixed date, so the same series makes the same commit
+    run(["git", "-C", str(dest), "-c", "user.name=pydevices", "-c", "user.email=pydevices@local",
+         "commit", "-q", "-m", f"PyDevices patches applied to {name} {commit[:12]} (a local record, never pushed)", "-m", sid],
+        env={**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+
+
 def move_to_pin(name, url, commit, dest):
     """Check out `commit` in a module checkout that build_mp.py cloned, when it
     is somewhere else. Local changes or a pin that can't be fetched stop the
     build: building the old code under the new commit's name is what this
     prevents."""
     have = git_out(dest, "rev-parse", "HEAD")
-    if not have or have == commit:
+    if not have or have == commit or patched_on(dest, commit):
         return
     if git_out(dest, "status", "--porcelain", "--untracked-files=no"):
         die(f"{dest} is at {have[:12]}, not at {pins.LOCK}'s {commit[:12]}, and has local changes that "
@@ -303,14 +375,15 @@ def ensure_modules(ws):
     for name, url, commit, _ in (p for p in lock().values() if p.group == "modules"):
         dest = MODULES_DIR / name
         if dest.is_symlink():
+            patch_module(name, dest, commit)
             continue
         if dest.exists():
             move_to_pin(name, url, commit, dest)
-            continue
-        if ws and (ws / name).is_dir():
+        elif ws and (ws / name).is_dir():
             link(dest, ws / name)
         else:
             clone_at(url, commit, dest)
+        patch_module(name, dest, commit)
 
 
 def refuse_old_lvgl_names(names):
@@ -352,7 +425,9 @@ def lvgl_checkout(ws):
             return dest.resolve()
         dest.unlink()
     elif dest.is_dir():
-        if git_out(dest, "rev-parse", "HEAD") == commit and (dest / "lvgl" / "lvgl.h").is_file():
+        if (git_out(dest, "rev-parse", "HEAD") == commit or patched_on(dest, commit)) \
+                and (dest / "lvgl" / "lvgl.h").is_file():
+            patch_module(LVGL_REPO, dest, commit)
             return dest.resolve()
         say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
         shutil.rmtree(dest)
@@ -388,6 +463,7 @@ def lvgl_checkout(ws):
     # LVGL 9.6 keeps its public headers in include/, beside src/.
     sparse(part / "lvgl", lvgl_url, lvgl_sha[0], ["include", "src"])
     part.rename(dest)
+    patch_module(LVGL_REPO, dest, commit)
     return dest.resolve()
 
 
@@ -780,7 +856,7 @@ def off_pin(name, real, commit):
     image named for the current commit; this line is how you find out."""
     p = lock().get(name)
     want = p.ref if p and not p.download else None
-    if not want or not commit or commit == want:
+    if not want or not commit or commit == want or patched_on(real, want):
         return None
 
     def git_ok(*a):
@@ -2468,6 +2544,8 @@ def main():
         variant = choose("Variant:", variants(port, board), allow_none=True)
     if variant and variant not in variants(port, board):
         die(f"no variant '{variant}' (have: {', '.join(variants(port, board)) or 'none'})")
+    if port == "stm32":
+        check_plugin_headers("arm-none-eabi-gcc")
     if args.flash and port != "esp32":
         die("--flash is for esp32")
     if args.coredump and port != "esp32":

@@ -1,0 +1,40 @@
+Subject: [PATCH] ndarray: print shape with an int, not a size_t.
+
+mp_printf's %d takes an int, and ulab passes it a size_t. MicroPython's printf
+check (the mp_printf plugin) refuses that when it builds for Windows, where
+size_t is 64 bits and int is 32. Cast the shapes to int.
+---
+diff --git a/code/ndarray.c b/code/ndarray.c
+index 361d664..3f7aef1 100644
+--- a/code/ndarray.c
++++ b/code/ndarray.c
+@@ -385,12 +385,12 @@ void ndarray_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t ki
+             mp_print_str(print, ", shape=(");
+             #if ULAB_MAX_DIMS > 1
+             for(uint8_t ndim = self->ndim; ndim > 1; ndim--) {
+-                mp_printf(MP_PYTHON_PRINTER, "%d,", self->shape[ULAB_MAX_DIMS - ndim]);
++                mp_printf(MP_PYTHON_PRINTER, "%d,", (int)self->shape[ULAB_MAX_DIMS - ndim]);
+             }
+             #else
+-            mp_printf(MP_PYTHON_PRINTER, "%d,", self->shape[0]);
++            mp_printf(MP_PYTHON_PRINTER, "%d,", (int)self->shape[0]);
+             #endif
+-            mp_printf(MP_PYTHON_PRINTER, "%d)", self->shape[ULAB_MAX_DIMS - 1]);
++            mp_printf(MP_PYTHON_PRINTER, "%d)", (int)self->shape[ULAB_MAX_DIMS - 1]);
+         }
+     } else {
+         #if ULAB_MAX_DIMS > 3
+@@ -2068,10 +2068,10 @@ mp_obj_t ndarray_info(mp_obj_t obj_in) {
+     mp_printf(MP_PYTHON_PRINTER, "class: ndarray\n");
+     mp_printf(MP_PYTHON_PRINTER, "shape: (");
+     if(ndarray->ndim == 1) {
+-        mp_printf(MP_PYTHON_PRINTER, "%d,", ndarray->shape[ULAB_MAX_DIMS-1]);
++        mp_printf(MP_PYTHON_PRINTER, "%d,", (int)ndarray->shape[ULAB_MAX_DIMS-1]);
+     } else {
+-        for(uint8_t i=0; i < ndarray->ndim-1; i++) mp_printf(MP_PYTHON_PRINTER, "%d, ", ndarray->shape[i]);
+-        mp_printf(MP_PYTHON_PRINTER, "%d", ndarray->shape[ULAB_MAX_DIMS-1]);
++        for(uint8_t i=0; i < ndarray->ndim-1; i++) mp_printf(MP_PYTHON_PRINTER, "%d, ", (int)ndarray->shape[i]);
++        mp_printf(MP_PYTHON_PRINTER, "%d", (int)ndarray->shape[ULAB_MAX_DIMS-1]);
+     }
+     mp_printf(MP_PYTHON_PRINTER, ")\n");
+     mp_printf(MP_PYTHON_PRINTER, "strides: (");
