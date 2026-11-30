@@ -905,6 +905,11 @@ def frozen_manifest(port, board, variant):
     return MODULES_DIR / "manifest.py"
 
 
+#: What emptying a build folder for a fresh start keeps: its record, and the
+#: manifest make was already given.
+KEEP_ON_WIPE = ("omnipython-build.json", "frozen-manifest-top.py")
+
+
 def top_manifest(build, manifest):
     """The manifest make is given: the build's own, then modules/firmware_info.py,
     which has to come last to see everything the build freezes and compiles."""
@@ -3067,7 +3072,7 @@ def main():
             grown = (build / M4_SLOT_MK).exists()
             if grown and args.no_autosize:
                 for entry in build.iterdir():
-                    if entry.name != "omnipython-build.json":
+                    if entry.name not in KEEP_ON_WIPE:
                         shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
                 say(f"--no-autosize: {build} had taken the M4 core's flash; wiped, building in 1,280 KB.")
                 grown = False
@@ -3098,7 +3103,7 @@ def main():
                 say("  program beside it. Build with --no-autosize to stop here instead.\n")
                 # OpenAMP's settings change what every object was compiled with.
                 for entry in build.iterdir():
-                    if entry.name != "omnipython-build.json":
+                    if entry.name not in KEEP_ON_WIPE:
                         shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
                 grown = True
             stm32_grown = grown and rc == 0

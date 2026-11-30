@@ -206,6 +206,12 @@ class TopManifest(unittest.TestCase):
             self.assertEqual(lines[1], 'include("/repo/variants/x/manifest.py")')
             self.assertEqual(lines[2], 'include("%s")' % (REPO / "modules" / "firmware_info.py").as_posix())
 
+    def test_a_fresh_start_keeps_it(self):
+        # The GIGA's autosize empties its build folder and runs make again with the same FROZEN_MANIFEST.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = build_mp.top_manifest(Path(tmp) / "build", Path("/repo/manifest.py"))
+            self.assertIn(path.name, build_mp.KEEP_ON_WIPE)
+
 
 MICROPYTHON = next(
     (p for p in (REPO / "micropython", REPO.parent / "micropython", REPO.parent.parent / "pydevices" / "micropython")
