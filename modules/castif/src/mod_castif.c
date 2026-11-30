@@ -14,6 +14,13 @@
 //   c = castif.Cast(w, h, canvas_w=1280, canvas_h=720, fps=30, bitrate=3_000_000)
 //   c.start(framebuffer, sink_ip, dst_port, src_port)   # after RTSP PLAY
 //   c.stats(); c.force_idr(); c.set_bitrate(n); c.set_fps(n); c.stop()
+//
+// Or frames handed over one at a time, a camera's straight from its scaler:
+//
+//   c = castif.Cast(1280, 720, fps=30, yuv420=True)
+//   c.start(None, sink_ip, dst_port, src_port)
+//   buf = c.buffer()                                  # None while the task holds the last one
+//   if buf is not None and camera.capture_scaled(buf, 1280, 720, yuv420=True): c.offer()
 
 #include <string.h>
 #include "py/runtime.h"
@@ -123,6 +130,17 @@ typedef struct _castif_obj_t {
     volatile uint32_t last_len;
     volatile int last_type;
     volatile uint32_t mfps;       // measured fps * 1000
+    // offered frames (start(None, ...)): two buffers, the task encodes front
+    // while the app fills back; offer() swaps them through `fresh`
+    bool yuv;                     // the buffers hold the encoder's own YUV420
+    bool offered;                 // this cast takes offered frames, not a framebuffer it reads
+    uint8_t *front, *back;
+    uint32_t frame_bytes;
+    volatile bool want;           // back is free for the app to fill
+    volatile bool fresh;          // back holds a frame the task hasn't taken
+    bool lent;                    // buffer() handed back out; offer() may follow
+    bool have_frame;              // front holds a real frame
+    volatile uint32_t offers;
 } castif_obj_t;
 
 // ---- RTP (7 TS packets per RTP, payload type 33) -------------------------
@@ -336,20 +354,49 @@ static void pace_audio(castif_obj_t *c, int64_t now) {
 
 // ---- the streaming task (core 0) -----------------------------------------
 
+// Offered frames: the newest one is encoded as soon as it comes, no sooner
+// than fps allows, and the last one again after max_skip_us with nothing new
+// (or at once for a keyframe), so a sink never calls the stream stalled.
+static bool offered_due(castif_obj_t *c, int64_t now, int64_t last_enc) {
+    if (c->fresh && now - last_enc >= (int64_t)c->frame_us * 9 / 10) {
+        return true;
+    }
+    if (!c->have_frame && !c->fresh) {
+        return false;
+    }
+    return c->want_idr || (c->max_skip_us && now - last_enc >= (int64_t)c->max_skip_us);
+}
+
 static void cast_task(void *arg) {
     castif_obj_t *c = (castif_obj_t *)arg;
     int64_t next = esp_timer_get_time();
     int64_t win_t0 = next;
+    int64_t last_enc = 0;
     uint32_t win_frames = 0;
     while (c->running) {
         int64_t now = esp_timer_get_time();
-        if (now < next) {
+        if (c->offered ? !offered_due(c, now, last_enc) : now < next) {
             if (c->audio_on) pace_audio(c, now);
-            vTaskDelay(1);
+            // offer() wakes the task, so a frame is taken within a tick at most
+            ulTaskNotifyTake(pdTRUE, 1);
             continue;
         }
         next += c->frame_us;
         if (now - next > 200000) next = now;        // don't chase a big backlog
+        const uint8_t *src = c->fb;
+        if (c->offered) {
+            if (c->fresh && now - last_enc >= (int64_t)c->frame_us * 9 / 10) {
+                uint8_t *t = c->front;
+                c->front = c->back;
+                c->back = t;
+                c->fresh = false;
+                c->have_frame = true;
+                __sync_synchronize();
+                c->want = true;
+            }
+            src = c->front;
+            last_enc = now;
+        }
         // controls
         if (c->new_bitrate > 0) {
             h264enc_set_bitrate(c->enc, (uint32_t)c->new_bitrate);
@@ -363,7 +410,7 @@ static void cast_task(void *arg) {
         // one wall clock for both tracks: this tick's PTS in 90 kHz ticks
         uint32_t pts = 90000 + (uint32_t)(((now - c->t0) * 9) / 100);
         int skip = 0;
-        if (c->max_skip_us) {
+        if (c->max_skip_us && !c->offered) {
             const uint32_t *w = (const uint32_t *)(const void *)c->fb;
             uint32_t words = c->fb_len / 4;
             uint32_t hsh = 2166136261u;
@@ -383,7 +430,8 @@ static void cast_task(void *arg) {
             const uint8_t *au;
             uint32_t au_len;
             bool key;
-            int err = h264enc_encode(c->enc, c->fb, &au, &au_len, &key);
+            int err = c->yuv ? h264enc_encode_yuv(c->enc, src, &au, &au_len, &key)
+                : h264enc_encode(c->enc, src, &au, &au_len, &key);
             uint32_t ppa_us, enc_us;
             h264enc_timing(c->enc, &ppa_us, &enc_us);
             c->ppa_us = ppa_us;
@@ -421,7 +469,7 @@ static void cast_task(void *arg) {
 // ---- Python API ----------------------------------------------------------
 
 static mp_obj_t castif_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    enum { ARG_width, ARG_height, ARG_canvas_w, ARG_canvas_h, ARG_fps, ARG_gop, ARG_bitrate, ARG_qp_min, ARG_qp_max, ARG_out_size, ARG_audio };
+    enum { ARG_width, ARG_height, ARG_canvas_w, ARG_canvas_h, ARG_fps, ARG_gop, ARG_bitrate, ARG_qp_min, ARG_qp_max, ARG_out_size, ARG_audio, ARG_yuv420 };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_width, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_height, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -434,10 +482,12 @@ static mp_obj_t castif_make_new(const mp_obj_type_t *type, size_t n_args, size_t
         { MP_QSTR_qp_max, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 45} },
         { MP_QSTR_out_size, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_audio, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
+        { MP_QSTR_yuv420, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed), allowed, args);
     int w = args[ARG_width].u_int, h = args[ARG_height].u_int;
+    bool yuv = args[ARG_yuv420].u_bool;
     if (w < 80 || w > 1920 || h < 80 || h > 2032 || (w & 15) || (h & 15)) {
         mp_raise_ValueError(MP_ERROR_TEXT("width/height multiples of 16, 80..1920 x 80..2032"));
     }
@@ -445,6 +495,10 @@ static mp_obj_t castif_make_new(const mp_obj_type_t *type, size_t n_args, size_t
     int ch = args[ARG_canvas_h].u_int ? args[ARG_canvas_h].u_int : h;
     if (cw < w || ch < h || (cw & 15) || (ch & 15) || cw > 1920 || ch > 2032) {
         mp_raise_ValueError(MP_ERROR_TEXT("canvas multiple of 16 and at least the picture"));
+    }
+    if (yuv && (cw != w || ch != h)) {
+        // the encoder reads a YUV420 frame as it is: nothing centres it on a canvas
+        mp_raise_ValueError(MP_ERROR_TEXT("yuv420 frames fill the stream: no canvas"));
     }
     castif_obj_t *self = mp_obj_malloc_with_finaliser(castif_obj_t, type);
     memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(castif_obj_t) - sizeof(mp_obj_base_t));
@@ -456,9 +510,11 @@ static mp_obj_t castif_make_new(const mp_obj_type_t *type, size_t n_args, size_t
     if (tsmux_new == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castif: needs the tsmux module in this firmware"));
     }
-    if (h264enc_open == NULL) {
+    if (h264enc_open == NULL || (yuv && h264enc_encode_yuv == NULL)) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castif: needs the h264enc module in this firmware"));
     }
+    self->yuv = yuv;
+    self->frame_bytes = (uint32_t)w * h * (yuv ? 3 : 4) / 2;
     const char *why = h264enc_open(&self->enc, w, h, cw, ch, args[ARG_fps].u_int, args[ARG_gop].u_int,
         args[ARG_bitrate].u_int, args[ARG_qp_min].u_int, args[ARG_qp_max].u_int, (uint32_t)args[ARG_out_size].u_int);
     if (why != NULL) {
@@ -483,10 +539,25 @@ static mp_obj_t castif_make_new(const mp_obj_type_t *type, size_t n_args, size_t
 static mp_obj_t castif_start(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     castif_obj_t *self = MP_OBJ_TO_PTR(pos_args[0]);
     if (self->task) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("already casting"));
-    mp_buffer_info_t fb;
-    mp_get_buffer_raise(pos_args[1], &fb, MP_BUFFER_READ);
-    if (fb.len < (uint32_t)self->w * self->h * 2) {
-        mp_raise_ValueError(MP_ERROR_TEXT("framebuffer too small"));
+    if (!self->enc) mp_raise_ValueError(MP_ERROR_TEXT("castif: closed"));
+    bool offered = pos_args[1] == mp_const_none;
+    mp_buffer_info_t fb = {0};
+    if (offered) {
+        if (!self->front) {
+            // the PPA writes these and the encoder reads them by DMA, so they
+            // start on 128 bytes (a cache line is 64)
+            self->front = heap_caps_aligned_calloc(128, 1, self->frame_bytes, MALLOC_CAP_SPIRAM);
+            self->back = heap_caps_aligned_calloc(128, 1, self->frame_bytes, MALLOC_CAP_SPIRAM);
+            if (!self->front || !self->back) {
+                mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("castif: frame buffers"));
+            }
+        }
+    } else {
+        if (self->yuv) mp_raise_ValueError(MP_ERROR_TEXT("castif: a yuv420 cast takes offered frames: start(None, ...)"));
+        mp_get_buffer_raise(pos_args[1], &fb, MP_BUFFER_READ);
+        if (fb.len < (uint32_t)self->w * self->h * 2) {
+            mp_raise_ValueError(MP_ERROR_TEXT("framebuffer too small"));
+        }
     }
     const char *ip = mp_obj_str_get_str(pos_args[2]);
     int dst_port = mp_obj_get_int(pos_args[3]);
@@ -494,9 +565,12 @@ static mp_obj_t castif_start(size_t n_args, const mp_obj_t *pos_args, mp_map_t *
     #if CASTIF_NO_NETWORK
     mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castif: this firmware has no network"));
     #endif
-    self->fb_obj = pos_args[1];
-    self->fb = fb.buf;
-    self->fb_len = fb.len;
+    self->offered = offered;
+    self->fb_obj = offered ? MP_OBJ_NULL : pos_args[1];
+    self->fb = offered ? NULL : fb.buf;
+    self->fb_len = offered ? 0 : fb.len;
+    self->fresh = false; self->lent = false; self->have_frame = false; self->offers = 0;
+    self->want = offered;
     self->sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (self->sock < 0) mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castif: socket"));
     int one = 1;
@@ -552,9 +626,54 @@ static mp_obj_t castif_stop(mp_obj_t self_in) {
     }
     self->fb_obj = MP_OBJ_NULL;
     self->fb = NULL;
+    self->want = false;
+    self->lent = false;
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(castif_stop_obj, castif_stop);
+
+// buffer() -> the frame to fill next, or None while the task still holds the
+// last one (or no cast takes offered frames now)
+static mp_obj_t castif_buffer(mp_obj_t self_in) {
+    castif_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (!self->running || !self->offered || !self->want) {
+        return mp_const_none;
+    }
+    self->lent = true;
+    // writable, so a camera's scaler can fill it
+    return mp_obj_new_memoryview('B' | MP_OBJ_ARRAY_TYPECODE_FLAG_RW, self->frame_bytes, self->back);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(castif_buffer_obj, castif_buffer);
+
+// offer() hands over the buffer() you filled; offer(frame) copies one in.
+// True when taken.
+static mp_obj_t castif_offer(size_t n_args, const mp_obj_t *args) {
+    castif_obj_t *self = MP_OBJ_TO_PTR(args[0]);
+    if (!self->running || !self->offered || !self->want) {
+        return mp_const_false;
+    }
+    if (n_args > 1) {
+        mp_buffer_info_t b;
+        mp_get_buffer_raise(args[1], &b, MP_BUFFER_READ);
+        if (b.len < self->frame_bytes) {
+            mp_raise_ValueError(MP_ERROR_TEXT("castif: frame too small"));
+        }
+        if (b.buf != self->back) {
+            memcpy(self->back, b.buf, self->frame_bytes);
+        }
+    } else if (!self->lent) {
+        mp_raise_ValueError(MP_ERROR_TEXT("castif: offer() without a frame needs buffer() first"));
+    }
+    self->lent = false;
+    self->want = false;
+    __sync_synchronize();
+    self->fresh = true;
+    self->offers++;
+    TaskHandle_t t = self->task;
+    if (t) xTaskNotifyGive(t);
+    return mp_const_true;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(castif_offer_obj, 1, 2, castif_offer);
 
 static mp_obj_t castif_force_idr(mp_obj_t self_in) {
     castif_obj_t *self = MP_OBJ_TO_PTR(self_in);
@@ -688,6 +807,7 @@ static mp_obj_t castif_stats(mp_obj_t self_in) {
     PUT(MP_QSTR_length, self->last_len);
     PUT(MP_QSTR_frame_type, self->last_type);
     PUT(MP_QSTR_running, self->running);
+    PUT(MP_QSTR_offers, self->offers);
     #undef PUT
     return d;
 }
@@ -700,6 +820,8 @@ static mp_obj_t castif_close(mp_obj_t self_in) {
     if (self->mux) { tsmux_free(self->mux); self->mux = NULL; }
     if (self->audio_ring) { heap_caps_free(self->audio_ring); self->audio_ring = NULL; }
     if (self->tap_in) { heap_caps_free(self->tap_in); self->tap_in = NULL; }
+    if (self->front) { heap_caps_free(self->front); self->front = NULL; }
+    if (self->back) { heap_caps_free(self->back); self->back = NULL; }
     self->tap = MP_OBJ_NULL;
     return mp_const_none;
 }
@@ -708,6 +830,8 @@ static MP_DEFINE_CONST_FUN_OBJ_1(castif_close_obj, castif_close);
 static const mp_rom_map_elem_t castif_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&castif_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_stop), MP_ROM_PTR(&castif_stop_obj) },
+    { MP_ROM_QSTR(MP_QSTR_buffer), MP_ROM_PTR(&castif_buffer_obj) },
+    { MP_ROM_QSTR(MP_QSTR_offer), MP_ROM_PTR(&castif_offer_obj) },
     { MP_ROM_QSTR(MP_QSTR_force_idr), MP_ROM_PTR(&castif_force_idr_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_bitrate), MP_ROM_PTR(&castif_set_bitrate_obj) },
     { MP_ROM_QSTR(MP_QSTR_set_fps), MP_ROM_PTR(&castif_set_fps_obj) },

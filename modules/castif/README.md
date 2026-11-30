@@ -128,11 +128,29 @@ each frame you draw. The task never reads a frame you're still drawing.
 and times the PPA and the encoder. `stop()` stops serving. `close()` frees
 the encoder.
 
-## `castif.Cast(width, height, *, canvas_w=0, canvas_h=0, fps=30, gop=30, bitrate=3_000_000, qp_min=10, qp_max=45, out_size=0, audio=False)`
+## `castif.Cast(width, height, *, canvas_w=0, canvas_h=0, fps=30, gop=30, bitrate=3_000_000, qp_min=10, qp_max=45, out_size=0, audio=False, yuv420=False)`
 
 `start(framebuffer, sink_ip, dst_port, src_port)` begins sending, after the
 receiver has answered RTSP PLAY. The Wi-Fi Display session (discovery and
 RTSP) stays in Python, and is idle once PLAY is answered.
+
+A camera's frames can go to the encoder without being drawn. Start with
+`None` in place of the framebuffer, then fill `buffer()` and `offer()` it,
+as `Rtsp` takes them. With `yuv420=True` the frame is the encoder's own
+packed YUV420, which `capture_scaled(yuv420=True)` writes, so no pixel passes
+through the CPU and the task runs no conversion:
+
+```python
+cast = castif.Cast(1280, 720, fps=30, yuv420=True)
+cast.start(None, sink_ip, dst_port, src_port)      # after RTSP PLAY
+while True:
+    buf = cast.buffer()     # None while the task holds the last frame
+    if buf is not None and camera.capture_scaled(buf, 1280, 720, yuv420=True):
+        cast.offer()
+```
+
+Each offered frame is encoded as soon as it comes, at most `fps` a second,
+and the last one is sent again every `set_skip` while nothing new comes.
 
 While it runs, you can call `force_idr()`, `set_bitrate(n)` and
 `set_fps(n)`, and read counters from `stats()`. `stop()` ends it.
