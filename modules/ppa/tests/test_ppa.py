@@ -14,6 +14,7 @@ On every port (the software path):
 On the ESP32-P4 (ppa.HARDWARE), the PPA against the software path:
   4. rotate and mirror at the same size, RGB565: identical;
   5. a scale: PSNR >= 30 dB on a smooth picture (the PPA may interpolate);
+     approx=True fills its whole block and nothing around it;
   6. RGB888 / ARGB8888 / GRAY8 within +-1 a byte; YUY2 / UYVY / YUV420 within
      +-2 a byte; GRAY8 / YUY2 / UYVY / YUV420's round trip to RGB565 >= 35 dB
      against software's (software samples 4:2:0 chroma as the PPA does:
@@ -281,6 +282,31 @@ def main():
     expect_raises(OSError, lambda: ppa.srm(smooth, big_w, big_h, odd, 213, 100, hardware=True), "sixteenths")
     expect_raises(OSError, lambda: ppa.srm(smooth, big_w, big_h, bytearray(160 * 120 * 2 + 16)[16:], 160, 120, hardware=True), "aligned")
     print("213x100 (not a sixteenth): software by default, refused with a reason when hardware=True; an unaligned buffer likewise")
+    # approx=True: the next sixteenth up (11/16 and 7/16) from the centred 310x229 of the source,
+    # so the block is filled to its edges and nothing around it is touched
+    pic_w, pic_h, bx, by = 240, 120, 10, 10
+    hw = aligned(pic_w * pic_h * 2)
+    ppa.fill(hw, pic_w, pic_h, 0x00FF00)
+    assert ppa.srm(smooth, big_w, big_h, hw, pic_w, pic_h, x=bx, y=by, w=213, h=100, approx=True, hardware=True)
+    got = bytes(hw)[:pic_w * pic_h * 2]
+    mark = px(got, pic_w, 0, 0)
+    blk = bytearray(213 * 100 * 2)
+    outside = 0
+    for j in range(pic_h):
+        for i in range(pic_w):
+            v = px(got, pic_w, i, j)
+            if bx <= i < bx + 213 and by <= j < by + 100:
+                at = ((j - by) * 213 + i - bx) * 2
+                blk[at] = v & 0xFF
+                blk[at + 1] = v >> 8
+            elif v != mark:
+                outside += 1
+    assert outside == 0, outside
+    sw = bytearray(213 * 100 * 2)
+    ppa.srm(smooth, big_w, big_h, sw, 213, 100, src_rect=(5, 5, 310, 229), hardware=False)
+    p = psnr565(blk, sw)
+    print("213x100 with approx=True: fills the block, against software from the centred 310x229: %.1f dB (>= 30)" % p)
+    assert p >= 30
 
     print("== 6. the PPA: colour conversion, against software")
     for fmt, name in names.items():

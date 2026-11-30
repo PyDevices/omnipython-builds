@@ -89,10 +89,11 @@ The PPA has rules, and a call it can't do runs in software unless you asked
 for `hardware=True`. The PPA's rules are these:
 
 - It scales in steps of 1/16, so 320 to 640 (2) and 320 to 200 (10/16) are
-  fine, but 320 to 213 isn't. `approx=True` lets the PPA take the nearest step
-  instead and fill a little less of the block. cameraif's `capture_scaled`
-  does this, since a camera frame a few pixels short is better than one ten
-  times slower.
+  fine, but 320 to 213 isn't. `approx=True` lets the PPA take the next step
+  up instead and read a slightly smaller block from the middle of the source,
+  so the destination block is still filled to its edges with nothing
+  stretched. cameraif's `capture_scaled` does this, since a frame that loses a
+  few pixels at its edges is better than one ten times slower.
 - The destination buffer must start on a 64-byte boundary, a cache line, and
   a `bytearray`'s data is only 16-byte aligned. Allocate 64 bytes extra and
   hand over a `memoryview` slice that starts on the boundary, as

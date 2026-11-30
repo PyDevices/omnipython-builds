@@ -99,9 +99,10 @@ def srm(
         limited: Make YUV studio range (16 to 235), which is what a video
             encoder expects. Otherwise YUV is full range (0 to 255), which is
             what a JPEG holds.
-        approx: Let the PPA take the nearest 1/16 step when the scale is not
-            one, filling a little less of the block, instead of falling back
-            to software.
+        approx: When the scale is not a whole number of 1/16 steps, let the
+            PPA take the next step up and read a slightly smaller block from
+            the middle of the source, so the destination block is still filled
+            edge to edge, instead of falling back to software.
         hardware: None uses the PPA when it can, False never does, and True
             insists, raising OSError with the reason when it can't.
 

@@ -301,6 +301,11 @@ class Camera:
         your own needs 64 spare bytes and a memoryview that starts on the
         boundary (see ``examples/camera_zoom.py``).
 
+        The block is filled to its edges. The PPA scales in sixteenths, so
+        when the ratio isn't one it scales a little larger from a slightly
+        smaller part of the middle of the frame (or of `src_rect`), and a few
+        pixels at its edges are left out rather than the picture stretched.
+
         Args:
             dst: The destination buffer, `pic_w` x `pic_h` RGB565 (or
                 YUV420 with `yuv420`).
