@@ -40,8 +40,10 @@ Press a button to take a photo, then fetch it:
     mpremote ls
     mpremote cp :photo_001.jpg .
 
-Tested on: ESP32-P4X-EYE (OV2710 camera, 240x240 ST7789 SPI panel, the
-three buttons as the shutter) on OmniPython firmware v1.30.0-preview.322.
+Tested on: ESP32-P4X-EYE (OV2710 camera, 240x240 ST7789 SPI panel, its
+buttons as the shutter) and Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (IMX219
+camera, 720x720 MIPI-DSI panel, BOOT as the shutter), both on OmniPython
+firmware v1.30.0-preview.322.
 """
 
 import uctypes
