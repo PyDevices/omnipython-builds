@@ -6,7 +6,9 @@ set(PICOTTS_SVOX ${PICOTTS_DIR}/third_party/svox)
 # The esp32 port compiles user C modules with -Werror=all, and per-file flags
 # don't reach them there, so the SVOX engine (third-party code, left as it
 # came) builds through one small wrapper per file that turns its warnings off
-# and includes the original.
+# and includes the original. (overflow: the engine's two performance-evaluation
+# getters return -999 through an enum, which arm-none-eabi's short enums cut
+# to 25; nothing here calls them.)
 set(PICOTTS_WRAP ${CMAKE_CURRENT_BINARY_DIR}/picotts_svox)
 file(MAKE_DIRECTORY ${PICOTTS_WRAP})
 file(GLOB PICOTTS_SVOX_SRC ${PICOTTS_SVOX}/*.c)
@@ -22,7 +24,7 @@ foreach(src ${PICOTTS_SVOX_SRC})
               misleading-indentation parentheses empty-body
               int-in-bool-context array-bounds stringop-overflow address
               pointer-sign char-subscripts dangling-else switch format
-              shift-negative-value bool-operation)
+              shift-negative-value bool-operation overflow)
         string(APPEND body "#pragma GCC diagnostic ignored \"-W${w}\"\n")
     endforeach()
     string(APPEND body "#include \"${src}\"\n")
@@ -37,6 +39,10 @@ target_sources(usermod_picotts INTERFACE
 )
 target_include_directories(usermod_picotts INTERFACE ${PICOTTS_SVOX})
 target_compile_definitions(usermod_picotts INTERFACE PICO_PLATFORM=PICO_CIRCUITPY)
+# The rp2 port's QSTR pass reads compile definitions off the targets it names,
+# never through an INTERFACE library, so it preprocesses modpicotts.c without
+# the one above and stops in picopltf.h. Hand it the definition directly.
+list(APPEND MICROPY_CPP_DEF_EXTRA PICO_PLATFORM=PICO_CIRCUITPY)
 
 # --- which picotts this firmware was built from ---------------------------
 # Computed at build time from this repo's own git, never stored; "unknown" when

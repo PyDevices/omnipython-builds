@@ -40,6 +40,7 @@ your distribution's packages. On Debian or Ubuntu (WSL included):
 | unix | `pkg-config libsdl2-dev libffi-dev` (the desktop display) |
 | esp32 | `ninja-build python3-venv libusb-1.0-0` (ESP-IDF's installer checks the openocd it fetches, which needs libusb) |
 | rp2 | `gcc-arm-none-eabi libnewlib-arm-none-eabi` |
+| stm32 | `gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev` (MicroPython builds a format-checking plugin against the compiler's plugin headers, and those headers need GMP) |
 | windows, cross-built from Linux | `gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool libltdl-dev autoconf automake` (the binutils package has `windres`) |
 | webassembly | `nodejs` |
 
@@ -50,7 +51,7 @@ sudo apt-get update && sudo apt-get install -y git make cmake ninja-build \
     python3 python3-venv python3-pip libusb-1.0-0 gcc g++ pkg-config libffi-dev \
     libsdl2-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool \
     libltdl-dev autoconf automake \
-    gcc-arm-none-eabi libnewlib-arm-none-eabi nodejs
+    gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev nodejs
 ```
 
 Other distributions carry the same tools under their own names. A build for a
