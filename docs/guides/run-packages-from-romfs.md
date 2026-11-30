@@ -6,11 +6,10 @@ into RAM, so a program that only just fits from `/lib` has room to spare, and
 you don't build any firmware: you compile your `.py` files on your computer and
 write them to the partition.
 
-The ESP32 Audio Kit's firmware (`ESP32_GENERIC` `AUDIO_KIT`) has a 16 KB ROMFS
-partition: its firmware fills the rest of the 4 MB, so that is room for the
-kit's own drivers and about 14 KB of yours. A kit flashed with an older table
-(a 32 KB ROMFS at 0x3E0000) keeps its filesystem when you write the new table
-with the app, but the ROMFS moves: deploy your folder again after.
+The ESP32 Audio Kit's firmware (`ESP32_GENERIC` `AUDIO_KIT`) is built with
+ROMFS, but its firmware now fills its 4 MB up to the filesystem, so its table
+has no ROMFS partition. [Add one](#add-a-romfs-partition-to-a-board) and take
+the room from the filesystem.
 
 On the Arduino GIGA R1 the firmware's own Python lives in ROMFS, so
 your files go in beside it ([flash a board](flash-a-board.md#stm32-arduino-giga-r1-wifi)).
@@ -68,14 +67,13 @@ print(greenhouse.__file__)   # /rom/lib/greenhouse/__init__.mpy
 ```
 
 Deploying again replaces the whole partition, so keep the folder as the one
-copy of what's on it. On the Audio Kit that folder holds the kit's drivers
-(`board_config.py`, `board_peripherals`, `es8388`, `ft6x36`, `ili9341`) in its
-`lib` too. A file of the same name in `/lib` loses to the one in
-`/rom/lib`: delete it from `/lib`, or deploy without it.
+copy of what's on it. A board's drivers can go in its `lib` too. A file of
+the same name in `/lib` loses to the one in `/rom/lib`: delete it from `/lib`,
+or deploy without it.
 
 ## What it saves
 
-On the Audio Kit, importing `datetime` from micropython-lib (23 KB of Python)
+On an ESP32 Audio Kit with a ROMFS partition, importing `datetime` from micropython-lib (23 KB of Python)
 and a two-module package took this much of the heap:
 
 | From | Heap taken | Import time |
@@ -96,8 +94,15 @@ This needs one firmware build. On esp32, turn ROMFS on in the variant's
 list(APPEND MICROPY_DEF_BOARD MICROPY_VFS_ROM=1)
 ```
 
-and give its partition table a `romfs` row of subtype `0x8f`, as the Audio Kit's
-[`partitions.csv`](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/ESP32_GENERIC/AUDIO_KIT/partitions.csv)
-does. Take the room from the app partition, not the filesystem, and the board
-keeps its files when you flash the new table. [Add a board
+and give its partition table a `romfs` row of subtype `0x8f` between the app
+and the filesystem:
+
+```text
+romfs,    data, 0x8f,    0x3D6000, 0x4000,
+```
+
+Take the room from the app partition, not the filesystem, and the board keeps
+its files when you flash the new table. When the app has no room to spare, as
+on the Audio Kit, take it from the filesystem instead, and copy your files off
+first: the filesystem moves. [Add a board
 variant](add-a-board-variant.md) covers the rest.
