@@ -2536,7 +2536,7 @@ static mp_obj_t cameraif_capture_scaled(size_t n_args, const mp_obj_t *pos,
         .rotate = ((rot / 90) % 4 + 4) % 4 * 90,
         .mirror_x = a[ARG_mirror].u_bool,
         .swap = a[ARG_swap].u_bool,
-        .approx = true,     // the PPA's nearest sixteenth, as before: a preview stays in hardware
+        .approx = true,     // the next sixteenth up, from a centred source block: a preview stays in hardware
     };
     const char *why = ppa_mod_srm(pc, &op);
     if (why != NULL) {

@@ -49,8 +49,8 @@ typedef struct {
     bool mirror_x, mirror_y;
     bool swap;              // RGB565 source is big-endian
     bool yuv_limited;       // YUV is studio range (16..235) rather than full
-    bool approx;            // the PPA may scale by its nearest sixteenth, filling a
-                            // little less of the block, rather than leave it to software
+    bool approx;            // the PPA may scale by the next sixteenth up, from a centred
+                            // source block a little smaller, rather than leave it to software
 } ppa_mod_srm_t;
 
 typedef struct ppa_mod_client ppa_mod_client_t;

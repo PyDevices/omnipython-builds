@@ -112,12 +112,30 @@ static bool hw_scales_exactly(uint32_t n, uint32_t want, bool even_frag) {
     return n * i + n * f / 16 == want;
 }
 
-// Whether n pixels scaled toward want come out an odd number (YUV output:
-// even sixteenths).
-static bool hw_scaled_odd(uint32_t n, uint32_t want) {
-    float sc = (float)want / (float)n;
-    uint32_t i = (uint32_t)sc, f = (uint32_t)(sc * 16) & 14;
-    return (n * i + n * f / 16) & 1;
+// approx: the sixteenths k and the source span n that scale to exactly want,
+// so the block is filled to its edges. The PPA makes floor(n * k / 16) pixels
+// of n, so this takes the smallest k at or above want / span (whatever the
+// sixteenths truncate to fills too little) and the n, centred in the span,
+// that comes out at want; a few source pixels at the edges are the cost. step
+// is 2 where the source format reads pixels in pairs; even_frag where the
+// driver drops odd sixteenths (YUV output). 0 when nothing fits.
+static uint32_t hw_cover(uint32_t *off, uint32_t *span, uint32_t want, uint32_t step, bool even_frag) {
+    uint32_t k = (16 * want + *span - 1) / *span;
+    for (uint32_t end = k + 32; k <= end; k++) {
+        if (even_frag && (k & 1)) {
+            continue;
+        }
+        uint32_t n = (16 * want + k - 1) / k;
+        n += n % step;
+        for (; n <= *span && n * k < 16 * (want + 1); n += step) {
+            if (n * k / 16 == want) {
+                *off += ((*span - n) / 2) & ~(step - 1);
+                *span = n;
+                return k;
+            }
+        }
+    }
+    return 0;
 }
 
 static ppa_client_handle_t hw_client(ppa_client_handle_t *slot, ppa_operation_t type) {
@@ -203,18 +221,31 @@ static const char *hw_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) {
         return "the PPA scales in sixteenths, and this ratio isn't one (approx=True takes the nearest)";
     }
     uint32_t sx = op->sx, sy = op->sy;
-    if (yuv420) {
-        // YUV420 comes in 2x2 pixels: a scaled block of odd size never
-        // finishes. Trim the source a line at a time, from alternate ends,
-        // until what the sixteenths make of it is even.
-        uint32_t ow = turn ? bh : bw, oh = turn ? bw : bh;
-        for (int k = 0; k < 32 && hw_scaled_odd(sw, ow); k++) {
-            sx += k & 1;
-            sw--;
+    // rotation follows scaling: these make the rotated result fill the block
+    uint32_t ow = turn ? bh : bw, oh = turn ? bw : bh;
+    float scale_x = (float)ow / (float)sw, scale_y = (float)oh / (float)sh;
+    if (op->approx) {
+        // A ratio the sixteenths can't make: the next sixteenth up, from a
+        // centred source block a little smaller, so the scaled picture still
+        // fills the destination block (rounding down would leave its right
+        // and bottom edges unwritten). Even sizes come out even, as YUV420's
+        // 2x2 pixels need. Where no source span comes out right (a large
+        // upscale of pixel pairs), this says why and ppa falls back to software.
+        bool in420 = op->src_fmt == PPA_MOD_YUV420;
+        bool in422 = op->src_fmt == PPA_MOD_YUY2 || op->src_fmt == PPA_MOD_UYVY;
+        if (!hw_scales_exactly(sw, ow, yuv420 || yuv422)) {
+            uint32_t k = hw_cover(&sx, &sw, ow, in420 || in422 ? 2 : 1, yuv420 || yuv422);
+            if (k == 0) {
+                return "the PPA's sixteenths can't fill this block's width exactly";
+            }
+            scale_x = (float)k / 16;
         }
-        for (int k = 0; k < 32 && hw_scaled_odd(sh, oh); k++) {
-            sy += k & 1;
-            sh--;
+        if (!hw_scales_exactly(sh, oh, yuv420)) {
+            uint32_t k = hw_cover(&sy, &sh, oh, in420 ? 2 : 1, yuv420);
+            if (k == 0) {
+                return "the PPA's sixteenths can't fill this block's height exactly";
+            }
+            scale_y = (float)k / 16;
         }
     }
     ppa_color_range_t range = op->yuv_limited ? PPA_COLOR_RANGE_LIMIT : PPA_COLOR_RANGE_FULL;
@@ -238,9 +269,8 @@ static const char *hw_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) {
             .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601,
         },
         .rotation_angle = angles[rot],
-        // rotation follows scaling: these make the rotated result fill the block
-        .scale_x = (float)(turn ? bh : bw) / (float)sw,
-        .scale_y = (float)(turn ? bw : bh) / (float)sh,
+        .scale_x = scale_x,
+        .scale_y = scale_y,
         .mirror_x = op->mirror_x,
         .mirror_y = op->mirror_y,
         .byte_swap = op->swap && op->src_fmt == PPA_MOD_RGB565,

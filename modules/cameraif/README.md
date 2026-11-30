@@ -259,8 +259,10 @@ second pass. The block's size and edges must be even.
 `dst` should be cache-line aligned, since the PPA writes it by DMA. A panel
 framebuffer already is. A misaligned buffer still gets the right picture, but
 from ppa's software path, about 15 times slower. The PPA scales in sixteenths,
-so a ratio it can't make exactly fills a few pixels less of the block rather
-than leaving the preview to software.
+so for a ratio it can't make exactly it takes the next sixteenth up and reads
+a slightly smaller block from the middle of the frame: the block is filled to
+its edges, nothing is stretched, and a few pixels at the frame's edges are
+left out, rather than leaving the preview to software.
 
 **`capture_yuy2(buf, width, height, timeout=1000)`**
 
