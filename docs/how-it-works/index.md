@@ -44,7 +44,7 @@ MicroPython's or CircuitPython's licence, ESP-IDF's on esp32, micropython-lib's
 when the build froze any of it, and the NOTICE and licence files of each C
 module and frozen package that carries its own, with the projects each one
 vendors. Two builds with different modules carry different notices. They are
-deflated into the image, about 20 KB on a build with every module, and
+deflated into the image, about 16 KB on an ESP32-S3 build with every module (50 KB of text), and
 inflated only when a program asks.
 
 [`modules/firmware_info.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/firmware_info.py)
