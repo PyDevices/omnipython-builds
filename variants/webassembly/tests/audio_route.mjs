@@ -2,12 +2,16 @@
 // through Module.omnipythonBridge.route, before audio is on and while it runs,
 // and a speaker the browser refuses is reported once by routeError.
 //
+// Two gestures that start it at once (a click is a pointerdown and a
+// pointerup) open one microphone through one processor.
+//
 //   node variants/webassembly/tests/audio_route.mjs builds/webassembly/omnipython
 import path from "node:path";
 
 const dir = path.resolve(process.argv[2]);
 const sinks = [];
 const opened = [];
+let processors = 0;
 class FakeContext {
   constructor() { this.state = "suspended"; this.sinkId = ""; this.destination = {}; }
   async resume() { this.state = "running"; }
@@ -16,7 +20,7 @@ class FakeContext {
     sinks.push(id); this.sinkId = id;
   }
   createMediaStreamSource(stream) { return { stream, connect() {}, disconnect() {} }; }
-  createScriptProcessor() { return { connect() {}, disconnect() {} }; }
+  createScriptProcessor() { processors++; return { connect() {}, disconnect() {} }; }
 }
 globalThis.AudioContext = FakeContext;
 Object.defineProperty(globalThis, "navigator", {
@@ -52,7 +56,9 @@ else {
   if (!error || !error.includes("speaker")) fail("a refused speaker said " + error);
   if (bridge.routeError("out") !== null) fail("the error came back twice");
   await bridge.route("in", "mic");            // before the microphone is on: kept
-  await bridge.enableAudio(true);
+  await Promise.all([bridge.enableAudio(true), bridge.enableAudio(true)]);
+  await bridge.enableAudio(true);             // already recording: nothing new
+  if (processors !== 1) fail(processors + " processors record the microphone");
   await bridge.route("in", "");               // while recording: a new stream
   if (opened.join(" ") !== '{"deviceId":{"exact":"mic"}} true') fail("microphones opened " + opened.join(" "));
 }

@@ -505,18 +505,26 @@ mergeInto(LibraryManager.library, {
         await omnipython_route_out();
         await state.audioContext.resume();
         state.audioEnabled = state.audioContext.state === 'running';
-        if (microphone) {
-            await omnipython_open_microphone();
-            state.processor = state.audioContext.createScriptProcessor(1024, 2, 2);
-            state.processor.onaudioprocess = (event) => {
-                const channels = [];
-                for (let c = 0; c < event.inputBuffer.numberOfChannels; c++) channels.push(new Float32Array(event.inputBuffer.getChannelData(c)));
-                state.inputFrames.push({channels, rate:event.inputBuffer.sampleRate, offset:0});
-                if (state.inputFrames.length > 64) state.inputFrames.shift();
-            };
-            state.mediaNode.connect(state.processor);
-            state.processor.connect(state.audioContext.destination);
-            state.microphoneEnabled = true;
+        // One click is a pointerdown and a pointerup, and each can get here
+        // before the microphone is open: they share one opening, so the page
+        // records through one processor and every block arrives once.
+        if (microphone && !state.microphoneEnabled) {
+            state.microphoneOpening ||= (async () => {
+                await omnipython_open_microphone();
+                if (!state.processor) {
+                    state.processor = state.audioContext.createScriptProcessor(1024, 2, 2);
+                    state.processor.onaudioprocess = (event) => {
+                        const channels = [];
+                        for (let c = 0; c < event.inputBuffer.numberOfChannels; c++) channels.push(new Float32Array(event.inputBuffer.getChannelData(c)));
+                        state.inputFrames.push({channels, rate:event.inputBuffer.sampleRate, offset:0});
+                        if (state.inputFrames.length > 64) state.inputFrames.shift();
+                    };
+                    state.mediaNode.connect(state.processor);
+                    state.processor.connect(state.audioContext.destination);
+                }
+                state.microphoneEnabled = true;
+            })().finally(() => { state.microphoneOpening = null; });
+            await state.microphoneOpening;
         }
         return {audio:state.audioEnabled, microphone:state.microphoneEnabled};
     },
