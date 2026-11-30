@@ -489,7 +489,12 @@ mergeInto(LibraryManager.library, {
     $omnipython_open_microphone: async () => {
         const state = omnipython_state;
         const id = state.route.in;
-        const stream = await navigator.mediaDevices.getUserMedia({audio: id ? {deviceId: {exact: id}} : true});
+        // The signal as the microphone gives it, as a board's would: a
+        // browser's voice-call processing takes the page's own sound back
+        // out of the input (an instrument through effects comes and goes as
+        // the output plays), gates quiet passages and rides the level.
+        const raw = {echoCancellation:false, noiseSuppression:false, autoGainControl:false};
+        const stream = await navigator.mediaDevices.getUserMedia({audio: id ? {deviceId: {exact: id}, ...raw} : raw});
         if (state.mediaNode) { try { state.mediaNode.disconnect(); } catch (_) {} }
         if (state.mediaStream) { for (const track of state.mediaStream.getTracks()) track.stop(); }
         state.mediaStream = stream;
