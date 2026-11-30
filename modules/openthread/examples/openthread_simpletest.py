@@ -16,7 +16,8 @@ Run it:
 
     mpremote run openthread_simpletest.py
 
-Tested on:
+Tested on: Waveshare ESP32-S31-Touch-LCD-4.3C on OmniPython firmware
+v1.30.0-preview.322 built with openthread: leader on channel 25.
 """
 
 import time
