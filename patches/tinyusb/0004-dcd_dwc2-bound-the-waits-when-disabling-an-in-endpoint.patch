@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 01:30:00 -0600
+Subject: [PATCH] dcd_dwc2: bound the waits when disabling an IN endpoint.
+
+A SETUP that finds EP0 IN still enabled disables it from inside the
+interrupt handler (handle_rxflvl_irq, SETUP_DONE). edpt_disable() sets
+SNAK and polls DIEPINT for NAK effective with no bound. When the flag
+never comes the handler holds its CPU until the interrupt watchdog
+resets the chip. An ESP32-S3 core dump from such a reset, taken during
+a long WebREPL file transfer, has CPU1 in that poll with DIEPINT0 at
+0x2000 (NAK sent, no NAK effective) and EP0 IN still enabled.
+
+Patch 0001 clears NAK effective before setting SNAK. If NAK was already
+in effect, setting SNAK again is no transition and the flag isn't raised
+a second time. The poll now also takes DIEPCTL.NAKSTS as NAK in effect.
+
+Both IN-side polls (NAK effective, then EPENA dropping after EPDIS) are
+bounded at 10000 reads, as ST's HAL bounds them (Linux's dwc2 gadget
+gives the same waits 100 us and warns). Past the bound the endpoint is
+disabled anyway and its FIFO flushed.
+---
+diff --git a/src/portable/synopsys/dwc2/dcd_dwc2.c b/src/portable/synopsys/dwc2/dcd_dwc2.c
+index 8d21b06..056c7fe 100644
+--- a/src/portable/synopsys/dwc2/dcd_dwc2.c
++++ b/src/portable/synopsys/dwc2/dcd_dwc2.c
+@@ -360,6 +360,10 @@ static void edpt_activate(uint8_t rhport, const tusb_desc_endpoint_t* p_endpoint
+   dwc2->daintmsk |= TU_BIT(epnum + DAINT_SHIFT(dir));
+ }
+ 
++// How many times edpt_disable() reads an IN endpoint's registers waiting for NAK effective, then for the endpoint to
++// disable, before it goes on regardless: ST's HAL bound. A few milliseconds at most, far inside an interrupt watchdog.
++#define EDPT_DISABLE_POLLS 10000u
++
+ static void edpt_disable(uint8_t rhport, uint8_t ep_addr, bool stall) {
+   (void) rhport;
+ 
+@@ -380,9 +384,19 @@ static void edpt_disable(uint8_t rhport, uint8_t ep_addr, bool stall) {
+     } else {
+       // Stop transmitting packets and NAK IN xfers. NAK effective is a flag the interrupt handler leaves alone (see
+       // handle_ep_irq), so clear any earlier one first. The endpoint may also finish its transfer on its own meanwhile.
++      // NAK status counts too: when NAK was already in effect, setting SNAK again changes nothing, and NAK effective
++      // is not raised a second time.
++      //
++      // Both waits are bounded, as Linux's dwc2 driver and ST's HAL bound them. This runs inside the interrupt
++      // handler (on a SETUP that finds EP0 IN still enabled, for one), so a flag the core never raises held a CPU
++      // until the interrupt watchdog reset the chip. Past the bound the endpoint is disabled anyway.
+       dep->diepint = DIEPINT_INEPNE;
+       dep->diepctl |= DIEPCTL_SNAK;
+-      while ((dep->diepint & DIEPINT_INEPNE) == 0 && edpt_is_enabled(dep)) {}
++      for (uint32_t n = EDPT_DISABLE_POLLS; n != 0; n--) {
++        if ((dep->diepint & DIEPINT_INEPNE) || (dep->diepctl & DIEPCTL_NAKSTS) || !edpt_is_enabled(dep)) {
++          break;
++        }
++      }
+ 
+       // Disable the endpoint, and wait on its enable bit, which the core clears once it is disabled and the interrupt
+       // handler never writes. The endpoint disabled flag is no good to poll: the handler clears it whenever another
+@@ -392,7 +406,7 @@ static void edpt_disable(uint8_t rhport, uint8_t ep_addr, bool stall) {
+       } else {
+         dep->diepctl |= stall_mask;
+       }
+-      while (edpt_is_enabled(dep)) {}
++      for (uint32_t n = EDPT_DISABLE_POLLS; n != 0 && edpt_is_enabled(dep); n--) {}
+ 
+       dep->diepint = DIEPINT_EPDISD | DIEPINT_INEPNE;
+     }

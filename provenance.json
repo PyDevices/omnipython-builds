@@ -285,6 +285,9 @@
   },
   "0003-dcd_dwc2-esp32p4-device-interrupt-runs-from-iram-through-a-flash-erase.patch": {
    "sha256": "e8dec7da4b6b71e1cb4b9edeb9a42d4101660a4498aeaa850f79cb26b2545ac8"
+  },
+  "0004-dcd_dwc2-bound-the-waits-when-disabling-an-in-endpoint.patch": {
+   "sha256": "bde9e67d38fe33fe65d822ecd8d70a54f2901cfd8caeb3f8552a81525bd4b07d"
   }
  },
  "esp_hosted_patches": {}
