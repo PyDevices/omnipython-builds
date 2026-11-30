@@ -33,6 +33,8 @@
 
 static const char *TAG = "btclassic";
 
+static uint32_t write_room(void);
+
 #define MIN_RING_FRAMES 4096
 #define DEFAULT_VOLUME 100
 #define KEY_QUEUE 16
@@ -452,6 +454,81 @@ int btc_source_start(size_t ring_frames) {
     return BTC_OK;
 }
 
+// ---- the C sink (pcm_c_sink.h) ----
+//
+// A sink's ctx is the generation it was issued in. Stopping the source moves
+// the generation on, so every sink issued before answers -1 for good, and
+// then waits for the writes already inside to leave before the ring goes.
+// Both sides use sequentially consistent atomics: a write either sees the
+// new generation or is seen by the stop's wait.
+
+static uint32_t sink_gen = 1;
+static uint32_t sink_busy;
+static uint32_t sink_rate = 44100;
+static uint8_t sink_channels = 2;
+
+static bool sink_enter(void *ctx) {
+    __atomic_add_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+    if ((uint32_t)(uintptr_t)ctx != __atomic_load_n(&sink_gen, __ATOMIC_SEQ_CST) || !s.started) {
+        __atomic_sub_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+        return false;
+    }
+    return true;
+}
+
+static void sink_leave(void) {
+    __atomic_sub_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+}
+
+static int sink_write(void *ctx, const uint8_t *data, size_t len) {
+    if (!sink_enter(ctx)) {
+        return -1;
+    }
+    size_t frame = 2u * sink_channels;
+    size_t done = btc_source_write((const int16_t *)data, len / frame, sink_rate, sink_channels);
+    sink_leave();
+    return (int)(done * frame);
+}
+
+static int sink_space(void *ctx) {
+    if (!sink_enter(ctx)) {
+        return -1;
+    }
+    uint32_t out_rate = s.sample_rate ? s.sample_rate : 44100;
+    uint64_t frames = (uint64_t)write_room() * sink_rate / out_rate;
+    sink_leave();
+    return (int)(frames * 2u * sink_channels);
+}
+
+static void sink_close(void) {
+    __atomic_add_fetch(&sink_gen, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&sink_busy, __ATOMIC_SEQ_CST)) {
+        vTaskDelay(1);
+    }
+}
+
+int btc_source_c_sink(pcm_c_sink_t *out, uint32_t rate, uint8_t channels) {
+    if (!s.started) {
+        return BTC_ERR_STATE;
+    }
+    if (rate < 8000 || rate > 48000 || (channels != 1 && channels != 2)) {
+        return BTC_ERR_ARG;
+    }
+    sink_rate = rate;
+    sink_channels = channels;
+    memset(out, 0, sizeof(*out));
+    out->magic = PCM_C_SINK_MAGIC;
+    out->version = PCM_C_SINK_VERSION;
+    out->ctx = (void *)(uintptr_t)__atomic_load_n(&sink_gen, __ATOMIC_SEQ_CST);
+    out->write = sink_write;
+    out->space = sink_space;
+    out->rate = rate;
+    out->channels = channels;
+    out->bits = 16;
+    out->frame_bytes = 2u * channels;
+    return BTC_OK;
+}
+
 void btc_source_stop(void) {
     if (!s.started) {
         return;
@@ -463,6 +540,7 @@ void btc_source_stop(void) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
+    sink_close();
     s.started = false;
     wait_prof(ESP_A2D_INIT_SUCCESS, 2000);
     prof_state = PROF_PENDING;
@@ -543,6 +621,13 @@ int btc_source_stream(bool on) {
 
 // How many frames the writer may add now: up to half the ring and an
 // eighth of that, the reader's target plus half its slack.
+// The most a write can queue: half the ring and a little over, where the
+// reader holds it.
+static uint32_t write_cap(void) {
+    btc_ring_t *r = &s.ring;
+    return r->buf == NULL ? 0 : r->limit / 2 + r->limit / 16;
+}
+
 static uint32_t write_room(void) {
     btc_ring_t *r = &s.ring;
     if (r->buf == NULL) {
@@ -551,8 +636,13 @@ static uint32_t write_room(void) {
     // A restart waits for the reader, which drops what's there when the
     // stream starts again; until then the ring stays full and writes wait.
     uint32_t used = __atomic_load_n(&r->write_pos, __ATOMIC_ACQUIRE) - __atomic_load_n(&r->read_pos, __ATOMIC_ACQUIRE);
-    uint32_t cap = r->limit / 2 + r->limit / 16;
+    uint32_t cap = write_cap();
     return used < cap ? cap - used : 0;
+}
+
+uint32_t btc_source_writable(uint32_t rate) {
+    uint32_t out_rate = s.sample_rate ? s.sample_rate : 44100;
+    return (uint32_t)((uint64_t)write_cap() * rate / out_rate);
 }
 
 #define RS_CHUNK 128

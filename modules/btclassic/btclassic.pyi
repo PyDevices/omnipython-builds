@@ -877,7 +877,8 @@ class AudioSource:
     def stats(self) -> dict[str, int]:
         """Counters for the buffer, in frames: buffered, capacity,
         received (written), underruns (the stream found it empty and sent
-        silence), overruns, dropped and repeated."""
+        silence), overruns, dropped and repeated; and writable, the most a
+        write can queue, at the rate set on the source."""
     def link(self) -> dict:
         """The connection, as a dict.
 
@@ -907,6 +908,16 @@ class AudioSource:
     def running() -> bool:
         """A source is running, perhaps from before a soft reset. Asking
         starts nothing, where making an `AudioSource` would start one."""
+    def c_sink(self) -> bytes:
+        """A sink another native module writes this source's PCM to from
+        its own task, with no Python between: audiodev's audio pump plays a
+        graph to the speaker this way. It takes the `rate` and `channels`
+        set on the source, as `write` does, and stops taking sound when the
+        source stops.
+
+        Raises:
+            OSError: The source is stopped.
+        """
     def __enter__(self) -> AudioSource: ...
     def __exit__(self, *args: object) -> None:
         """`deinit`."""

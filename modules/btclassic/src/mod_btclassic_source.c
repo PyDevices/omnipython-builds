@@ -148,6 +148,17 @@ static mp_obj_t src_write(mp_obj_t self_in, mp_obj_t buf_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(src_write_obj, src_write);
 
+// c_sink() -> bytes: a pcm_c_sink_t (pcm_c_sink.h) for another native module,
+// such as audiodev's audio pump, to write this source's PCM from its own task.
+// It takes the rate and channels set on the source, as write does.
+static mp_obj_t src_c_sink(mp_obj_t self_in) {
+    src_check();
+    pcm_c_sink_t sink;
+    src_done(btc_source_c_sink(&sink, src_rate, src_channels));
+    return mp_obj_new_bytes((const byte *)&sink, sizeof(sink));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(src_c_sink_obj, src_c_sink);
+
 static mp_obj_t src_changes(mp_obj_t self_in) {
     return MP_OBJ_NEW_SMALL_INT(btc_source_changes());
 }
@@ -156,7 +167,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(src_changes_obj, src_changes);
 static mp_obj_t src_stats(mp_obj_t self_in) {
     btc_ring_stats_t st;
     btc_source_stats(&st);
-    mp_obj_t d = mp_obj_new_dict(7);
+    mp_obj_t d = mp_obj_new_dict(8);
     put(d, MP_QSTR_buffered, mp_obj_new_int_from_uint(st.buffered));
     put(d, MP_QSTR_capacity, mp_obj_new_int_from_uint(st.capacity));
     put(d, MP_QSTR_received, mp_obj_new_int_from_uint(st.received));
@@ -164,6 +175,7 @@ static mp_obj_t src_stats(mp_obj_t self_in) {
     put(d, MP_QSTR_overruns, mp_obj_new_int_from_uint(st.overruns));
     put(d, MP_QSTR_dropped, mp_obj_new_int_from_uint(st.dropped));
     put(d, MP_QSTR_repeated, mp_obj_new_int_from_uint(st.repeated));
+    put(d, MP_QSTR_writable, mp_obj_new_int_from_uint(btc_source_writable(src_rate)));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(src_stats_obj, src_stats);
@@ -422,6 +434,7 @@ static const mp_rom_map_elem_t src_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_track), MP_ROM_PTR(&src_track_obj) },
     { MP_ROM_QSTR(MP_QSTR_link), MP_ROM_PTR(&src_link_obj) },
     { MP_ROM_QSTR(MP_QSTR_running), MP_ROM_PTR(&src_running_obj) },
+    { MP_ROM_QSTR(MP_QSTR_c_sink), MP_ROM_PTR(&src_c_sink_obj) },
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&src_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
     { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&src_exit_obj) },
