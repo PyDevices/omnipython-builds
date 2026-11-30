@@ -214,7 +214,8 @@ CELLS = [
          modules="displayif,lvgl,audiodsp,audioif,ulab,usbhost,pygraphics,ttfio,jpegio,audiocomponents,audioeffects,"
                  "audioinstruments,iconkit,icons,micropython-lib,omnipython,palettes,pdwidgets",
          chip="stm32h747", offset=0x08040000, base=0x08000000, kind="stm32", deps="none"),
-    # Off by default: no board runs it yet.
+    # Off by default: no board runs it yet. With every module the image takes 3.6 of the 4 MB, so the
+    # build grows the firmware's part of the flash and the filesystem ends up 256 KB.
     dict(id="mp-pico2", label="Raspberry Pi Pico 2", interpreter="micropython", port="rp2",
          board="RPI_PICO2", variant=None, flash="4MB", modules="all",
          chip="rp2350", offset=None, kind="rp2", deps="none", autosize=True, optional=True),
