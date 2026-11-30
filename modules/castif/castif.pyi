@@ -255,6 +255,11 @@ class Cast:
     task reads the pump itself. The task keeps the track on the wall clock by
     dropping or inserting one 10 ms block at a time, never by jumping.
 
+    Or hand it frames one at a time: `start` with None in place of the
+    framebuffer, then fill `buffer` and `offer` it. Each frame is encoded as
+    soon as it comes, so a camera's scaler can write straight into the frame
+    the encoder reads, in the encoder's own YUV420 with ``yuv420=True``.
+
     Only one H.264 encoder exists, so a second `Cast`, an `Hls` or an
     `h264enc.Encoder` raises `OSError` while another has it.
     """
@@ -273,6 +278,7 @@ class Cast:
         qp_max: int = 45,
         out_size: int = 0,
         audio: bool = False,
+        yuv420: bool = False,
     ) -> None:
         """Open the encoder. Nothing is sent until `start`.
 
@@ -290,32 +296,63 @@ class Cast:
             out_size: The most bytes one access unit may take, as for
                 `h264enc.Encoder`. 0 sizes it for a keyframe of the canvas.
             audio: Carry a 48 kHz stereo LPCM track.
+            yuv420: Offered frames are the encoder's packed YUV420
+                (``width * height * 3 // 2`` bytes), as a camera's
+                ``capture_scaled(..., yuv420=True)`` writes them, rather than
+                RGB565. There is no canvas then, and `start` takes None.
 
         Raises:
-            ValueError: A size is out of range.
+            ValueError: A size is out of range, or a canvas was given with
+                `yuv420`.
             OSError: The H.264 encoder is busy, or `h264enc` or `tsmux` is
                 not in the firmware.
             MemoryError: A buffer did not fit.
         """
-    def start(self, framebuffer: bytes | bytearray | memoryview, sink_ip: str, dst_port: int, src_port: int, /) -> None:
+    def start(self, framebuffer: bytes | bytearray | memoryview | None, sink_ip: str, dst_port: int, src_port: int, /) -> None:
         """Begin sending, after the receiver has answered RTSP PLAY.
 
         Args:
             framebuffer: The RGB565 pixels to send, at least
                 `width * height * 2` bytes. The task reads it as it runs, so
-                keep it alive and draw into it.
+                keep it alive and draw into it. None: frames come through
+                `buffer` and `offer` instead.
             sink_ip: The receiver's address, such as "192.168.1.30".
             dst_port: The receiver's RTP port.
             src_port: The local port to send from.
 
         Raises:
             RuntimeError: It is already casting.
-            ValueError: The framebuffer is too small.
+            ValueError: The framebuffer is too small, or a `yuv420` cast was
+                given one.
             OSError: The socket can't be made or bound, or the firmware has
                 no network.
+            MemoryError: The two frame buffers for offered frames did not fit.
         """
     def stop(self) -> None:
         """End the cast."""
+    def buffer(self) -> memoryview | None:
+        """The frame to fill next, for a cast started with None.
+
+        Returns:
+            A writable memoryview of the frame, 128-byte aligned for the
+            scaler's DMA, or None while the task still holds the last one,
+            and when no cast is taking offered frames. A loop that waits on
+            it rests until the next frame is wanted.
+        """
+    def offer(self, frame: bytes | bytearray | memoryview | None = None, /) -> bool:
+        """Hand over the next frame.
+
+        With no argument, the `buffer` you filled; with one, a copy of
+        *frame*. The task encodes it as soon as the frame rate allows, and
+        sends the last one again every `set_skip` while nothing new comes.
+
+        Returns:
+            True when it was taken; False while the task holds the last one.
+
+        Raises:
+            ValueError: *frame* is too small, or there is no argument and no
+                `buffer` was taken.
+        """
     def force_idr(self) -> None:
         """Make the next frame an IDR frame, which a receiver joining late needs."""
     def set_bitrate(self, bps: int) -> None:
@@ -374,7 +411,8 @@ class Cast:
         Returns:
             A dict. Video: `frames`, `fps` (times 1000), `packets`, `sent`,
             `stalls`, `idr`, `skipped`, `length` and `frame_type` of the last
-            frame, and the times `enc_us`, `ppa_us` and `mux_us`. Audio:
+            frame, the times `enc_us`, `ppa_us` and `mux_us`, and
+            `offers`, the frames handed to `offer`. Audio:
             `audio_fed`, `audio_muxed`, `audio_underruns`, `audio_level`
             (blocks waiting), `audio_inserted`, `audio_dropped`,
             `audio_rejoins`, `audio_drift_ms` and `trim_ppm`. Tap: `tap_bytes`,
