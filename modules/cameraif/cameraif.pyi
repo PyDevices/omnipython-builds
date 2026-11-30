@@ -296,7 +296,10 @@ class Camera:
 
         Needs `ppa` in the firmware. The destination is the whole picture plus
         the block to write inside it, so a preview can hand over its scanout
-        buffer. It should start on a cache line, or the scale runs in software.
+        buffer. It must start on a cache line (64 bytes on the P4), or the call
+        raises ValueError: a panel's buffer already does, and a bytearray of
+        your own needs 64 spare bytes and a memoryview that starts on the
+        boundary (see ``examples/camera_zoom.py``).
 
         Args:
             dst: The destination buffer, `pic_w` x `pic_h` RGB565 (or

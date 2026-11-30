@@ -1,41 +1,50 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Preview the camera on the panel and take a photo with the BOOT button.
+"""Preview the camera on the screen and take a photo with a button.
 
-Point the camera at something and press the BOOT button, and a JPEG appears
-on the board's filesystem. Press again for another. The board_config module
-publishes the BOOT button as ``boot_button``, a plain input. This program wraps
-it in ``GPIOButtons``, and ``appdev`` turns that into ordinary KEYDOWN events,
-the same ones a USB keyboard would produce, so nothing here depends on which
-GPIO the button is.
+Point the camera at something and press a button, and a JPEG appears on the
+board's filesystem. Press again for another. ``appdev`` turns the board's
+buttons into ordinary KEYDOWN events, the same ones a USB keyboard would
+produce, and any key-down takes the photo, so nothing here depends on which
+GPIO a button is. A board whose board_config publishes a ``keypad`` (the
+ESP32-P4X-EYE's three buttons) gets it without asking; a board that only
+publishes its BOOT button as ``boot_button`` has it wrapped in
+``GPIOButtons`` below.
 
 ``appdev`` is the scheduler. It polls the inputs, dispatches the events and
 keeps the program alive after the last line runs, so there is no ``while
 True`` here. The preview runs on ``app.every()`` because repainting is
 periodic work, and the shutter on ``app.on()`` because it happens when it
-happens. Anything drawn must be followed by ``display_drv.show()``, which puts
-the back buffer on the glass. The shutter handler only sets a flag, and the
-next tick does the work, so all camera use stays in one place.
+happens. A panel with its own framebuffer (a MIPI-DSI or RGB panel) takes the
+preview straight into its scanout buffer; a small SPI screen gets it through a
+buffer of the program's own and ``blit_rect()``. Either way,
+``display_drv.show()`` puts it on the glass. The shutter handler only sets a
+flag, and the next tick does the work, so all camera use stays in one place.
 
-Hold the button for a moment: a preview frame costs about 54 ms, so the
-button is read a handful of times a second, and a very quick tap can fall
+Hold the button for a moment: a preview frame takes tens of milliseconds, so
+the button is read a handful of times a second, and a very quick tap can fall
 between two reads. Ctrl-C can't stop the program, because ``appdev`` drives it
 from a hardware timer. Press the board's reset button instead.
 
-Needs: an ESP32-P4 board with a MIPI-CSI camera, a display and a BOOT
-button, set up in board_config, firmware built with cameraif, and the
-``appdev`` and ``keypad_gpio`` modules.
+Needs: an ESP32-P4 board with a MIPI-CSI camera, a display, and a button
+(a ``keypad`` or a ``boot_button``) set up in board_config, firmware built
+with cameraif, and the ``appdev`` and ``keypad_gpio`` modules.
 
 Run it:
 
     mpremote run camera_still.py
 
-Press BOOT to take a photo, then fetch it:
+Press a button to take a photo, then fetch it:
 
     mpremote ls
     mpremote cp :photo_001.jpg .
+
+Tested on: ESP32-P4X-EYE (OV2710 camera, 240x240 ST7789 SPI panel, the
+three buttons as the shutter) on OmniPython firmware v1.30.0-preview.322.
 """
+
+import uctypes
 
 import appdev
 import board_config
@@ -52,14 +61,34 @@ PREVIEW_MS = 100  # milliseconds between preview frames
 app = appdev.App(board_config)
 cam = board_config.camera
 
-# BOOT as a key: the board hands over the raw input, and this app decides it
-# is the shutter.
-shutter_button = GPIOButtons({"shutter": (board_config.boot_button, keys.K_LCTRL)})
-app.add_keypad(shutter_button.read)
+# BOOT as a key, on a board that publishes it: the board hands over the raw
+# input, and this app decides it is the shutter. A board keypad is already
+# added by appdev.App.
+boot_button = getattr(board_config, "boot_button", None)
+if boot_button is not None:
+    shutter_button = GPIOButtons({"shutter": (boot_button, keys.K_LCTRL)})
+    app.add_keypad(shutter_button.read)
 
-# The panel's own scanout buffer. capture_scaled() scales the camera frame
-# into it with the PPA, by DMA, so the live view costs the CPU one call.
-framebuffer = display.framebuffers()[0]
+# Where the preview goes. On a panel with a framebuffer it is the panel's own
+# scanout buffer: capture_scaled() scales the camera frame into it with the
+# PPA, by DMA, so the live view costs the CPU one call. A screen without one
+# gets a buffer of its own, copied to the screen with blit_rect(). The PPA
+# writes only to memory that starts on a 64-byte boundary.
+panel_buffers = display.framebuffers()
+if panel_buffers is not None:
+    framebuffer = panel_buffers[0]
+else:
+    size = display.width * display.height * 2
+    memory = bytearray(size + 64)
+    start = -uctypes.addressof(memory) % 64
+    framebuffer = memoryview(memory)[start : start + size]
+
+# The centred, screen-shaped part of the camera frame, so a wide sensor's
+# picture isn't squeezed onto a square screen.
+frame_w, frame_h = cam.size()[:2]
+crop_w = min(frame_w, frame_h * display.width // display.height) & ~1
+crop_h = min(frame_h, frame_w * display.height // display.width) & ~1
+crop = ((frame_w - crop_w) // 2, (frame_h - crop_h) // 2, crop_w, crop_h)
 
 # State shared by the button handler and the tick.
 count = 0
@@ -125,7 +154,9 @@ def tick(_=None):
         shot_requested = False
         take_photo()
     elif cam.capture_scaled(framebuffer, display.width, display.height,
-                            timeout=200) is not None:
+                            src_rect=crop, timeout=200) is not None:
+        if panel_buffers is None:
+            display.blit_rect(framebuffer, 0, 0, display.width, display.height)
         display.show()
 
 
@@ -133,4 +164,4 @@ def tick(_=None):
 app.on(app.events.KEYDOWN, shutter)
 app.every(PREVIEW_MS, tick)
 
-print("Live view up. Press BOOT to take a picture.")
+print("Live view up. Press a button to take a picture.")

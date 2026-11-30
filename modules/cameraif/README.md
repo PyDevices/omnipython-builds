@@ -608,7 +608,7 @@ What stays this module's own: the constructor, `frame()`, `capture()`,
 | [`camera_snapshot.py`](examples/camera_snapshot.py) | A still to the filesystem as hardware-encoded JPEG |
 | [`camera_mjpeg.py`](examples/camera_mjpeg.py) | An MJPEG server any browser can open |
 | [`camera_send.py`](examples/camera_send.py) | A JPEG on request to another board's screen or a computer, over TCP |
-| [`camera_still.py`](examples/camera_still.py) | Live view, BOOT button takes the picture. The one that feels like a camera |
+| [`camera_still.py`](examples/camera_still.py) | Live view, a button (the board's keypad or BOOT) takes the picture. The one that feels like a camera |
 | [`camera_controls.py`](examples/camera_controls.py) | Discovering what a sensor supports, then sweeping it on screen |
 | [`camera_color.py`](examples/camera_color.py) | `color()`: contrast, saturation, brightness and hue on the live picture |
 | [`camera_tuning.py`](examples/camera_tuning.py) | `tuning()`: the sensor's colour tuning against none, then restored |
