@@ -141,25 +141,27 @@ def windows_toolchain():
     return root
 
 
-def check_plugin_headers(cc):
+def check_plugin_headers(cc, mp):
     """MicroPython's format-checking plugin is built with the host's C++
     compiler whenever `cc` ships GCC's plugin headers, and those headers
-    include GMP's, MPFR's and MPC's. Without them the build fails in the
-    plugin, before any firmware is compiled, with an error that names only
-    gmp.h: stop here and name the packages instead."""
+    include GMP's. Without them the build fails in the plugin, before any
+    firmware is compiled, with an error that names only the header: stop here
+    and name the packages instead. The plugin's own source is what gets
+    compiled, so only a header it really needs can stop the build."""
     found = subprocess.run([cc, "-print-file-name=plugin/include/gcc-plugin.h"], capture_output=True, text=True)
-    if found.returncode or not Path(found.stdout.strip()).is_file():
+    plugin_include = Path(found.stdout.strip()).parent
+    if found.returncode or not plugin_include.is_dir():
         return
     host = shutil.which("g++") or shutil.which("c++")
     if not host:
         die(f"{cc} ships GCC plugin headers, and building MicroPython's checks plugin needs a host g++ "
             "(apt: g++)")
-    probe = "#include <gmp.h>\n#include <mpfr.h>\n#include <mpc.h>\n"
-    got = subprocess.run([host, "-E", "-x", "c++", "-"], input=probe, capture_output=True, text=True)
-    if got.returncode:
-        absent = [h for h in ("gmp.h", "mpfr.h", "mpc.h") if f"{h}: No such file" in got.stderr] or ["gmp.h"]
+    got = subprocess.run([host, "-fsyntax-only", "-std=gnu++14", "-fPIC", f"-I{plugin_include}",
+                          str(Path(mp) / "tools" / "micropython_checks.cc")], capture_output=True, text=True)
+    missing = re.search(r"fatal error: (\S+\.h): No such file", got.stderr)
+    if got.returncode and missing:
         die(f"{cc} ships GCC plugin headers, so MicroPython builds its format-checking plugin, and that needs "
-            f"{', '.join(absent)}, which this machine lacks. On Debian or Ubuntu: "
+            f"{missing.group(1)}, which this machine lacks. On Debian or Ubuntu: "
             "sudo apt-get install libgmp-dev libmpfr-dev libmpc-dev")
 
 
@@ -2545,7 +2547,7 @@ def main():
     if variant and variant not in variants(port, board):
         die(f"no variant '{variant}' (have: {', '.join(variants(port, board)) or 'none'})")
     if port == "stm32":
-        check_plugin_headers("arm-none-eabi-gcc")
+        check_plugin_headers("arm-none-eabi-gcc", mp)
     if args.flash and port != "esp32":
         die("--flash is for esp32")
     if args.coredump and port != "esp32":

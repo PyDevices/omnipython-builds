@@ -1011,23 +1011,24 @@ class ModulePatches(unittest.TestCase, GitRepo):
 
 
 class PluginHeaders(unittest.TestCase):
-    """A compiler that ships GCC's plugin headers makes MicroPython build its checks plugin, which needs GMP, MPFR and MPC."""
+    """A compiler that ships GCC's plugin headers makes MicroPython build its checks plugin, which needs GMP."""
 
-    def run_check(self, header_exists, g_plus_plus_stderr):
+    def run_check(self, header_dir_exists, g_plus_plus_stderr, g_plus_plus_rc=1):
         calls = []
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "include").mkdir()
+        header = root / ("include" if header_dir_exists else "absent") / "gcc-plugin.h"
 
         def fake_run(cmd, **kw):
             calls.append(cmd)
             if "-print-file-name=plugin/include/gcc-plugin.h" in cmd:
-                return subprocess.CompletedProcess(cmd, 0, stdout=str(self.header) + "\n", stderr="")
-            return subprocess.CompletedProcess(cmd, 1 if g_plus_plus_stderr else 0, stdout="", stderr=g_plus_plus_stderr)
+                return subprocess.CompletedProcess(cmd, 0, stdout=str(header) + "\n", stderr="")
+            return subprocess.CompletedProcess(cmd, g_plus_plus_rc, stdout="", stderr=g_plus_plus_stderr)
 
-        self.header = Path(tempfile.mkdtemp()) / "gcc-plugin.h"
-        if header_exists:
-            self.header.write_text("")
         with mock.patch.object(build_mp.subprocess, "run", fake_run), \
                 mock.patch.object(build_mp.shutil, "which", lambda name: "/usr/bin/" + name):
-            build_mp.check_plugin_headers("arm-none-eabi-gcc")
+            build_mp.check_plugin_headers("arm-none-eabi-gcc", root)
         return calls
 
     def test_a_missing_gmp_stops_with_the_package_names(self):
@@ -1039,7 +1040,10 @@ class PluginHeaders(unittest.TestCase):
         self.assertEqual(len(self.run_check(False, "gmp.h: No such file")), 1)
 
     def test_the_headers_present_pass(self):
-        self.assertEqual(len(self.run_check(True, "")), 2)
+        self.assertEqual(len(self.run_check(True, "", 0)), 2)
+
+    def test_another_compile_error_is_left_to_the_build(self):
+        self.assertEqual(len(self.run_check(True, "micropython_checks.cc:9: error: something else")), 2)
 
 
 class Rp2BoardDir(unittest.TestCase):
