@@ -127,6 +127,8 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
     # Through MICROPY_DEF_BOARD, so the qstr scan sees the HID and phone entries too.
     list(APPEND MICROPY_DEF_BOARD BTC_HAS_HID=1 BTC_HAS_PHONEBOOK=1 BTC_HAS_GATEWAY=1
         BTC_HAS_MESSAGES=1)
+    # AudioSource.c_sink() and the writable stat: Bluedroid's source only.
+    list(APPEND MICROPY_DEF_BOARD BTC_HAS_SOURCE_C_SINK=1)
 elseif(MICROPY_BLUETOOTH_BTSTACK)
     # Ports that build BTstack for the `bluetooth` module (rp2 boards with a
     # CYW43 radio): the BTstack backend in btstack/ turns Classic on in the

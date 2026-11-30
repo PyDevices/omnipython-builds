@@ -877,8 +877,9 @@ class AudioSource:
     def stats(self) -> dict[str, int]:
         """Counters for the buffer, in frames: buffered, capacity,
         received (written), underruns (the stream found it empty and sent
-        silence), overruns, dropped and repeated; and writable, the most a
-        write can queue, at the rate set on the source."""
+        silence), overruns, dropped and repeated; and on the ESP32,
+        writable, the most a write can queue, at the rate set on the
+        source."""
     def link(self) -> dict:
         """The connection, as a dict.
 
@@ -914,6 +915,8 @@ class AudioSource:
         graph to the speaker this way. It takes the `rate` and `channels`
         set on the source, as `write` does, and stops taking sound when the
         source stops.
+
+        The ESP32 has it; the Pico W doesn't.
 
         Raises:
             OSError: The source is stopped.
