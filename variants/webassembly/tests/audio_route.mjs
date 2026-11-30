@@ -3,7 +3,8 @@
 // and a speaker the browser refuses is reported once by routeError.
 //
 // Two gestures that start it at once (a click is a pointerdown and a
-// pointerup) open one microphone through one processor.
+// pointerup) open one microphone through one recorder, an AudioWorklet where
+// the browser has them, and what the worklet posts is what a read returns.
 //
 //   node variants/webassembly/tests/audio_route.mjs builds/webassembly/omnipython
 import path from "node:path";
@@ -12,8 +13,20 @@ const dir = path.resolve(process.argv[2]);
 const sinks = [];
 const opened = [];
 let processors = 0;
+let worklets = [];
+globalThis.AudioWorkletNode = class {
+  constructor(context, name) { this.name = name; this.port = {}; worklets.push(this); }
+  connect() {}
+  disconnect() {}
+};
+globalThis.Blob ||= class { constructor(parts) { this.parts = parts; } };
+URL.createObjectURL = () => "blob:recorder";
+URL.revokeObjectURL = () => {};
 class FakeContext {
-  constructor() { this.state = "suspended"; this.sinkId = ""; this.destination = {}; }
+  constructor() {
+    this.state = "suspended"; this.sinkId = ""; this.destination = {}; this.sampleRate = 48000;
+    this.audioWorklet = { addModule: async (url) => { if (url !== "blob:recorder") throw new Error(url); } };
+  }
   async resume() { this.state = "running"; }
   async setSinkId(id) {
     if (id === "gone") throw new Error("NotFoundError");
@@ -58,7 +71,16 @@ else {
   await bridge.route("in", "mic");            // before the microphone is on: kept
   await Promise.all([bridge.enableAudio(true), bridge.enableAudio(true)]);
   await bridge.enableAudio(true);             // already recording: nothing new
-  if (processors !== 1) fail(processors + " processors record the microphone");
+  if (processors !== 0 || worklets.length !== 1) fail(worklets.length + " worklets and " + processors + " processors record the microphone");
+  else {
+    worklets[0].port.onmessage({ data: [new Float32Array(1024).fill(0.5)] });
+    mp.runPython(`
+buf = bytearray(4096)
+n = _wasm_bridge.audio_readinto(buf, 48000, 1, 16, True, False)
+assert n == 2048, "read %d bytes of the posted block" % n
+assert abs((buf[0] | buf[1] << 8) - 16384) <= 1, "the posted block read as %r" % buf[:2]
+`);
+  }
   await bridge.route("in", "");               // while recording: a new stream
   if (opened.join(" ") !== '{"deviceId":{"exact":"mic"}} true') fail("microphones opened " + opened.join(" "));
 }

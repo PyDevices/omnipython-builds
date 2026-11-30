@@ -496,7 +496,62 @@ mergeInto(LibraryManager.library, {
         state.mediaNode = state.audioContext.createMediaStreamSource(stream);
         if (state.processor) state.mediaNode.connect(state.processor);
     },
-    $omnipython_enable_audio__deps: ['$omnipython_state', '$omnipython_route_out', '$omnipython_open_microphone'],
+    /*
+     * The node that hands the microphone's samples to the page, in blocks of
+     * at least 1024 frames. An AudioWorklet records on the audio thread and
+     * posts each block, so a block waits in the page's queue while the
+     * program is busy instead of being lost; a ScriptProcessorNode, where
+     * there are no worklets, runs on the page's thread and loses a block
+     * whenever the page is late for it.
+     */
+    $omnipython_make_recorder__deps: ['$omnipython_state'],
+    $omnipython_make_recorder: async () => {
+        const state = omnipython_state;
+        const context = state.audioContext;
+        const take = (channels, rate) => {
+            state.inputFrames.push({channels, rate, offset:0});
+            if (state.inputFrames.length > 64) state.inputFrames.shift();
+        };
+        if (context.audioWorklet && globalThis.AudioWorkletNode) {
+            const code = `registerProcessor('omnipython-recorder', class extends AudioWorkletProcessor {
+                constructor() { super(); this.blocks = []; this.frames = 0; }
+                process(inputs) {
+                    const input = inputs[0];
+                    if (input && input.length) {
+                        this.blocks.push(input.map((channel) => channel.slice()));
+                        this.frames += input[0].length;
+                        if (this.frames >= 1024) {
+                            const channels = input.map((_, c) => {
+                                const out = new Float32Array(this.frames);
+                                let at = 0;
+                                for (const block of this.blocks) { out.set(block[c] || block[0], at); at += block[0].length; }
+                                return out;
+                            });
+                            this.port.postMessage(channels, channels.map((channel) => channel.buffer));
+                            this.blocks = [];
+                            this.frames = 0;
+                        }
+                    }
+                    return true;
+                }
+            });`;
+            const url = URL.createObjectURL(new Blob([code], {type:'application/javascript'}));
+            try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+            const node = new AudioWorkletNode(context, 'omnipython-recorder', {numberOfInputs:1, numberOfOutputs:1, channelCount:2, channelCountMode:'explicit'});
+            node.port.onmessage = (event) => take(event.data, context.sampleRate);
+            node.connect(context.destination);
+            return node;
+        }
+        const node = context.createScriptProcessor(1024, 2, 2);
+        node.onaudioprocess = (event) => {
+            const channels = [];
+            for (let c = 0; c < event.inputBuffer.numberOfChannels; c++) channels.push(new Float32Array(event.inputBuffer.getChannelData(c)));
+            take(channels, event.inputBuffer.sampleRate);
+        };
+        node.connect(context.destination);
+        return node;
+    },
+    $omnipython_enable_audio__deps: ['$omnipython_state', '$omnipython_route_out', '$omnipython_open_microphone', '$omnipython_make_recorder'],
     $omnipython_enable_audio: async (microphone=false) => {
         const state = omnipython_state;
         const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -512,15 +567,8 @@ mergeInto(LibraryManager.library, {
             state.microphoneOpening ||= (async () => {
                 await omnipython_open_microphone();
                 if (!state.processor) {
-                    state.processor = state.audioContext.createScriptProcessor(1024, 2, 2);
-                    state.processor.onaudioprocess = (event) => {
-                        const channels = [];
-                        for (let c = 0; c < event.inputBuffer.numberOfChannels; c++) channels.push(new Float32Array(event.inputBuffer.getChannelData(c)));
-                        state.inputFrames.push({channels, rate:event.inputBuffer.sampleRate, offset:0});
-                        if (state.inputFrames.length > 64) state.inputFrames.shift();
-                    };
+                    state.processor = await omnipython_make_recorder();
                     state.mediaNode.connect(state.processor);
-                    state.processor.connect(state.audioContext.destination);
                 }
                 state.microphoneEnabled = true;
             })().finally(() => { state.microphoneOpening = null; });
