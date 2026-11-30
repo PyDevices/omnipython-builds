@@ -1,6 +1,8 @@
 // The page's sound goes to the speaker and comes from the microphone chosen
 // through Module.omnipythonBridge.route, before audio is on and while it runs,
-// and a speaker the browser refuses is reported once by routeError.
+// and a speaker the browser refuses is reported once by routeError. The
+// microphone is asked for as it is, without the browser's echo cancelling,
+// noise suppression or level riding.
 //
 // Two gestures that start it at once (a click is a pointerdown and a
 // pointerup) open one microphone through one recorder, an AudioWorklet where
@@ -82,6 +84,7 @@ assert abs((buf[0] | buf[1] << 8) - 16384) <= 1, "the posted block read as %r" %
 `);
   }
   await bridge.route("in", "");               // while recording: a new stream
-  if (opened.join(" ") !== '{"deviceId":{"exact":"mic"}} true') fail("microphones opened " + opened.join(" "));
+  const raw = '"echoCancellation":false,"noiseSuppression":false,"autoGainControl":false';
+  if (opened.join(" ") !== '{"deviceId":{"exact":"mic"},' + raw + '} {' + raw + '}') fail("microphones opened " + opened.join(" "));
 }
 console.log(process.exitCode ? "audio_route: failed" : "audio_route: ok");
