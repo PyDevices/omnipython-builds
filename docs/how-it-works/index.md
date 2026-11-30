@@ -24,6 +24,34 @@ variant (always optional, as with upstream's `make`), and the modules. A module
 is a directory with a `manifest.py`, or a C module with its glue, like ulab.
 [Choose modules](../guides/choose-modules.md) says how to name them.
 
+## What every image says about itself
+
+Every image freezes a `firmware_info` module, written while the build runs, so
+a program on the board can say what it is running:
+
+```python
+import firmware_info
+
+firmware_info.PACKAGES["omnipython"]  # "0.8.2", and each other package frozen in
+for title, text in firmware_info.notices():
+    print(title)  # this repository's NOTICE, the interpreter's licence, each module's notices
+```
+
+`PACKAGES` names each package the build froze, with the version its manifest
+gives; omip's `versions()` reads it. `notices()` gives the third-party notices
+of what this build compiled in: this repository's NOTICE and LICENSE,
+MicroPython's or CircuitPython's licence, ESP-IDF's on esp32, micropython-lib's
+when the build froze any of it, and the NOTICE and licence files of each C
+module and frozen package that carries its own, with the projects each one
+vendors. Two builds with different modules carry different notices. They are
+deflated into the image, about 16 KB of it on an ESP32-S3 build with every
+module (50 KB of text), and inflated only when a program asks.
+
+[`modules/firmware_info.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/firmware_info.py)
+writes it. It has to see everything the build takes, so the build includes it
+after the build's own manifest; the GIGA's DISPLAY_SHIELD, which moves its
+Python to the ROMFS, includes it itself, so it lands in the ROMFS too.
+
 ## Why the build tries and then grows
 
 On esp32 and rp2 the build can grow the firmware's share of flash to fit the

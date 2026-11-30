@@ -7,6 +7,7 @@
 /modules/*
 !/modules/manifest.py
 !/modules/library.py
+!/modules/firmware_info.py
 !/modules/omnipython/
 !/modules/palettes/
 !/modules/pdwidgets/
