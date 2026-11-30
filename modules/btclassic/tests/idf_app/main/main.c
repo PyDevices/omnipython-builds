@@ -94,6 +94,7 @@ void app_main(void) {
     btc_source_stats(&stats);
     btc_source_text(BTC_SOURCE_TITLE, text, sizeof(text));
     btc_source_set_volume(64);
+    btc_source_set_gain(btc_source_gain() / 2);
     btc_source_key();
     btc_source_set_track("title", "artist", "album", "genre", 1, 10, 180000);
     btc_source_set_play_status(1, 0);

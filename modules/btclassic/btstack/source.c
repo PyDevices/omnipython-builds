@@ -74,6 +74,7 @@ static struct {
     // AVRCP
     uint16_t avrcp_cid;
     uint8_t volume;
+    uint8_t gain;           // the program's level, 0..100, on top of volume
     bool absolute_volume;   // the sink notifies and takes absolute volume
     uint16_t keys[KEY_QUEUE];
     uint8_t key_head, key_count;
@@ -165,6 +166,7 @@ static void send_packet(void) {
 static void fill(void) {
     uint32_t n = btstack_sbc_encoder_num_audio_frames();
     int32_t gain = s.absolute_volume ? 16129 : (int32_t)s.volume * s.volume;
+    gain = gain * s.gain / 100;
     int16_t pcm[128 * 2];   // an SBC frame is at most 16 blocks of 8 subbands
     while (s.frames_due >= n && n <= 128) {
         uint16_t frame_len = btstack_sbc_encoder_sbc_buffer_length();
@@ -502,6 +504,7 @@ int btc_source_start(size_t ring_frames) {
     s.ring_buf = buf;
     btc_ring_init(&s.ring, buf, ring_frames, 2);
     s.volume = DEFAULT_VOLUME;
+    s.gain = 100;
     s.channels = 2;
     s.want_stream = true;
     s.play_status = BTC_PLAY_STOPPED;
@@ -778,6 +781,14 @@ void btc_source_set_volume(uint8_t volume) {
         avrcp_target_volume_changed(s.avrcp_cid, s.volume);
     }
     s.changes |= BTC_CHANGED_VOLUME;
+}
+
+void btc_source_set_gain(uint8_t percent) {
+    s.gain = percent > 100 ? 100 : percent;
+}
+
+uint8_t btc_source_gain(void) {
+    return s.started ? s.gain : 100;
 }
 
 int btc_source_key(void) {

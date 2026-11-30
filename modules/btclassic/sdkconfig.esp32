@@ -30,6 +30,17 @@ CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y
 # when the stack starts instead of sitting in internal RAM, so with PSRAM they
 # go there too, and internal DMA-capable RAM is left for SPI and I2S.
 CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY=y
+# Internal RAM for Bluetooth and Wi-Fi at once, on a board with PSRAM. A
+# classic ESP32 has about 62 KB of it free after boot, and turning
+# Bluetooth on takes 41 KB. With a speaker linked and streaming from an
+# AudioSource there were 400 bytes left: Bluedroid then failed to make a
+# queue it never checks and crashed on the next encryption change, and
+# WebREPL couldn't send. Wi-Fi's and lwIP's buffers come from PSRAM first,
+# and so does every malloc() over 512 bytes (the port's threshold is 8 KB):
+# code that needs internal or DMA memory asks for it by its caps and still
+# gets it. Without PSRAM these settings do nothing.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 # AVRCP 1.6 cover art: the album image, over OBEX (GOEP client).
 CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED=y
 # Hands-free unit (HFP), for the phone's battery, signal, carrier and calls,

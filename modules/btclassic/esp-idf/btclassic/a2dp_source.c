@@ -33,6 +33,8 @@
 
 static const char *TAG = "btclassic";
 
+static uint32_t write_room(void);
+
 #define MIN_RING_FRAMES 4096
 #define DEFAULT_VOLUME 100
 #define KEY_QUEUE 16
@@ -42,6 +44,9 @@ static const char *TAG = "btclassic";
 
 static struct {
     bool started;
+    bool ready;             // Bluedroid has finished starting the profile
+    bool connect_pending;   // connect() came before that: call `pending`
+    btc_addr_t pending;
     btc_ring_t ring;
     int16_t *ring_buf;
     uint32_t changes;
@@ -60,6 +65,7 @@ static struct {
 
     // AVRCP
     uint8_t volume;
+    uint8_t gain;           // the program's level, 0..100, on top of volume
     bool avrc_ct_connected;
     bool avrc_tg_connected;
     bool absolute_volume;   // the sink notifies and takes absolute volume
@@ -80,6 +86,20 @@ static struct {
     uint32_t rs_pos;        // Q16: where the next output frame sits, from rs_prev
     int16_t rs_prev[2];
 } s;
+
+// Where Bluedroid's A2DP is: esp_a2d_source_init() and _deinit() each finish
+// on its task and say so with ESP_A2D_PROF_STATE_EVT. Outside `s`, which
+// start clears.
+#define PROF_PENDING (-1)
+static volatile int prof_state = PROF_PENDING;
+
+// Wait up to `ms` for Bluedroid to report `state`.
+static bool wait_prof(int state, int ms) {
+    for (int i = 0; i < ms / 10 && prof_state != state; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return prof_state == state;
+}
 
 static void mark(uint32_t bits) {
     BTC_LOCK();
@@ -133,6 +153,26 @@ static void start_stream(void) {
 
 static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
     switch (event) {
+        case ESP_A2D_PROF_STATE_EVT:
+            prof_state = param->a2d_prof_stat.init_state;
+            // Until init finishes a connect is refused. One asked for
+            // meanwhile goes now.
+            if (param->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS && s.started) {
+                btc_addr_t a;
+                BTC_LOCK();
+                s.ready = true;
+                bool pending = s.connect_pending;
+                s.connect_pending = false;
+                memcpy(a, s.pending, sizeof(a));
+                BTC_UNLOCK();
+                if (pending) {
+                    esp_err_t err = esp_a2d_source_connect(a);
+                    if (err != ESP_OK) {
+                        ESP_LOGW(TAG, "source: connect refused: %s", esp_err_to_name(err));
+                    }
+                }
+            }
+            break;
         case ESP_A2D_CONNECTION_STATE_EVT: {
             esp_a2d_connection_state_t state = param->conn_stat.state;
             if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
@@ -229,6 +269,7 @@ static int32_t a2d_data_cb(uint8_t *buf, int32_t len) {
     uint8_t ch = s.channels ? s.channels : 2;
     BTC_LOCK();
     int32_t gain = s.absolute_volume ? 16129 : (int32_t)s.volume * s.volume;
+    gain = gain * s.gain / 100;
     BTC_UNLOCK();
     btc_ring_read(&s.ring, (int16_t *)buf, (size_t)len / (2u * ch), ch, gain);
     return len;
@@ -379,6 +420,7 @@ int btc_source_start(size_t ring_frames) {
     s.ring_buf = buf;
     btc_ring_init(&s.ring, buf, ring_frames, 2);
     s.volume = DEFAULT_VOLUME;
+    s.gain = 100;
     s.channels = 2;
     s.want_stream = true;
     s.play_status = BTC_PLAY_STOPPED;
@@ -391,6 +433,7 @@ int btc_source_start(size_t ring_frames) {
     avrcp_start();
     esp_a2d_register_callback(a2d_cb);
     esp_a2d_source_register_data_callback(a2d_data_cb);
+    prof_state = PROF_PENDING;
     esp_err_t err = esp_a2d_source_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "A2DP source didn't start: %s", esp_err_to_name(err));
@@ -402,6 +445,87 @@ int btc_source_start(size_t ring_frames) {
         return btc_err(err);
     }
     btc_radio_profile(BTC_PROFILE_SOURCE, true, 0);
+    // A stop straight after this, or a connect, is refused until Bluedroid
+    // has finished; and a deinit while the init is still under way leaves
+    // A2DP refusing every later init until a reset. It takes milliseconds.
+    if (!wait_prof(ESP_A2D_INIT_SUCCESS, 2000)) {
+        ESP_LOGW(TAG, "source: A2DP is slow to start");
+    }
+    return BTC_OK;
+}
+
+// ---- the C sink (pcm_c_sink.h) ----
+//
+// A sink's ctx is the generation it was issued in. Stopping the source moves
+// the generation on, so every sink issued before answers -1 for good, and
+// then waits for the writes already inside to leave before the ring goes.
+// Both sides use sequentially consistent atomics: a write either sees the
+// new generation or is seen by the stop's wait.
+
+static uint32_t sink_gen = 1;
+static uint32_t sink_busy;
+static uint32_t sink_rate = 44100;
+static uint8_t sink_channels = 2;
+
+static bool sink_enter(void *ctx) {
+    __atomic_add_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+    if ((uint32_t)(uintptr_t)ctx != __atomic_load_n(&sink_gen, __ATOMIC_SEQ_CST) || !s.started) {
+        __atomic_sub_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+        return false;
+    }
+    return true;
+}
+
+static void sink_leave(void) {
+    __atomic_sub_fetch(&sink_busy, 1, __ATOMIC_SEQ_CST);
+}
+
+static int sink_write(void *ctx, const uint8_t *data, size_t len) {
+    if (!sink_enter(ctx)) {
+        return -1;
+    }
+    size_t frame = 2u * sink_channels;
+    size_t done = btc_source_write((const int16_t *)data, len / frame, sink_rate, sink_channels);
+    sink_leave();
+    return (int)(done * frame);
+}
+
+static int sink_space(void *ctx) {
+    if (!sink_enter(ctx)) {
+        return -1;
+    }
+    uint32_t out_rate = s.sample_rate ? s.sample_rate : 44100;
+    uint64_t frames = (uint64_t)write_room() * sink_rate / out_rate;
+    sink_leave();
+    return (int)(frames * 2u * sink_channels);
+}
+
+static void sink_close(void) {
+    __atomic_add_fetch(&sink_gen, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&sink_busy, __ATOMIC_SEQ_CST)) {
+        vTaskDelay(1);
+    }
+}
+
+int btc_source_c_sink(pcm_c_sink_t *out, uint32_t rate, uint8_t channels) {
+    if (!s.started) {
+        return BTC_ERR_STATE;
+    }
+    if (rate < 8000 || rate > 48000 || (channels != 1 && channels != 2)) {
+        return BTC_ERR_ARG;
+    }
+    sink_rate = rate;
+    sink_channels = channels;
+    memset(out, 0, sizeof(*out));
+    out->magic = PCM_C_SINK_MAGIC;
+    out->version = PCM_C_SINK_VERSION;
+    out->ctx = (void *)(uintptr_t)__atomic_load_n(&sink_gen, __ATOMIC_SEQ_CST);
+    out->write = sink_write;
+    out->space = sink_space;
+    out->rate = rate;
+    out->channels = channels;
+    out->bits = 16;
+    out->frame_bytes = 2u * channels;
     return BTC_OK;
 }
 
@@ -416,8 +540,15 @@ void btc_source_stop(void) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
+    sink_close();
     s.started = false;
+    wait_prof(ESP_A2D_INIT_SUCCESS, 2000);
+    prof_state = PROF_PENDING;
     esp_a2d_source_deinit();
+    // A start before the deinit finishes is refused.
+    if (!wait_prof(ESP_A2D_DEINIT_SUCCESS, 2000)) {
+        ESP_LOGW(TAG, "source: A2DP is slow to stop");
+    }
     avrcp_stop();
     btc_radio_profile(BTC_PROFILE_SOURCE, false, 0);
     // Bluedroid's encoder task may still be in the data callback.
@@ -442,6 +573,16 @@ int btc_source_connect(const uint8_t *addr) {
         return BTC_ERR_ARG;
     }
     s.want_stream = true;
+    BTC_LOCK();
+    bool ready = s.ready;
+    if (!ready) {
+        memcpy(s.pending, a, sizeof(a));
+        s.connect_pending = true;
+    }
+    BTC_UNLOCK();
+    if (!ready) {
+        return BTC_OK;
+    }
     return btc_err(esp_a2d_source_connect(a));
 }
 
@@ -480,6 +621,13 @@ int btc_source_stream(bool on) {
 
 // How many frames the writer may add now: up to half the ring and an
 // eighth of that, the reader's target plus half its slack.
+// The most a write can queue: half the ring and a little over, where the
+// reader holds it.
+static uint32_t write_cap(void) {
+    btc_ring_t *r = &s.ring;
+    return r->buf == NULL ? 0 : r->limit / 2 + r->limit / 16;
+}
+
 static uint32_t write_room(void) {
     btc_ring_t *r = &s.ring;
     if (r->buf == NULL) {
@@ -488,8 +636,13 @@ static uint32_t write_room(void) {
     // A restart waits for the reader, which drops what's there when the
     // stream starts again; until then the ring stays full and writes wait.
     uint32_t used = __atomic_load_n(&r->write_pos, __ATOMIC_ACQUIRE) - __atomic_load_n(&r->read_pos, __ATOMIC_ACQUIRE);
-    uint32_t cap = r->limit / 2 + r->limit / 16;
+    uint32_t cap = write_cap();
     return used < cap ? cap - used : 0;
+}
+
+uint32_t btc_source_writable(uint32_t rate) {
+    uint32_t out_rate = s.sample_rate ? s.sample_rate : 44100;
+    return (uint32_t)((uint64_t)write_cap() * rate / out_rate);
 }
 
 #define RS_CHUNK 128
@@ -611,6 +764,16 @@ void btc_source_set_volume(uint8_t volume) {
         esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_VOLUME_CHANGE, ESP_AVRC_RN_RSP_CHANGED, &rn);
     }
     mark(BTC_CHANGED_VOLUME);
+}
+
+void btc_source_set_gain(uint8_t percent) {
+    BTC_LOCK();
+    s.gain = percent > 100 ? 100 : percent;
+    BTC_UNLOCK();
+}
+
+uint8_t btc_source_gain(void) {
+    return s.started ? s.gain : 100;
 }
 
 int btc_source_key(void) {

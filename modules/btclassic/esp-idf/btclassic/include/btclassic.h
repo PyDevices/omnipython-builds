@@ -23,6 +23,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pcm_c_sink.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -520,6 +522,21 @@ size_t btc_source_text(btc_source_text_t which, char *dst, size_t size);
 // Set the volume (0..127): sent to a sink that takes absolute volume,
 // otherwise applied to the samples.
 void btc_source_set_volume(uint8_t volume);
+// The program's level (0..100 percent), applied to the samples on top of
+// the volume and never sent to the sink: a player's own volume control,
+// which leaves the speaker's where it is. 100 when the source starts.
+void btc_source_set_gain(uint8_t percent);
+uint8_t btc_source_gain(void);
+// A sink another native module writes PCM to from its own task, with no
+// interpreter between (pcm_c_sink.h): audiodev's audio pump renders the
+// graph straight into the source this way. `rate` and `channels` are what
+// the writer sends; the source converts the rate as write does. The sink
+// answers -1 for good once the source stops. BTC_ERR_STATE when the source
+// isn't running.
+int btc_source_c_sink(pcm_c_sink_t *out, uint32_t rate, uint8_t channels);
+// The most a write at `rate` can queue, in frames: what the source reports
+// as room when nothing is queued. 0 when the source isn't running.
+uint32_t btc_source_writable(uint32_t rate);
 
 // The remote's keys, oldest first: AVRCP operation id (0..0x7f) in the low
 // byte, bit 8 set for a press and clear for a release. -1 with none queued.
