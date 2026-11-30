@@ -42,6 +42,9 @@ static const char *TAG = "btclassic";
 
 static struct {
     bool started;
+    bool ready;             // Bluedroid has finished starting the profile
+    bool connect_pending;   // connect() came before that: call `pending`
+    btc_addr_t pending;
     btc_ring_t ring;
     int16_t *ring_buf;
     uint32_t changes;
@@ -60,6 +63,7 @@ static struct {
 
     // AVRCP
     uint8_t volume;
+    uint8_t gain;           // the program's level, 0..100, on top of volume
     bool avrc_ct_connected;
     bool avrc_tg_connected;
     bool absolute_volume;   // the sink notifies and takes absolute volume
@@ -133,6 +137,25 @@ static void start_stream(void) {
 
 static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
     switch (event) {
+        case ESP_A2D_PROF_STATE_EVT:
+            // esp_a2d_source_init() finishes on Bluedroid's task, and until
+            // then a connect is refused. One asked for meanwhile goes now.
+            if (param->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS && s.started) {
+                btc_addr_t a;
+                BTC_LOCK();
+                s.ready = true;
+                bool pending = s.connect_pending;
+                s.connect_pending = false;
+                memcpy(a, s.pending, sizeof(a));
+                BTC_UNLOCK();
+                if (pending) {
+                    esp_err_t err = esp_a2d_source_connect(a);
+                    if (err != ESP_OK) {
+                        ESP_LOGW(TAG, "source: connect refused: %s", esp_err_to_name(err));
+                    }
+                }
+            }
+            break;
         case ESP_A2D_CONNECTION_STATE_EVT: {
             esp_a2d_connection_state_t state = param->conn_stat.state;
             if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
@@ -229,6 +252,7 @@ static int32_t a2d_data_cb(uint8_t *buf, int32_t len) {
     uint8_t ch = s.channels ? s.channels : 2;
     BTC_LOCK();
     int32_t gain = s.absolute_volume ? 16129 : (int32_t)s.volume * s.volume;
+    gain = gain * s.gain / 100;
     BTC_UNLOCK();
     btc_ring_read(&s.ring, (int16_t *)buf, (size_t)len / (2u * ch), ch, gain);
     return len;
@@ -379,6 +403,7 @@ int btc_source_start(size_t ring_frames) {
     s.ring_buf = buf;
     btc_ring_init(&s.ring, buf, ring_frames, 2);
     s.volume = DEFAULT_VOLUME;
+    s.gain = 100;
     s.channels = 2;
     s.want_stream = true;
     s.play_status = BTC_PLAY_STOPPED;
@@ -442,6 +467,16 @@ int btc_source_connect(const uint8_t *addr) {
         return BTC_ERR_ARG;
     }
     s.want_stream = true;
+    BTC_LOCK();
+    bool ready = s.ready;
+    if (!ready) {
+        memcpy(s.pending, a, sizeof(a));
+        s.connect_pending = true;
+    }
+    BTC_UNLOCK();
+    if (!ready) {
+        return BTC_OK;
+    }
     return btc_err(esp_a2d_source_connect(a));
 }
 
@@ -611,6 +646,16 @@ void btc_source_set_volume(uint8_t volume) {
         esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_VOLUME_CHANGE, ESP_AVRC_RN_RSP_CHANGED, &rn);
     }
     mark(BTC_CHANGED_VOLUME);
+}
+
+void btc_source_set_gain(uint8_t percent) {
+    BTC_LOCK();
+    s.gain = percent > 100 ? 100 : percent;
+    BTC_UNLOCK();
+}
+
+uint8_t btc_source_gain(void) {
+    return s.started ? s.gain : 100;
 }
 
 int btc_source_key(void) {

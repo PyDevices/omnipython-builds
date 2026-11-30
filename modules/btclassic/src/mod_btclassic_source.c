@@ -309,6 +309,9 @@ static void src_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
             case MP_QSTR_volume:
                 dest[0] = MP_OBJ_NEW_SMALL_INT(st.volume);
                 return;
+            case MP_QSTR_gain:
+                dest[0] = MP_OBJ_NEW_SMALL_INT(btc_source_gain());
+                return;
             case MP_QSTR_peer:
                 dest[0] = st.connected ? mp_obj_new_bytes(st.peer, 6) : mp_const_none;
                 return;
@@ -341,6 +344,14 @@ static void src_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
                     mp_raise_ValueError(MP_ERROR_TEXT("volume must be 0 to 127"));
                 }
                 btc_source_set_volume((uint8_t)vol);
+                break;
+            }
+            case MP_QSTR_gain: {
+                mp_int_t g = mp_obj_get_int(v);
+                if (g < 0 || g > 100) {
+                    mp_raise_ValueError(MP_ERROR_TEXT("gain must be 0 to 100"));
+                }
+                btc_source_set_gain((uint8_t)g);
                 break;
             }
             case MP_QSTR_rate: {

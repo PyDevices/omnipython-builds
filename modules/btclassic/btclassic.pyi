@@ -823,6 +823,10 @@ class AudioSource:
     headphones and car stereos do, this moves its own volume and follows
     its buttons; with one that doesn't, the source scales the audio.
     Settable."""
+    gain: int
+    """0 to 100 percent: your program's own level, which scales what you
+    `write` on top of `volume` and is never sent to the receiver, so its
+    volume stays where it is. 100 when the source starts. Settable."""
     status: str | None
     """The play status the receiver shows: "stopped", "playing" or
     "paused". Set it when your program starts or stops playing."""

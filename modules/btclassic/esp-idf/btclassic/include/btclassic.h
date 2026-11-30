@@ -520,6 +520,11 @@ size_t btc_source_text(btc_source_text_t which, char *dst, size_t size);
 // Set the volume (0..127): sent to a sink that takes absolute volume,
 // otherwise applied to the samples.
 void btc_source_set_volume(uint8_t volume);
+// The program's level (0..100 percent), applied to the samples on top of
+// the volume and never sent to the sink: a player's own volume control,
+// which leaves the speaker's where it is. 100 when the source starts.
+void btc_source_set_gain(uint8_t percent);
+uint8_t btc_source_gain(void);
 
 // The remote's keys, oldest first: AVRCP operation id (0..0x7f) in the low
 // byte, bit 8 set for a press and clear for a release. -1 with none queued.
