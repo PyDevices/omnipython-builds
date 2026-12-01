@@ -2598,6 +2598,8 @@ def build_circuitpython(args, make_extra, ws):
         env["OMNIPYTHON_LIBRARY"] = library.tree.as_posix()
     env["OMNIPYTHON_INTERPRETER"] = "circuitpython"
     env["OMNIPYTHON_FIRMWARE_INFO"] = (build / "firmware-info").as_posix()
+    # firmware_info's notices cover the C modules, which reach CircuitPython through USER_C_MODULES.
+    env["OMNIPYTHON_C_MODULES"] = os.pathsep.join(str(d.resolve()) for d in user_c)
     if version:
         # py/version.py takes this instead of asking git, whose answer carries -dirty for our patches.
         env["CP_VERSION"] = version
@@ -2853,7 +2855,8 @@ def main():
 
     env = dict(os.environ)
     for leak in ("USER_C_MODULES", "FROZEN_MANIFEST", "BUILD", "BOARD", "VARIANT", "BOARD_DIR", "VARIANT_DIR",
-                 "BINDINGS_DIR", "OMNIPYTHON_LVGL", "OMNIPYTHON_BOARD_MANIFEST", "OMNIPYTHON_FLASH"):
+                 "BINDINGS_DIR", "OMNIPYTHON_LVGL", "OMNIPYTHON_BOARD_MANIFEST", "OMNIPYTHON_FLASH",
+                 "OMNIPYTHON_C_MODULES"):
         env.pop(leak, None)
     env["OMNIPYTHON_MODULES"] = spec
     own = board_manifest(port, board)

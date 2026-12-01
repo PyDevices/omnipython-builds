@@ -259,6 +259,40 @@ class InAManifest(unittest.TestCase):
             self.assertEqual(titles[:3], ["OmniPython firmware", "OmniPython firmware (LICENSE)", "MicroPython"])
             self.assertIn(("cmod", "cmod's notice"), module.notices())
 
+    def test_on_circuitpython_it_takes_the_user_c_modules_and_espressifs_esp_idf(self):
+        # CircuitPython's builds give C modules to make as USER_C_MODULES, not c_module(),
+        # and its espressif port builds with the ESP-IDF in its own tree.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = root / "cmod"
+            write(mod / "micropython.mk", "")
+            write(mod / "NOTICE", "cmod's notice")
+            port = root / "ports" / "espressif"
+            write(port / "esp-idf" / "LICENSE", "ESP-IDF's licence")
+            out = root / "out"
+            top = write(root / "top.py", 'include("%s")\n' % (REPO / "modules" / "firmware_info.py").as_posix())
+            sys.path.insert(0, str(MICROPYTHON / "tools"))
+            try:
+                import manifestfile
+            finally:
+                sys.path.remove(str(MICROPYTHON / "tools"))
+            env = {"OMNIPYTHON_FIRMWARE_INFO": str(out), "OMNIPYTHON_C_MODULES": str(mod),
+                   "OMNIPYTHON_INTERPRETER": "circuitpython"}
+            os.environ.update(env)
+            try:
+                m = manifestfile.ManifestFile(manifestfile.MODE_FREEZE, {"MPY_DIR": str(MICROPYTHON), "PORT_DIR": str(port)})
+                m.execute(str(top))
+            finally:
+                for k in env:
+                    del os.environ[k]
+            spec = importlib.util.spec_from_file_location("firmware_info", out / "firmware_info.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            notices = module.notices()
+            self.assertEqual([t for t, _ in notices][2:4], ["CircuitPython", "ESP-IDF"])
+            self.assertIn(("ESP-IDF", "ESP-IDF's licence"), notices)
+            self.assertIn(("cmod", "cmod's notice"), notices)
+
 
 if __name__ == "__main__":
     unittest.main()

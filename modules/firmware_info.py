@@ -35,16 +35,17 @@ if _manifest._mode == _mode:
     _dirs = sorted({str(d) for d in (_writer.package_dir(p, _stop) for p, _ in _outputs) if d})
     _from_lib = bool(_lib) and any(os.path.realpath(p).startswith(os.path.realpath(_lib) + os.sep) for p, _ in _outputs)
     _interpreter = "CircuitPython" if os.environ.get("OMNIPYTHON_INTERPRETER") == "circuitpython" else "MicroPython"
-    _parts = _writer.notice_parts(
-        [_manifest._resolve_path(c) for c in _manifest.c_modules()],
-        _dirs,
-        _interpreter,
-        _vars["MPY_DIR"],
-        _lib,
-        os.environ.get("IDF_PATH") if "/ports/esp32" in _vars.get("PORT_DIR", "").replace(os.sep, "/") else None,
-        _from_lib,
-        _stop,
-    )
+    # CircuitPython takes C modules through USER_C_MODULES, not c_module(), so build_mp.py names them here.
+    _c_modules = [_manifest._resolve_path(c) for c in _manifest.c_modules()]
+    _c_modules += [p for p in os.environ.get("OMNIPYTHON_C_MODULES", "").split(os.pathsep) if p]
+    # MicroPython's esp32 port builds with the ESP-IDF it was given; CircuitPython's espressif port carries its own.
+    _port = _vars.get("PORT_DIR", "").replace(os.sep, "/")
+    _idf = None
+    if "/ports/esp32" in _port:
+        _idf = os.environ.get("IDF_PATH")
+    elif "/ports/espressif" in _port:
+        _idf = os.path.join(_vars["PORT_DIR"], "esp-idf")
+    _parts = _writer.notice_parts(_c_modules, _dirs, _interpreter, _vars["MPY_DIR"], _lib, _idf, _from_lib, _stop)
     # build_mp.py names a folder in the build; run by hand, the manifest uses one beside the library tree.
     _out = os.environ.get("OMNIPYTHON_FIRMWARE_INFO") or os.path.join(
         os.path.dirname(_library) if _library else tempfile.gettempdir(), "firmware-info"
