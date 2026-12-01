@@ -110,21 +110,33 @@ jobs:
             set -e
             ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" --out builds/allapps-page
 
-      # The same apps on CPython, in the page's pyodide/ folder: Pyodide and
-      # the apps' sources at the same refs, with the files the page above
-      # carries for its apps.
+      # The same apps on CPython, in the page's pyodide/ folder: Pyodide, and
+      # a list of the PyPI releases the page installs when it opens, with the
+      # files the page above carries for its apps. It installs released
+      # packages only, so a run that names a branch or commit gets the
+      # released ones on this side.
       - name: Build the Pyodide page
         env:
+          GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ steps.refs.outputs.apps }}
           OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
         run: |
           set -euo pipefail
           sudo chown -R "$(id -u):$(id -g)" builds
+          release='^v[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$'
+          if ! [[ "$APPS_REF" =~ $release ]]; then
+            APPS_REF=$(gh release list -R PyDevices/apps --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+            echo "::notice::The Pyodide page installs apps $APPS_REF from PyPI: it takes releases only"
+          fi
+          if ! [[ "$OMNIPYTHON_REF" =~ $release ]]; then
+            OMNIPYTHON_REF=$(awk '$1 == "omnipython-lib" && $5 == "tag" {print $6}' DEPENDENCIES.lock)
+            echo "::notice::The Pyodide page installs omnipython $OMNIPYTHON_REF from PyPI: it takes releases only"
+          fi
           files=()
           for f in builds/allapps-page/*.sf2 builds/allapps-page/*.syx; do
             [ -f "$f" ] && files+=(--files "$f")
           done
-          python3 scripts/build_pyodide_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
+          python3 scripts/build_pyodide_allapps.py --apps-version "$APPS_REF" --omnipython-version "$OMNIPYTHON_REF" \
             --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide "${files[@]}"
 
       - name: It starts and imports what Home needs

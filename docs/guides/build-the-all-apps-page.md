@@ -198,23 +198,35 @@ then kept.
 <https://apps.omnipython.org/pyodide/> runs the same Home and apps on
 CPython in the browser, with [Pyodide](https://pyodide.org/). It takes the
 same query parameters (`?app=`, `?home=watch`, `?round=1`, `?width=`,
-`?height=`), keeps `/data` in IndexedDB the same way, and is built from the
-same refs as the MicroPython page:
+`?height=`) and keeps `/data` in IndexedDB the same way. It installs the
+apps from PyPI when it opens, as `pip install omnipython-apps` does on a
+computer, and shows each package as it installs, with a bar, before Home
+starts. If one fails, the page says which and shows Python's message.
+
+The build writes the page and the list of what it installs, each at one
+exact version:
 
 ```bash
-./scripts/build_pyodide_allapps.py --apps-ref main --omnipython-ref main --out site/pyodide
+./scripts/build_pyodide_allapps.py --apps-version v0.1.4.dev8 --omnipython-version v0.8.2.dev10 --out site/pyodide
 ```
 
-Nothing is compiled. The script takes Pyodide's core at the release
-`DEPENDENCIES.lock` pins, numpy and Pillow from that release's own
-packages, and LVGL and audiodsp as their Pyodide wheels from PyPI, at the
-tags the lock pins for `omnipython-lvgl` and `audiodsp`, checking every
-file's SHA-256. The Python is the sources desktop CPython runs, in one
-`python.zip`: the apps repository's `apps` and `lib`, omnipython's `lib`,
-`utils`, packages and desktop board config, and the packages omnipython's
-`lib-lock.json` pins from other repositories. `pyodide.json` records what
-went in. `--files` adds a file beside the page, as CI does with Backline's
-drum kit from the MicroPython page.
+Nothing is compiled, and no Python of the apps' own is in the folder. The
+script takes Pyodide's core at the release `DEPENDENCIES.lock` pins, with
+micropip, numpy, Pillow and requests from that release's own packages,
+checking every file's SHA-256. It writes `pyodide.json`, which names the
+PyPI releases the page installs with micropip: `omnipython-apps` and
+`omnipython-applibs` at the apps release, `omnipython` and
+`omnipython-desktop` at the omnipython release, `omnipython-lvgl` and
+`omnipython-audiodsp` at the tags the lock pins, and the packages that
+omnipython release's `lib-lock.json` pins. It checks each one on PyPI
+first: the version is there, it has a wheel Pyodide installs, and everything
+it needs is in the list or left out on purpose, with the reason, in the
+script's `LEFT_OUT`.
+
+`--files` adds a file beside the page, as CI does with Backline's drum kit
+from the MicroPython page. `--wheel` serves a wheel you built in place of
+its project's PyPI release, so you can try a package before publishing it;
+CI's check fails on a page built that way.
 
 An app that needs what CPython or a browser page lacks is left off Home or
 says what's missing, as on a desktop: the REPL and Shell need `os.dupterm`,
@@ -229,7 +241,7 @@ workflow builds the page, checks that the runtime starts and imports Home,
 that Object detection's page side works
 (`variants/webassembly/tests/detect.mjs`, with a stand-in for ONNX Runtime),
 and runs Wake word's model on a spoken "Hey Jarvis"
-(`variants/webassembly/tests/wakeword.mjs`), builds the [Pyodide page](#the-same-apps-on-pyodide) into its `pyodide/` folder and checks in Chrome that Home and Clock start there (`variants/webassembly/tests/pyodide_home.py`), and uploads it as the `allapps-page` artifact. On `main` it then asks the
+(`variants/webassembly/tests/wakeword.mjs`), builds the [Pyodide page](#the-same-apps-on-pyodide) into its `pyodide/` folder and checks in Chrome that it installs everything from PyPI and that Home and Clock start there (`variants/webassembly/tests/pyodide_home.py`), and uploads it as the `allapps-page` artifact. On `main` it then asks the
 [apps.omnipython.org](https://github.com/PyDevices/apps.omnipython.org)
 repository to publish that artifact: its workflow downloads the page from
 this run and deploys it to its GitHub Pages site. No build output is

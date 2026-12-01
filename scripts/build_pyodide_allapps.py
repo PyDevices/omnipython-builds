@@ -5,30 +5,30 @@
 
 """Build the all-apps page for Pyodide: Home and every app, on CPython in the browser.
 
-    python3 scripts/build_pyodide_allapps.py --apps-ref main --omnipython-ref main --out site/pyodide
+    python3 scripts/build_pyodide_allapps.py --apps-version v0.1.4.dev8 --omnipython-version v0.8.2.dev10 --out site/pyodide
 
 The MicroPython page (scripts/build_wasm_allapps.py) freezes every app into
-one MicroPython runtime. This one runs the same apps, from the same refs, on
-Pyodide, which is CPython compiled to WebAssembly, the way desktop CPython
-runs them: from their sources, with the compiled parts as wheels. It writes a
-folder you can serve as it is:
+one MicroPython runtime. This one runs the same apps on Pyodide, which is
+CPython compiled to WebAssembly, the way desktop CPython runs them: installed
+from PyPI. The page installs them itself when it opens, with micropip, so the
+folder this writes holds no Python of the apps' own:
 
-- ``index.html``, the page, which boots Home as the MicroPython page does;
+- ``index.html``, the page, which shows each package as it installs and then
+  boots Home as the MicroPython page does;
 - ``pyodide/``, the Pyodide runtime at the version DEPENDENCIES.lock pins,
-  with the packages of Pyodide's own distribution the apps import (numpy,
-  Pillow, requests);
-- ``wheels/``, LVGL and audiodsp built for Pyodide, from PyPI at the tags
-  DEPENDENCIES.lock pins for omnipython-lvgl and audiodsp;
-- ``python.zip``, every Python source the apps run: the apps repository's
-  ``apps`` and ``lib``, omnipython's ``lib``, ``utils``, packages and desktop
-  board config, and the packages omnipython's ``lib-lock.json`` pins from
-  other repositories, at their pinned refs;
-- ``models/``, Backline's drum kit and FM Synth's bank: the files the
-  MicroPython page carries for its apps, copied from it with ``--files``;
-- ``pyodide.json``, what went in: the commits, versions and file names.
+  with the packages of Pyodide's own distribution the page needs (micropip,
+  and numpy, Pillow and requests for the apps);
+- ``pyodide.json``, what the page installs from PyPI, each at one exact
+  version: omnipython-apps and omnipython-applibs at the apps release,
+  omnipython and omnipython-desktop at the omnipython release, LVGL and
+  audiodsp at the tags DEPENDENCIES.lock pins, and the packages that
+  omnipython release's ``lib-lock.json`` pins. It also records what went in.
 
-The page fetches nothing from elsewhere when it runs. ``--apps`` and
-``--omnipython`` take local checkouts instead of refs.
+Every package is checked on PyPI here first: that the version exists, has a
+wheel this Pyodide can install, and needs nothing the page neither installs
+nor leaves out on purpose (`LEFT_OUT`). ``--files`` adds a file beside the
+page, as CI does with Backline's drum kit. ``--wheel`` serves a wheel you
+built in place of its PyPI release, to try a package before it's published.
 docs/guides/build-the-all-apps-page.md has the rest.
 """
 
@@ -36,16 +36,17 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-ORG = "https://github.com/PyDevices/"
 PAGE = REPO / "variants" / "webassembly" / "pyodide"
 PAGE_FILES = ("index.html",)
 # The Pyodide release's core: the runtime, the standard library and the lock
@@ -54,16 +55,26 @@ PYODIDE = "pyodide"
 PYODIDE_FILES = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
 # Where the release serves its distribution's packages.
 PYODIDE_CDN = "https://cdn.jsdelivr.net/pyodide/v%s/full/"
-# Packages of that distribution the apps import on CPython: numpy for
-# audioinstruments, Pillow, whose FreeType draws ttfio's glyphs here, and
-# requests, which reaches the web through the browser's fetch on Pyodide.
-DISTRIBUTION = ("numpy", "pillow", "requests")
-# Compiled packages, as Pyodide wheels from PyPI: (DEPENDENCIES.lock name,
-# PyPI project), at the version of the tag the lock pins.
-WHEELS = (("omnipython-lvgl", "omnipython-lvgl"), ("audiodsp", "omnipython-audiodsp"))
-# Folders no app imports from.
-SKIP_DIRS = {"tests", "docs", "examples", "tools", "__pycache__", "build", "scripts"}
-SKIP_SUFFIXES = {".pyc", ".pyi", ".md", ".mpy", ".o", ".so", ".c", ".h"}
+# Packages of that distribution the page loads from its own folder: micropip,
+# which installs the rest, numpy for audioinstruments, Pillow, whose FreeType
+# draws ttfio's glyphs here, and requests, which reaches the web through the
+# browser's fetch on Pyodide.
+DISTRIBUTION = ("micropip", "numpy", "pillow", "requests")
+# Where omnipython's files are read at a release tag.
+OMNIPYTHON_RAW = "https://raw.githubusercontent.com/PyDevices/omnipython/%s/%s"
+PYPI = "https://pypi.org/pypi/%s/%s/json"
+# Compiled packages: (DEPENDENCIES.lock name, PyPI project), at the version of
+# the tag the lock pins.
+LOCKED = (("omnipython-lvgl", "omnipython-lvgl"), ("audiodsp", "omnipython-audiodsp"))
+# Packages of omnipython's packages/ folder the apps import that
+# omnipython-desktop doesn't carry: each is published as omnipython-<name>
+# at its own VERSION.
+OMNIPYTHON_PACKAGES = ("palettes",)
+# What a package asks for that the page doesn't install, and why. The apps
+# that use them say what's missing, as on a computer without them.
+LEFT_OUT = {
+    "scipy": "only Wake word's CPython filter uses it, and it is one of Pyodide's largest packages",
+}
 
 
 def say(text):
@@ -74,28 +85,17 @@ def die(text):
     sys.exit("build_pyodide_allapps: " + text)
 
 
-def git(*args, cwd=None):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
-    if r.returncode != 0:
-        die("git %s failed:\n%s%s" % (" ".join(args), r.stdout, r.stderr))
-    return r.stdout.strip()
+def normal(name):
+    """A project name as PyPI compares them."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def fetch_repo(repo, ref, dest):
-    """A shallow checkout of *repo* at *ref* in *dest*, made again each time."""
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    git("init", "-q", cwd=dest)
-    git("fetch", "-q", "--depth", "1", ORG + repo + ".git", ref, cwd=dest)
-    git("checkout", "-q", "FETCH_HEAD", cwd=dest)
-    return dest
-
-
-def describe(checkout, ref):
-    head = git("rev-parse", "HEAD", cwd=checkout)
-    dirty = bool(git("status", "--porcelain", cwd=checkout))
-    return {"ref": ref, "commit": head, "dirty": dirty}
+def version_of(ref, what):
+    """The version a release tag such as v0.1.4.dev8 names."""
+    version = ref[1:] if ref.startswith("v") else ref
+    if not re.fullmatch(r"\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?", version):
+        die("%s is not a release of %s: the page installs it from PyPI, so name a release tag" % (ref, what))
+    return version
 
 
 def download(url, cache):
@@ -116,6 +116,14 @@ def checked(url, sha256, cache):
         cache.unlink()
         die("%s is not the file this build expects (sha256 %s, not %s)" % (url, got, sha256))
     return data
+
+
+def fetch_text(url):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            return r.read().decode()
+    except urllib.error.HTTPError as e:
+        die("%s: %s" % (url, e))
 
 
 def read_lock():
@@ -157,166 +165,152 @@ def fetch_pyodide(out, work, lock):
     return version, meta["info"], sorted(wanted)
 
 
-def fetch_wheels(out, work, lock, info):
-    """The WHEELS for this Pyodide's Python and ABI, at the versions the lock's
-    tags name, checked against PyPI's SHA-256. Returns {project: file name}."""
-    abi = "pyemscripten_%s_%s" % (info["abi_version"], info["arch"])
-    cp = "cp" + "".join(info["python"].split(".")[:2])
-    dest = out / "wheels"
-    dest.mkdir(parents=True)
-    got = {}
-    for lock_name, project in WHEELS:
+def wanted_versions(lock, apps, omnipython):
+    """[(PyPI project, version)]: everything the page installs, in the order
+    its progress screen lists them."""
+    got = [("omnipython", omnipython), ("omnipython-desktop", omnipython)]
+    for lock_name, project in LOCKED:
         pin = lock[lock_name]
         if not pin.tag:
             die("DEPENDENCIES.lock's %s line names no tag" % lock_name)
-        version = pin.tag.lstrip("v")
-        with urllib.request.urlopen("https://pypi.org/pypi/%s/%s/json" % (project, version), timeout=60) as r:
-            files = json.load(r)["urls"]
-        match = [f for f in files if f["filename"].endswith("-%s-%s-%s.whl" % (cp, cp, abi))]
-        if not match:
-            die("PyPI has no %s %s wheel for %s %s" % (project, version, cp, abi))
-        f = match[0]
-        (dest / f["filename"]).write_bytes(checked(f["url"], f["digests"]["sha256"], work / "wheels" / f["filename"]))
-        got[project] = f["filename"]
-    return got
-
-
-def add_tree(z, src, arc):
-    """The files under *src* an app can read, at *arc* in the zip."""
-    for path in sorted(src.rglob("*")):
-        rel = path.relative_to(src)
-        if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts[:-1]):
-            continue
-        if path.is_file() and path.suffix not in SKIP_SUFFIXES:
-            z.write(path, "%s/%s" % (arc, rel.as_posix()))
-
-
-def package_roots(omni):
-    """omnipython's packages: the folder each one imports from (its lib/
-    where it has one), as a desktop's site-packages has them."""
-    roots = []
-    for d in sorted((omni / "packages").iterdir()):
-        if not d.is_dir():
-            continue
-        if d.name == "usb":
-            roots.extend(sorted(p for p in d.iterdir() if p.is_dir()))
-        elif (d / "lib").is_dir():
-            roots.append(d / "lib")
-        else:
-            roots.append(d)
-    return roots
-
-
-def pinned_sources(omni, work):
-    """The packages omnipython's lib-lock.json pins from other repositories,
-    each at its pinned ref. The apps repository is the one this page is built
-    from, so its pin is left out. Returns [(name, checkout, record)]."""
-    pinned = json.loads((omni / "lib-lock.json").read_text())["pinned"]
-    got = []
+        got.append((project, version_of(pin.tag, lock_name)))
+    tag = "v" + omnipython
+    pinned = json.loads(fetch_text(OMNIPYTHON_RAW % (tag, "lib-lock.json")))["pinned"]
     for name, entry in sorted(pinned.items()):
-        repo = entry["repository"].split("/", 1)[1]
-        if repo == "apps":
+        # The apps' libraries come from the same release as the apps.
+        if entry["repository"] == "PyDevices/apps":
             continue
-        say("fetching %s at %s" % (repo, entry["ref"]))
-        dest = fetch_repo(repo, entry["ref"], work / "pinned" / repo)
-        got.append((name, dest, describe(dest, entry["ref"])))
+        got.append(("omnipython-" + name, version_of(entry["ref"], entry["repository"])))
+    for name in OMNIPYTHON_PACKAGES:
+        version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
+        got.append(("omnipython-" + name, version))
+    got += [("omnipython-applibs", apps), ("omnipython-apps", apps)]
     return got
 
 
-def write_python(out, apps_dir, omni_dir, pinned):
-    """python.zip, which the page unpacks at /app, with path.json in it: the
-    folders that go on sys.path, in order. Returns its bytes."""
-    path = ["/app", "/app/lib"]
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        add_tree(z, apps_dir / "apps", "apps")
-        add_tree(z, apps_dir / "lib", "lib")
-        for name in ("lib", "utils"):
-            add_tree(z, omni_dir / name, "omnipython/" + name)
-            path.append("/app/omnipython/" + name)
-        for root in package_roots(omni_dir):
-            arc = "omnipython/" + root.relative_to(omni_dir).as_posix()
-            add_tree(z, root, arc)
-            path.append("/app/" + arc)
-        for name in ("board_config.py", "board_peripherals.py"):
-            z.write(omni_dir / "board_configs" / "desktop" / name, "omnipython/board/" + name)
-        path.append("/app/omnipython/board")
-        for name, checkout, _ in pinned:
-            add_tree(z, checkout / "lib", "pinned/" + name)
-            path.append("/app/pinned/" + name)
-        # omnipython's own version, where importlib.metadata finds it (/app is
-        # on the path), as a pip install records it: About reads it there.
-        version = (omni_dir / "VERSION").read_text().strip()
-        z.writestr("omnipython-%s.dist-info/METADATA" % version,
-                   "Metadata-Version: 2.1\nName: omnipython\nVersion: %s\n" % version)
-        z.writestr("path.json", json.dumps(path, indent=1) + "\n")
-    data = buf.getvalue()
-    (out / "python.zip").write_bytes(data)
-    return data
+def marker_holds(marker):
+    """Whether a requirement's environment marker holds in the page: the
+    markers our packages use, and nothing else."""
+    marker = marker.strip()
+    if re.fullmatch(r"""extra\s*==\s*["'][^"']+["']""", marker):
+        return False
+    m = re.fullmatch(r"""sys_platform\s*(==|!=)\s*["']([^"']+)["']""", marker)
+    if m:
+        return (m.group(2) == "emscripten") == (m.group(1) == "==")
+    die("a requirement's marker %r is one this build can't judge: teach marker_holds() about it" % marker)
+
+
+def wheel_for(files, cp, abi):
+    """The wheel among PyPI's *files* that this Pyodide installs, or None."""
+    for f in files:
+        if f["filename"].endswith("-%s-%s-%s.whl" % (cp, cp, abi)):
+            return f
+    for f in files:
+        if f["filename"].endswith("-py3-none-any.whl"):
+            return f
+    return None
+
+
+def local_wheel(path):
+    """(project, version, requirements) from a wheel file's METADATA."""
+    with zipfile.ZipFile(path) as z:
+        name = next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))
+        meta = z.read(name).decode()
+    fields = [line.split(": ", 1) for line in meta.split("\n\n", 1)[0].splitlines() if ": " in line]
+    one = {k: v for k, v in fields}
+    return one["Name"], one["Version"], [v for k, v in fields if k == "Requires-Dist"]
+
+
+def resolve(wanted, info, dist, wheels, out):
+    """The page's install list: each project in *wanted* checked on PyPI, or
+    served from *wheels* ({project: local wheel}) when one is given for it.
+    Fails if a project needs something the page has no answer for."""
+    abi = "pyemscripten_%s_%s" % (info["abi_version"], info["arch"])
+    cp = "cp" + "".join(info["python"].split(".")[:2])
+    have = {normal(p) for p, _ in wanted} | {normal(p) for p in dist}
+    install = []
+    for project, version in wanted:
+        local = wheels.pop(normal(project), None)
+        if local:
+            _, got_version, requires = local_wheel(local)
+            dest = out / "wheels" / local.name
+            dest.parent.mkdir(exist_ok=True)
+            shutil.copyfile(local, dest)
+            entry = {"project": project, "version": got_version, "file": local.name,
+                     "size": dest.stat().st_size, "url": "wheels/" + local.name}
+            say("%s %s from %s, not PyPI" % (project, got_version, local))
+        else:
+            try:
+                with urllib.request.urlopen(PYPI % (project, version), timeout=60) as r:
+                    release = json.load(r)
+            except urllib.error.HTTPError as e:
+                die("PyPI has no %s %s (%s)" % (project, version, e.code))
+            f = wheel_for(release["urls"], cp, abi)
+            if not f:
+                die("PyPI's %s %s has no wheel for %s %s" % (project, version, cp, abi))
+            requires = release["info"].get("requires_dist") or []
+            entry = {"project": project, "version": version, "file": f["filename"],
+                     "size": f["size"], "sha256": f["digests"]["sha256"]}
+        for req in requires:
+            spec, _, marker = req.partition(";")
+            if marker and not marker_holds(marker):
+                continue
+            needed = normal(re.match(r"[A-Za-z0-9._-]+", spec.strip()).group(0))
+            if needed not in have and needed not in LEFT_OUT:
+                die("%s needs %s, which the page neither installs nor leaves out in LEFT_OUT" % (project, needed))
+        install.append(entry)
+    if wheels:
+        die("--wheel gave %s, which the page doesn't install" % ", ".join(sorted(wheels)))
+    return install
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    apps = ap.add_mutually_exclusive_group(required=True)
-    apps.add_argument("--apps-ref", help="the PyDevices/apps branch, tag or commit")
-    apps.add_argument("--apps", type=Path, help="a local apps checkout, as it is")
-    omni = ap.add_mutually_exclusive_group(required=True)
-    omni.add_argument("--omnipython-ref", help="the PyDevices/omnipython branch, tag or commit")
-    omni.add_argument("--omnipython", type=Path, help="a local omnipython checkout, as it is")
+    ap.add_argument("--apps-version", required=True,
+                    help="the apps release: omnipython-apps and omnipython-applibs at this version")
+    ap.add_argument("--omnipython-version", required=True,
+                    help="the omnipython release: omnipython, omnipython-desktop and its lib-lock.json pins")
     ap.add_argument("--out", type=Path, required=True, help="the folder to write the page into (emptied first)")
     ap.add_argument("--files", type=Path, action="append", default=[], metavar="FILE",
                     help="a file to serve beside the page, as the MicroPython page does (repeatable)")
+    ap.add_argument("--wheel", type=Path, action="append", default=[], metavar="WHEEL",
+                    help="a wheel to serve and install in place of its project's PyPI release (repeatable)")
     ap.add_argument("--work", type=Path, default=REPO / "deps" / "pyodide-allapps",
                     help="where fetched files go (default: deps/pyodide-allapps)")
     args = ap.parse_args()
 
+    apps = version_of(args.apps_version, "apps")
+    omnipython = version_of(args.omnipython_version, "omnipython")
+    wheels = {normal(local_wheel(path)[0]): path.resolve() for path in args.wheel}
     work = args.work.resolve()
     lock = read_lock()
-    if args.apps:
-        apps_dir = args.apps.expanduser().resolve()
-        apps_rec = describe(apps_dir, None)
-    else:
-        say("fetching apps at %s" % args.apps_ref)
-        apps_dir = fetch_repo("apps", args.apps_ref, work / "apps")
-        apps_rec = describe(apps_dir, args.apps_ref)
-    if not (apps_dir / "apps" / "manifest.py").is_file():
-        die("%s is not an apps checkout: it has no apps/manifest.py" % apps_dir)
-    if args.omnipython:
-        omni_dir = args.omnipython.expanduser().resolve()
-        omni_rec = describe(omni_dir, None)
-    else:
-        say("fetching omnipython at %s" % args.omnipython_ref)
-        omni_dir = fetch_repo("omnipython", args.omnipython_ref, work / "omnipython")
-        omni_rec = describe(omni_dir, args.omnipython_ref)
-
     out = args.out.resolve()
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     version, info, dist = fetch_pyodide(out, work, lock)
-    wheels = fetch_wheels(out, work, lock, info)
-    pinned = pinned_sources(omni_dir, work)
-    python = write_python(out, apps_dir, omni_dir, pinned)
+    install = resolve(wanted_versions(lock, apps, omnipython), info, dist, wheels, out)
     for f in args.files:
         shutil.copyfile(f, out / f.name)
     for name in PAGE_FILES:
         shutil.copyfile(PAGE / name, out / name)
-    # A new build is a new id, which the page asks for its files with, so a
-    # browser never mixes one build's python.zip with another's page.
-    build_id = hashlib.sha256(python + b"".join((PAGE / n).read_bytes() for n in PAGE_FILES)
-                              + json.dumps([version, wheels]).encode()).hexdigest()[:16]
+    # A new build is a new id, which the page asks for pyodide.json with, so a
+    # browser never mixes one build's list with another's page.
+    build_id = hashlib.sha256(b"".join((PAGE / n).read_bytes() for n in PAGE_FILES)
+                              + json.dumps([version, install]).encode()).hexdigest()[:16]
     page = out / "index.html"
     page.write_text(page.read_text().replace("__BUILD__", build_id))
     r = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True)
-    record = {"apps": apps_rec, "omnipython": omni_rec,
+    record = {"apps": {"version": apps}, "omnipython": {"version": omnipython},
               "omnipython-builds": {"commit": r.stdout.strip() if r.returncode == 0 else None},
               "pyodide": {"version": version, "python": info["python"], "abi": info["abi_version"],
                           "packages": dist},
-              "wheels": wheels, "pinned": {name: rec for name, _, rec in pinned},
-              "files": sorted(f.name for f in args.files),
-              "build": build_id, "bytes": {"python.zip": len(python)}}
+              "install": install, "left_out": LEFT_OUT,
+              "files": sorted(f.name for f in args.files), "build": build_id}
     (out / "pyodide.json").write_text(json.dumps(record, indent=1) + "\n")
-    say("wrote %s (python.zip %.1f MB)" % (out, len(python) / 1e6))
+    for entry in install:
+        say("installs %s %s (%s)" % (entry["project"], entry["version"], entry.get("url", "PyPI")))
+    say("wrote %s" % out)
 
 
 if __name__ == "__main__":
