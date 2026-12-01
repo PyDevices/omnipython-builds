@@ -2266,7 +2266,7 @@ new file mode 100644
 index 0000000..4b7aa24
 --- /dev/null
 +++ b/ports/windows/variants/coverage/mpconfigvariant.mk
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,20 @@
 +# The unix port's coverage variant, for Windows: its CircuitPython modules,
 +# and its test modules, without gcov (the profile data would be written to the
 +# build machine's paths).
@@ -2284,6 +2284,9 @@ index 0000000..4b7aa24
 +
 +# lib/mp3 takes its portable C, not Visual C++'s inline assembly (see ../../mp3_portable.h).
 +$(BUILD)/lib/mp3/src/%.o: CFLAGS += -include mp3_portable.h
++# audiocore's lock is a weak default a port may replace; this one doesn't, and
++# MinGW's linker leaves a weak definition unresolved from another file.
++$(BUILD)/shared-module/audiocore/__init__.o: CFLAGS += -DMP_WEAK=
 diff --git a/ports/windows/variants/manifest.py b/ports/windows/variants/manifest.py
 new file mode 100644
 index 0000000..a6cf73e
