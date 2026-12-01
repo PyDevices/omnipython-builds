@@ -7,7 +7,7 @@
 # chip. The high-speed OTG port is wired as a host (the Type-A sockets), so
 # there is no USB device and no CIRCUITPY drive over USB; files go over the
 # REPL. The creator and creation IDs stand in until this board has registered
-# ones. CircuitPython doesn't drive the C6 yet, so there is no Wi-Fi.
+# ones.
 CIRCUITPY_CREATOR_ID = 0x00000000
 CIRCUITPY_CREATION_ID = 0x00000000
 
@@ -15,6 +15,10 @@ CIRCUITPY_USB_DEVICE = 0
 CIRCUITPY_ESP_USB_SERIAL_JTAG = 1
 
 IDF_TARGET = esp32p4
+
+# Wi-Fi comes from the ESP32-C6 over ESP-Hosted on SDIO; the sdkconfig names
+# its pins.
+CIRCUITPY_ESP_HOSTED = 1
 
 CIRCUITPY_ESP_FLASH_SIZE = 16MB
 CIRCUITPY_ESP_FLASH_MODE = qio
