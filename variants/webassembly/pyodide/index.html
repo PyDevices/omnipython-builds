@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniPython apps on Pyodide</title>
+<meta name="description" content="Home and every app, on CPython in the browser with Pyodide.">
+<meta name="theme-color" content="#0b2a4a">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<style>
+  html, body { height: 100%; margin: 0; background: #111; color: #ddd; font: 16px system-ui, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas { display: block; width: min(100vw, calc(100vh * 800 / 480)); aspect-ratio: 800 / 480; touch-action: none; outline: none; }
+  #status { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 16px; background: #222; font-size: 14px; white-space: pre-wrap; }
+  #status[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="display_canvas" width="800" height="480" tabindex="0"></canvas>
+<div id="status">Loading Pyodide...</div>
+<script type="module">
+// The same Home and apps as the MicroPython page one folder up, on CPython:
+// Pyodide's runtime, LVGL and audiodsp as wheels, and every app's source in
+// python.zip, all served from this folder. It takes the same query
+// parameters: ?width= and ?height= size the screen (800x480 by default),
+// ?app= starts in an app, ?home=watch boots Watch, ?round=1 makes the screen
+// round.
+const BUILD = "__BUILD__";
+const $ = (id) => document.getElementById(id);
+const state = { phase: "loading", log: [], runtime: "pyodide" };
+window.__allapps = state;
+const params = new URLSearchParams(location.search);
+const width = parseInt(params.get("width") || "800", 10);
+const height = parseInt(params.get("height") || "480", 10);
+// An app's name: letters, digits and underscores, nothing else reaches Python.
+const name = (key) => (/^[a-z0-9_]+$/.test(params.get(key) || "") ? params.get(key) : "");
+const home = name("home") || "home";
+const app = name("app");
+const round = params.get("round") === "1";
+state.home = home;
+const canvas = $("display_canvas");
+canvas.width = width;
+canvas.height = height;
+canvas.style.aspectRatio = `${width} / ${height}`;
+canvas.style.width = `min(100vw, calc(100vh * ${width} / ${height}))`;
+canvas.focus();
+const log = (line) => { state.log.push(line); console.log(line); };
+const status = (text) => { $("status").hidden = !text; $("status").textContent = text || ""; };
+const here = (path) => new URL(path, location.href).href;
+// /data, where apps keep what they save, lives in the browser's IndexedDB as
+// on the MicroPython page, under this page's own folder.
+async function keepData(FS) {
+  const sync = (load) => new Promise((resolve) => FS.syncfs(load, (error) => {
+    if (error) log("allapps: /data wasn't " + (load ? "read" : "saved") + ": " + error);
+    resolve(!error);
+  }));
+  try { FS.mkdir("/data"); } catch (error) { /* already there */ }
+  FS.mount(FS.filesystems.IDBFS, {}, "/data");
+  state.dataKept = await sync(true);
+  let saving = false;
+  const save = async () => {
+    if (saving) return;
+    saving = true;
+    await sync(false);
+    saving = false;
+    state.dataSaved = Date.now();
+  };
+  setInterval(save, 2000);
+  addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
+  addEventListener("pagehide", save);
+}
+async function boot() {
+  const { loadPyodide } = await import("./pyodide/pyodide.mjs");
+  const py = await loadPyodide({ indexURL: here("pyodide/"), stdout: log, stderr: log });
+  window.pyodide = py;
+  const info = await (await fetch("pyodide.json?b=" + BUILD)).json();
+  state.build = info;
+  status("Loading LVGL and audiodsp...");
+  await py.loadPackage([...info.pyodide.packages, ...Object.values(info.wheels).map((f) => here("wheels/" + f))],
+                       { messageCallback: () => {}, errorCallback: log });
+  status("Loading the apps...");
+  const zip = await (await fetch("python.zip?b=" + BUILD)).arrayBuffer();
+  py.unpackArchive(zip, "zip", { extractDir: "/app" });
+  await keepData(py.FS);
+  state.phase = "booting";
+  status("");
+  // What Home's main.py does on a board, starting with a script app Home
+  // restarted into. Timers run on the browser's event loop, so nothing
+  // here waits in a loop of its own.
+  py.globals.set("PAGE", py.toPy({ width, height, home, app, round,
+                                   tz: String(new Date().getTimezoneOffset()) }));
+  await py.runPythonAsync(`
+import json, os, sys
+sys.path[:0] = json.load(open("/app/path.json"))
+os.chdir("/app")
+from boarddev import env_set
+env_set("OMNIPYTHON_WIDTH", PAGE["width"])
+env_set("OMNIPYTHON_HEIGHT", PAGE["height"])
+env_set("OMNIPYTHON_SCALE", 1)
+env_set("OMNIPYTHON_DISPLAY", "pyscript")
+env_set("OMNIPYTHON_TZ_OFFSET_MIN", PAGE["tz"])
+env_set("APPKIT_DATA", "/data")
+import appkit
+script = appkit.run_pending_script()
+`);
+  if (py.globals.get("script")) {
+    state.phase = "script";
+    return;
+  }
+  await py.runPythonAsync(`
+if PAGE["round"]:
+    import board_config
+    board_config.display_drv.round = True
+from display_driver import app
+from touchkit import shell
+shell.quiet_app_timers(app)
+launcher = shell.TouchLauncher(app, home="home")
+launcher.scan("apps")
+if PAGE["home"] in launcher.names:
+    launcher.home = PAGE["home"]
+else:
+    print("allapps: no app called %r, so Home is the home screen" % (PAGE["home"],))
+launcher.shell = shell.TouchShell(launcher)
+shell.launcher = launcher
+first = launcher.home
+if PAGE["app"]:
+    if PAGE["app"] in launcher.names:
+        first = PAGE["app"]
+    else:
+        print("allapps: no app called %r here, so Home opens" % (PAGE["app"],))
+launcher.boot(first)
+`);
+  state.phase = "running";
+}
+boot().catch((error) => {
+  state.phase = "failed";
+  state.error = String(error && (error.message || error));
+  status("Stopped: " + state.error.trim().split("\n").slice(-1)[0]);
+  console.error(error);
+});
+</script>
+</body>
+</html>
