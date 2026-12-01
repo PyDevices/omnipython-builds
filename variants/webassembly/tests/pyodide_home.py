@@ -2,22 +2,28 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Check the Pyodide page in Chrome: Home starts, and an app opens from ?app=.
+"""Check the Pyodide page in Chrome: it installs from PyPI, Home starts, and an app opens from ?app=.
 
     python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page
 
 It serves the page folder (the MicroPython page with the Pyodide page in its
 pyodide/ folder) on a local port, opens pyodide/ and pyodide/?app=clock in
-headless Chrome through Playwright, and fails if either stops or logs a
-Python traceback. Needs ``pip install playwright`` and Chrome, which GitHub's
-Ubuntu runners have.
+headless Chrome through Playwright, and fails if either stops, logs a Python
+traceback, or ends with a step of its progress screen unfinished. It also
+fails if the page installs any package from a wheel served beside it rather
+than from PyPI, unless you add ``--allow-wheels``. Needs ``pip install
+playwright`` and Chrome, which GitHub's Ubuntu runners have; ``--chromium``
+uses Playwright's own Chromium instead.
 """
 
+import argparse
 import functools
 import http.server
+import json
 import sys
 import threading
 import time
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -46,23 +52,39 @@ def open_page(browser, url):
         time.sleep(0.5)
     booted = time.time() - t0
     time.sleep(SETTLE_S)
-    state = page.evaluate("({phase: __allapps.phase, error: __allapps.error, log: __allapps.log})")
+    state = page.evaluate("({phase: __allapps.phase, error: __allapps.error, log: __allapps.log,"
+                          " steps: __allapps.steps, timing: __allapps.timing,"
+                          " progress: !document.getElementById('progress').hidden})")
     page.close()
     return booted, state, errors
 
 
 def main():
-    server = serve(sys.argv[1])
-    base = "http://127.0.0.1:%d/pyodide/" % server.server_address[1]
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("folder", help="the page folder, with the Pyodide page in pyodide/")
+    ap.add_argument("--allow-wheels", action="store_true", help="pass with packages from wheels beside the page")
+    ap.add_argument("--chromium", action="store_true", help="Playwright's Chromium, not Chrome")
+    args = ap.parse_args()
     failed = False
+    served = [p for p in json.loads(Path(args.folder, "pyodide", "pyodide.json").read_text())["install"] if "url" in p]
+    for p in served:
+        print("pyodide/: %s %s comes from %s, not PyPI" % (p["project"], p["version"], p["url"]))
+    if served and not args.allow_wheels:
+        failed = True
+    server = serve(args.folder)
+    base = "http://127.0.0.1:%d/pyodide/" % server.server_address[1]
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome")
+        browser = p.chromium.launch() if args.chromium else p.chromium.launch(channel="chrome")
         for query in ("", "?app=clock"):
             booted, state, errors = open_page(browser, base + query)
             log = "\n".join(state["log"])
-            print("pyodide/%s: %s after %.1f s" % (query, state["phase"], booted))
+            print("pyodide/%s: %s after %.1f s %s" % (query, state["phase"], booted, state["timing"]))
+            for s in state["steps"]:
+                print("  %-8s %s (%s to %s s)" % (s["status"], s["what"], s.get("start"), s.get("end")))
             print(log)
-            if state["phase"] != "running" or state["error"] or errors or "Traceback" in log:
+            unfinished = [s["what"] for s in state["steps"] if s["status"] != "done"]
+            if (state["phase"] != "running" or state["error"] or errors or "Traceback" in log
+                    or unfinished or state["progress"]):
                 print(state["error"] or "", *errors, sep="\n")
                 failed = True
         browser.close()

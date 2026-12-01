@@ -11,24 +11,54 @@
   html, body { height: 100%; margin: 0; background: #111; color: #ddd; font: 16px system-ui, sans-serif; }
   body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
   canvas { display: block; width: min(100vw, calc(100vh * 800 / 480)); aspect-ratio: 800 / 480; touch-action: none; outline: none; }
-  #status { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 16px; background: #222; font-size: 14px; white-space: pre-wrap; }
-  #status[hidden] { display: none; }
+  #progress { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #111; padding: 16px; box-sizing: border-box; }
+  #progress[hidden] { display: none; }
+  #panel { width: min(100%, 460px); max-height: 100%; overflow: auto; background: #222; border-radius: 8px; padding: 16px 20px; box-sizing: border-box; }
+  #panel h1 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
+  #now { font-size: 14px; min-height: 1.3em; margin-bottom: 8px; overflow-wrap: anywhere; }
+  #bar { height: 8px; background: #333; border-radius: 4px; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #3d8bd6; transition: width 0.2s; }
+  #count { font-size: 13px; color: #999; margin-top: 6px; }
+  #steps { list-style: none; padding: 0; margin: 12px 0 0; font-size: 13px; }
+  #steps li { display: flex; gap: 8px; padding: 2px 0; color: #777; }
+  #steps li .mark { width: 1em; text-align: center; flex: none; }
+  #steps li.busy .mark::before { content: ""; display: inline-block; width: 8px; height: 8px; border: 2px solid #3d8bd6; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #steps li .what { flex: 1; overflow-wrap: anywhere; }
+  #steps li .size { color: #666; }
+  #steps li.busy { color: #ddd; }
+  #steps li.done { color: #9a9; }
+  #steps li.failed { color: #e88; }
+  #error { margin: 12px 0 0; padding: 8px 10px; background: #3a1d1d; color: #f2b8b8; border-radius: 4px; font: 12px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+  #error[hidden] { display: none; }
 </style>
 </head>
 <body>
 <canvas id="display_canvas" width="800" height="480" tabindex="0"></canvas>
-<div id="status">Loading Pyodide...</div>
+<div id="progress" role="status" aria-live="polite">
+  <div id="panel">
+    <h1>Installing the apps from PyPI</h1>
+    <div id="now">Starting Pyodide...</div>
+    <div id="bar"><div id="fill"></div></div>
+    <div id="count"></div>
+    <ul id="steps"></ul>
+    <pre id="error" hidden></pre>
+  </div>
+</div>
 <script type="module">
 // The same Home and apps as the MicroPython page one folder up, on CPython:
-// Pyodide's runtime, LVGL and audiodsp as wheels, and every app's source in
-// python.zip, all served from this folder. It takes the same query
-// parameters: ?width= and ?height= size the screen (800x480 by default),
-// ?app= starts in an app, ?home=watch boots Watch, ?round=1 makes the screen
-// round.
+// Pyodide's runtime from this folder, and every app and library installed
+// from PyPI with micropip, at the exact versions pyodide.json names, while
+// the progress screen shows each one. It takes the same query parameters:
+// ?width= and ?height= size the screen (800x480 by default), ?app= starts in
+// an app, ?home=watch boots Watch, ?round=1 makes the screen round.
 const BUILD = "__BUILD__";
 const $ = (id) => document.getElementById(id);
-const state = { phase: "loading", log: [], runtime: "pyodide" };
+const state = { phase: "loading", log: [], runtime: "pyodide", timing: {} };
 window.__allapps = state;
+const started = performance.now();
+const seconds = () => Math.round(performance.now() - started) / 1000;
+const mark = (name) => { state.timing[name] = seconds(); };
 const params = new URLSearchParams(location.search);
 const width = parseInt(params.get("width") || "800", 10);
 const height = parseInt(params.get("height") || "480", 10);
@@ -43,10 +73,67 @@ canvas.width = width;
 canvas.height = height;
 canvas.style.aspectRatio = `${width} / ${height}`;
 canvas.style.width = `min(100vw, calc(100vh * ${width} / ${height}))`;
-canvas.focus();
 const log = (line) => { state.log.push(line); console.log(line); };
-const status = (text) => { $("status").hidden = !text; $("status").textContent = text || ""; };
 const here = (path) => new URL(path, location.href).href;
+
+// The progress screen: one row per step, the steps running now above the
+// bar, and how many are done below it. state.steps keeps when each started
+// and finished, in seconds from the page opening.
+const steps = [];
+state.steps = [];
+const MARKS = { waiting: "·", busy: "", done: "✓", failed: "✗" };
+function step(what, size) {
+  const li = document.createElement("li");
+  li.innerHTML = '<span class="mark"></span><span class="what"></span><span class="size"></span>';
+  li.querySelector(".what").textContent = what;
+  if (size) li.querySelector(".size").textContent = size < 1e5 ? Math.round(size / 1e3) + " kB" : (size / 1e6).toFixed(1) + " MB";
+  $("steps").appendChild(li);
+  const s = { what, li, record: { what } };
+  steps.push(s);
+  state.steps.push(s.record);
+  set(s, "waiting");
+  return s;
+}
+function set(s, status) {
+  s.status = s.record.status = status;
+  s.li.className = status;
+  s.li.querySelector(".mark").textContent = MARKS[status];
+  if (status === "busy") s.record.start = seconds();
+  else if (status !== "waiting") s.record.end = seconds();
+  const done = steps.filter((t) => t.status === "done").length;
+  const busy = steps.filter((t) => t.status === "busy").map((t) => t.what);
+  $("fill").style.width = (100 * done) / steps.length + "%";
+  $("count").textContent = `${done} of ${steps.length}`;
+  if (busy.length && state.phase !== "failed") $("now").textContent = busy.length > 1 ? `${busy[0]} and ${busy.length - 1} more` : busy[0];
+}
+async function run(s, work) {
+  set(s, "busy");
+  try {
+    const result = await work();
+    set(s, "done");
+    return result;
+  } catch (error) {
+    set(s, "failed");
+    error.step = s.what;
+    throw error;
+  }
+}
+function fail(error) {
+  state.phase = "failed";
+  state.error = String(error && (error.message || error)).trim();
+  // Python's own message, from the traceback's last "SomeError:" line to its
+  // end, goes first, and the traceback under it.
+  const lines = state.error.split("\n");
+  let at = lines.length - 1;
+  while (at > 0 && !/^[A-Za-z_.]*(Error|Exception)\b/.test(lines[at])) at--;
+  const message = lines.slice(at).join("\n");
+  $("progress").hidden = false;
+  $("now").textContent = error && error.step ? "Stopped at " + error.step : "Stopped";
+  $("error").hidden = false;
+  $("error").textContent = message === state.error ? message : message + "\n\n" + state.error;
+  console.error(error);
+}
+
 // /data, where apps keep what they save, lives in the browser's IndexedDB as
 // on the MicroPython page, under this page's own folder.
 async function keepData(FS) {
@@ -69,30 +156,40 @@ async function keepData(FS) {
   addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") save(); });
   addEventListener("pagehide", save);
 }
+
 async function boot() {
-  const { loadPyodide } = await import("./pyodide/pyodide.mjs");
-  const py = await loadPyodide({ indexURL: here("pyodide/"), stdout: log, stderr: log });
-  window.pyodide = py;
   const info = await (await fetch("pyodide.json?b=" + BUILD)).json();
   state.build = info;
-  status("Loading LVGL and audiodsp...");
-  await py.loadPackage([...info.pyodide.packages, ...Object.values(info.wheels).map((f) => here("wheels/" + f))],
-                       { messageCallback: () => {}, errorCallback: log });
-  status("Loading the apps...");
-  const zip = await (await fetch("python.zip?b=" + BUILD)).arrayBuffer();
-  py.unpackArchive(zip, "zip", { extractDir: "/app" });
+  const runtime = step(`Pyodide ${info.pyodide.version}`);
+  const dist = step("From Pyodide: " + info.pyodide.packages.join(", "));
+  const pypi = info.install.map((p) => [p, step(`${p.project} ${p.version}`, p.size)]);
+  const start = step("Starting Home");
+  const py = await run(runtime, async () => {
+    const { loadPyodide } = await import("./pyodide/pyodide.mjs");
+    return loadPyodide({ indexURL: here("pyodide/"), stdout: log, stderr: log });
+  });
+  window.pyodide = py;
+  mark("runtime");
+  await run(dist, () => py.loadPackage(info.pyodide.packages, { messageCallback: () => {}, errorCallback: log }));
+  mark("distribution");
+  // Every package at once: micropip fetches each from PyPI (or a wheel this
+  // folder serves in its place), with nothing else resolved, since
+  // pyodide.json already names everything the apps need.
+  const micropip = py.pyimport("micropip");
+  await Promise.all(pypi.map(([p, s]) => run(s, async () => {
+    const what = p.url ? here(p.url) : `${p.project}==${p.version}`;
+    await micropip.install.callKwargs(what, { deps: false, pre: true });
+  })));
+  mark("pypi");
   await keepData(py.FS);
   state.phase = "booting";
-  status("");
   // What Home's main.py does on a board, starting with a script app Home
   // restarted into. Timers run on the browser's event loop, so nothing
   // here waits in a loop of its own.
   py.globals.set("PAGE", py.toPy({ width, height, home, app, round,
                                    tz: String(new Date().getTimezoneOffset()) }));
-  await py.runPythonAsync(`
-import json, os, sys
-sys.path[:0] = json.load(open("/app/path.json"))
-os.chdir("/app")
+  const script = await run(start, async () => {
+    await py.runPythonAsync(`
 from boarddev import env_set
 env_set("OMNIPYTHON_WIDTH", PAGE["width"])
 env_set("OMNIPYTHON_HEIGHT", PAGE["height"])
@@ -103,11 +200,8 @@ env_set("APPKIT_DATA", "/data")
 import appkit
 script = appkit.run_pending_script()
 `);
-  if (py.globals.get("script")) {
-    state.phase = "script";
-    return;
-  }
-  await py.runPythonAsync(`
+    if (py.globals.get("script")) return true;
+    await py.runPythonAsync(`
 if PAGE["round"]:
     import board_config
     board_config.display_drv.round = True
@@ -130,14 +224,14 @@ if PAGE["app"]:
         print("allapps: no app called %r here, so Home opens" % (PAGE["app"],))
 launcher.boot(first)
 `);
-  state.phase = "running";
+    return false;
+  });
+  $("progress").hidden = true;
+  canvas.focus();
+  mark("home");
+  state.phase = script ? "script" : "running";
 }
-boot().catch((error) => {
-  state.phase = "failed";
-  state.error = String(error && (error.message || error));
-  status("Stopped: " + state.error.trim().split("\n").slice(-1)[0]);
-  console.error(error);
-});
+boot().catch(fail);
 </script>
 </body>
 </html>
