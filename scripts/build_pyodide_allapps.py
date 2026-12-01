@@ -244,6 +244,11 @@ def write_python(out, apps_dir, omni_dir, pinned):
         for name, checkout, _ in pinned:
             add_tree(z, checkout / "lib", "pinned/" + name)
             path.append("/app/pinned/" + name)
+        # omnipython's own version, where importlib.metadata finds it (/app is
+        # on the path), as a pip install records it: About reads it there.
+        version = (omni_dir / "VERSION").read_text().strip()
+        z.writestr("omnipython-%s.dist-info/METADATA" % version,
+                   "Metadata-Version: 2.1\nName: omnipython\nVersion: %s\n" % version)
         z.writestr("path.json", json.dumps(path, indent=1) + "\n")
     data = buf.getvalue()
     (out / "python.zip").write_bytes(data)
