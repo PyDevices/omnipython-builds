@@ -13,6 +13,7 @@ on:
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'patches/**'
+      - 'variants/windows/**'
       - '.github/workflows/windows-native.yml'
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'patches/**'
+      - 'variants/windows/**'
       - '.github/workflows/windows-native.yml'
   workflow_dispatch:
 
@@ -53,3 +55,10 @@ jobs:
           "$exe" -c "import sys; print(sys.version, sys.implementation)"
           "$exe" -c "import lvgl as lv; print('lvgl', lv.version_major(), lv.version_minor())"
           "$exe" -c "import ulab, synthio, audiopump, audiosampler; print('modules ok')"
+          cp "$exe" micropython.exe
+
+      # The exe as built, so its icon and version can be read back.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: micropython-windows-native
+          path: micropython.exe

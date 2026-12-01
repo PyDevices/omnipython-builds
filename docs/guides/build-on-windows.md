@@ -45,6 +45,10 @@ shell, MSYS2 or not.
 - Use `--variant omnipython` for the Windows display and audio backends
   (`displaydev.windisplay`, `audiodev.win_audio`). They need `uwin32`, which
   only that variant freezes, so on `dev` or the default they fail to import.
+- `--variant omnipython` also gives `micropython.exe` the OmniPython
+  interpreter icon, which its shortcuts and its SDL windows show too.
+  `--interpreter circuitpython` gives `circuitpython.exe` the same icon. To
+  use your own, add `APP_ICON=C:/path/to/your.ico` to the command line.
 - Only the windows port builds natively. Build esp32, rp2, webassembly and
   unix from WSL, as on Linux.
 - The installer, `curl -fsSL https://omnipython.org/install.sh | sh`, runs
