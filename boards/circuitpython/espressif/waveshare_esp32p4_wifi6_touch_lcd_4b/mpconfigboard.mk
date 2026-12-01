@@ -6,8 +6,7 @@
 # its "UART" USB-C, so esptool flashes it with no buttons. The other USB-C
 # reaches only the high-speed OTG controller and is left off here: a USB
 # device needs a VID and PID of its own, and the creator and creation IDs
-# below stand in until this board has registered ones. CircuitPython doesn't
-# drive the C6 yet, so there is no Wi-Fi, and the panel isn't set up yet.
+# below stand in until this board has registered ones.
 CIRCUITPY_CREATOR_ID = 0x00000000
 CIRCUITPY_CREATION_ID = 0x00000000
 
@@ -19,6 +18,10 @@ CIRCUITPY_USB_DEVICE_INSTANCE = HIGH_SPEED_INSTANCE
 CIRCUITPY_ESP_USB_SERIAL_JTAG = 0
 
 IDF_TARGET = esp32p4
+
+# Wi-Fi comes from the ESP32-C6 over ESP-Hosted on SDIO; the sdkconfig names
+# its pins.
+CIRCUITPY_ESP_HOSTED = 1
 
 CIRCUITPY_ESP_FLASH_SIZE = 16MB
 CIRCUITPY_ESP_FLASH_MODE = qio
