@@ -2,8 +2,7 @@
 
 `import tsmux` wraps H.264 access units in MPEG-TS, and cuts them into HLS
 segments with a playlist, so a board can serve live video to anything that
-plays HLS: a Roku (the Companion channel's video mode), VLC, a browser with
-hls.js. Portable C, on every port.
+plays HLS: VLC, a browser with hls.js, or any other HLS player. Portable C, on every port.
 
 ```python
 import h264enc, tsmux
