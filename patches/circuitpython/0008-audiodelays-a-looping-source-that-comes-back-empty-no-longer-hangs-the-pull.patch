@@ -18,10 +18,10 @@ Only a pull that meets an empty buffer changes; a source that hands back
 samples renders the same bytes as before.
 
 diff --git a/shared-module/audiodelays/Echo.c b/shared-module/audiodelays/Echo.c
-index 675c7cb..e66cca2 100644
+index 3f76e46..605f6f4 100644
 --- a/shared-module/audiodelays/Echo.c
 +++ b/shared-module/audiodelays/Echo.c
-@@ -281,6 +281,12 @@ audioio_get_buffer_result_t audiodelays_echo_get_buffer(audiodelays_echo_obj_t *
+@@ -282,6 +282,12 @@ audioio_get_buffer_result_t audiodelays_echo_get_buffer(audiodelays_echo_obj_t *
                      // Track length in terms of words.
                      self->sample_buffer_length /= (self->base.bits_per_sample / 8);
                      self->more_data = result == GET_BUFFER_MORE_DATA;
@@ -35,7 +35,7 @@ index 675c7cb..e66cca2 100644
              }
          }
 diff --git a/shared-module/audiodelays/Flanger.c b/shared-module/audiodelays/Flanger.c
-index f0d1bb1..303347a 100644
+index bf28105..c047c58 100644
 --- a/shared-module/audiodelays/Flanger.c
 +++ b/shared-module/audiodelays/Flanger.c
 @@ -250,13 +250,22 @@ audioio_get_buffer_result_t audiodelays_flanger_get_buffer(audiodelays_flanger_o

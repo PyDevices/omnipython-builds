@@ -8,10 +8,10 @@ never goes through the shell, and links from it, as the raspberrypi port
 already does.
 
 diff --git a/ports/espressif/Makefile b/ports/espressif/Makefile
-index 881bfbf..1659bf0 100644
+index c972a83..7dbc94d 100644
 --- a/ports/espressif/Makefile
 +++ b/ports/espressif/Makefile
-@@ -1101,7 +1101,8 @@ esp-idf-stamp: $(BUILD)/esp-idf/config/sdkconfig.h
+@@ -1305,7 +1305,8 @@ esp-idf-stamp: $(BUILD)/esp-idf/config/sdkconfig.h
  
  $(BUILD)/firmware.elf: $(OBJ) | esp-idf-stamp $(IDF_CMAKE_TARGETS)
  	$(STEPECHO) "LINK $@"

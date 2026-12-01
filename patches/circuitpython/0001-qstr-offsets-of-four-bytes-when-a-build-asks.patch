@@ -33,7 +33,7 @@ index b8613f2..99ed60a 100644
  
      # CIRCUITPY-CHANGE: translations
 diff --git a/py/mpconfig.h b/py/mpconfig.h
-index 39a8681..15b43bc 100644
+index 92c94af..e39f592 100644
 --- a/py/mpconfig.h
 +++ b/py/mpconfig.h
 @@ -384,6 +384,13 @@ typedef uint64_t mp_uint_t;

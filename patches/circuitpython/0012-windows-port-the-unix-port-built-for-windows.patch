@@ -2756,10 +2756,10 @@ index e8f7f51..23335f1 100644
      }
  
 diff --git a/tests/run-tests.py b/tests/run-tests.py
-index dc4a9d2..d6217b3 100755
+index 2f933e7..52861a4 100755
 --- a/tests/run-tests.py
 +++ b/tests/run-tests.py
-@@ -1099,7 +1099,11 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
+@@ -1110,7 +1110,11 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
                      "PYTHONPATH": base_path("testlib"),
                      "PATH": os.environ["PATH"],
                      "LANG": "en_US.UTF-8",
