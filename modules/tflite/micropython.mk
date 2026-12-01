@@ -20,6 +20,9 @@ TFLITE_REVISION := $(shell git -C $(TFLITE_DIR) describe --always --dirty --abbr
 
 # The C++ compiler; the port names only emcc.
 CXX = em++
+# The port links with emcc too, which since Emscripten 6.0.6 leaves out the
+# C++ runtime unless asked: TensorFlow needs it.
+LDFLAGS_USERMOD += -sDEFAULT_TO_CXX
 
 SRC_USERMOD_CXX += $(TFLITE_DIR)/src/tflite_streaming.cpp
 
