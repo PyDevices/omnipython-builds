@@ -62,6 +62,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -104,6 +105,30 @@ def die(msg):
 
 def run(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
+
+
+# ESP-IDF's install.sh fetches its compilers from GitHub release assets, and
+# those downloads fail now and then with "HTTP Error 618: jwt:expired", all of
+# install.sh's own tries within the same moment. Espressif mirrors the same
+# files; a caller's IDF_GITHUB_ASSETS still wins.
+IDF_GITHUB_ASSETS = "dl.espressif.com/github_assets"
+IDF_INSTALL_WAITS = (30, 120)
+
+
+def idf_install(idf, targets, **kw):
+    """Run an ESP-IDF's install.sh for targets, from Espressif's mirror, and
+    again after a pause while a download still fails. Tools already fetched
+    stay, so a second try fetches only what's missing."""
+    env = {**os.environ, "IDF_GITHUB_ASSETS": os.environ.get("IDF_GITHUB_ASSETS", IDF_GITHUB_ASSETS)}
+    cmd = [BASH, "-c", f'cd "{idf}" && ./install.sh {targets}']
+    for wait in (*IDF_INSTALL_WAITS, None):
+        try:
+            return run(cmd, env=env, **kw)
+        except subprocess.CalledProcessError as e:
+            if wait is None:
+                die(f"{idf}/install.sh {targets} failed {len(IDF_INSTALL_WAITS) + 1} times (exit {e.returncode})")
+            say(f"{idf}/install.sh {targets} failed (exit {e.returncode}); trying again in {wait} s")
+            time.sleep(wait)
 
 
 def git_out(path, *args):
@@ -787,7 +812,7 @@ def ensure_dep(name, ws):
             link(dest, linked)
         elif name in ESP_IDFS:
             clone_at(url, version, dest, recursive=True, commit=p.ref)
-            run([BASH, "-c", f"cd {dest} && ./install.sh all"])
+            idf_install(dest, "all")
         elif name == "emsdk":
             clone_at(url, version, dest, commit=p.ref)
             run([BASH, "-c", f"cd {dest} && ./emsdk install {version} && ./emsdk activate {version}"])
@@ -2447,7 +2472,7 @@ def cp_espressif_env(port_dir, board):
     if not target:
         die(f"{board}'s mpconfigboard.mk names no IDF_TARGET")
     run(["git", "-C", str(idf), "submodule", "update", "--init", "--depth", "1", "--recursive", "-q"])
-    run([BASH, "-c", f'cd "{idf}" && ./install.sh {target.group(1)}'], stdout=subprocess.DEVNULL)
+    idf_install(idf, target.group(1), stdout=subprocess.DEVNULL)
     version = (idf / "tools" / "cmake" / "version.cmake").read_text()
     major, minor = (re.search(rf"IDF_VERSION_{k} (\d+)", version).group(1) for k in ("MAJOR", "MINOR"))
     tools = Path(os.environ.get("IDF_TOOLS_PATH", Path.home() / ".espressif"))
