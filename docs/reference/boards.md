@@ -117,5 +117,5 @@ ours, in [`boards/circuitpython/`](https://github.com/PyDevices/omnipython-build
 | `waveshare_esp32s3_touch_lcd_43` | The same 800x480 panel as `board.DISPLAY` and one 5.5 MB app slot, like the LCD-7, and the same smaller CIRCUITPY. |
 | `adafruit_qualia_s3_rgb666_single_app` | The Adafruit Qualia ESP32-S3 for RGB666 displays with one 6 MB app slot and no UF2 bootloader, so LVGL and the audio packages fit; flash it with esptool. CIRCUITPY is now 10,176 KB at 0x610000, so copy your files off before you first flash one. |
 | `lilygo_twatch_s3_single_app` | The T-Watch S3 with one 6 MB app slot, so LVGL and the audio packages fit, and the Qualia's 10,176 KB CIRCUITPY. |
-| `waveshare_esp32p4_wifi6_dev_kit` | A revision 3 chip, console on USB Serial/JTAG, one 6 MB app slot. |
-| `waveshare_esp32p4_wifi6_touch_lcd_4b` | Revision 1, console on the CH343 UART, one 6 MB app slot. Its panel isn't set up. |
+| `waveshare_esp32p4_wifi6_dev_kit` | A revision 3 chip, console on USB Serial/JTAG, one 6 MB app slot. `wifi`, `socketpool` and `ssl` go through the ESP32-C6 over ESP-Hosted. |
+| `waveshare_esp32p4_wifi6_touch_lcd_4b` | Revision 1, console on the CH343 UART, one 6 MB app slot. Its panel isn't set up. `wifi`, `socketpool` and `ssl` go through the ESP32-C6 over ESP-Hosted, with the C6 firmware the board ships with; `wifi.radio.version` is `None` on that firmware, which doesn't report its version. |

@@ -1,0 +1,39 @@
+On a board whose Wi-Fi comes from an ESP-Hosted co-processor, CircuitPython
+checks the co-processor at Wi-Fi start by asking it for its firmware version,
+and turns Wi-Fi off when no answer comes. ESP-Hosted firmware older than that
+request never answers it, though its transport comes up and Wi-Fi works. The
+ESP32-C6 on Waveshare's ESP32-P4-WIFI6-Touch-LCD-4B ships with such firmware:
+it reports version 0.0.0 in its INIT event, and Req_GetCoprocessorFwVersion
+times out, so `import wifi` raised "WiFi is not enabled". The transport
+reaching TX_ACTIVE, which needs the co-processor's INIT event, now counts as
+the co-processor answering as ESP-Hosted too. Firmware that isn't ESP-Hosted
+still never brings the transport up, and is still refused.
+
+diff --git a/ports/espressif/common-hal/wifi/__init__.c b/ports/espressif/common-hal/wifi/__init__.c
+index f564a3c1f8..9f25e54d0b 100644
+--- a/ports/espressif/common-hal/wifi/__init__.c
++++ b/ports/espressif/common-hal/wifi/__init__.c
+@@ -460,6 +460,9 @@ static const uint8_t hosted_pins[] = {
+     CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE,
+ };
+ 
++// ESP-Hosted's transport driver: true once the co-processor has sent its INIT event.
++extern uint8_t is_transport_tx_ready(void);
++
+ // Start ESP-Hosted and check that the co-processor answers as ESP-Hosted firmware. Other firmware
+ // (one that doesn't use SDIO, or speaks another protocol over it) never brings the transport up.
+ // Every Wi-Fi call then fails, and connect() would wait forever for an event, which hangs boot when
+@@ -476,6 +479,13 @@ static bool start_hosted(void) {
+         if (esp_hosted_get_coprocessor_fwversion(&version) == ESP_OK) {
+             return true;
+         }
++        // ESP-Hosted firmware older than the version request (Waveshare's ESP32-P4 boards ship
++        // with one that reports 0.0.0) brings the transport up and runs Wi-Fi, but never answers
++        // the request. The transport coming up is the proof that it is ESP-Hosted.
++        if (is_transport_tx_ready()) {
++            ESP_LOGW(TAG, "Co-processor firmware doesn't report its version; it predates ESP-Hosted 2.x");
++            return true;
++        }
+     }
+     ESP_LOGE(TAG, "Co-processor is not answering as ESP-Hosted; Wi-Fi is unavailable");
+     esp_hosted_deinit();
