@@ -78,7 +78,7 @@ yolox-nano        https://github.com/Megvii-BaseDetection/YOLOX/releases/downloa
 # The ESP-IDF version is our choice, not upstream's recommendation.
 esp-idf           https://github.com/espressif/esp-idf.git            735507283d5b2f9fb363a1901172dbd9e847945d  # tag v5.5.4
 # emsdk installs the Emscripten release of the same name as its tag.
-emsdk             https://github.com/emscripten-core/emsdk.git        1518bec61a0430aa5cfda576f5ce3191004c84d9  # tag 6.0.1
+emsdk             https://github.com/emscripten-core/emsdk.git        35659964bc2762fffec0d257997fb61475f765b7  # tag 6.0.13
 # TinyUSB for the esp32 port's S2, S3 and P4 builds, at the tag patch 0014
 # points the port's component manifest at. build_mp.py checks the two agree,
 # applies patches/tinyusb/ to this copy and builds it in place of the managed
