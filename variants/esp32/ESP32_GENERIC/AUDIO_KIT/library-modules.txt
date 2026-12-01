@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 Brad Barnett
+#
+# SPDX-License-Identifier: MIT
+#
+# The app libraries the Audio Kit freezes, module by module
+# (modules/library_modules.py): what Home and Bluetooth Receiver import, with
+# the board's own runtime, and nothing else of those packages. Every import
+# their code can reach is here, including the ones made only on a path such
+# as a call or a cover picture, and the board's run of both apps imported
+# nothing outside the list.
+#
+# An app that needs another module of these packages won't run on this
+# firmware until the module is added here.
+appkit
+appkit.bar
+appkit.connections
+appkit.data
+appkit.foreground
+appkit.glass
+appkit.hostkeys
+appkit.hover
+appkit.keys
+appkit.launcher
+appkit.net
+appkit.picker
+appkit.scope
+appkit.shell
+appkit.worker
+controlkit
+controlkit._draw
+controlkit._safe
+controlkit.bars
+controlkit.envelope_view
+controlkit.glyphs
+controlkit.lamp_button
+controlkit.meter
+controlkit.nowplaying
+controlkit.pad_grid
+controlkit.ring_button
+controlkit.routing_diagram
+controlkit.slider
+controlkit.sprites
+controlkit.theme
+deskkit
+deskkit.forecast
+deskkit.localtime
+deskkit.shell
+pygraphics
+pygraphics._area
+pygraphics._blit_hooks
+pygraphics._bmp565
+pygraphics._files
+pygraphics._font
+pygraphics._framebuf_plus
+pygraphics._shapes
+pygraphics._trig
+pygraphics.framebuf
+spectrum
+spectrum.analyzer
+spectrum.fake_music
+spectrum.pump_levels
+spectrum.spectrum_view
+touchkit
+touchkit.net
+touchkit.settings
+touchkit.shell
+touchkit.ui

@@ -130,5 +130,59 @@ class Evaluate(unittest.TestCase):
             self.assertEqual(marker, "MODULES = ('gone',)\n")
 
 
+    def test_a_listing_freezes_only_its_modules_and_names_the_partial_packages(self):
+        # modules/library_modules.py: the listed modules and their parents'
+        # __init__.py, each package at its own version, and _omip_left_out
+        # naming the package left partial beside omnipython's members.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "omnipython-lib" / "library"
+            for name, manifest, files in (
+                ("omnipython", 'package("kept", opt=options.opt)\nmodule("gone.py", opt=options.opt)\n',
+                 {"kept/__init__.py": "x = 1\n", "gone.py": "x = 2\n"}),
+                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 3\n"}),
+                ("endpointkit", 'package("endpointkit")\n', {"endpointkit/__init__.py": "x = 4\n"}),
+                ("kit", 'metadata(version="0.4.0")\nrequire("bledev")\npackage("kit", opt=options.opt)\n',
+                 {"kit/__init__.py": "x = 5\n", "kit/used.py": "x = 6\n", "kit/unused.py": "x = 7\n",
+                  "kit/sub/__init__.py": "x = 8\n", "kit/sub/deep.py": "x = 9\n"}),
+                ("whole", 'metadata(version="1.0")\npackage("whole", opt=options.opt)\n', {"whole/__init__.py": "x = 10\n"}),
+            ):
+                (lib / name).mkdir(parents=True)
+                (lib / name / "manifest.py").write_text('options.defaults(opt=None)\n' + manifest)
+                for path, text in files.items():
+                    (lib / name / path).parent.mkdir(parents=True, exist_ok=True)
+                    (lib / name / path).write_text(text)
+            listing = root / "list.txt"
+            listing.write_text("# what the app imports\nkit.used\nkit.sub.deep  # a submodule\nwhole\n")
+            manifest = root / "manifest.py"
+            manifest.write_text(
+                'include(%r, leave_out=("gone",))\n' % str(HERE / "modules" / "omnipython" / "manifest.py")
+                + 'include(%r, listing=%r)\n' % (str(HERE / "modules" / "library_modules.py"), str(listing))
+            )
+            env = {"OMNIPYTHON_LIBRARY": str(lib), "OMNIPYTHON_PLATFORM": "board"}
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            kit = sorted(f for f in doc["files"] if f.startswith("kit/"))
+            self.assertEqual(kit, ["kit/__init__.py", "kit/sub/__init__.py", "kit/sub/deep.py", "kit/used.py"])
+            self.assertIn("whole/__init__.py", doc["files"])
+            self.assertEqual((doc["packages"]["kit"], doc["packages"]["whole"]), ("0.4.0", "1.0"))
+            self.assertEqual(doc["files"]["kit/used.py"]["opt"], 3)
+            marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
+            self.assertEqual(marker, "MODULES = ('gone', 'kit')\n")
+
+    def test_a_listing_naming_a_module_the_library_lacks_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "omnipython-lib" / "library"
+            (lib / "kit" / "kit").mkdir(parents=True)
+            (lib / "kit" / "manifest.py").write_text('package("kit")\n')
+            (lib / "kit" / "kit" / "__init__.py").write_text("x = 1\n")
+            listing = root / "list.txt"
+            listing.write_text("kit.missing\n")
+            manifest = root / "manifest.py"
+            manifest.write_text('include(%r, listing=%r)\n' % (str(HERE / "modules" / "library_modules.py"), str(listing)))
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, {"OMNIPYTHON_LIBRARY": str(lib)}, str(manifest))
+
+
 if __name__ == "__main__":
     unittest.main()
