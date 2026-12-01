@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 -0600
+Subject: [PATCH] aioble: a full schedule queue no longer loses the bond file.
+
+_security_irq() queues a save of ble_secrets.json with
+micropython.schedule() when the stack sets a secret. NimBLE sets one as
+soon as the radio starts, and pairing sets more, so a program with
+timers or display callbacks queued got "RuntimeError: schedule queue
+full" out of the IRQ handler, the stack heard the secret wasn't stored,
+and _modified stayed set, so no later change was ever saved either.
+
+The save is now queued only when there's room. Otherwise it waits for the
+next security event, and a save still owed when the stack stops is done
+then. The scheduled function looks up _save_secrets when it runs, so a
+replacement for it is the one called.
+
+---
+--- a/micropython/bluetooth/aioble/aioble/security.py
++++ b/micropython/bluetooth/aioble/aioble/security.py
+@@ -28,6 +28,7 @@
+ 
+ _secrets = {}
+ _modified = False
++_save_queued = False
+ _path = None
+ 
+ 
+@@ -68,9 +69,31 @@
+         _modified = False
+ 
+ 
++def _run_save(arg):
++    global _save_queued
++    _save_queued = False
++    # Looked up now, so a replacement _save_secrets is the one called.
++    _save_secrets()
++
++
++# Queue up a save of changed secrets (don't synchronously write to flash).
++# With the schedule queue full, the save waits for the next security event,
++# or for shutdown, rather than raising out of the IRQ handler.
++def _queue_save():
++    global _save_queued
++    if _modified and not _save_queued:
++        try:
++            schedule(_run_save, None)
++            _save_queued = True
++        except RuntimeError:
++            pass
++
++
+ def _security_irq(event, data):
+     global _modified
+ 
++    _queue_save()
++
+     if event == _IRQ_ENCRYPTION_UPDATE:
+         # Connection has updated (usually due to pairing).
+         conn_handle, encrypted, authenticated, bonded, key_size = data
+@@ -101,10 +124,8 @@
+             # Save secret.
+             _secrets[key] = value
+ 
+-        # Queue up a save (don't synchronously write to flash).
+-        if not _modified:
+-            _modified = True
+-            schedule(_save_secrets, None)
++        _modified = True
++        _queue_save()
+ 
+         return True
+ 
+@@ -147,9 +168,16 @@
+ 
+ 
+ def _security_shutdown():
+-    global _secrets, _modified, _path
++    global _secrets, _modified, _save_queued, _path
++    if _modified and not _save_queued:
++        # A save the schedule queue had no room for.
++        try:
++            _save_secrets()
++        except OSError:
++            log_warn("Secrets not saved")
+     _secrets = {}
+     _modified = False
++    _save_queued = False
+     _path = None
+ 
+ 
