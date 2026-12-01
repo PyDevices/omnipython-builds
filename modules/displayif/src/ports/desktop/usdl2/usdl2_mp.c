@@ -1158,6 +1158,43 @@ static mp_obj_t SDL_GetWindowID_obj(mp_obj_t win_in) {
 }
 MP_DEFINE_CONST_FUN_OBJ_1(SDL_GetWindowID_fun_obj, SDL_GetWindowID_obj);
 
+// The surface reads the caller's pixels in place, so they must outlive it.
+// SDL_SetWindowIcon copies them, which is why a window icon is made, set and
+// freed in one go.
+static mp_obj_t SDL_CreateRGBSurfaceWithFormatFrom_obj(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    mp_buffer_info_t bufinfo;
+    mp_get_buffer_raise(args[0], &bufinfo, MP_BUFFER_READ);
+    int h = (int)mp_obj_get_int(args[2]);
+    int pitch = (int)mp_obj_get_int(args[4]);
+    if (h < 0 || pitch < 0 || (size_t)h * (size_t)pitch > bufinfo.len) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pixels too short for height * pitch"));
+    }
+    SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(
+        bufinfo.buf,
+        (int)mp_obj_get_int(args[1]),
+        h,
+        (int)mp_obj_get_int(args[3]),
+        pitch,
+        (Uint32)mp_obj_get_int(args[5]));
+    return usdl2_ptr_obj(surface);
+}
+MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(SDL_CreateRGBSurfaceWithFormatFrom_fun_obj, 6, 6, SDL_CreateRGBSurfaceWithFormatFrom_obj);
+
+static mp_obj_t SDL_FreeSurface_obj(mp_obj_t surface_in) {
+    SDL_FreeSurface((SDL_Surface *)usdl2_ptr_from_obj(surface_in));
+    return mp_const_none;
+}
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_FreeSurface_fun_obj, SDL_FreeSurface_obj);
+
+static mp_obj_t SDL_SetWindowIcon_obj(mp_obj_t win_in, mp_obj_t surface_in) {
+    SDL_SetWindowIcon(
+        (SDL_Window *)usdl2_ptr_from_obj(win_in),
+        (SDL_Surface *)usdl2_ptr_from_obj(surface_in));
+    return mp_const_none;
+}
+MP_DEFINE_CONST_FUN_OBJ_2(SDL_SetWindowIcon_fun_obj, SDL_SetWindowIcon_obj);
+
 static mp_obj_t SDL_SetWindowSize_obj(size_t n_args, const mp_obj_t *args) {
     return usdl2_set_window_size(n_args, args);
 }
