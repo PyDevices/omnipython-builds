@@ -2186,5 +2186,46 @@ class SharedVenv(unittest.TestCase):
         self.assertEqual(len(self.made), 2)
 
 
+class IdfInstallRetries(unittest.TestCase):
+    """install.sh fetches from Espressif's mirror, and a failed download gets
+    another try after a pause instead of failing the build."""
+
+    def setUp(self):
+        self.idf = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.idf)
+        # Fails until it has run `fails` times, and records each run's mirror.
+        (self.idf / "install.sh").write_text(
+            '#!/bin/bash\n'
+            'echo "$1 $IDF_GITHUB_ASSETS" >> runs\n'
+            'test "$(wc -l < runs)" -gt "$(cat fails)"\n')
+        (self.idf / "install.sh").chmod(0o755)
+        self.slept = []
+        for p in (mock.patch.object(build_mp.time, "sleep", self.slept.append),
+                  mock.patch.dict(os.environ), mock.patch.object(build_mp, "say")):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("IDF_GITHUB_ASSETS", None)
+
+    def install(self, fails):
+        (self.idf / "fails").write_text(str(fails))
+        build_mp.idf_install(self.idf, "esp32s3")
+        return (self.idf / "runs").read_text().splitlines()
+
+    def test_a_download_that_fails_once_is_tried_again(self):
+        runs = self.install(fails=1)
+        self.assertEqual(runs, ["esp32s3 dl.espressif.com/github_assets"] * 2)
+        self.assertEqual(self.slept, [30])
+
+    def test_three_failures_stop_the_build(self):
+        with self.assertRaises(SystemExit) as e:
+            self.install(fails=3)
+        self.assertIn("failed 3 times", str(e.exception))
+        self.assertEqual(self.slept, [30, 120])
+
+    def test_a_mirror_the_caller_names_is_kept(self):
+        os.environ["IDF_GITHUB_ASSETS"] = "mirror.example"
+        self.assertEqual(self.install(fails=0), ["esp32s3 mirror.example"])
+
+
 if __name__ == "__main__":
     unittest.main()
