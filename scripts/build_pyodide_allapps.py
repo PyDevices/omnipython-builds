@@ -16,7 +16,7 @@ folder you can serve as it is:
 - ``index.html``, the page, which boots Home as the MicroPython page does;
 - ``pyodide/``, the Pyodide runtime at the version DEPENDENCIES.lock pins,
   with the packages of Pyodide's own distribution the apps import (numpy,
-  Pillow);
+  Pillow, requests);
 - ``wheels/``, LVGL and audiodsp built for Pyodide, from PyPI at the tags
   DEPENDENCIES.lock pins for omnipython-lvgl and audiodsp;
 - ``python.zip``, every Python source the apps run: the apps repository's
@@ -55,8 +55,9 @@ PYODIDE_FILES = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_s
 # Where the release serves its distribution's packages.
 PYODIDE_CDN = "https://cdn.jsdelivr.net/pyodide/v%s/full/"
 # Packages of that distribution the apps import on CPython: numpy for
-# audioinstruments, and Pillow, whose FreeType draws ttfio's glyphs here.
-DISTRIBUTION = ("numpy", "pillow")
+# audioinstruments, Pillow, whose FreeType draws ttfio's glyphs here, and
+# requests, which reaches the web through the browser's fetch on Pyodide.
+DISTRIBUTION = ("numpy", "pillow", "requests")
 # Compiled packages, as Pyodide wheels from PyPI: (DEPENDENCIES.lock name,
 # PyPI project), at the version of the tag the lock pins.
 WHEELS = (("omnipython-lvgl", "omnipython-lvgl"), ("audiodsp", "omnipython-audiodsp"))
