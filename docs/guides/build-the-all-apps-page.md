@@ -204,16 +204,23 @@ and runs Wake word's model on a spoken "Hey Jarvis"
 [apps.omnipython.org](https://github.com/PyDevices/apps.omnipython.org)
 repository to publish that artifact: its workflow downloads the page from
 this run and deploys it to its GitHub Pages site. No build output is
-committed anywhere. The workflow runs:
+committed anywhere.
+
+The page is built from released code unless you name other refs: omnipython
+at the tag `DEPENDENCIES.lock` pins, and apps at its newest release. The
+workflow runs:
 
 - when the apps repository publishes a release, which sends an
-  `apps-release` event naming its tag; that tag and omnipython's `main` are
-  built;
-- on a pull request that changes the page's build, its variant, its tests or
-  tflite, with apps and omnipython `main`; it never publishes;
-- by hand: open the workflow, choose **Run workflow**, and give the two refs.
-  Untick **publish** to build without publishing; a run from any branch but
-  `main` never publishes.
+  `apps-release` event naming its tag; that tag is built with the lock's
+  omnipython;
+- when omnipython publishes a release, which sends an `omnipython-release`
+  event naming its tag; that tag is built with the newest apps release;
+- on a pull request that changes the page's build, its variant, its tests,
+  the lock or tflite, on the released refs; it never publishes;
+- by hand: open the workflow and choose **Run workflow**. Leave a ref empty
+  for the released one, or give any branch, tag or commit. Untick
+  **publish** to build without publishing; a run from any branch but `main`
+  never publishes.
 
 To put an earlier build back, run apps.omnipython.org's publish workflow by
 hand with the run id of the build you want: it deploys that run's artifact
