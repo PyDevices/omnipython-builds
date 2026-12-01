@@ -12,12 +12,14 @@ on:
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
+      - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   pull_request:
     paths:
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
+      - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   workflow_dispatch:
 

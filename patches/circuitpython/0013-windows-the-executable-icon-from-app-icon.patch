@@ -1,0 +1,25 @@
+The windows port takes the executable's icon from APP_ICON when the make line
+names one, so a build can carry its own icon without editing micropython.rc.
+build_mp.py passes the OmniPython interpreter icon, so circuitpython.exe shows
+the same icon as micropython.exe in Explorer, on its shortcuts and on the
+windows it opens.
+---
+diff --git a/ports/windows/Makefile b/ports/windows/Makefile
+index c028587..ee125b4 100644
+--- a/ports/windows/Makefile
++++ b/ports/windows/Makefile
+@@ -210,3 +210,14 @@ $(BUILD)/$(PROG): $(BUILD)/micropython.res
+ $(BUILD)/%.res: %.rc
+ 	$(ECHO) "WINDRES $<"
+ 	$(Q)$(WINDRES) $< -O coff -o $@
++
++# An icon of the builder's in place of the one micropython.rc names:
++# APP_ICON=<path to a .ico> on the make line. An explicit rule for the .res
++# wins over the pattern rule above, so the .rc is left as it is.
++ifdef APP_ICON
++$(BUILD)/micropython.res: $(APP_ICON)
++	$(ECHO) "WINDRES $< (app icon)"
++	$(Q)mkdir -p $(BUILD)
++	$(Q)printf 'app     ICON    "%s"\n' "$(APP_ICON)" > $(BUILD)/app_icon.rc
++	$(Q)$(WINDRES) $(BUILD)/app_icon.rc -O coff -o $@
++endif

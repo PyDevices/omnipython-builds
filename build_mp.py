@@ -2480,8 +2480,11 @@ def cp_make_args(port, make_extra):
     if not found:
         out.append(f"CFLAGS_EXTRA={CP_UNIX_CFLAGS}")
     if port == "windows":
-        # The windows port (patches/circuitpython/0012) is cross-built with MinGW.
+        # The windows port (patches/circuitpython/0012) is cross-built with MinGW,
+        # and carries the interpreter icon micropython.exe does (patch 0013).
         out.append("CROSS_COMPILE=x86_64-w64-mingw32-")
+        if not any(a.startswith("APP_ICON=") for a in make_extra):
+            out.append(f"APP_ICON={(VARIANTS_DIR / 'windows' / 'interpreter.ico').resolve().as_posix()}")
     return out
 
 

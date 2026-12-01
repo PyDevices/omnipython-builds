@@ -1897,6 +1897,17 @@ class CircuitPythonMakeArgs(unittest.TestCase):
         self.assertEqual(build_mp.cp_make_args("unix", ["CFLAGS_EXTRA=-DFOO"]),
                          ["CFLAGS_EXTRA=-DFOO -DMICROPY_QSTR_OFFSET_BYTES=4"])
 
+    def test_windows_carries_the_interpreter_icon(self):
+        args = build_mp.cp_make_args("windows", [])
+        icon = [a for a in args if a.startswith("APP_ICON=")]
+        self.assertEqual(len(icon), 1)
+        self.assertTrue(Path(icon[0].split("=", 1)[1]).is_file())
+        self.assertIn("CROSS_COMPILE=x86_64-w64-mingw32-", args)
+
+    def test_a_callers_app_icon_wins(self):
+        args = build_mp.cp_make_args("windows", ["APP_ICON=/elsewhere/mine.ico"])
+        self.assertEqual([a for a in args if a.startswith("APP_ICON=")], ["APP_ICON=/elsewhere/mine.ico"])
+
 
 class BuildPyShim(unittest.TestCase):
     """build.py is the name to run; it behaves exactly as build_mp.py does."""
