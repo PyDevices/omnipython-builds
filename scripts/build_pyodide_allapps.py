@@ -74,9 +74,6 @@ OMNIPYTHON_PACKAGES = ("palettes",)
 # that use them say what's missing, as on a computer without them.
 LEFT_OUT = {
     "scipy": "only Wake word's CPython filter uses it, and it is one of Pyodide's largest packages",
-    "zeroconf": "mdns looks for devices on the local network, which a browser page can't reach",
-    "resvg-py": "it has no Pyodide build; svgio draws with the browser's canvas here",
-    "freetype-py": "it has no Pyodide build; ttfio draws with Pillow's FreeType here",
 }
 
 
