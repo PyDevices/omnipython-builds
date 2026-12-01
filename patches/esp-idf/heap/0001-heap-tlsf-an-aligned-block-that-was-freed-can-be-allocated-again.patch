@@ -1,6 +1,6 @@
 heap: an aligned block that was freed can be allocated again
 
-ESP-IDF v5.5.4 (735507283d5b2f9fb363a1901172dbd9e847945d),
+ESP-IDF v5.5.6 (880a203ae603d08a94d06aa01e0d6761958e5e9e),
 components/heap/tlsf/tlsf.c.
 
 TLSF's good-fit search rounds a request up to the next size class, so it

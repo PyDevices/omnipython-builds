@@ -1,6 +1,6 @@
 bt: a central whose feature read fails is reported as connected
 
-ESP-IDF v5.5.4 (735507283d5b2f9fb363a1901172dbd9e847945d),
+ESP-IDF v5.5.6 (880a203ae603d08a94d06aa01e0d6761958e5e9e),
 components/bt/host/nimble/nimble/nimble/host/src/ble_gap.c.
 
 ESP-IDF's NimBLE holds back BLE_GAP_EVENT_CONNECT for a link where the

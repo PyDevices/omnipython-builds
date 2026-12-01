@@ -126,9 +126,9 @@ static void mark(uint32_t bits) {
 }
 
 // The length of an OBEX header's value, after its 3-byte head. ESP-IDF 6
-// bounds the header by the packet's end; 5.5 trusts it.
+// and 5.5.6 bound the header by the packet's end; earlier 5.5 releases trust it.
 static size_t hdr_value_len(BT_HDR *pkt, uint8_t *h) {
-    #if ESP_IDF_VERSION_MAJOR >= 6
+    #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 6)
     uint16_t n = OBEX_GetHeaderLength(h, (uint8_t *)(pkt + 1) + pkt->offset + pkt->len);
     #else
     (void)pkt;

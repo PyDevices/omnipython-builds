@@ -33,10 +33,10 @@ and `HIDHost`.
 |---|---|---|
 | Call audio over HFP | Pico W, Pico 2 W | The CYW43439's Bluetooth firmware accepts the audio link but never completes it ([raspberrypi/pico-sdk#1461](https://github.com/raspberrypi/pico-sdk/issues/1461)), so `HandsFree.audio` stays False |
 | Call audio over HFP | ESP32-S31 | Its Bluetooth controller, closed and shipped with ESP-IDF, faults in about half the calls as the audio link starts on 6.1, and sets none up on 6.1.1. `HandsFree` declines the link, so `call_audio` and `audio` are False and the call's audio stays on the phone |
-| AVRCP browsing | ESP32 | Bluedroid in ESP-IDF 5.5.4 has no browsing commands in its AVRCP API |
-| PAN | ESP32 | Bluedroid in ESP-IDF 5.5.4 has no PAN or BNEP API |
+| AVRCP browsing | ESP32 | Bluedroid in ESP-IDF 5.5.6 has no browsing commands in its AVRCP API |
+| PAN | ESP32 | Bluedroid in ESP-IDF 5.5.6 has no PAN or BNEP API |
 | Requesting sniff mode | ESP32 | Bluedroid decides when a link sniffs and has no call to ask for it; `sniff()` and `subrate()` raise `OSError` |
-| AAC | ESP32 | A2DP AAC needs ESP-IDF 6.1; the build uses 5.5.4 |
+| AAC | ESP32 | A2DP AAC needs ESP-IDF 6.1; the build uses 5.5.6 |
 | The shortest accepted encryption key | Pico W, Pico 2 W | The controller refuses the command, so `config(min_key_size=)` is ESP32 only |
 | Bluetooth Classic | ESP32-S2, S3, C3, C6, H2, P4 | These chips have no BR/EDR radio. The classic ESP32 and the ESP32-S31 do |
 | `btclassic` | Ports other than ESP32 (the classic chip and the S31) and rp2 | It's written against Bluedroid and BTstack, and builds only for those. A unix build runs it on a loopback backend for tests |

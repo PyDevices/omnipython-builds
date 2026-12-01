@@ -161,7 +161,7 @@ jobs:
           if [[ "$DEPS" == idf6 ]]; then key="$key-$(python3 scripts/pins.py --key s31)"; fi
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
-      # ESP-IDF v5.5.4 (MicroPython), ESP-IDF 6.1 (MicroPython on the ESP32-S31)
+      # ESP-IDF v5.5.6 (MicroPython), ESP-IDF 6.1 (MicroPython on the ESP32-S31)
       # or CircuitPython's tree with its own ESP-IDF (CircuitPython), and the
       # compilers they download.
       - name: Cache the toolchains
