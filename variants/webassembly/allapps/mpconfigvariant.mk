@@ -14,3 +14,5 @@ LDFLAGS += --embed-file $(OMNIPYTHON_MODELS)@/models
 # IndexedDB behind /data, so what apps save there (Weather's ZIP code, the
 # settings) is still there at the next visit. index.html mounts it.
 JSFLAGS += -lidbfs.js
+# The page reaches it as mp._module.IDBFS: Emscripten 6.0.13 dropped FS.filesystems.
+EXPORTED_RUNTIME_METHODS_EXTRA += ,IDBFS
