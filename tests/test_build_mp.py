@@ -201,6 +201,52 @@ class CpFrozenManifest(unittest.TestCase):
             self.assertTrue(build_mp.cp_frozen_manifest_dir(build_mp.MODULES_DIR / name), name)
 
 
+class CpSupported(unittest.TestCase):
+    """A CircuitPython build leaves out a module that declares it is MicroPython
+    only, or that the port builds in itself, and keeps every other one."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.cp = root / "cp"
+        (self.cp / "ports" / "unix").mkdir(parents=True)
+        (self.cp / "ports" / "unix" / "mpconfigport.mk").write_text("CIRCUITPY_ULAB = 1\nCIRCUITPY_FOO = 0\n")
+        self.mods = root / "modules"
+        for name in ("ulab", "foo", "plain", "mponly"):
+            (self.mods / name).mkdir(parents=True)
+        (self.mods / "mponly" / build_mp.MP_ONLY_FILE).write_text("\nNeeds MicroPython's machine.Foo.\nMore.\n")
+        patches = [mock.patch.object(build_mp, "CP", self.cp), mock.patch.object(build_mp, "MODULES_DIR", self.mods)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reasons(self):
+        self.assertEqual(build_mp.cp_skip_reason(self.mods / "mponly", "unix"), "Needs MicroPython's machine.Foo.")
+        self.assertEqual(build_mp.cp_skip_reason(self.mods / "ulab", "unix"),
+                         "CircuitPython's unix port builds in its own ulab")
+        self.assertIsNone(build_mp.cp_skip_reason(self.mods / "foo", "unix"))
+        self.assertIsNone(build_mp.cp_skip_reason(self.mods / "plain", "unix"))
+        # A port without the line keeps ulab.
+        self.assertIsNone(build_mp.cp_skip_reason(self.mods / "ulab", "espressif"))
+
+    def test_one_line_each(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            keep = build_mp.cp_supported([self.mods / n for n in ("ulab", "foo", "plain", "mponly")], "unix")
+        self.assertEqual([d.name for d in keep], ["foo", "plain"])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("ulab: left out of this CircuitPython build"))
+        self.assertTrue(lines[1].startswith("mponly: left out of this CircuitPython build"))
+
+    def test_shipped_declarations(self):
+        # micropython-lib is MicroPython's own, and says so itself.
+        self.assertIsNotNone(build_mp.cp_skip_reason(REPO / "modules" / "micropython-lib", "unix"))
+
+
 class BuildDirFor(unittest.TestCase):
     want = {"port": "unix", "board": None, "variant": "omnipython", "flash": None, "modules": "omnipython",
             "module_set": ["omnipython"]}

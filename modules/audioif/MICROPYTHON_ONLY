@@ -1,0 +1,3 @@
+It links against audiodsp's audio pump and cp_compat, which audiodsp's CircuitPython glue doesn't build.
+
+CircuitPython has audiobusio and audioi2sin of its own, which is what this module gives MicroPython.

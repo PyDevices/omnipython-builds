@@ -2247,20 +2247,51 @@ def module_name(d):
     return real.name
 
 
-# MicroPython's own upstream packages (aioble, usb-device, ...): CircuitPython
-# has its own, so a CircuitPython build never takes this module's manifest.
-MP_ONLY_MODULES = {"micropython-lib"}
+#: A module that doesn't build on CircuitPython yet has a file of this name in
+#: its directory, whose first line says why. A CircuitPython build leaves it out
+#: with that line, whether it was named or came with "all"; deleting the file is
+#: all it takes for the next build to carry it, and from then on a failure to
+#: build is the build's failure.
+MP_ONLY_FILE = "MICROPYTHON_ONLY"
+
+
+def cp_skip_reason(d, port):
+    """Why a CircuitPython build for `port` leaves module `d` out, or None when
+    it builds it: the module's MICROPYTHON_ONLY file, or the port building in a
+    module of that name itself (CIRCUITPY_<NAME> = 1 in its mpconfigport.mk,
+    as unix and windows do for ulab)."""
+    flag = d.resolve() / MP_ONLY_FILE
+    if flag.is_file():
+        why = next((line.strip() for line in flag.read_text().splitlines() if line.strip()), "")
+        return why or f"{flag} says it is MicroPython only"
+    name = module_name(d)
+    mk = CP / "ports" / port / "mpconfigport.mk"
+    if mk.is_file() and re.search(rf"^\s*CIRCUITPY_{re.escape(name.upper())}\s*\??=\s*1\s*$",
+                                  mk.read_text(), re.M):
+        return f"CircuitPython's {port} port builds in its own {name}"
+    return None
+
+
+def cp_supported(module_dirs, port):
+    """`module_dirs` less those cp_skip_reason() leaves out, with a line for each."""
+    keep = []
+    for d in module_dirs:
+        why = cp_skip_reason(d, port)
+        if why:
+            say(f"{module_name(d)}: left out of this CircuitPython build: {why}")
+        else:
+            keep.append(d)
+    return keep
 
 
 def cp_frozen_manifest_dir(d):
     """Whether this module's manifest.py freezes Python into a CircuitPython
-    build: it has one, it names no c_module() (those reach CircuitPython
-    through USER_C_MODULES), and it isn't one of MicroPython's own."""
+    build: it has one, and it names no c_module() (those reach CircuitPython
+    through USER_C_MODULES)."""
     real = d.resolve()
     manifest = real / "manifest.py"
     # A whole word: audioinstruments' manifest calls exec_module(), which ends in c_module(.
-    return (manifest.is_file() and module_name(d) not in MP_ONLY_MODULES
-            and not re.search(r"(?<![\w.])c_module\(", manifest.read_text()))
+    return manifest.is_file() and not re.search(r"(?<![\w.])c_module\(", manifest.read_text())
 
 
 def cp_board_frozen_dirs(cp, port, board):
@@ -2565,6 +2596,7 @@ def build_circuitpython(args, make_extra, ws):
         spec = input('Which (comma list; full paths for others; empty for none)? ').strip()
     library = Library(ws, args.library_siblings, args.library_checkout, args.library_source)
     spec, module_dirs, library_packages = resolve_modules(spec, library, "circuitpython", lambda: lvgl_checkout(ws))
+    module_dirs = cp_supported(module_dirs, port)
     if library_packages or any(LIBRARY in (d.resolve() / "manifest.py").read_text()
                                for d in module_dirs if cp_frozen_manifest_dir(d)):
         library.build()
@@ -2647,6 +2679,9 @@ def build_circuitpython(args, make_extra, ws):
         make.append(f"VARIANT={variant}")
     if component_dirs:
         make.append("USER_ESP_IDF_COMPONENT_DIRS=" + " ".join(str(d) for d in component_dirs))
+    if port == "windows" and any(module_name(d) == "displayif" for d in module_dirs):
+        # usdl2 links SDL2 statically into circuitpython.exe, as it does micropython.exe.
+        make.append(f"SDL2_DEV={ensure_dep('SDL2', ws).as_posix()}")
     make += frozen_args + make_extra
     say(f"CircuitPython {dep_version('circuitpython', cp)} {port} {board or variant or 'coverage'}; "
         f"USER_C_MODULES: {' '.join(str(d) for d in user_c) or '(none)'}"
