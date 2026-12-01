@@ -72,11 +72,8 @@ if options.leave_out:
     # omip skips a package the firmware has frozen in, and installs only the
     # modules a partly frozen one lacks: _omip_left_out names the ones left
     # out here on purpose, so omip doesn't fill the filesystem with them.
-    _marker = os.path.join(os.path.dirname(_tree), "left-out")
-    os.makedirs(_marker, exist_ok=True)
-    with open(os.path.join(_marker, "_omip_left_out.py"), "w") as f:
-        f.write("MODULES = %r\n" % (tuple(sorted(_gone)),))
-    module("_omip_left_out.py", base_path=_marker, opt=3)
+    include("../left_out.py")
+    module.__self__.omip_left_out(sorted(_gone))
 else:
     require("omnipython", library="omnipython-lib", opt=3)
     require("bledev", library="omnipython-lib", opt=3)

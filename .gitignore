@@ -8,6 +8,8 @@
 !/modules/manifest.py
 !/modules/library.py
 !/modules/firmware_info.py
+!/modules/left_out.py
+!/modules/library_modules.py
 !/modules/omnipython/
 !/modules/palettes/
 !/modules/pdwidgets/

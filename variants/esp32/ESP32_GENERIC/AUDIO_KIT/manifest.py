@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: MIT
 
 # The Audio Kit's frozen content: the port's and the modules you named
-# (modules/manifest.py), plus the app libraries Bluetooth Receiver imports:
-# appkit, touchkit, controlkit, deskkit and spectrum, with what they need.
+# (modules/manifest.py), plus the modules of omnipython-lib's app libraries
+# that Home and Bluetooth Receiver import, listed in library-modules.txt.
+# Whole, appkit, touchkit, controlkit, deskkit, spectrum and pygraphics no
+# longer fit beside the rest with the 128 KB filesystem the board keeps.
 #
 # This is the one board that freezes app libraries. Everywhere else they
 # install with omip, so they update without new firmware. On the kit's 4 MB
@@ -39,9 +41,4 @@ include(
 )
 include("../../../../modules/library.py")
 
-require(
-    "applibs",
-    library="omnipython-lib",
-    packages=("appkit", "touchkit", "controlkit", "deskkit", "spectrum"),
-    opt=3,
-)
+include("../../../../modules/library_modules.py", listing=os.path.abspath("library-modules.txt"))
