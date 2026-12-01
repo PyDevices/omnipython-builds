@@ -1,6 +1,6 @@
 ieee802154: join sleep retention only where its entries are built
 
-ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+ESP-IDF v6.1.1 (051e4c4eb20346e043cdd47bc388fde75ff8af63),
 components/ieee802154/driver/esp_ieee802154_dev.c.
 
 The condition: CONFIG_PM_ENABLE=y with CONFIG_FREERTOS_USE_TICKLESS_IDLE
