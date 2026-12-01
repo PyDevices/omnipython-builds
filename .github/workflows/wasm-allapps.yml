@@ -4,7 +4,8 @@
 # run by hand names other refs: omnipython at the tag DEPENDENCIES.lock pins,
 # and apps at its newest release. It builds, checks the runtime starts and imports what Home needs and
 # that Object detection's page side works, runs Wake word's model, and uploads
-# the page as the allapps-page artifact. From main it then asks
+# the page as the allapps-page artifact, with the same apps on Pyodide in its
+# pyodide/ folder (scripts/build_pyodide_allapps.py). From main it then asks
 # PyDevices/apps.omnipython.org to publish that artifact at
 # https://apps.omnipython.org/, unless you untick "publish". A release of the
 # apps repository sends an apps-release event naming its tag, and a release of
@@ -19,6 +20,9 @@ on:
     paths:
       - 'scripts/build_wasm_allapps.py'
       - 'variants/webassembly/allapps/**'
+      - 'variants/webassembly/pyodide/**'
+      - 'scripts/build_pyodide_allapps.py'
+      - 'variants/webassembly/tests/pyodide_home.py'
       - 'variants/webassembly/tests/detect.mjs'
       - 'DEPENDENCIES.lock'
       - 'variants/webassembly/tests/wakeword.mjs'
@@ -106,6 +110,23 @@ jobs:
             set -e
             ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" --out builds/allapps-page
 
+      # The same apps on CPython, in the page's pyodide/ folder: Pyodide and
+      # the apps' sources at the same refs, with the files the page above
+      # carries for its apps.
+      - name: Build the Pyodide page
+        env:
+          APPS_REF: ${{ steps.refs.outputs.apps }}
+          OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" builds
+          files=()
+          for f in builds/allapps-page/*.sf2 builds/allapps-page/*.syx; do
+            [ -f "$f" ] && files+=(--files "$f")
+          done
+          ./scripts/build_pyodide_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
+            --out builds/allapps-page/pyodide "${files[@]}"
+
       - name: It starts and imports what Home needs
         run: |
           cat > /tmp/check.py <<'EOF'
@@ -123,6 +144,10 @@ jobs:
         run: node variants/webassembly/tests/detect.mjs builds/allapps-page
       - name: It runs Wake word's model
         run: node variants/webassembly/tests/wakeword.mjs builds/allapps-page
+      - name: Home starts on the Pyodide page
+        run: |
+          python3 -m pip install --quiet playwright==1.62.0
+          python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page
 
       - uses: actions/upload-artifact@v7
         with:

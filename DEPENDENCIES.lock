@@ -68,6 +68,11 @@ onnxruntime-web   https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1
 # in models/, with YOLOX's licence; scripts/build_wasm_allapps.py checks its
 # SHA-256.
 yolox-nano        https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx 0.1.1rc0
+# Pyodide (MPL-2.0), CPython for the browser: the all-apps page's Pyodide
+# side runs on this release's core. scripts/build_pyodide_allapps.py checks
+# the version it says it is, and each package it adds from the release's
+# distribution against the release's own lock.
+pyodide           https://github.com/pyodide/pyodide/releases/download/314.0.8/pyodide-core-314.0.8.tar.bz2 314.0.8
 
 # Toolchains. A build fetches and checks only the one its port uses: esp-idf
 # for esp32, emsdk for webassembly, SDL2 for windows when displayif is
