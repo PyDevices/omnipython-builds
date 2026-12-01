@@ -33,6 +33,8 @@ ours to port.
 - **More of usbhost on an ESP32-P4.** A wireless keyboard-and-mouse dongle
   works on the WIFI6 DEV-KIT and a webcam enumerates; reading a drive and a
   webcam's stream haven't been tried on CircuitPython there yet.
+- **offheap and svgio in the board builds.** Keep big buffers out of the
+  heap and load SVG icons on CircuitPython boards, as on MicroPython.
 - **The USB host drivers on CircuitPython's own `usb.core`**, on the RP2040
   and i.MX: planned in [omnipython](https://github.com/PyDevices/omnipython/blob/main/ROADMAP.md#usb).
 
@@ -67,6 +69,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
   twice real time there, so a short lead would do.
 - **picotts on the ESP32-P4 touch panels.** It already speaks on the ESP32-S3
   T-Embed and the P4 WIFI6 DEV-KIT; the panels with a built-in screen are next.
+
+- **picotts as a desktop wheel.** Speech works on Windows and Linux with
+  `say()`, not only on a board.
 
 ## ESP32-S31
 
