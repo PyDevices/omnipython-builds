@@ -133,7 +133,19 @@ class Notices(unittest.TestCase):
         (repo / "ports" / "micropython").mkdir(parents=True)
         self.assertEqual(
             self.titles(repo / "ports" / "micropython"),
-            [("omnipython-lvgl", "omnipython-lvgl/LICENSE"), ("omnipython-lvgl (lvgl/LICENCE.txt)", "omnipython-lvgl/lvgl/LICENCE.txt")],
+            [("omnipython-lvgl", "omnipython-lvgl/LICENSE"), ("LVGL (LICENCE.txt)", "omnipython-lvgl/lvgl/LICENCE.txt")],
+        )
+
+    def test_a_hidden_checkout_folder_is_named_without_its_dot(self):
+        repo = self.root / ".omnipython-lvgl"
+        (repo / ".git").mkdir(parents=True)
+        write(repo / "LICENSE", MIT)
+        write(repo / "lvgl" / ".git", "gitdir: ../.git/modules/lvgl")
+        write(repo / "lvgl" / "LICENCE.txt", "LVGL licence")
+        (repo / "ports" / "micropython").mkdir(parents=True)
+        self.assertEqual(
+            self.titles(repo / "ports" / "micropython"),
+            [("omnipython-lvgl", ".omnipython-lvgl/LICENSE"), ("LVGL (LICENCE.txt)", ".omnipython-lvgl/lvgl/LICENCE.txt")],
         )
 
     def test_the_same_text_twice_points_at_the_first(self):

@@ -140,6 +140,10 @@ def _root_of(folder: Path, stop: tuple[Path, ...]) -> Path:
     return folder
 
 
+#: How a vendored project's name is written, where its folder name isn't.
+_PROJECT_NAMES = {"lvgl": "LVGL"}
+
+
 def module_notices(folder: Path, own_license: str, stop=()) -> list[tuple[str, Path]]:
     """The notice files that cover a C module or package folder, as ``(title, path)``.
 
@@ -154,7 +158,8 @@ def module_notices(folder: Path, own_license: str, stop=()) -> list[tuple[str, P
     """
     stops = tuple(Path(s).resolve() for s in stop)
     root = _root_of(Path(folder).resolve(), stops)
-    name = root.name
+    # A checkout kept in a hidden folder (.omnipython-lvgl) is named without its dot.
+    name = root.name.lstrip(".") or root.name
     out = []
     notice = _first(root, NOTICE_NAMES)
     licence = _first(root, LICENSE_NAMES)
@@ -168,7 +173,12 @@ def module_notices(folder: Path, own_license: str, stop=()) -> list[tuple[str, P
     vendored += sorted(p for p in root.glob("*") if p.is_dir() and (p / ".git").exists())
     for sub in vendored:
         for path in (_first(sub, LICENSE_NAMES), _first(sub, NOTICE_NAMES)):
-            if path:
+            if not path:
+                continue
+            if sub.parent == root:
+                # A submodule is its own project: named as people write it, with the file's name.
+                out.append(("%s (%s)" % (_PROJECT_NAMES.get(sub.name, sub.name), path.name), path))
+            else:
                 out.append(("%s (%s)" % (name, path.relative_to(root).as_posix()), path))
     return out
 
