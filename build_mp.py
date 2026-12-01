@@ -2186,15 +2186,24 @@ def prepare_circuitpython(cp):
     into the checkout, once each. The checkout is always our own (see
     ensure_circuitpython), so changing it changes nobody else's tree. Returns
     the patch names, for the build record."""
-    applied = []
-    for patch in sorted(CP_PATCHES.glob("*.patch")):
-        already = subprocess.run(["git", "-C", str(cp), "apply", "--reverse", "--check", str(patch)],
-                                 capture_output=True).returncode == 0
-        if not already:
+    series = sorted(CP_PATCHES.glob("*.patch"))
+    digest = hashlib.sha256(b"".join(p.name.encode() + b"\0" + p.read_bytes() for p in series)).hexdigest()
+    stamp = Path(git_out(cp, "rev-parse", "--path-format=absolute", "--git-path", "pydevices-patches"))
+    if not (stamp.is_file() and stamp.read_text().strip() == digest):
+        # A patch that a later one changes no longer reverses on its own, so
+        # checking one at a time can't tell what a checkout already has. Take
+        # the series off from the top, each patch that's on, then put it all
+        # back and record which series that was.
+        for patch in reversed(series):
+            if subprocess.run(["git", "-C", str(cp), "apply", "--reverse", "--check", str(patch)],
+                              capture_output=True).returncode == 0:
+                run(["git", "-C", str(cp), "apply", "--reverse", str(patch)])
+        for patch in series:
             if subprocess.run(["git", "-C", str(cp), "apply", str(patch)]).returncode != 0:
                 die(f"{patch.relative_to(REPO)} does not apply to deps/circuitpython")
             say(f"applied {patch.relative_to(REPO)}")
-        applied.append(patch.name)
+        stamp.write_text(digest + "\n")
+    applied = [p.name for p in series]
     for ours in sorted(p for p in CP_BOARDS.glob("*/*") if (p / "mpconfigboard.mk").is_file()):
         dest = cp / "ports" / ours.parent.name / "boards" / ours.name
         if dest.is_symlink():
