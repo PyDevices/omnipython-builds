@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    0afb6e66c5
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          2c6a34363b4d60cb65dc1c36307243b0f0c08aa1  # tag v0.8.2.dev7
+omnipython-lib    https://github.com/PyDevices/omnipython.git          80ef28973407d64dffe54fa5e30074704905c221  # tag v0.8.2.dev8
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at
@@ -68,6 +68,11 @@ onnxruntime-web   https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1
 # in models/, with YOLOX's licence; scripts/build_wasm_allapps.py checks its
 # SHA-256.
 yolox-nano        https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.onnx 0.1.1rc0
+# Pyodide (MPL-2.0), CPython for the browser: the all-apps page's Pyodide
+# side runs on this release's core. scripts/build_pyodide_allapps.py checks
+# the version it says it is, and each package it adds from the release's
+# distribution against the release's own lock.
+pyodide           https://github.com/pyodide/pyodide/releases/download/314.0.8/pyodide-core-314.0.8.tar.bz2 314.0.8
 
 # Toolchains. A build fetches and checks only the one its port uses: esp-idf
 # for esp32, emsdk for webassembly, SDL2 for windows when displayif is
@@ -78,7 +83,7 @@ yolox-nano        https://github.com/Megvii-BaseDetection/YOLOX/releases/downloa
 # The ESP-IDF version is our choice, not upstream's recommendation.
 esp-idf           https://github.com/espressif/esp-idf.git            735507283d5b2f9fb363a1901172dbd9e847945d  # tag v5.5.4
 # emsdk installs the Emscripten release of the same name as its tag.
-emsdk             https://github.com/emscripten-core/emsdk.git        1518bec61a0430aa5cfda576f5ce3191004c84d9  # tag 6.0.1
+emsdk             https://github.com/emscripten-core/emsdk.git        35659964bc2762fffec0d257997fb61475f765b7  # tag 6.0.13
 # TinyUSB for the esp32 port's S2, S3 and P4 builds, at the tag patch 0014
 # points the port's component manifest at. build_mp.py checks the two agree,
 # applies patches/tinyusb/ to this copy and builds it in place of the managed

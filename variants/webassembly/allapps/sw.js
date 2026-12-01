@@ -41,6 +41,8 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== location.origin) return;
+  // The Pyodide page in pyodide/ is a page of its own, fetched as it is.
+  if (new URL(request.url).pathname.startsWith(new URL("pyodide/", self.registration.scope).pathname)) return;
   // Every address of the page (?home=watch, ?app=clock) is the same page.
   const key = request.mode === "navigate" ? "./" : request;
   event.respondWith(caches.open(CACHE).then((cache) =>

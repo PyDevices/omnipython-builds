@@ -193,6 +193,35 @@ from the visitor's public IP address, as a board does when it joins a
 network. Hold the screen for the ZIP pad to choose another place, which is
 then kept.
 
+## The same apps on Pyodide
+
+<https://apps.omnipython.org/pyodide/> runs the same Home and apps on
+CPython in the browser, with [Pyodide](https://pyodide.org/). It takes the
+same query parameters (`?app=`, `?home=watch`, `?round=1`, `?width=`,
+`?height=`), keeps `/data` in IndexedDB the same way, and is built from the
+same refs as the MicroPython page:
+
+```bash
+./scripts/build_pyodide_allapps.py --apps-ref main --omnipython-ref main --out site/pyodide
+```
+
+Nothing is compiled. The script takes Pyodide's core at the release
+`DEPENDENCIES.lock` pins, numpy and Pillow from that release's own
+packages, and LVGL and audiodsp as their Pyodide wheels from PyPI, at the
+tags the lock pins for `omnipython-lvgl` and `audiodsp`, checking every
+file's SHA-256. The Python is the sources desktop CPython runs, in one
+`python.zip`: the apps repository's `apps` and `lib`, omnipython's `lib`,
+`utils`, packages and desktop board config, and the packages omnipython's
+`lib-lock.json` pins from other repositories. `pyodide.json` records what
+went in. `--files` adds a file beside the page, as CI does with Backline's
+drum kit from the MicroPython page.
+
+An app that needs what CPython or a browser page lacks is left off Home or
+says what's missing, as on a desktop: the REPL and Shell need `os.dupterm`,
+Eye Camera needs `framebuf`, and nothing in a page can open a socket.
+The MicroPython page is the quicker of the two to start; this one is for
+seeing an app on CPython without installing anything.
+
 ## In CI
 
 The [All-apps browser page](https://github.com/PyDevices/omnipython-builds/actions/workflows/wasm-allapps.yml)
@@ -200,7 +229,7 @@ workflow builds the page, checks that the runtime starts and imports Home,
 that Object detection's page side works
 (`variants/webassembly/tests/detect.mjs`, with a stand-in for ONNX Runtime),
 and runs Wake word's model on a spoken "Hey Jarvis"
-(`variants/webassembly/tests/wakeword.mjs`), and uploads it as the `allapps-page` artifact. On `main` it then asks the
+(`variants/webassembly/tests/wakeword.mjs`), builds the [Pyodide page](#the-same-apps-on-pyodide) into its `pyodide/` folder and checks in Chrome that Home and Clock start there (`variants/webassembly/tests/pyodide_home.py`), and uploads it as the `allapps-page` artifact. On `main` it then asks the
 [apps.omnipython.org](https://github.com/PyDevices/apps.omnipython.org)
 repository to publish that artifact: its workflow downloads the page from
 this run and deploys it to its GitHub Pages site. No build output is
