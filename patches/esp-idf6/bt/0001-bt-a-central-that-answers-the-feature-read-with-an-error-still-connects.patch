@@ -1,0 +1,36 @@
+bt: a central whose feature read fails is reported as connected
+
+ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+components/bt/host/nimble/nimble/nimble/host/src/ble_gap.c.
+
+ESP-IDF's NimBLE holds back BLE_GAP_EVENT_CONNECT for a link where the
+board is the peripheral until it has read the central's version and then
+its features, and hands the connect event the feature read's status.
+Some centrals (an M-VAVE Chocolate Plus foot controller among them)
+answer that read with an error but keep the link up. The application then
+hears a failed connect, MicroPython reports _IRQ_CENTRAL_DISCONNECT with
+address type 0xff and a zero address, and the central's real address only
+arrives with the disconnect, minutes later.
+
+The connection is in NimBLE's table at that point, so the connect is now
+reported with status 0, as upstream NimBLE reports it when the link comes
+up. A link that failed to establish (0x3E) still returns early as before,
+and a read for a handle NimBLE no longer knows still reports its error.
+
+On the ESP32-S31 this code runs only in a build without btclassic:
+btclassic brings the Bluedroid host, and NimBLE is then not built.
+
+--- a/components/bt/host/nimble/nimble/nimble/host/src/ble_gap.c
++++ b/components/bt/host/nimble/nimble/nimble/host/src/ble_gap.c
+@@ -3616,7 +3616,10 @@
+                 conn->supported_feat = get_le32(ev->features);
+ #endif
+             }
+-            ble_gap_event_connect_call(ev->conn_handle, ev->status);
++            /* The link is up whatever the read's status: a central that
++             * answers the read with an error is still connected, so the
++             * connect is reported as a success. */
++            ble_gap_event_connect_call(ev->conn_handle, 0);
+             conn->slave_conn = 1;
+         } else if (ev->status != 0) {
+             ble_gap_event_connect_call(ev->conn_handle, ev->status);
