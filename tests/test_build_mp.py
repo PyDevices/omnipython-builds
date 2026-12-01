@@ -1987,8 +1987,14 @@ class CircuitPythonMakeArgs(unittest.TestCase):
     def test_unix_asks_and_boards_do_not(self):
         self.assertEqual(build_mp.cp_make_args("unix", ["CIRCUITPY_X=0"]),
                          ["CIRCUITPY_X=0", "CFLAGS_EXTRA=-DMICROPY_QSTR_OFFSET_BYTES=4"])
-        for port in ("espressif", "raspberrypi", "nordic"):
+        for port in ("raspberrypi", "nordic"):
             self.assertEqual(build_mp.cp_make_args(port, ["CIRCUITPY_X=0"]), ["CIRCUITPY_X=0"])
+
+    def test_espressif_keeps_the_classic_displayio_core(self):
+        self.assertEqual(build_mp.cp_make_args("espressif", ["CIRCUITPY_X=0"]),
+                         ["CIRCUITPY_X=0", "CIRCUITPY_DISPLAYIO_LVGL=0"])
+        self.assertEqual(build_mp.cp_make_args("espressif", ["CIRCUITPY_DISPLAYIO_LVGL=1"]),
+                         ["CIRCUITPY_DISPLAYIO_LVGL=1"])
 
     def test_a_callers_cflags_extra_keeps_its_flags(self):
         self.assertEqual(build_mp.cp_make_args("unix", ["CFLAGS_EXTRA=-DFOO"]),

@@ -2200,7 +2200,7 @@ new file mode 100644
 index 0000000..f0da42f
 --- /dev/null
 +++ b/ports/windows/variants/coverage/mpconfigvariant.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,68 @@
 +/*
 + * This file is part of the MicroPython project, http://micropython.org/
 + *
@@ -2234,6 +2234,14 @@ index 0000000..f0da42f
 +
 +#define MICROPY_GC_SPLIT_HEAP          (1)
 +#define MICROPY_GC_SPLIT_HEAP_N_HEAPS  (4)
++// As the unix coverage variant: the collector adds and frees heaps, as it
++// does on the boards.
++#define MICROPY_GC_SPLIT_HEAP_AUTO     (1)
++#include <stddef.h>
++void *unix_alloc_heap(size_t size);
++void unix_free_heap(void *heap);
++#define MP_PLAT_ALLOC_HEAP(size) unix_alloc_heap(size)
++#define MP_PLAT_FREE_HEAP(ptr) unix_free_heap(ptr)
 +
 +#define MICROPY_DEBUG_PARSE_RULE_NAME  (1)
 +#define MICROPY_PY_SYS_SETTRACE        (0)
@@ -2266,7 +2274,7 @@ new file mode 100644
 index 0000000..4b7aa24
 --- /dev/null
 +++ b/ports/windows/variants/coverage/mpconfigvariant.mk
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,20 @@
 +# The unix port's coverage variant, for Windows: its CircuitPython modules,
 +# and its test modules, without gcov (the profile data would be written to the
 +# build machine's paths).
@@ -2284,6 +2292,9 @@ index 0000000..4b7aa24
 +
 +# lib/mp3 takes its portable C, not Visual C++'s inline assembly (see ../../mp3_portable.h).
 +$(BUILD)/lib/mp3/src/%.o: CFLAGS += -include mp3_portable.h
++# audiocore's lock is a weak default a port may replace; this one doesn't, and
++# MinGW's linker leaves a weak definition unresolved from another file.
++$(BUILD)/shared-module/audiocore/__init__.o: CFLAGS += -DMP_WEAK=
 diff --git a/ports/windows/variants/manifest.py b/ports/windows/variants/manifest.py
 new file mode 100644
 index 0000000..a6cf73e
@@ -2756,10 +2767,10 @@ index e8f7f51..23335f1 100644
      }
  
 diff --git a/tests/run-tests.py b/tests/run-tests.py
-index dc4a9d2..d6217b3 100755
+index 2f933e7..52861a4 100755
 --- a/tests/run-tests.py
 +++ b/tests/run-tests.py
-@@ -1099,7 +1099,11 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
+@@ -1110,7 +1110,11 @@ def run_tests(pyb, tests, args, result_dir, num_threads=1):
                      "PYTHONPATH": base_path("testlib"),
                      "PATH": os.environ["PATH"],
                      "LANG": "en_US.UTF-8",

@@ -18,7 +18,7 @@ Only a pull that meets an empty buffer changes; a source that hands back
 samples renders the same bytes as before.
 
 diff --git a/shared-module/audiodelays/MultiTapDelay.c b/shared-module/audiodelays/MultiTapDelay.c
-index d4cda65..65ecd5c 100644
+index 6519f74..9037a11 100644
 --- a/shared-module/audiodelays/MultiTapDelay.c
 +++ b/shared-module/audiodelays/MultiTapDelay.c
 @@ -335,13 +335,22 @@ audioio_get_buffer_result_t audiodelays_multi_tap_delay_get_buffer(audiodelays_m

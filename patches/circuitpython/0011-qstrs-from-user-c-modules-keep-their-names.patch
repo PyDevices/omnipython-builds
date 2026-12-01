@@ -11,7 +11,7 @@ qstrs in those sources as written. CircuitPython's own sources are unescaped as
 before.
 
 diff --git a/py/makeqstrdefs.py b/py/makeqstrdefs.py
-index 3bc81bf596..ca11d34f85 100644
+index 3bc81bf..ca11d34 100644
 --- a/py/makeqstrdefs.py
 +++ b/py/makeqstrdefs.py
 @@ -163,6 +163,18 @@ def qstr_unescape(qstr):
@@ -62,7 +62,7 @@ index 3bc81bf596..ca11d34f85 100644
                  output.append(match)
  
 diff --git a/py/mkrules.mk b/py/mkrules.mk
-index fe4bf9a3d1..166595972b 100644
+index fe4bf9a..1665959 100644
 --- a/py/mkrules.mk
 +++ b/py/mkrules.mk
 @@ -158,7 +158,8 @@ $(HEADER_BUILD)/qstr.i.last: $(SRC_QSTR) $(QSTR_GLOBAL_DEPENDENCIES) | $(QSTR_GL
