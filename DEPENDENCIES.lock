@@ -76,7 +76,7 @@ yolox-nano        https://github.com/Megvii-BaseDetection/YOLOX/releases/downloa
 # or usbhost. In a workspace deps/<name> may be a link to a shared checkout,
 # and a build refuses it if it isn't the version pinned here.
 # The ESP-IDF version is our choice, not upstream's recommendation.
-esp-idf           https://github.com/espressif/esp-idf.git            735507283d5b2f9fb363a1901172dbd9e847945d  # tag v5.5.4
+esp-idf           https://github.com/espressif/esp-idf.git            880a203ae603d08a94d06aa01e0d6761958e5e9e  # tag v5.5.6
 # emsdk installs the Emscripten release of the same name as its tag.
 emsdk             https://github.com/emscripten-core/emsdk.git        1518bec61a0430aa5cfda576f5ce3191004c84d9  # tag 6.0.1
 # TinyUSB for the esp32 port's S2, S3 and P4 builds, at the tag patch 0014

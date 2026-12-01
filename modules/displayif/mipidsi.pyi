@@ -31,7 +31,7 @@ class Bus:
 
     frequency: int
     """The bit rate of each data lane the bus really runs at, in Hz. On the
-    ESP32-P4 it is read from the PHY on ESP-IDF v5.5.4 only. 0 after
+    ESP32-P4 it is read from the PHY on ESP-IDF v5.5.6 only. 0 after
     `deinit`."""
     num_lanes: int
     """The number of data lanes. 0 after `deinit`."""
@@ -94,7 +94,7 @@ class Display:
     """ESP32-P4 only: the framebuffer's bits per pixel."""
     pixel_clock_frequency: int
     """The pixel clock the display runs at, in Hz. On the ESP32-P4 it is read
-    from the DPI divider on ESP-IDF v5.5.4 only."""
+    from the DPI divider on ESP-IDF v5.5.6 only."""
 
     def __init__(
         self,

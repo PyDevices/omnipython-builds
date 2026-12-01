@@ -45,15 +45,15 @@
  * or it produces nothing. The only route to those registers is the HAL context
  * inside ESP-IDF's private esp_lcd_dsi_bus_t (components/esp_lcd/dsi/
  * mipi_dsi_priv.h), whose leading fields are mirrored below. That layout is
- * checked for v5.5.4 only: on any other ESP-IDF the options raise instead of
+ * checked for v5.5.6 only: on any other ESP-IDF the options raise instead of
  * reaching into a struct that may have moved.
  *
  * The same HAL context holds the lane bit rate the PHY's PLL really produced
- * and the pixel clock the DPI divider really gave (v5.5.4 has no public call
- * for either; later ESP-IDF has), which `Bus.frequency` and
+ * and the pixel clock the DPI divider really gave (v5.5.6 has no public call
+ * for either; ESP-IDF 6 has), which `Bus.frequency` and
  * `Display.pixel_clock_frequency` report. Without the context they report the
  * rate that was asked for. */
-#if ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(5, 5, 4)
+#if ESP_IDF_VERSION == ESP_IDF_VERSION_VAL(5, 5, 6)
 #define MIPIDSI_VIDEO_MODE_CTRL (1)
 #include "hal/mipi_dsi_hal.h"
 #include "hal/mipi_dsi_host_ll.h"
@@ -441,7 +441,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     }
     #if !MIPIDSI_VIDEO_MODE_CTRL
     if (vals[ARG_non_burst].u_bool || vals[ARG_continuous_clock].u_bool) {
-        mp_raise_NotImplementedError(MP_ERROR_TEXT("non_burst and continuous_clock are checked against ESP-IDF v5.5.4 only"));
+        mp_raise_NotImplementedError(MP_ERROR_TEXT("non_burst and continuous_clock are checked against ESP-IDF v5.5.6 only"));
     }
     #endif
 
@@ -503,7 +503,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     mipidsi_raise_esp_err(esp_lcd_panel_init(panel));
     #if MIPIDSI_VIDEO_MODE_CTRL
     if (vals[ARG_continuous_clock].u_bool) {
-        /* After panel init, which sets the clock lane to AUTO. */
+        /* After panel init: the bus left the clock lane on AUTO. */
         mipi_dsi_host_ll_set_clock_lane_state(hal->host, MIPI_DSI_LL_CLOCK_LANE_STATE_HS);
     }
     #endif
