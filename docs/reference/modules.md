@@ -41,9 +41,19 @@ except those with an `OPT_IN` file: `btclassic`, `openthread`, `pdwidgets`, `pic
 
 ## Which modules build on CircuitPython
 
-What `--modules` can name on CircuitPython, and why a module is missing where
-it is. "Unix" is CircuitPython's unix port, built and imported in
-[`circuitpython.yml`](https://github.com/PyDevices/omnipython-builds/blob/main/.github/workflows/circuitpython.yml);
+`--modules` takes the same names on CircuitPython, `all` included. A module
+that doesn't build there yet has a `MICROPYTHON_ONLY` file whose first line
+says why, and a CircuitPython build leaves it out and prints that line. So does
+a module the port already builds in itself, such as `ulab` on unix and windows.
+Once a module builds on CircuitPython, deleting its `MICROPYTHON_ONLY` file
+puts it in every CircuitPython build that names it or `all`. Any other module
+that fails to build fails the build.
+
+The table says where each one builds. "Unix" is CircuitPython's unix port,
+built and imported in
+[`circuitpython.yml`](https://github.com/PyDevices/omnipython-builds/blob/main/.github/workflows/circuitpython.yml),
+and the windows port builds the same set, run in
+[`circuitpython-windows.yml`](https://github.com/PyDevices/omnipython-builds/blob/main/.github/workflows/circuitpython-windows.yml);
 "boards" are the five CircuitPython cells of
 [`release-firmware.yml`](https://github.com/PyDevices/omnipython-builds/blob/main/.github/workflows/release-firmware.yml).
 
@@ -51,7 +61,7 @@ it is. "Unix" is CircuitPython's unix port, built and imported in
 |---|---|---|---|
 | pygraphics | yes | all five | |
 | audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiopump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
-| displayif | yes (`usdl2`) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `usdl2`. |
+| displayif | yes (`usdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `usdl2`. |
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
 | svgio | yes | no | Not named in the board cells yet. |
 | tsmux | yes | all five | |
@@ -60,17 +70,18 @@ it is. "Unix" is CircuitPython's unix port, built and imported in
 | jpegio | yes | ESP32-P4 | Adds only the encoder's C API: CircuitPython has its own `jpegio` decoder. |
 | cameraif | yes (`available()` is False) | ESP32-P4 | |
 | mdns | yes | no, on purpose | CircuitPython's boards have an `mdns` of their own; its unix port has none. |
-| offheap | no | no | MicroPython only for now. |
+| offheap | no | no | `MICROPYTHON_ONLY`, for now. |
 | usbhost | yes, as `_usbhost`, with no host engine | ESP32-P4 | The host engine runs on ESP-IDF's USB host library, which from ESP-IDF 6 is Espressif's `usb` component: [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) fetches it at the version `DEPENDENCIES.lock` pins. The P4's boards leave its high-speed controller to us. Tethering is left out until the port has a network. The S3's one controller is CircuitPython's drive and REPL, so it gets the module without the engine. On the RP2040 and i.MX, CircuitPython's own `usb.core` is the host. |
-| audioif | no | no | Links against audiodsp's audio pump and `cp_compat`, which audiodsp's CircuitPython glue doesn't build. It isn't needed there: audioif gives MicroPython the `audiobusio` and `audioi2sin` that CircuitPython boards already have. |
-| ulab | CircuitPython's own | CircuitPython's own | |
-| castif | no: it is the ESP32-P4's | ESP32-P4, with no network | Talks to lwIP directly, the lwIP under CircuitPython's own `socketpool`. CircuitPython's P4 port has no network until it drives the boards' ESP32-C6, so castif is built without one and `start()` says so. Name tsmux, h264enc and ppa with it. |
-| h264enc | no: it is the ESP32-P4's encoder | ESP32-P4 | Espressif's `esp_h264`, which CircuitPython's port, built with the component manager off, can't fetch itself, is pinned in `DEPENDENCIES.lock` and fetched by [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py). Name ppa with it. |
+| audioif | no | no | `MICROPYTHON_ONLY`. Links against audiodsp's audio pump and `cp_compat`, which audiodsp's CircuitPython glue doesn't build. It isn't needed there: audioif gives MicroPython the `audiobusio` and `audioi2sin` that CircuitPython boards already have. |
+| ulab | CircuitPython's own | CircuitPython's own | Left out on unix and windows, whose ports build in their own. |
+| castif | builds, with nothing to import: it is the ESP32-P4's | ESP32-P4, with no network | Talks to lwIP directly, the lwIP under CircuitPython's own `socketpool`. CircuitPython's P4 port has no network until it drives the boards' ESP32-C6, so castif is built without one and `start()` says so. Name tsmux, h264enc and ppa with it. |
+| h264enc | builds, with nothing to import: it is the ESP32-P4's encoder | ESP32-P4 | Espressif's `esp_h264`, which CircuitPython's port, built with the component manager off, can't fetch itself, is pinned in `DEPENDENCIES.lock` and fetched by [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py). Name ppa with it. |
 | picotts | no | no, on purpose | CircuitPython has Adafruit's `adafruit_picotts`, the same engine and API as a native `.mpy`. |
 | btclassic | no | no | MicroPython only for now. |
 | tflite, vision | no | no, on purpose | esp-vision's modules, for MicroPython only. |
 | lvgl | yes | all five | One name for both interpreters: a CircuitPython build compiles omnipython-lvgl's `ports/circuitpython`. A board build needs `CIRCUITPY_GIFIO=0`, since LVGL links its own AnimatedGIF decoder; our boards set it. |
-| micropython-lib | no | no | MicroPython's own upstream packages. |
+| micropython-lib | no | no | `MICROPYTHON_ONLY`: MicroPython's own upstream packages. |
+| audioinstruments, audioeffects, iconkit, icons | frozen | not named in the board cells yet | Python only. |
 | omnipython, palettes, pdwidgets | frozen | frozen | Python only; `pdwidgets` is frozen only when named, since `all` leaves it out. On unix, omnipython also freezes its desktop files (the boards drop them), and pdwidgets and palettes with it: together their names pass CircuitPython's 64 KB frozen-string pool, so [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) builds the unix port with four-byte qstr offsets (patches 0001 and 0010). Boards keep two-byte offsets. |
 
 What is planned for the rest is in the [roadmap](https://github.com/PyDevices/omnipython-builds/blob/main/ROADMAP.md).

@@ -1,8 +1,10 @@
 # circuitpython.exe: CircuitPython's unix port built for Windows
 # (patches/circuitpython/0012), beside windows-native's micropython.exe. It is
 # cross-built with MinGW on Linux, where CircuitPython's build tools run, and
-# then run on a Windows runner: CircuitPython's own basics tests, our C
-# modules' imports, an audiodsp render and an ffi call into a Windows DLL.
+# then run on a Windows runner: CircuitPython's own basics tests, our
+# modules' imports, an audiodsp render and an ffi call into a Windows DLL. It
+# builds with "all", the list the MicroPython desktop builds take, less the
+# modules that declare they don't build on CircuitPython yet.
 name: circuitpython-windows
 
 on:
@@ -12,6 +14,7 @@ on:
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
+      - 'modules/**'
       - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   pull_request:
@@ -19,6 +22,7 @@ on:
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
+      - 'modules/**'
       - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   workflow_dispatch:
@@ -29,7 +33,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -38,8 +42,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64 autoconf automake libtool libltdl-dev
 
-      - name: Build circuitpython.exe with pygraphics and audiodsp
-        run: python3 build_mp.py --interpreter circuitpython --port windows --modules pygraphics,audiodsp
+      - name: Build circuitpython.exe with every module
+        run: python3 build_mp.py --interpreter circuitpython --port windows --modules all
 
       # The exe, audiodsp's mixer check and CircuitPython's tests, for the
       # Windows job to run.
@@ -79,7 +83,8 @@ jobs:
         run: |
           cat > smoke.py <<'PY'
           import synthio, audiocore, audiomixer, audiodelays, audiofilters, ulab, jpegio, zlib, uctypes
-          import pygraphics, audiograph
+          import pygraphics, audiograph, lvgl, usdl2, displaydev, svgio, pngio, ttfio, mdns
+          import events, palettes, audioinstruments
           from audiopump import Ring
           import ffi
           k32 = ffi.open("kernel32.dll")
