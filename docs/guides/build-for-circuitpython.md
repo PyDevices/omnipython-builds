@@ -27,15 +27,15 @@ modules, cross-built with MinGW from Linux or WSL:
 
 ```bash
 sudo apt-get install gcc-mingw-w64-x86-64 autoconf automake libtool libltdl-dev
-./build.py --interpreter circuitpython --port windows --modules pygraphics,audiodsp
+./build.py --interpreter circuitpython --port windows --modules all
 ```
 
 It writes `builds/circuitpython/windows/coverage/circuitpython.exe`. It has
 `ffi` and `uctypes` for calling Windows DLLs, and no threads, `termios` or
 `select.poll` on files.
 
-It takes C modules only. [The modules table](../reference/modules.md) says
-which build on CircuitPython and why a module is left out.
+[The modules table](../reference/modules.md#which-modules-build-on-circuitpython)
+says which modules build on CircuitPython and why a module is left out.
 
 ## Make arguments
 

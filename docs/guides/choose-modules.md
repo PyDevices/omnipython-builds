@@ -15,6 +15,9 @@ A name is one of three things:
 - **`all`**: every module except the opt-in ones. `picotts`, `tflite`, `vision` and `pdwidgets` are opt-in (each has an `OPT_IN` file saying why), so name them to get them:
   `--modules all,pdwidgets`, `--modules all,picotts`, and for tflite and vision
   [Use esp-vision's modules](use-esp-vision-modules.md).
+  On CircuitPython, `all` also leaves out each module that doesn't build there
+  yet, and the build says which and why
+  ([the table](../reference/modules.md#which-modules-build-on-circuitpython)).
 
 A module never brings another, and nothing checks dependencies. If you name
 `audioinstruments`, `audioeffects`, `tflite` or `vision`, name `ulab` too, or use `all`.

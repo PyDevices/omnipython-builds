@@ -1,0 +1,4 @@
+MicroPython's own upstream packages (aioble, usb-device and the rest); CircuitPython has its own.
+
+They are frozen from the micropython-lib checkout the MicroPython tree carries,
+and the USB packages that come with them run on MicroPython's usb.device.
