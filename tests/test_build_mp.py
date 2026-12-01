@@ -398,6 +398,57 @@ class IdfComponentPatches(unittest.TestCase):
         self.assertIn("no such component", str(e.exception))
 
 
+class CircuitPythonPatches(unittest.TestCase):
+    """patches/circuitpython/ goes on a checkout that may already have some or
+    all of it, as a cached deps/ does, including a patch a later one changes."""
+
+    ADD = ("diff --git a/new.c b/new.c\nnew file mode 100644\n--- /dev/null\n+++ b/new.c\n"
+           "@@ -0,0 +1,2 @@\n+int a = 1;\n+int b = 1;\n")
+    CHANGE = ("diff --git a/new.c b/new.c\n--- a/new.c\n+++ b/new.c\n"
+              "@@ -1,2 +1,2 @@\n int a = 1;\n-int b = 1;\n+int b = 2;\n")
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        self.cp = root / "cp"
+        GitRepo.git_repo(self.cp, "old.c")
+        self.series = root / "patches"
+        self.series.mkdir()
+        (self.series / "0001-add.patch").write_text(self.ADD)
+        (self.series / "0002-change.patch").write_text(self.CHANGE)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def _prepare(self):
+        with mock.patch.object(build_mp, "CP_PATCHES", self.series), \
+                mock.patch.object(build_mp, "CP_BOARDS", self.series / "none"), \
+                mock.patch.object(build_mp, "REPO", self.series.parent), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return build_mp.prepare_circuitpython(self.cp)
+
+    def test_a_clean_checkout_gets_the_series(self):
+        self.assertEqual(self._prepare(), ["0001-add.patch", "0002-change.patch"])
+        self.assertEqual((self.cp / "new.c").read_text(), "int a = 1;\nint b = 2;\n")
+
+    def test_a_checkout_with_the_series_on_and_no_record_takes_it_again(self):
+        for p in sorted(self.series.glob("*.patch")):
+            subprocess.run(["git", "-C", str(self.cp), "apply", str(p)], check=True)
+        self._prepare()
+        self.assertEqual((self.cp / "new.c").read_text(), "int a = 1;\nint b = 2;\n")
+
+    def test_a_checkout_with_part_of_the_series_gets_the_rest(self):
+        subprocess.run(["git", "-C", str(self.cp), "apply", str(self.series / "0001-add.patch")], check=True)
+        self._prepare()
+        self.assertEqual((self.cp / "new.c").read_text(), "int a = 1;\nint b = 2;\n")
+
+    def test_a_recorded_series_is_left_alone(self):
+        self._prepare()
+        (self.cp / "new.c").write_text("built\n")
+        self._prepare()
+        self.assertEqual((self.cp / "new.c").read_text(), "built\n")
+
+
 class Ieee802154Retention(unittest.TestCase):
     """The 802.15.4 MAC may attach to sleep retention only where its retention
     entries are built. ESP-IDF 6.1 attaches under CONFIG_PM_ENABLE alone but
