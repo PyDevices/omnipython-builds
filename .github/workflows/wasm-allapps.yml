@@ -124,7 +124,7 @@ jobs:
           for f in builds/allapps-page/*.sf2 builds/allapps-page/*.syx; do
             [ -f "$f" ] && files+=(--files "$f")
           done
-          ./scripts/build_pyodide_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
+          python3 scripts/build_pyodide_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
             --out builds/allapps-page/pyodide "${files[@]}"
 
       - name: It starts and imports what Home needs
