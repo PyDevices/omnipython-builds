@@ -2510,6 +2510,14 @@ CP_UNIX_CFLAGS = "-DMICROPY_QSTR_OFFSET_BYTES=4"
 def cp_make_args(port, make_extra):
     """make's arguments with what a CircuitPython port needs from us added.
     A CFLAGS_EXTRA of the caller's is kept, with ours appended to it."""
+    if port == "espressif":
+        # CircuitPython 11 draws displayio through its own copy of LVGL on the
+        # P4 and the S31. Our lvgl module brings LVGL too, and our displayio
+        # patches are for the classic core, so these builds keep that one.
+        out = list(make_extra)
+        if not any(a.startswith("CIRCUITPY_DISPLAYIO_LVGL=") for a in out):
+            out.append("CIRCUITPY_DISPLAYIO_LVGL=0")
+        return out
     if port not in ("unix", "windows"):
         return list(make_extra)
     out, found = [], False
