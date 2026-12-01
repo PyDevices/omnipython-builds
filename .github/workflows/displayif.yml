@@ -72,3 +72,7 @@ jobs:
           usdl2.SDL_Quit()"
       - name: tests/test_lifecycle_api.py under the built interpreter
         run: ./builds/unix/standard/micropython modules/displayif/tests/test_lifecycle_api.py
+      - name: tests/test_window_icon.py under the built interpreter
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: ./builds/unix/standard/micropython modules/displayif/tests/test_window_icon.py
