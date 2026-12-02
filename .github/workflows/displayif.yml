@@ -56,8 +56,6 @@ jobs:
           path: omnipython
           sparse-checkout: utils/usdl2.py
           sparse-checkout-cone-mode: false
-      - name: usdl2's C module and omnipython's usdl2.py offer the same names
-        run: python3 modules/displayif/tools/check_usdl2_sync.py omnipython/utils/usdl2.py
       - name: The packed framebuffer fill, every depth
         working-directory: modules/displayif
         run: cc -I src/include -o /tmp/t tests/test_fb_fill_packed.c && /tmp/t
@@ -65,6 +63,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsdl2-dev libffi-dev pkg-config
+      # After SDL2's headers are in, so each constant is also checked against
+      # SDL's own value.
+      - name: usdl2's C module and omnipython's usdl2.py offer the same names and values
+        run: python3 modules/displayif/tools/check_usdl2_sync.py omnipython/utils/usdl2.py
       - name: Build the unix port with displayif
         run: python3 build_mp.py --port unix --modules displayif
       - name: Smoke the result (usdl2 import + window init, headless)
@@ -81,7 +83,7 @@ jobs:
           print('displayif OK: usdl2 window created:', win)
           usdl2.SDL_DestroyWindow(win)
           usdl2.SDL_Quit()"
-      - name: tools/test_usdl2.py under the built interpreter (calls, events, timers, a virtual joystick)
+      - name: tools/test_usdl2.py under the built interpreter (calls, events, timers, blend modes, a virtual joystick)
         env:
           SDL_VIDEODRIVER: dummy
         run: ./builds/unix/standard/micropython modules/displayif/tools/test_usdl2.py

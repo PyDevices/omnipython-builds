@@ -145,6 +145,34 @@ pixels = bytearray(4 * 4 * 4)
 usdl2.SDL_RenderReadPixels(renderer, usdl2.SDL_Rect(0, 0, 4, 4), usdl2.SDL_PIXELFORMAT_ARGB8888, pixels, 16)
 assert struct.unpack_from("<I", pixels, 0)[0] & 0xFFFFFF == 0x0A141E
 
+# Blend modes are SDL's own values, so each draws as its name says: a
+# half-transparent red pixel over opaque blue replaces it, mixes with it, or
+# adds to it.
+assert (usdl2.SDL_BLENDMODE_NONE, usdl2.SDL_BLENDMODE_BLEND, usdl2.SDL_BLENDMODE_ADD,
+        usdl2.SDL_BLENDMODE_MOD, usdl2.SDL_BLENDMODE_MUL) == (0, 1, 2, 4, 8)
+texture = usdl2.SDL_CreateTexture(
+    renderer, usdl2.SDL_PIXELFORMAT_ARGB8888, usdl2.SDL_TEXTUREACCESS_STREAMING, 1, 1)
+assert texture, usdl2.SDL_GetError()
+assert usdl2.SDL_UpdateTexture(texture, None, struct.pack("<I", 0x80FF0000), 4) == 0
+
+
+def _drawn_over_blue(mode):
+    usdl2.SDL_SetRenderDrawColor(renderer, 0, 0, 255, 255)
+    usdl2.SDL_RenderClear(renderer)
+    assert usdl2.SDL_SetTextureBlendMode(texture, mode) == 0, usdl2.SDL_GetError()
+    usdl2.SDL_RenderCopy(renderer, texture, None, usdl2.SDL_Rect(0, 0, 4, 4))
+    usdl2.SDL_RenderReadPixels(renderer, usdl2.SDL_Rect(0, 0, 1, 1), usdl2.SDL_PIXELFORMAT_ARGB8888, pixels, 4)
+    argb = struct.unpack_from("<I", pixels, 0)[0]
+    return (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF
+
+
+assert _drawn_over_blue(usdl2.SDL_BLENDMODE_NONE) == (255, 0, 0)
+red, green, blue = _drawn_over_blue(usdl2.SDL_BLENDMODE_BLEND)
+assert green == 0 and 120 <= red <= 136 and 120 <= blue <= 136, (red, green, blue)
+red, green, blue = _drawn_over_blue(usdl2.SDL_BLENDMODE_ADD)
+assert (green, blue) == (0, 255) and 120 <= red <= 136, (red, green, blue)
+usdl2.SDL_DestroyTexture(texture)
+
 # SDL's virtual joystick: a pad with two axes, four buttons and a hat,
 # read back through the same calls a real one is read with.
 assert usdl2.SDL_WasInit(usdl2.SDL_INIT_JOYSTICK)
