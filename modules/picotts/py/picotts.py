@@ -452,8 +452,12 @@ class TTS:
         leaving _RESERVE free. gc.mem_free() counts scattered free space, so the size is found
         by trying allocations (binary search to within one piece)."""
         gc.collect()
+        try:
+            free = gc.mem_free()
+        except AttributeError:  # CPython has no mem_free, and its heap is not the limit
+            free = 2 * _MAX_BUFFER_SAMPLES + _RESERVE
         lo = 0
-        hi = min(_MAX_BUFFER_SAMPLES, (gc.mem_free() - _RESERVE) // 2)
+        hi = min(_MAX_BUFFER_SAMPLES, (free - _RESERVE) // 2)
         while hi - lo > _PIECE:
             mid = (lo + hi) // 2
             try:

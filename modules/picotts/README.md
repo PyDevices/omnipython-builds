@@ -53,6 +53,19 @@ sentences and prints how long each took.
   the wrong pitch. `TTS` also accepts `audiobusio.I2SOut`, or a voice of your
   own `audiomixer.Mixer` running at 16 kHz.
 
+## On a desktop
+
+CPython on Windows, Linux and macOS speaks with the same engine and voice.
+Install the desktop stack and the audio modules, and the code above runs as
+it is:
+
+```bash
+pip install omnipython-desktop omnipython-audiodsp
+```
+
+The `omnipython-audiodsp` wheel carries `picotts` and the en-US voice files, so
+there is nothing to copy and no download when it speaks.
+
 ## Why the voice is a file
 
 The voice lives on the filesystem, not in its own flash partition and not in

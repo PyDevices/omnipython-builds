@@ -2,13 +2,16 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""picotts on the unix port: the engine renders speech, and the API around it.
+"""picotts on the unix port and on CPython: the engine renders speech, and the API around it.
 
 Run with the unix MicroPython built with --modules picotts, and the folder
 holding en_US_ta.bin and en_US_lh0_sg.bin:
 
     builds/unix/standard/micropython -X heapsize=12M \\
         modules/picotts/tests/test_picotts.py <voice folder> [out.wav]
+
+Or with CPython, with the _picotts extension built from src/cpython/_picotts.c
+and py/ on PYTHONPATH.
 
 With out.wav it also writes the first sentence as a 16 kHz mono WAV.
 Plain asserts; prints OK at the end.
@@ -23,6 +26,15 @@ import picotts
 
 VOICE = sys.argv[1] if len(sys.argv) > 1 else "voices"
 WAV = sys.argv[2] if len(sys.argv) > 2 else None
+
+try:
+    ticks_ms, ticks_diff = time.ticks_ms, time.ticks_diff
+except AttributeError:  # CPython
+    def ticks_ms():
+        return int(time.monotonic() * 1000)
+
+    def ticks_diff(a, b):
+        return a - b
 
 TEXT = "Hello from Micro Python. The time is ten thirty."
 
@@ -92,9 +104,9 @@ try:
 except ValueError:
     pass
 
-t0 = time.ticks_ms()
+t0 = ticks_ms()
 pcm = render(engine, TEXT)
-ms = time.ticks_diff(time.ticks_ms(), t0)
+ms = ticks_diff(ticks_ms(), t0)
 seconds = len(pcm) / 32000
 print("rendered %.2f s of speech in %d ms, peak %d" % (seconds, ms, peak(pcm)))
 assert 2.0 < seconds < 6.0, seconds
