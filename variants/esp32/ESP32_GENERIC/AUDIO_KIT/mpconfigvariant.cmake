@@ -14,3 +14,8 @@ list(APPEND MICROPY_DEF_BOARD
     LV_FONT_MONTSERRAT_32=0
     LV_FONT_MONTSERRAT_40=0
 )
+
+# jpegio decodes only: Bluetooth Receiver decodes the phone's cover art with
+# it, and nothing on the kit encodes. The encoder's 10 KB would push the image
+# past its app slot and take 24 KB from the filesystem.
+set(JPEGIO_ENCODER OFF)

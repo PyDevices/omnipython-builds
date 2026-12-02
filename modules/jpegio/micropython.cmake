@@ -28,11 +28,23 @@ target_link_libraries(usermod INTERFACE usermod_jpegio)
 # JPEG engine, and two stubs everywhere else.
 target_sources(usermod_jpegio INTERFACE
     ${JPEGIO_DIR}/jpegio.c
-    ${JPEGIO_DIR}/jpegio_enc.c
     ${JPEGIO_DIR}/jpegio_hw.c
-    ${JPEGIO_THIRD_PARTY}/jpegenc/jpegenc.c
     ${JPEGIO_THIRD_PARTY}/tjpgd/tjpgd.c
 )
+
+# JPEGIO_ENCODER OFF (set it in a board's or variant's CMake) builds the
+# decoder alone, without JpegEncoder: about 10 KB less on an ESP32.
+if(NOT DEFINED JPEGIO_ENCODER)
+    set(JPEGIO_ENCODER ON)
+endif()
+if(JPEGIO_ENCODER)
+    target_sources(usermod_jpegio INTERFACE
+        ${JPEGIO_DIR}/jpegio_enc.c
+        ${JPEGIO_THIRD_PARTY}/jpegenc/jpegenc.c
+    )
+else()
+    target_compile_definitions(usermod_jpegio INTERFACE JPEGIO_ENCODER=0)
+endif()
 
 # The ESP32-P4 encodes and decodes on its JPEG engine (esp_driver_jpeg, which
 # main does not require on its own, so it is named here).

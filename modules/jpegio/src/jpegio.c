@@ -591,7 +591,16 @@ static MP_DEFINE_CONST_FUN_OBJ_0(jpegio___init___obj, jpegio___init__);
 
 // --- module -----------------------------------------------------------------
 
+// JPEGIO_ENCODER=0 (CMake's JPEGIO_ENCODER OFF) leaves JpegEncoder out, for a
+// board short of flash that only decodes. Undefined, as in the QSTR pass, the
+// encoder is in, so its name always gets a QSTR.
+#ifndef JPEGIO_ENCODER
+#define JPEGIO_ENCODER 1
+#endif
+
+#if JPEGIO_ENCODER
 extern const mp_obj_type_t jpegio_jpegencoder_type;     // jpegio_enc.c
+#endif
 
 // jpegio.__revision__: which jpegio this firmware was built from. The build
 // passes JPEGIO_REVISION (git describe) as a compile definition; a build with no
@@ -605,7 +614,9 @@ static const mp_rom_map_elem_t jpegio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpegio) },
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&jpegio_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_JpegDecoder), MP_ROM_PTR(&jpegio_jpegdecoder_type) },
+    #if JPEGIO_ENCODER
     { MP_ROM_QSTR(MP_QSTR_JpegEncoder), MP_ROM_PTR(&jpegio_jpegencoder_type) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(JPEGIO_FORMAT_RGB565) },
     { MP_ROM_QSTR(MP_QSTR_GRAY), MP_ROM_INT(JPEGIO_FORMAT_GRAY) },
     #if JPEGIO_LVGL_DECODER
