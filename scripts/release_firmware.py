@@ -175,7 +175,7 @@ CELLS = [
     # filesystem: controlkit draws the player's icons from the icons font without it.
     dict(id="mp-esp32-audiokit", label="Ai-Thinker ESP32-Audio-Kit (ESP32-A1S)", interpreter="micropython",
          port="esp32", board="ESP32_GENERIC", variant="AUDIO_KIT", flash="4MB",
-         modules="omnipython,lvgl,btclassic,audioif,audiodsp,ttfio,icons",
+         modules="omnipython,lvgl,btclassic,audioif,audiodsp,jpegio,ttfio,icons",
          chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
     dict(id="cp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT", interpreter="circuitpython", port="espressif",
          board="waveshare_esp32p4_wifi6_dev_kit", variant=None, flash="16MB",
