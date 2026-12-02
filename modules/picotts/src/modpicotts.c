@@ -26,6 +26,8 @@
 
 #if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
+#elif (defined(PICO_RP2040) || defined(PICO_RP2350)) && MICROPY_HW_ENABLE_PSRAM
+#include "hardware/psram.h"
 #endif
 
 #define VOICE ((const pico_Char *)"en-US")
@@ -88,6 +90,14 @@ static MP_NORETURN void raise_status(pico_System system, pico_Status status) {
 static mp_obj_t picotts_psram(void) {
     #if defined(ESP_PLATFORM)
     return mp_obj_new_int_from_uint(heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    #elif defined(PICO_RP2040) || defined(PICO_RP2350)
+    // rp2 gives the heap all the PSRAM it found at boot: none on an RP2040, on a
+    // board built without PSRAM, or when the chip didn't answer.
+    #if MICROPY_HW_ENABLE_PSRAM
+    return mp_obj_new_int_from_uint(psram_get_size());
+    #else
+    return MP_OBJ_NEW_SMALL_INT(0);
+    #endif
     #else
     return MP_OBJ_NEW_SMALL_INT(-1);
     #endif

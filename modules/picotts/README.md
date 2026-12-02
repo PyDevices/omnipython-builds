@@ -25,7 +25,8 @@ sentences and prints how long each took.
 - **A board with PSRAM.** The engine's work area is 1.1 MB and the voice
   1.43 MB, about 2.5 MB together. On a board without PSRAM, `TTS()` raises
   `MemoryError` saying so before it allocates anything. An ESP32-S3 or P4
-  with 8 MB or more is comfortable.
+  with 8 MB or more is comfortable, and so is an RP2350 board with 8 MB of
+  PSRAM, such as the Pimoroni Pico Plus 2 W, whose release firmware has it.
 - **Firmware built with picotts.** It is opt-in, so `all` leaves it out:
 
   ```bash

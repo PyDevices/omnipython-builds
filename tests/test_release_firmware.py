@@ -154,8 +154,13 @@ class Table(unittest.TestCase):
         for c in rf.CELLS:
             big = c["interpreter"] == "micropython" and c["kind"] == "esp32" and int(c["flash"][:-2]) >= 16
             self.assertEqual(c["modules"] == rf.FULL, big, c["id"])
-            if not big:
+            if not big and c["id"] != "mp-pico-plus2-w":
                 self.assertNotIn("picotts", c["modules"].split(","), c["id"])
+
+    def test_the_pico_plus_2_w_carries_picotts(self):
+        # 16 MB of flash and 8 MB of PSRAM: room for the engine and its voice.
+        args = rf.build_args(rf.cell("mp-pico-plus2-w"))
+        self.assertEqual(args[args.index("--modules") + 1].split(","), ["all", "btclassic", "picotts", "pdwidgets"])
 
     def test_every_cell_names_its_files(self):
         for c in rf.CELLS:
