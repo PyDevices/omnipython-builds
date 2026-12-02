@@ -3,9 +3,9 @@
 What's planned for the USB host under `usb.core`. Plans for the class
 packages themselves are in omnipython's roadmap.
 
-- TinyUSB's host on more boards, so rp2 and others get `usb.core` too. The
-  Arduino GIGA already runs on it; what's left is the other ports, and
-  isochronous streams on TinyUSB.
+- `usb.core` on the RP2040 and RP2350 through TinyUSB's host, so a Pico reads a
+  keyboard, gamepad or drive on its USB port with the same class packages. The
+  Arduino GIGA already runs on it; other ports and isochronous streams follow.
 - The FIFO split chosen per stream rather than per `start()`, so a camera and
   a USB Audio 2.0 speaker can share one session.
 - Isochronous IN of two and three transactions a microframe on the ESP32-P4, so a camera's
