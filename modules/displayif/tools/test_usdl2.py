@@ -135,6 +135,47 @@ while usdl2.SDL_PollEvent(event):
     if event.type == usdl2.SDL_QUIT:
         break
 
+# Window and renderer sizes, and reading the renderer's pixels back.
+assert usdl2.SDL_GetWindowSize(win) == (320, 240)
+out_w, out_h = usdl2.SDL_GetRendererOutputSize(renderer)
+assert out_w > 0 and out_h > 0
+usdl2.SDL_SetRenderDrawColor(renderer, 10, 20, 30, 255)
+usdl2.SDL_RenderClear(renderer)
+pixels = bytearray(4 * 4 * 4)
+usdl2.SDL_RenderReadPixels(renderer, usdl2.SDL_Rect(0, 0, 4, 4), usdl2.SDL_PIXELFORMAT_ARGB8888, pixels, 16)
+assert struct.unpack_from("<I", pixels, 0)[0] & 0xFFFFFF == 0x0A141E
+
+# SDL's virtual joystick: a pad with two axes, four buttons and a hat,
+# read back through the same calls a real one is read with.
+assert usdl2.SDL_WasInit(usdl2.SDL_INIT_JOYSTICK)
+assert usdl2.SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS == "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"
+assert usdl2.SDL_JoystickEventState(usdl2.SDL_QUERY) in (usdl2.SDL_IGNORE, usdl2.SDL_ENABLE)
+before = usdl2.SDL_NumJoysticks()
+index = usdl2.SDL_JoystickAttachVirtual(usdl2.SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 4, 1)
+assert index >= 0, usdl2.SDL_GetError()
+assert usdl2.SDL_NumJoysticks() == before + 1
+pad = usdl2.SDL_JoystickOpen(index)
+assert pad, usdl2.SDL_GetError()
+assert isinstance(usdl2.SDL_JoystickName(pad), str)
+assert usdl2.SDL_JoystickGetAttached(pad) == 1
+assert usdl2.SDL_JoystickNumAxes(pad) == 2
+assert usdl2.SDL_JoystickNumButtons(pad) == 4
+assert usdl2.SDL_JoystickNumHats(pad) == 1
+assert usdl2.SDL_JoystickSetVirtualAxis(pad, 1, -12345) == 0
+assert usdl2.SDL_JoystickSetVirtualButton(pad, 2, 1) == 0
+assert usdl2.SDL_JoystickSetVirtualHat(pad, 0, usdl2.SDL_HAT_UP | usdl2.SDL_HAT_RIGHT) == 0
+usdl2.SDL_JoystickUpdate()
+assert usdl2.SDL_JoystickGetAxis(pad, 1) == -12345
+assert usdl2.SDL_JoystickGetButton(pad, 2) == 1
+assert usdl2.SDL_JoystickGetButton(pad, 0) == 0
+assert usdl2.SDL_JoystickGetHat(pad, 0) == usdl2.SDL_HAT_UP | usdl2.SDL_HAT_RIGHT
+assert usdl2.SDL_JoystickDetachVirtual(index) == 0
+usdl2.SDL_JoystickUpdate()
+assert usdl2.SDL_JoystickGetAttached(pad) == 0
+usdl2.SDL_JoystickClose(pad)
+usdl2.SDL_QuitSubSystem(usdl2.SDL_INIT_JOYSTICK)
+assert not usdl2.SDL_WasInit(usdl2.SDL_INIT_JOYSTICK)
+
 usdl2.SDL_DestroyRenderer(renderer)
 usdl2.SDL_DestroyWindow(win)
 usdl2.SDL_Quit()
