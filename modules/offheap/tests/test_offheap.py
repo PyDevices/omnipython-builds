@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
-# offheap on a desktop MicroPython (unix, windows or webassembly) or a board:
+# offheap on a desktop MicroPython or CircuitPython (unix, windows or
+# webassembly), or a board running either:
 # the API, its errors, freeing on deinit and on collection, drawing into a
 # Buffer, and how long a collection takes with big buffers alive.
 #
@@ -34,13 +35,26 @@ def raises(exc, fn, *args):
     return None
 
 
+# CircuitPython's time has no ticks_us: it counts in monotonic_ns.
+if hasattr(time, "ticks_us"):
+    def elapsed_ms(t):
+        return time.ticks_diff(time.ticks_us(), t) / 1000
+
+    now = time.ticks_us
+else:
+    def elapsed_ms(t):
+        return (time.monotonic_ns() - t) / 1000000
+
+    now = time.monotonic_ns
+
+
 # The fastest of three: the first collection after garbage also sweeps it.
 def collect_ms():
     best = None
     for _ in range(3):
-        t = time.ticks_us()
+        t = now()
         gc.collect()
-        ms = time.ticks_diff(time.ticks_us(), t) / 1000
+        ms = elapsed_ms(t)
         best = ms if best is None or ms < best else best
     return best
 

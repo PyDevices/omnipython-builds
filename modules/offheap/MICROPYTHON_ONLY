@@ -1,1 +1,0 @@
-It allocates outside MicroPython's heap through hooks CircuitPython's runtime doesn't have yet.

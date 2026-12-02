@@ -26,12 +26,14 @@ collection with them in bytearrays, and for 47 to 71 ms with them in Buffers.
 
 | Port | Where the bytes come from |
 |---|---|
-| esp32 | PSRAM through `heap_caps`, 64-byte aligned (internal RAM on a board without PSRAM) |
-| unix, windows, webassembly | C's `malloc` |
+| esp32, and CircuitPython's espressif | PSRAM through `heap_caps`, 64-byte aligned (internal RAM on a board without PSRAM) |
+| unix, windows, webassembly, and CircuitPython's unix and windows | C's `malloc` |
 
-`--modules all` includes it. The other ports (rp2, stm32, mimxrt, samd, nrf)
-give all their RAM to the garbage collector and have no allocator beside it,
-so they have no `offheap`. A program that runs everywhere falls back on its own:
+It builds for MicroPython and CircuitPython alike, and `--modules all`
+includes it. The other ports (rp2, stm32, mimxrt, samd, nrf, and
+CircuitPython's raspberrypi, atmel-samd and the rest) give all their RAM to
+the garbage collector and have no allocator beside it, so they have no
+`offheap`. A program that runs everywhere falls back on its own:
 
 ```python
 try:

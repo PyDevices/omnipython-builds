@@ -19,9 +19,9 @@ d.decode(None, mask)                                # the shape alone
 fb.blit_alpha(mask, 10, 10, w, h, 0xFFFF)           # filled with one colour
 ```
 
-The same code runs on every runtime. On MicroPython it's this C module, on
-every port, and `--modules all` includes it (about 42 KB of flash on an
-ESP32-S3). On CPython, `svgio.py` in
+The same code runs on every runtime. On MicroPython and CircuitPython it's
+this C module, on every port, and `--modules all` includes it (about 42 KB of
+flash on an ESP32-S3). On CPython, `svgio.py` in
 omnipython-desktop gives the same API over resvg, so `pip install resvg-py
 pillow` is all a desktop needs.
 

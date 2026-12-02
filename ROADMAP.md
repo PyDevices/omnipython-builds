@@ -33,8 +33,6 @@ ours to port.
 - **More of usbhost on an ESP32-P4.** A wireless keyboard-and-mouse dongle
   works on the WIFI6 DEV-KIT and a webcam enumerates; reading a drive and a
   webcam's stream haven't been tried on CircuitPython there yet.
-- **offheap and svgio in the board builds.** Keep big buffers out of the
-  heap and load SVG icons on CircuitPython boards, as on MicroPython.
 - **The USB host drivers on CircuitPython's own `usb.core`**, on the RP2040
   and i.MX: planned in [omnipython](https://github.com/PyDevices/omnipython/blob/main/ROADMAP.md#usb).
 
