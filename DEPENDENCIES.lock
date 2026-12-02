@@ -19,8 +19,8 @@ micropython       https://github.com/micropython/micropython          b9620707e3
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castif is not here: it lives in modules/castif, tracked in this
 # repository.
-audiodsp          https://github.com/PyDevices/audiodsp.git           4f4ae4fc9fc609ab2dd41d3dabdea71216d9cdfb  # tag v0.6.18.dev2
-pygraphics        https://github.com/PyDevices/pygraphics.git         3d70137565bbd7e8951e5c5b6c4f2961c7e7a4c2  # tag v0.2.1
+audiodsp          https://github.com/PyDevices/audiodsp.git           b0e409ac6a658d742d5c6f69801e862f0674e8b9  # tag v0.6.18
+pygraphics        https://github.com/PyDevices/pygraphics.git         0265af02839b514771b401ef1369effc9bbbf07b  # tag v0.2.2
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
 # omnipython-lvgl is not a module directory: it is LVGL, its generated
@@ -29,7 +29,7 @@ ulab              https://github.com/v923z/micropython-ulab.git       15e9997470
 # sibling checkout is linked there instead) and compiles the port for its
 # interpreter. Move the commit here to move every LVGL build, MicroPython's and
 # CircuitPython's.
-omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    0afb6e66c5518b7f131b81d29e8bb109b2d5172e  # tag v9.6.3.dev1
+omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    a3565a4cc5fd74dbf4e1adac2ea0b67c5848ca94  # tag v9.6.3
 
 # omnipython-lib is not a module either: it is the repository of our
 # Python-only packages (omnipython, palettes, pdwidgets, audioinstruments,
@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    0afb6e66c5
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          13258de3f071ad7e665148e456b3454ad7d0626a  # tag v0.8.2.dev15
+omnipython-lib    https://github.com/PyDevices/omnipython.git          99ec3f063a3fad214931ec09dc127802fc32604c  # tag v0.8.2
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at
