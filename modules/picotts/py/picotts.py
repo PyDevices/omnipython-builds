@@ -294,6 +294,10 @@ class TTS:
     def update(self) -> None:
         """Render and queue the next chunk of speech when the mixer is ready for it. Call
         often from the main loop after ``say(..., wait=False)``."""
+        if self._audio is not None and hasattr(self._audio, "service"):
+            # An output pulled on the interpreter thread (audiodev's AudioOut with no audio
+            # pump, as on a desktop) plays only while something services it.
+            self._audio.service()
         if self._playing is not None and not self._mixer_voice.playing:
             self._playing = None
         if self._playing is None and not self._pending and self._more_to_render():
