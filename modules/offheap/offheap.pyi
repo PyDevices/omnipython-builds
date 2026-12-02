@@ -14,9 +14,10 @@ an off-screen background. It has the buffer protocol, so pygraphics'
 `FrameBuffer`, `framebuf`, `memoryview` and the display drivers take it as
 they take a `bytearray`.
 
-On ESP32 the bytes come from PSRAM (internal RAM on a board without it); on
-the unix, Windows and browser builds they come from C's `malloc`. Other ports
-give all their RAM to the garbage collector, so they have no `offheap`.
+On ESP32 the bytes come from PSRAM (internal RAM on a board without it), on
+MicroPython and CircuitPython alike; on the unix, Windows and browser builds
+they come from C's `malloc`. Other ports give all their RAM to the garbage
+collector, so they have no `offheap`.
 """
 
 from types import TracebackType

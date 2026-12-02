@@ -63,14 +63,14 @@ and the windows port builds the same set, run in
 | audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiopump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
 | displayif | yes (`usdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `usdl2`. |
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
-| svgio | yes | no | Not named in the board cells yet. |
+| svgio | yes | all five | |
 | tsmux | yes | all five | |
 | ttfio | yes | no | Checked by its own workflow, `ttfio.yml`, with the `icons` package frozen beside it: on the unix port, and built for the ESP32-S3-Touch-LCD-4.3. Not named in the board cells yet. It draws glyph masks; it is not a `fontio` font for displayio yet. |
 | ppa | yes (software) | ESP32-P4 | The hardware path on the P4. |
 | jpegio | yes | ESP32-P4 | Adds only the encoder's C API: CircuitPython has its own `jpegio` decoder. |
 | cameraif | yes (`available()` is False) | ESP32-P4 | |
 | mdns | yes | no, on purpose | CircuitPython's boards have an `mdns` of their own; its unix port has none. |
-| offheap | no | no | `MICROPYTHON_ONLY`, for now. |
+| offheap | yes | the ESP32 cells | Not on the RP2040: CircuitPython gives all its RAM to the garbage collector there. |
 | usbhost | yes, as `_usbhost`, with no host engine | ESP32-P4 | The host engine runs on ESP-IDF's USB host library, which from ESP-IDF 6 is Espressif's `usb` component: [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) fetches it at the version `DEPENDENCIES.lock` pins. The P4's boards leave its high-speed controller to us. Tethering is left out until the port has a network. The S3's one controller is CircuitPython's drive and REPL, so it gets the module without the engine. On the RP2040 and i.MX, CircuitPython's own `usb.core` is the host. |
 | audioif | no | no | `MICROPYTHON_ONLY`. Links against audiodsp's audio pump and `cp_compat`, which audiodsp's CircuitPython glue doesn't build. It isn't needed there: audioif gives MicroPython the `audiobusio` and `audioi2sin` that CircuitPython boards already have. |
 | ulab | CircuitPython's own | CircuitPython's own | Left out on unix and windows, whose ports build in their own. |

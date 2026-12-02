@@ -19,6 +19,11 @@ SRC_USERMOD_C += $(SVGIO_DIR)/mod_svgio.c
 SRC_USERMOD_LIB_C += $(SVGIO_DIR)/svgio_nanosvg.c
 SRC_USERMOD_LIB_C += $(SVGIO_DIR)/svgio_compact.c
 
+# The compact form compares a rotation, a scale and a corner radius against
+# exactly 0 or 1. CircuitPython's board ports append -Wfloat-equal under -Werror
+# after the user module flags, so it is turned off again on the object itself.
+$(eval $(BUILD)/$(notdir $(SVGIO_MOD_DIR))/src/svgio_compact.o: CFLAGS += -Wno-float-equal)
+
 # LVGL is in this build if USER_C_MODULES names omnipython-lvgl's
 # ports/micropython, whose repository root, two levels up, holds the generated
 # binding. Override with SVGIO_LVGL=0/1 on the make command line.

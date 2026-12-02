@@ -1,0 +1,68 @@
+Make runs each command as one argument to /bin/sh, and Linux caps a single
+argument at 128 KiB. The qstr preprocessing command names every QSTR source
+by its absolute path, twice on a fresh build ($^ and $?), so it grows with
+every user C module and every character of the tree's path. The
+Waveshare ESP32-S3-Touch-LCD-4.3 with LVGL, audiodsp, pygraphics, pngio,
+tsmux, ttfio, svgio and offheap came to 132,943 bytes from a 45-character
+clone path, and make stopped with "/bin/sh: Argument list too long".
+
+py/mkrules.mk now writes the source lists to genhdr/qstr.i.args, one word
+per line, wherever GNU make has $(file) (4.0 and later), and passes
+@<that file>. makeqstrdefs.py reads a response file as one argument per
+line. MicroPython's build takes the same change.
+
+diff --git a/py/makeqstrdefs.py b/py/makeqstrdefs.py
+--- a/py/makeqstrdefs.py
++++ b/py/makeqstrdefs.py
+@@ -309,7 +309,18 @@
+             ]
+         }
+ 
++        # CIRCUITPY-CHANGE: an @file argument is a response file holding one
++        # argument per line, which stand in its place (py/mkrules.mk passes the
++        # source lists that way).
++        argv = []
+         for arg in sys.argv[1:]:
++            if arg.startswith("@"):
++                with open(arg[1:]) as f:
++                    argv.extend(line for line in f.read().splitlines() if line)
++            else:
++                argv.append(arg)
++
++        for arg in argv:
+             if arg in named_args:
+                 current_tok = arg
+             else:
+diff --git a/py/mkrules.mk b/py/mkrules.mk
+--- a/py/mkrules.mk
++++ b/py/mkrules.mk
+@@ -151,10 +151,28 @@
+ # - else, if list of newer prerequisites ($?) is not empty, then process just these ($?)
+ # - else, process all source files ($^) [this covers "make -B" which can set $? to empty]
+ # See more information about this process in docs/develop/qstr.rst.
++# CIRCUITPY-CHANGE: the file lists for makeqstrdefs.py pp go in a response
++# file, one word per line, that makeqstrdefs.py expands. Make runs a command as
++# one argument to the shell, which Linux caps at 128 KiB, and a fresh build
++# names every source twice ($^ and $?), so with user C modules the command grew
++# past it. $(file) needs GNU make 4.0, so make 3.81 (macOS) keeps the command
++# line as it was.
++ifneq ($(filter-out 3.%,$(MAKE_VERSION)),)
++QSTR_PP_EMPTY :=
++QSTR_PP_SPACE := $(QSTR_PP_EMPTY) $(QSTR_PP_EMPTY)
++define QSTR_PP_NEWLINE
++
++
++endef
++QSTR_PP_FILES = $(file >$(HEADER_BUILD)/qstr.i.args,$(subst $(QSTR_PP_SPACE),$(QSTR_PP_NEWLINE),$(strip sources $^ dependencies $(QSTR_GLOBAL_DEPENDENCIES) changed_sources $?)))@$(HEADER_BUILD)/qstr.i.args
++else
++QSTR_PP_FILES = sources $^ dependencies $(QSTR_GLOBAL_DEPENDENCIES) changed_sources $?
++endif
++
+ # CIRCUITPY-CHANGE: use STEPECHO in multiple rules below
+ $(HEADER_BUILD)/qstr.i.last: $(SRC_QSTR) $(QSTR_GLOBAL_DEPENDENCIES) | $(QSTR_GLOBAL_REQUIREMENTS)
+ 	$(STEPECHO) "GEN $@"
+-	$(Q)$(PYTHON) $(PY_SRC)/makeqstrdefs.py pp $(CPP) output $(HEADER_BUILD)/qstr.i.last cflags $(QSTR_GEN_CFLAGS) cxxflags $(QSTR_GEN_CXXFLAGS) sources $^ dependencies $(QSTR_GLOBAL_DEPENDENCIES) changed_sources $?
++	$(Q)$(PYTHON) $(PY_SRC)/makeqstrdefs.py pp $(CPP) output $(HEADER_BUILD)/qstr.i.last cflags $(QSTR_GEN_CFLAGS) cxxflags $(QSTR_GEN_CXXFLAGS) $(QSTR_PP_FILES)
+ 
+ $(HEADER_BUILD)/qstr.split: $(HEADER_BUILD)/qstr.i.last
+ 	$(STEPECHO) "GEN $@"
