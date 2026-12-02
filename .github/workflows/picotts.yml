@@ -65,6 +65,57 @@ jobs:
       - name: The engine speaks, and the API around it
         run: ./builds/unix/standard/micropython -X heapsize=12M modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
 
+  # The CPython extension (src/cpython/_picotts.c) on the three desktops: the
+  # same test as the unix port, through the same picotts.py. omnipython-audiodsp
+  # packages it into its wheels.
+  cpython:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build _picotts in place
+        working-directory: modules/picotts
+        run: |
+          python -m pip install setuptools
+          python - build_ext --inplace <<'PY'
+          import glob, os
+          from setuptools import Extension, setup
+          setup(name="picotts-test", ext_modules=[Extension(
+              "_picotts",
+              ["src/cpython/_picotts.c"] + sorted(glob.glob("third_party/svox/*.c")),
+              include_dirs=["third_party/svox"],
+              define_macros=[("PICO_PLATFORM", "PICO_CIRCUITPY")],
+              # The engine is third-party C, left as it came: its warnings are off.
+              extra_compile_args=["/w"] if os.name == "nt" else ["-w"],
+          )])
+          PY
+
+      - name: Fetch the voice files named in voices/en-US.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/voice"
+          python - "$RUNNER_TEMP/voice" <<'PY'
+          import json, sys, urllib.request
+          for dest, url in json.load(open("modules/picotts/voices/en-US.json"))["urls"]:
+              urllib.request.urlretrieve(url, sys.argv[1] + "/" + dest.split("/")[-1])
+          PY
+
+      - name: The engine speaks, and the API around it
+        env:
+          PYTHONPATH: modules/picotts${{ runner.os == 'Windows' && ';' || ':' }}modules/picotts/py
+        run: python modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
+
   esp32s3:
     runs-on: ubuntu-latest
     timeout-minutes: 120

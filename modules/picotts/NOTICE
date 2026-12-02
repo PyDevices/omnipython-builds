@@ -9,7 +9,7 @@ third_party/svox/
   in third_party/svox/NOTICE. ORIGIN.txt names the upstream commits and every
   change made to the files.
 
-src/modpicotts.c and py/picotts.py
+src/modpicotts.c, src/cpython/_picotts.c and py/picotts.py
   Ports of Adafruit_CircuitPython_PicoTTS's src/picotts_native.c and
   adafruit_picotts/__init__.py, Copyright (c) 2026 Mikey Sklar and Adafruit
   Industries, MIT License. The upstream copyright lines are kept in each
