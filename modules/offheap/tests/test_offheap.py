@@ -140,8 +140,12 @@ except MemoryError:
     print("SKIP bytearray timing: the heap is too small for three frames")
 arrays = None
 buffers = [offheap.Buffer(FRAME) for _ in range(3)]
+# Filled two rows at a time, so a small heap needn't find a whole frame's bytes.
+chunk = word * (3200 // size)
 for b in buffers:
-    memoryview(b)[:] = word * (FRAME // size)
+    view = memoryview(b)
+    for i in range(0, FRAME, 3200):
+        view[i:i + 3200] = chunk
 buffer_ms = collect_ms()
 for b in buffers:
     b.deinit()
