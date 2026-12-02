@@ -32,7 +32,7 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 |---|---|
 | `audiodsp`, `pygraphics`, `ulab` | Cloned at the commit in `DEPENDENCIES.lock` when `modules/<name>` is missing, or linked from a sibling checkout. |
 | `lvgl` | [omnipython-lvgl](https://github.com/PyDevices/omnipython-lvgl), fetched at the commit in `DEPENDENCIES.lock` into `modules/.omnipython-lvgl`, or linked from a sibling checkout. A build compiles its `ports/micropython` or `ports/circuitpython`, whichever the interpreter is, and `all` includes it. |
-| `omnipython`, `palettes`, `pdwidgets`, `iconkit`, `icons`, `audioinstruments`, `audioeffects` | Manifests here that require the Python packages from omnipython-lib. `audiocomponents` is the old name for the last two together and still builds both. `omnipython` also freezes `midiports` (MIDI over UART, USB and Bluetooth LE) when the build's `--flash` is 8 MB or more; a smaller image leaves it out, and the board installs it with `omip`. A variant's manifest can include `icons` with `deflate=True`, through `modules/manifest.py`'s `module_options`, to freeze its font deflated, in about half the flash, and inflate it into RAM at import; the Audio Kit's does. |
+| `omnipython`, `palettes`, `pdwidgets`, `icons`, `audioinstruments`, `audioeffects` | Manifests here that require the Python packages from omnipython-lib. `audiocomponents` is the old name for the last two together and still builds both. `omnipython` also freezes `midiports` (MIDI over UART, USB and Bluetooth LE) when the build's `--flash` is 8 MB or more; a smaller image leaves it out, and the board installs it with `omip`. A variant's manifest can include `icons` with `deflate=True`, through `modules/manifest.py`'s `module_options`, to freeze its font deflated, in about half the flash, and inflate it into RAM at import; the Audio Kit's does. |
 | `micropython-lib` | MicroPython's own upstream packages, frozen from the checkout the MicroPython tree carries. |
 | `tflite`, `vision` | [esp-vision's modules](../guides/use-esp-vision-modules.md), opt-in: `all` leaves them out, except `tflite` on the unix and windows ports. |
 
@@ -81,7 +81,7 @@ and the windows port builds the same set, run in
 | tflite, vision | no | no, on purpose | esp-vision's modules, for MicroPython only. |
 | lvgl | yes | all five | One name for both interpreters: a CircuitPython build compiles omnipython-lvgl's `ports/circuitpython`. A board build needs `CIRCUITPY_GIFIO=0`, since LVGL links its own AnimatedGIF decoder; our boards set it. |
 | micropython-lib | no | no | `MICROPYTHON_ONLY`: MicroPython's own upstream packages. |
-| audioinstruments, audioeffects, iconkit, icons | frozen | not named in the board cells yet | Python only. |
+| audioinstruments, audioeffects, icons | frozen | not named in the board cells yet | Python only. |
 | omnipython, palettes, pdwidgets | frozen | frozen | Python only; `pdwidgets` is frozen only when named, since `all` leaves it out. On unix, omnipython also freezes its desktop files (the boards drop them), and pdwidgets and palettes with it: together their names pass CircuitPython's 64 KB frozen-string pool, so [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) builds the unix port with four-byte qstr offsets (patches 0001 and 0010). Boards keep two-byte offsets. |
 
 What is planned for the rest is in the [roadmap](https://github.com/PyDevices/omnipython-builds/blob/main/ROADMAP.md).
