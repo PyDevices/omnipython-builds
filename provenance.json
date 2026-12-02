@@ -274,6 +274,12 @@
   },
   "0092-micropython-extmod-webrepl-put-keeps-the-first-byte-of-a-chunk-when-the-socket-has-no-more.patch": {
    "sha256": "fee3ebb8ece1921276c47e3e680efb6d99017d2b1ed8523a1045ef58a60173b7"
+  },
+  "0093-micropython-windows-os-dupterm-streams-reach-the-repl.patch": {
+   "sha256": "4e3d25860c91a30ede09dd125e782291af0cdef51a30a624d9aaf007e608930d"
+  },
+  "0094-micropython-windows-thread-on-win32-threads-with-a-gil.patch": {
+   "sha256": "74c80ed630aa2a8af35c1e108ced440009c264a3ecf728a45de7d07a35c05ccd"
   }
  },
  "tinyusb_patches": {
