@@ -36,7 +36,7 @@ your distribution's packages. On Debian or Ubuntu (WSL included):
 
 | Port | Packages |
 |---|---|
-| every port | `git make cmake python3 gcc g++` |
+| every port | `git make cmake python3 gcc g++` (Python 3.11 or newer, git 2.25 or newer) |
 | unix | `pkg-config libsdl2-dev libffi-dev` (the desktop display) |
 | esp32 | `ninja-build python3-venv libusb-1.0-0` (ESP-IDF's installer checks the openocd it fetches, which needs libusb) |
 | rp2 | `gcc-arm-none-eabi libnewlib-arm-none-eabi` |
