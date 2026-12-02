@@ -7,6 +7,8 @@ MICROPY_ROM_TEXT_COMPRESSION = 1
 # mbedtls; the same two lines, since this variant stands in for dev.
 MICROPY_PY_SSL = 1
 MICROPY_SSL_MBEDTLS = 1
+# _thread, as the unix build has: Win32 threads with a GIL (patch 0094).
+MICROPY_PY_THREAD = 1
 export SDL2_DEV ?= $(abspath $(VARIANT_DIR)/../../../../SDL2)
 FROZEN_MANIFEST ?= $(VARIANT_DIR)/manifest.py
 

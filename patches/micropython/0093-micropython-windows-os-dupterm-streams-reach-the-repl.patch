@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:31:51 -0600
+Subject: [PATCH] windows/windows_mphal: os.dupterm streams reach the REPL.
+
+The unix port reads the REPL's input from the stream in dupterm slot 0
+while one is there, and copies what it prints to every dupterm stream.
+The windows port did neither, so a variant that turned on
+MICROPY_PY_OS_DUPTERM got an os.dupterm() that took a stream and never
+used it: an app that shows the REPL on its own screen got no prompt.
+
+mp_hal_stdin_rx_chr() now reads slot 0 the way the unix port does,
+including its check of the slot on every read, since the stream's read()
+can detach it, and goes back to the console when the slot empties.
+mp_hal_stdout_tx_strn() hands its output to the dupterm streams too.
+---
+ ports/windows/windows_mphal.c | 74 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 73 insertions(+), 1 deletion(-)
+
+diff --git a/ports/windows/windows_mphal.c b/ports/windows/windows_mphal.c
+index 3d0bb0908..7c38a331e 100644
+--- a/ports/windows/windows_mphal.c
++++ b/ports/windows/windows_mphal.c
+@@ -28,6 +28,7 @@
+ #include "py/runtime.h"
+ #include "py/mphal.h"
+ #include "py/mpthread.h"
++#include "extmod/misc.h"
+ 
+ #include <sys/time.h>
+ #include <windows.h>
+@@ -91,7 +92,16 @@ BOOL WINAPI console_sighandler(DWORD evt) {
+     return FALSE;
+ }
+ 
++#if MICROPY_PY_OS_DUPTERM
++// The character a dupterm stream interrupts with (extmod/os_dupterm.c), as
++// shared/runtime/interrupt_char.c keeps it on other ports.
++int mp_interrupt_char = -1;
++#endif
++
+ void mp_hal_set_interrupt_char(char c) {
++    #if MICROPY_PY_OS_DUPTERM
++    mp_interrupt_char = c;
++    #endif
+     assure_stdin_handle();
+     if (c == CHAR_CTRL_C) {
+         DWORD mode;
+@@ -236,7 +246,64 @@ static int stdin_rx_chr_pipe(void) {
+     }
+ }
+ 
++#if MICROPY_PY_OS_DUPTERM
++// Read one character from the stream in dupterm slot idx, as the unix port
++// does. Returns the character, -2 if the stream has none yet, or -1 if the
++// slot is empty, the stream has ended or it raised. The slot is checked on
++// every call because the stream's read() can run anything, including code
++// that detaches it.
++static int call_dupterm_read(size_t idx) {
++    if (MP_STATE_VM(dupterm_objs[idx]) == MP_OBJ_NULL) {
++        return -1;
++    }
++    nlr_buf_t nlr;
++    if (nlr_push(&nlr) == 0) {
++        mp_obj_t read_m[3];
++        mp_load_method(MP_STATE_VM(dupterm_objs[idx]), MP_QSTR_read, read_m);
++        read_m[2] = MP_OBJ_NEW_SMALL_INT(1);
++        mp_obj_t res = mp_call_method_n_kw(1, 0, read_m);
++        if (res == mp_const_none) {
++            nlr_pop();
++            return -2;
++        }
++        mp_buffer_info_t bufinfo;
++        mp_get_buffer_raise(res, &bufinfo, MP_BUFFER_READ);
++        if (bufinfo.len == 0) {
++            mp_printf(&mp_plat_print, "dupterm: EOF received, deactivating\n");
++            MP_STATE_VM(dupterm_objs[idx]) = MP_OBJ_NULL;
++            nlr_pop();
++            return -1;
++        }
++        nlr_pop();
++        return *(byte *)bufinfo.buf;
++    } else {
++        // Temporarily disable dupterm to avoid infinite recursion
++        mp_obj_t save_term = MP_STATE_VM(dupterm_objs[idx]);
++        MP_STATE_VM(dupterm_objs[idx]) = NULL;
++        mp_printf(&mp_plat_print, "dupterm: ");
++        mp_obj_print_exception(&mp_plat_print, nlr.ret_val);
++        MP_STATE_VM(dupterm_objs[idx]) = save_term;
++    }
++
++    return -1;
++}
++#endif
++
+ int mp_hal_stdin_rx_chr(void) {
++    #if MICROPY_PY_OS_DUPTERM
++    // While a stream holds dupterm slot 0, the REPL reads from it alone, as
++    // on the unix port; the console comes back when the slot is emptied.
++    if (MP_STATE_VM(dupterm_objs[0]) != MP_OBJ_NULL) {
++        int c;
++        do {
++            c = call_dupterm_read(0);
++        } while (c == -2);
++        if (c != -1) {
++            return c == '\n' ? '\r' : c;
++        }
++    }
++    #endif
++
+     // currently processing escape seq?
+     const int ret = esc_seq_chr();
+     if (ret) {
+@@ -292,7 +359,12 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
+     MP_THREAD_GIL_EXIT();
+     int ret = write(STDOUT_FILENO, str, len);
+     MP_THREAD_GIL_ENTER();
+-    return ret < 0 ? 0 : ret; // return the number of bytes written, so in case of an error in the syscall, return 0
++    mp_uint_t written = ret < 0 ? 0 : ret; // the number of bytes written, so in case of an error in the syscall, 0
++    int dupterm_res = mp_os_dupterm_tx_strn(str, len);
++    if (dupterm_res >= 0) {
++        written = MIN((mp_uint_t)dupterm_res, written);
++    }
++    return written;
+ }
+ 
+ void mp_hal_stdout_tx_strn_cooked(const char *str, size_t len) {
+-- 
+2.43.0
+
