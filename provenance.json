@@ -279,7 +279,7 @@
    "sha256": "4e3d25860c91a30ede09dd125e782291af0cdef51a30a624d9aaf007e608930d"
   },
   "0094-micropython-windows-thread-on-win32-threads-with-a-gil.patch": {
-   "sha256": "74c80ed630aa2a8af35c1e108ced440009c264a3ecf728a45de7d07a35c05ccd"
+   "sha256": "836a019103e3117847ff622aa525720a45d069684bcc116bfd83dadea3e7c008"
   }
  },
  "tinyusb_patches": {

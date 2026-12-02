@@ -26,9 +26,9 @@ Threads need Windows 8 or later, for WaitOnAddress.
  ports/windows/Makefile        |   7 +
  ports/windows/mpconfigport.h  |   7 +-
  ports/windows/mpconfigport.mk |   3 +
- ports/windows/mpthreadport.c  | 276 ++++++++++++++++++++++++++++++++++
+ ports/windows/mpthreadport.c  | 282 ++++++++++++++++++++++++++++++++++
  ports/windows/mpthreadport.h  |  43 ++++++
- 5 files changed, 335 insertions(+), 1 deletion(-)
+ 5 files changed, 341 insertions(+), 1 deletion(-)
  create mode 100644 ports/windows/mpthreadport.c
  create mode 100644 ports/windows/mpthreadport.h
 
@@ -84,10 +84,10 @@ index d010fba2d..12cd16292 100644
  
 diff --git a/ports/windows/mpthreadport.c b/ports/windows/mpthreadport.c
 new file mode 100644
-index 000000000..876f76a29
+index 000000000..678980e73
 --- /dev/null
 +++ b/ports/windows/mpthreadport.c
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,282 @@
 +/*
 + * This file is part of the MicroPython project, http://micropython.org/
 + *
@@ -123,6 +123,12 @@ index 000000000..876f76a29
 +#if MICROPY_PY_THREAD
 +
 +#include <windows.h>
++
++// Windows 8 and later. A toolchain that targets older Windows by default
++// (MSYS2's MinGW) leaves these out of its headers.
++WINBASEAPI VOID WINAPI GetCurrentThreadStackLimits(PULONG_PTR LowLimit, PULONG_PTR HighLimit);
++WINBASEAPI BOOL WINAPI WaitOnAddress(volatile VOID *Address, PVOID CompareAddress, SIZE_T AddressSize, DWORD dwMilliseconds);
++WINBASEAPI VOID WINAPI WakeByAddressSingle(PVOID Address);
 +
 +// _thread on Windows, with Win32 threads and a GIL.
 +//
