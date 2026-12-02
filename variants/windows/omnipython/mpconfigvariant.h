@@ -16,3 +16,6 @@
 // os.dupterm, as the unix build has, for the apps that show the REPL in their
 // own window. Needs patch 0093.
 #define MICROPY_PY_OS_DUPTERM (1)
+// framebuf, as the unix build has: the windows port sits at the core ROM
+// level, where it is off.
+#define MICROPY_PY_FRAMEBUF (1)
