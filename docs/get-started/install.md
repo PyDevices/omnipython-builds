@@ -41,7 +41,7 @@ your distribution's packages. On Debian or Ubuntu (WSL included):
 | esp32 | `ninja-build python3-venv libusb-1.0-0` (ESP-IDF's installer checks the openocd it fetches, which needs libusb) |
 | rp2 | `gcc-arm-none-eabi libnewlib-arm-none-eabi` |
 | stm32 | `gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev` (MicroPython builds a format-checking plugin against the compiler's plugin headers, and those headers need GMP) |
-| windows, cross-built from Linux | `gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool libltdl-dev autoconf automake` (the binutils package has `windres`) |
+| windows, cross-built from Linux | `gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool libltdl-dev autoconf automake` (the binutils package has `windres`; MicroPython's tflite module is C++) |
 | webassembly | `nodejs` |
 
 All of it in one line:
@@ -49,8 +49,8 @@ All of it in one line:
 ```bash
 sudo apt-get update && sudo apt-get install -y git make cmake ninja-build \
     python3 python3-venv python3-pip libusb-1.0-0 gcc g++ pkg-config libffi-dev \
-    libsdl2-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 libtool \
-    libltdl-dev autoconf automake \
+    libsdl2-dev gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
+    binutils-mingw-w64-x86-64 libtool libltdl-dev autoconf automake \
     gcc-arm-none-eabi libnewlib-arm-none-eabi libgmp-dev libmpfr-dev libmpc-dev nodejs
 ```
 
