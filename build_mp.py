@@ -624,7 +624,10 @@ def lvgl_checkout(ws):
     def sparse(repo, origin, sha, paths):
         repo.mkdir(parents=True)
         for cmd in (["init", "-q"], ["config", "core.autocrlf", "false"], ["remote", "add", "origin", origin],
-                    ["config", "extensions.partialClone", "origin"], ["sparse-checkout", "set", *paths],
+                    # init --cone, not set's default: git before 2.37 defaults to
+                    # patterns that leave out the root's files (.gitmodules, lv_conf.h).
+                    ["config", "extensions.partialClone", "origin"], ["sparse-checkout", "init", "--cone"],
+                    ["sparse-checkout", "set", *paths],
                     ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha],
                     ["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"]):
             r = subprocess.run(["git", "-C", str(repo), *cmd], text=True, capture_output=True, check=False)
@@ -2777,6 +2780,27 @@ Output lands in builds/<port>/[<board>/]<variant>/. Arguments it doesn't
 recognise go to make (-j4, V=1). The guide: docs/newcomers.md."""
 
 
+# omnipython-lib's tools/libbuild.py reads TOML with tomllib (Python 3.11), and
+# the sparse fetches use `git sparse-checkout init --cone` (git 2.25).
+MIN_PYTHON = (3, 11)
+MIN_GIT = (2, 25)
+
+
+def check_host_tools():
+    if sys.version_info < MIN_PYTHON:
+        die(f"needs Python {'.'.join(map(str, MIN_PYTHON))} or newer; this is {sys.version.split()[0]}"
+            f" ({sys.executable})")
+    try:
+        out = subprocess.run(["git", "--version"], text=True, capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        die(f"needs git {'.'.join(map(str, MIN_GIT))} or newer on PATH: {e}")
+    m = re.search(r"(\d+)\.(\d+)", out)
+    if not m:
+        die(f"could not read git's version from {out.strip()!r}")
+    if tuple(map(int, m.groups())) < MIN_GIT:
+        die(f"needs git {'.'.join(map(str, MIN_GIT))} or newer; this is {out.strip()}")
+
+
 def main():
     global MP, LOCAL_SOURCES, VENV_CACHE
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False,
@@ -2814,6 +2838,7 @@ def main():
                     help="keep CircuitPython's build venvs here, shared by every tree that needs the same requirements, "
                     "instead of one in each tree's deps/ (default: VENV_CACHE_DIR)")
     args, make_extra = ap.parse_known_args()
+    check_host_tools()
     for d in args.sources or [d for d in os.environ.get("SOURCES_DIR", "").split(os.pathsep) if d]:
         path = Path(d).expanduser().resolve()
         if not path.is_dir():
