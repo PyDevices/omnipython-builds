@@ -59,6 +59,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **micro_speech's own int8 audio preprocessor.** It needs TFLM's Signal
   ops, which tflite doesn't register; until then `audiofeatures` makes the
   same features.
+- **tflite on the RP2350.** Small int8 models, such as the microWakeWord wake
+  words and micro_speech, on a Pico 2 or Pico Plus 2 W, beside the ESP32-P4, S3
+  and S31 it runs on today.
 
 ## picotts, speech on the board
 
@@ -76,6 +79,12 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **USB device mode on the ESP32-S31.** `machine.USBDevice`, the USB network
   adapter and USB audio come back to the S31 once the TinyUSB release they need
   (0.21) builds on ESP-IDF 6; today's S31 firmware leaves them out.
+
+## Bluetooth Classic
+
+- **btclassic firmware for the Pico W and Pico 2 W.** The Pimoroni Pico Plus 2
+  W's firmware has it today; a plain Pico W or Pico 2 W gets Bluetooth Classic
+  from the firmware page too, without building its own.
 
 ## Bluetooth LE Audio
 
