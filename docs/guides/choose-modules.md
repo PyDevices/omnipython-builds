@@ -14,7 +14,8 @@ A name is one of three things:
   C module with its `micropython.mk` or `micropython.cmake`.
 - **`all`**: every module except the opt-in ones. `picotts`, `tflite`, `vision` and `pdwidgets` are opt-in (each has an `OPT_IN` file saying why), so name them to get them:
   `--modules all,pdwidgets`, `--modules all,picotts`, and for tflite and vision
-  [Use esp-vision's modules](use-esp-vision-modules.md).
+  [Use esp-vision's modules](use-esp-vision-modules.md). On the unix and windows
+  ports `all` takes `tflite` too, since flash is no concern on a computer.
   On CircuitPython, `all` also leaves out each module that doesn't build there
   yet, and the build says which and why
   ([the table](../reference/modules.md#which-modules-build-on-circuitpython)).

@@ -55,6 +55,25 @@ jobs:
           "$exe" -c "import sys; print(sys.version, sys.implementation)"
           "$exe" -c "import lvgl as lv; print('lvgl', lv.version_major(), lv.version_minor())"
           "$exe" -c "import ulab, synthio, audiopump, audiosampler; print('modules ok')"
+          "$exe" -c "import tflite, os, framebuf; print('tflite', tflite.Model, 'dupterm', os.dupterm, 'framebuf', framebuf.FrameBuffer)"
+          # A thread that allocates while the main thread collects: the
+          # collector has to find the other thread's objects.
+          "$exe" -c "
+          import _thread, gc
+          out = []
+          lock = _thread.allocate_lock()
+          lock.acquire()
+          def work():
+              keep = [str(i) * 3 for i in range(2000)]
+              out.append(all(keep[i] == str(i) * 3 for i in range(2000)))
+              lock.release()
+          _thread.start_new_thread(work, ())
+          for _ in range(50):
+              gc.collect()
+          lock.acquire()
+          assert out == [True], out
+          print('_thread ok')
+          "
           cp "$exe" micropython.exe
 
       # The exe as built, so its icon and version can be read back.

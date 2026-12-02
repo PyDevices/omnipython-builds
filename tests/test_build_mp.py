@@ -839,6 +839,14 @@ class LibraryPackages(unittest.TestCase):
             self.assertEqual(sorted(d.name for d in dirs), ["a", "b"])
             self.assertEqual(packages, [])
 
+    def test_all_on_a_desktop_port_takes_tflite_too(self):
+        self.assertEqual(build_mp.desktop_all("all", "unix"), "all,tflite")
+        self.assertEqual(build_mp.desktop_all("all, pdwidgets", "windows"), "all,pdwidgets,tflite")
+        self.assertEqual(build_mp.desktop_all("all,tflite", "unix"), "all,tflite")
+        self.assertEqual(build_mp.desktop_all("all", "esp32"), "all")
+        self.assertEqual(build_mp.desktop_all("all", "webassembly"), "all")
+        self.assertEqual(build_mp.desktop_all("ulab", "unix"), "ulab")
+
     def test_a_manifest_that_names_the_library_needs_it_assembled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

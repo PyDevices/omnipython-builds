@@ -1,0 +1,424 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:31:51 -0600
+Subject: [PATCH] windows: _thread on Win32 threads, with a GIL.
+
+MICROPY_PY_THREAD = 1 on the make line, or in a variant's .mk, builds
+_thread for the windows port with MinGW. The port had no thread support,
+so code that runs blocking work (a network call, a file download) on a
+thread of its own couldn't run there at all.
+
+Threads are Win32 threads. The garbage collector suspends each of the
+other threads in turn and scans its registers, from GetThreadContext,
+and its stack, from its stack pointer up to the base GetCurrentThreadStackLimits
+gives; the unix port does the same from a signal handler, which Windows
+doesn't have. Locks are a word waited on with WaitOnAddress, so any
+thread may release one, as a _thread lock allows, and a lock needs no
+handle to close. The GIL is on: the port's console, sleeps, _timing
+waits and sockets already release it while they block.
+
+With _thread, frames go on the heap rather than the Python stack: a
+thread's Python stack is a fixed 128 words (py/modthread.c), which a
+thread making an HTTP request runs out of.
+
+Threads need Windows 8 or later, for WaitOnAddress.
+---
+ ports/windows/Makefile        |   7 +
+ ports/windows/mpconfigport.h  |   7 +-
+ ports/windows/mpconfigport.mk |   3 +
+ ports/windows/mpthreadport.c  | 282 ++++++++++++++++++++++++++++++++++
+ ports/windows/mpthreadport.h  |  43 ++++++
+ 5 files changed, 341 insertions(+), 1 deletion(-)
+ create mode 100644 ports/windows/mpthreadport.c
+ create mode 100644 ports/windows/mpthreadport.h
+
+diff --git a/ports/windows/Makefile b/ports/windows/Makefile
+index 561e17e3f..744262cd7 100644
+--- a/ports/windows/Makefile
++++ b/ports/windows/Makefile
+@@ -89,6 +89,13 @@ OBJ += $(addprefix $(BUILD)/, $(SRC_CXX:.cpp=.o))
+ OBJ += $(addprefix $(BUILD)/, $(SHARED_SRC_C:.c=.o))
+ OBJ += $(addprefix $(BUILD)/, $(LIB_SRC_C:.c=.o))
+ 
++ifeq ($(MICROPY_PY_THREAD),1)
++# _thread on Win32 threads, with a GIL. Its locks wait with WaitOnAddress.
++CFLAGS += -DMICROPY_PY_THREAD=1
++SRC_C += mpthreadport.c
++LDFLAGS += -lsynchronization
++endif
++
+ ifeq ($(MICROPY_USE_READLINE),1)
+ CFLAGS += -DMICROPY_USE_READLINE=1
+ SRC_C += shared/readline/readline.c
+diff --git a/ports/windows/mpconfigport.h b/ports/windows/mpconfigport.h
+index a4f17ecde..75ab3c4b6 100644
+--- a/ports/windows/mpconfigport.h
++++ b/ports/windows/mpconfigport.h
+@@ -50,7 +50,12 @@
+ #define MICROPY_COMP_RETURN_IF_EXPR (1)
+ #define MICROPY_ENABLE_GC           (1)
+ #define MICROPY_ENABLE_FINALISER    (1)
+-#define MICROPY_ENABLE_PYSTACK      (1)
++// A thread's Python stack is a fixed 128 words (py/modthread.c), which
++// ordinary code soon runs out of: with _thread, frames go on the heap, as on
++// the unix port.
++#ifndef MICROPY_ENABLE_PYSTACK
++#define MICROPY_ENABLE_PYSTACK      (!MICROPY_PY_THREAD)
++#endif
+ #define MICROPY_STACK_CHECK         (1)
+ #define MICROPY_MALLOC_USES_ALLOCATED_SIZE (1)
+ #define MICROPY_MEM_STATS           (1)
+diff --git a/ports/windows/mpconfigport.mk b/ports/windows/mpconfigport.mk
+index d010fba2d..12cd16292 100644
+--- a/ports/windows/mpconfigport.mk
++++ b/ports/windows/mpconfigport.mk
+@@ -2,6 +2,9 @@
+ 
+ MICROPY_PY_FFI ?= 1
+ 
++# _thread (mpthreadport.c)
++MICROPY_PY_THREAD ?= 0
++
+ # Build 32-bit binaries on a 64-bit host
+ MICROPY_FORCE_32BIT ?= 0
+ 
+diff --git a/ports/windows/mpthreadport.c b/ports/windows/mpthreadport.c
+new file mode 100644
+index 000000000..678980e73
+--- /dev/null
++++ b/ports/windows/mpthreadport.c
+@@ -0,0 +1,282 @@
++/*
++ * This file is part of the MicroPython project, http://micropython.org/
++ *
++ * The MIT License (MIT)
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++ * THE SOFTWARE.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "py/runtime.h"
++#include "py/mpthread.h"
++#include "py/gc.h"
++#include "py/mperrno.h"
++
++#if MICROPY_PY_THREAD
++
++#include <windows.h>
++
++// Windows 8 and later. A toolchain that targets older Windows by default
++// (MSYS2's MinGW) leaves these out of its headers.
++WINBASEAPI VOID WINAPI GetCurrentThreadStackLimits(PULONG_PTR LowLimit, PULONG_PTR HighLimit);
++WINBASEAPI BOOL WINAPI WaitOnAddress(volatile VOID *Address, PVOID CompareAddress, SIZE_T AddressSize, DWORD dwMilliseconds);
++WINBASEAPI VOID WINAPI WakeByAddressSingle(PVOID Address);
++
++// _thread on Windows, with Win32 threads and a GIL.
++//
++// The garbage collector has to see every pointer another thread holds. The
++// unix port has each thread scan itself from a signal handler; Windows has no
++// signals, so the collecting thread suspends each of the others in turn and
++// scans its registers (GetThreadContext) and its stack, from the stack
++// pointer up to the stack's base, before resuming it.
++
++// Room kept between the stack limit MicroPython checks and the real end of
++// the thread's stack.
++#define THREAD_STACK_OVERFLOW_MARGIN (8192)
++
++typedef struct _mp_thread_t {
++    DWORD id;               // the thread's id
++    HANDLE handle;          // a handle to suspend it with and read its registers
++    char *stack_base;       // the highest address of its stack
++    int ready;              // whether the thread is ready and running
++    void *arg;              // thread Python args, a GC root pointer
++    struct _mp_thread_t *next;
++} mp_thread_t;
++
++typedef struct _thread_start_t {
++    void *(*entry)(void *);
++    void *arg;
++} thread_start_t;
++
++static DWORD tls_index;
++
++// Guards the list of threads.
++static mp_thread_mutex_t thread_mutex;
++
++// The list of threads; the main thread is always in it.
++static mp_thread_t *thread;
++
++// The atomic section: a critical section, which its owner may enter again.
++static CRITICAL_SECTION atomic_section;
++
++void mp_thread_unix_begin_atomic_section(void) {
++    EnterCriticalSection(&atomic_section);
++}
++
++void mp_thread_unix_end_atomic_section(void) {
++    LeaveCriticalSection(&atomic_section);
++}
++
++static char *current_stack_base(void) {
++    ULONG_PTR low, high;
++    GetCurrentThreadStackLimits(&low, &high);
++    return (char *)high;
++}
++
++void mp_thread_init(void) {
++    tls_index = TlsAlloc();
++    TlsSetValue(tls_index, &mp_state_ctx.thread);
++    mp_thread_mutex_init(&thread_mutex);
++    InitializeCriticalSection(&atomic_section);
++    thread = malloc(sizeof(mp_thread_t));
++    thread->id = GetCurrentThreadId();
++    // GetCurrentThread() is a pseudo handle that means "the calling thread":
++    // another thread needs a real one.
++    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &thread->handle,
++        0, FALSE, DUPLICATE_SAME_ACCESS);
++    thread->stack_base = current_stack_base();
++    thread->ready = 1;
++    thread->arg = NULL;
++    thread->next = NULL;
++}
++
++void mp_thread_deinit(void) {
++    // The process is ending: stop every other thread, as the unix port
++    // cancels them, so none runs Python while the runtime is torn down.
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    while (thread->next != NULL) {
++        mp_thread_t *th = thread;
++        thread = thread->next;
++        TerminateThread(th->handle, 0);
++        CloseHandle(th->handle);
++        free(th);
++    }
++    mp_thread_mutex_unlock(&thread_mutex);
++    assert(thread->id == GetCurrentThreadId());
++    CloseHandle(thread->handle);
++    free(thread);
++    thread = NULL;
++}
++
++// Scan the registers and the stack of every thread but this one, each
++// suspended while it is scanned.
++void mp_thread_gc_others(void) {
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    DWORD self = GetCurrentThreadId();
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        gc_collect_root(&th->arg, 1);
++        if (th->id == self || !th->ready) {
++            continue;
++        }
++        if (SuspendThread(th->handle) == (DWORD)-1) {
++            continue;
++        }
++        // CONTEXT's type carries the alignment GetThreadContext needs, and
++        // GetThreadContext doesn't return until the thread has stopped.
++        CONTEXT ctx;
++        memset(&ctx, 0, sizeof(ctx));
++        ctx.ContextFlags = CONTEXT_FULL;
++        if (GetThreadContext(th->handle, &ctx)) {
++            gc_collect_root((void **)&ctx, sizeof(ctx) / sizeof(void *));
++            #if defined(_M_X64) || defined(__x86_64__)
++            uintptr_t sp = (uintptr_t)ctx.Rsp;
++            #elif defined(_M_ARM64) || defined(__aarch64__)
++            uintptr_t sp = (uintptr_t)ctx.Sp;
++            #else
++            uintptr_t sp = (uintptr_t)ctx.Esp;
++            #endif
++            sp &= ~(uintptr_t)(sizeof(void *) - 1);
++            if (sp < (uintptr_t)th->stack_base) {
++                gc_collect_root((void **)sp, ((uintptr_t)th->stack_base - sp) / sizeof(void *));
++            }
++        }
++        ResumeThread(th->handle);
++    }
++    mp_thread_mutex_unlock(&thread_mutex);
++}
++
++mp_state_thread_t *mp_thread_get_state(void) {
++    return (mp_state_thread_t *)TlsGetValue(tls_index);
++}
++
++void mp_thread_set_state(mp_state_thread_t *state) {
++    TlsSetValue(tls_index, state);
++}
++
++mp_uint_t mp_thread_get_id(void) {
++    return (mp_uint_t)GetCurrentThreadId();
++}
++
++void mp_thread_start(void) {
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        if (th->id == GetCurrentThreadId()) {
++            th->stack_base = current_stack_base();
++            th->ready = 1;
++            break;
++        }
++    }
++    mp_thread_mutex_unlock(&thread_mutex);
++}
++
++static DWORD WINAPI thread_start(LPVOID param) {
++    thread_start_t start = *(thread_start_t *)param;
++    free(param);
++    start.entry(start.arg);
++    return 0;
++}
++
++mp_uint_t mp_thread_create(void *(*entry)(void *), void *arg, size_t *stack_size) {
++    // default stack size is 64k machine-words, as on the unix port
++    if (*stack_size == 0) {
++        *stack_size = 32768 * sizeof(void *);
++    }
++    if (*stack_size < 2 * THREAD_STACK_OVERFLOW_MARGIN) {
++        *stack_size = 2 * THREAD_STACK_OVERFLOW_MARGIN;
++    }
++
++    thread_start_t *start = malloc(sizeof(thread_start_t));
++    mp_thread_t *th = malloc(sizeof(mp_thread_t));
++    if (start == NULL || th == NULL) {
++        free(start);
++        free(th);
++        mp_raise_OSError(MP_ENOMEM);
++    }
++    start->entry = entry;
++    start->arg = arg;
++
++    // The list is held until the new thread is in it: the thread looks
++    // itself up there in mp_thread_start().
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    DWORD id;
++    HANDLE handle = CreateThread(NULL, *stack_size, thread_start, start, STACK_SIZE_PARAM_IS_A_RESERVATION, &id);
++    if (handle == NULL) {
++        mp_thread_mutex_unlock(&thread_mutex);
++        free(start);
++        free(th);
++        mp_raise_OSError(MP_EAGAIN);
++    }
++
++    // adjust stack_size to provide room to recover from hitting the limit
++    *stack_size -= THREAD_STACK_OVERFLOW_MARGIN;
++
++    th->id = id;
++    th->handle = handle;
++    th->stack_base = NULL;
++    th->ready = 0;
++    th->arg = arg;
++    th->next = thread;
++    thread = th;
++    mp_thread_mutex_unlock(&thread_mutex);
++
++    return (mp_uint_t)id;
++}
++
++void mp_thread_finish(void) {
++    mp_thread_mutex_lock(&thread_mutex, 1);
++    mp_thread_t *prev = NULL;
++    for (mp_thread_t *th = thread; th != NULL; th = th->next) {
++        if (th->id == GetCurrentThreadId()) {
++            if (prev == NULL) {
++                thread = th->next;
++            } else {
++                prev->next = th->next;
++            }
++            CloseHandle(th->handle);
++            free(th);
++            break;
++        }
++        prev = th;
++    }
++    mp_thread_mutex_unlock(&thread_mutex);
++}
++
++void mp_thread_mutex_init(mp_thread_mutex_t *mutex) {
++    mutex->locked = 0;
++}
++
++int mp_thread_mutex_lock(mp_thread_mutex_t *mutex, int wait) {
++    while (InterlockedCompareExchange(&mutex->locked, 1, 0) != 0) {
++        if (!wait) {
++            return 0;
++        }
++        LONG held = 1;
++        WaitOnAddress((volatile VOID *)&mutex->locked, &held, sizeof(held), INFINITE);
++    }
++    return 1;
++}
++
++void mp_thread_mutex_unlock(mp_thread_mutex_t *mutex) {
++    InterlockedExchange(&mutex->locked, 0);
++    WakeByAddressSingle((PVOID)&mutex->locked);
++}
++
++#endif // MICROPY_PY_THREAD
+diff --git a/ports/windows/mpthreadport.h b/ports/windows/mpthreadport.h
+new file mode 100644
+index 000000000..87357e101
+--- /dev/null
++++ b/ports/windows/mpthreadport.h
+@@ -0,0 +1,43 @@
++/*
++ * This file is part of the MicroPython project, http://micropython.org/
++ *
++ * The MIT License (MIT)
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
++ * THE SOFTWARE.
++ */
++#ifndef MICROPY_INCLUDED_WINDOWS_MPTHREADPORT_H
++#define MICROPY_INCLUDED_WINDOWS_MPTHREADPORT_H
++
++// A lock any thread may release, as a _thread lock must be: a word that is 0
++// when free, waited on with WaitOnAddress. It needs no handle, so a lock the
++// GC frees leaves nothing behind.
++typedef struct _mp_thread_mutex_t {
++    volatile long locked;
++} mp_thread_mutex_t;
++
++void mp_thread_init(void);
++void mp_thread_deinit(void);
++void mp_thread_gc_others(void);
++
++// The port-global lock the unix port's mphalport.h, which this port includes,
++// makes MICROPY_BEGIN_ATOMIC_SECTION of when threads are on. Recursive.
++void mp_thread_unix_begin_atomic_section(void);
++void mp_thread_unix_end_atomic_section(void);
++
++#endif // MICROPY_INCLUDED_WINDOWS_MPTHREADPORT_H
+-- 
+2.43.0
+

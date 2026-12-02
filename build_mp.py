@@ -1024,6 +1024,20 @@ def resolve_modules(spec, library=None, interpreter="micropython", lvgl=None):
     return ",".join(names), unique, sorted(set(packages))
 
 
+# Opt-in modules that "all" takes on a desktop port anyway: the flash they cost
+# a board is no concern on a computer. tflite is Wake word's.
+DESKTOP_ALL = ("tflite",)
+DESKTOP_PORTS = ("unix", "windows")
+
+
+def desktop_all(spec, port):
+    """`spec` with DESKTOP_ALL added when it names "all" for a desktop port."""
+    items = [s.strip() for s in spec.split(",")]
+    if port not in DESKTOP_PORTS or "all" not in items:
+        return spec
+    return ",".join(items + [m for m in DESKTOP_ALL if m not in items])
+
+
 def lvgl_in(module_dirs):
     """The omnipython-lvgl checkout a build compiles, or None when it has no LVGL."""
     return next((r for r in (lvgl_root_of(d) for d in module_dirs) if r), None)
@@ -2898,6 +2912,7 @@ def main():
             die("--modules: not given, and there is no terminal to ask on")
         say("Modules: " + ", ".join(module_choices()))
         spec = input('Which (comma list; full paths for others; "all"; empty for none)? ').strip()
+    spec = desktop_all(spec, port)
     library = Library(ws, args.library_siblings, args.library_checkout, args.library_source)
     spec, module_dirs, library_packages = resolve_modules(spec, library, "micropython", lambda: lvgl_checkout(ws))
     lvgl_root = lvgl_in(module_dirs)

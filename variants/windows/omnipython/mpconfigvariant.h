@@ -13,3 +13,9 @@
 // sits at the core ROM level, where this is off, so `import jpegio` after
 // lv.init() never registered jpegio's LVGL decoder (displayif#41, from when jpegio lived there).
 #define MICROPY_MODULE_BUILTIN_INIT (1)
+// os.dupterm, as the unix build has, for the apps that show the REPL in their
+// own window. Needs patch 0093.
+#define MICROPY_PY_OS_DUPTERM (1)
+// framebuf, as the unix build has: the windows port sits at the core ROM
+// level, where it is off.
+#define MICROPY_PY_FRAMEBUF (1)
