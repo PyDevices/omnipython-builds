@@ -220,8 +220,9 @@ CELLS = [
     dict(id="mp-pico2", label="Raspberry Pi Pico 2", interpreter="micropython", port="rp2",
          board="RPI_PICO2", variant=None, flash="4MB", modules="all",
          chip="rp2350", offset=None, kind="rp2", deps="none", autosize=True, optional=True),
+    # 16 MB of flash and 8 MB of PSRAM: "all" and the opt-in modules that run on rp2.
     dict(id="mp-pico-plus2-w", label="Pimoroni Pico Plus 2 W", interpreter="micropython", port="rp2",
-         board="RPI_PICO2_W", variant="PIMORONI_PICO_PLUS2_W", flash="16MB", modules="all,btclassic,pdwidgets",
+         board="RPI_PICO2_W", variant="PIMORONI_PICO_PLUS2_W", flash="16MB", modules="all,btclassic,picotts,pdwidgets",
          chip="rp2350", offset=None, kind="rp2", deps="none", fs="11584K"),
     # The RP2040s have 264 KB of RAM and no PSRAM: enough for LVGL and a display, not for the apps.
     # The Feather RP2040 DVI runs the Feather's image, without DVI.
