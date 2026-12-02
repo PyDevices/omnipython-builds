@@ -290,6 +290,12 @@ to byte-swap for `RGB565_SWAPPED`); see above. And errors are typed
 - [`micropython.mk`](micropython.mk) / [`micropython.cmake`](micropython.cmake) — the module's glue ([`manifest.py`](manifest.py)
   names it with `c_module`).
 
+**Decoder only.** A board short of flash that never encodes can leave
+`JpegEncoder` out: `set(JPEGIO_ENCODER OFF)` in its board or variant CMake
+drops `jpegio_enc.c` and the software encoder, about 10 KB on an ESP32. The
+ESP32 Audio Kit's variant does. CMake ports only; make ports always build the
+encoder.
+
 `tjpgdcnf.h` is CircuitPython's, verbatim: `JD_SZBUF 512`, `JD_FORMAT 1`
 (RGB565), `JD_USE_SCALE 1`, `JD_TBLCLIP 1`, `JD_FASTDECODE 1`. `jpegio.c`
 refuses to build with any other `JD_FORMAT`.
