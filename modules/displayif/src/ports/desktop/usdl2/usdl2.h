@@ -54,6 +54,26 @@ extern const mp_obj_fun_builtin_fixed_t SDL_NumJoysticks_fun_obj;
 extern const mp_obj_fun_builtin_fixed_t SDL_JoystickOpen_fun_obj;
 extern const mp_obj_fun_builtin_fixed_t SDL_JoystickClose_fun_obj;
 extern const mp_obj_fun_builtin_fixed_t SDL_JoystickInstanceID_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_WasInit_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_QuitSubSystem_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickName_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickUpdate_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickEventState_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickGetAttached_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickNumAxes_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickNumButtons_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickNumHats_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickGetAxis_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickGetButton_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickGetHat_fun_obj;
+extern const mp_obj_fun_builtin_var_t SDL_JoystickAttachVirtual_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickDetachVirtual_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickSetVirtualAxis_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickSetVirtualButton_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_JoystickSetVirtualHat_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_GetWindowSize_fun_obj;
+extern const mp_obj_fun_builtin_fixed_t SDL_GetRendererOutputSize_fun_obj;
+extern const mp_obj_fun_builtin_var_t SDL_RenderReadPixels_fun_obj;
 extern const mp_obj_fun_builtin_var_t SDL_Rect_fun_obj;
 extern const mp_obj_fun_builtin_var_t SDL_Point_fun_obj;
 extern const mp_obj_fun_builtin_var_t SDL_AudioSpec_fun_obj;
@@ -160,7 +180,7 @@ mp_obj_t usdl2_get_desktop_display_mode(size_t n_args, const mp_obj_t *args);
     { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_ADD), MP_ROM_INT(3) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_BLEND), MP_ROM_INT(2) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_MOD), MP_ROM_INT(4) }, \
-    { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_MUL), MP_ROM_INT(5) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_MUL), MP_ROM_INT(8) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_BLENDMODE_NONE), MP_ROM_INT(1) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_BUTTON_LMASK), MP_ROM_INT(1) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_BUTTON_MMASK), MP_ROM_INT(2) }, \
@@ -186,6 +206,11 @@ mp_obj_t usdl2_get_desktop_display_mode(size_t n_args, const mp_obj_t *args);
     { MP_ROM_QSTR(MP_QSTR_SDL_JOYDEVICEADDED), MP_ROM_INT(1541) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_JOYDEVICEREMOVED), MP_ROM_INT(1542) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_JOYHATMOTION), MP_ROM_INT(1538) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_QUERY), MP_ROM_INT(-1) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_IGNORE), MP_ROM_INT(0) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_ENABLE), MP_ROM_INT(1) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_JOYSTICK_TYPE_UNKNOWN), MP_ROM_INT(0) }, \
+    { MP_ROM_QSTR(MP_QSTR_SDL_JOYSTICK_TYPE_GAMECONTROLLER), MP_ROM_INT(1) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_FINGERDOWN), MP_ROM_INT(1792) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_FINGERMOTION), MP_ROM_INT(1794) }, \
     { MP_ROM_QSTR(MP_QSTR_SDL_FINGERUP), MP_ROM_INT(1793) }, \

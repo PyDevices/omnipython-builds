@@ -1375,6 +1375,156 @@ static mp_obj_t SDL_GetDesktopDisplayMode_obj(size_t n_args, const mp_obj_t *arg
 }
 MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(SDL_GetDesktopDisplayMode_fun_obj, 1, 2, SDL_GetDesktopDisplayMode_obj);
 
+// --- Joysticks, SDL's virtual joystick, and subsystem state --------------
+// The same calls as omnipython's usdl2.py; displayif/tools/check_usdl2_sync.py
+// keeps the two lists equal.
+
+#define USDL2_JOY(obj) ((SDL_Joystick *)usdl2_ptr_from_obj(obj))
+
+static mp_obj_t SDL_WasInit_obj(mp_obj_t flags_in) {
+    return mp_obj_new_int_from_uint(SDL_WasInit((Uint32)mp_obj_get_int_truncated(flags_in)));
+}
+
+static mp_obj_t SDL_QuitSubSystem_obj(mp_obj_t flags_in) {
+    SDL_QuitSubSystem((Uint32)mp_obj_get_int_truncated(flags_in));
+    return mp_const_none;
+}
+
+static mp_obj_t SDL_JoystickName_obj(mp_obj_t joystick_in) {
+    const char *name = SDL_JoystickName(USDL2_JOY(joystick_in));
+    if (name == NULL) {
+        return mp_const_none;
+    }
+    return mp_obj_new_str(name, strlen(name));
+}
+
+static mp_obj_t SDL_JoystickUpdate_obj(void) {
+    SDL_JoystickUpdate();
+    return mp_const_none;
+}
+
+static mp_obj_t SDL_JoystickEventState_obj(mp_obj_t state_in) {
+    return mp_obj_new_int(SDL_JoystickEventState((int)mp_obj_get_int(state_in)));
+}
+
+static mp_obj_t SDL_JoystickGetAttached_obj(mp_obj_t joystick_in) {
+    return mp_obj_new_int(SDL_JoystickGetAttached(USDL2_JOY(joystick_in)) ? 1 : 0);
+}
+
+static mp_obj_t SDL_JoystickNumAxes_obj(mp_obj_t joystick_in) {
+    return mp_obj_new_int(SDL_JoystickNumAxes(USDL2_JOY(joystick_in)));
+}
+
+static mp_obj_t SDL_JoystickNumButtons_obj(mp_obj_t joystick_in) {
+    return mp_obj_new_int(SDL_JoystickNumButtons(USDL2_JOY(joystick_in)));
+}
+
+static mp_obj_t SDL_JoystickNumHats_obj(mp_obj_t joystick_in) {
+    return mp_obj_new_int(SDL_JoystickNumHats(USDL2_JOY(joystick_in)));
+}
+
+static mp_obj_t SDL_JoystickGetAxis_obj(mp_obj_t joystick_in, mp_obj_t axis_in) {
+    return mp_obj_new_int(SDL_JoystickGetAxis(USDL2_JOY(joystick_in), (int)mp_obj_get_int(axis_in)));
+}
+
+static mp_obj_t SDL_JoystickGetButton_obj(mp_obj_t joystick_in, mp_obj_t button_in) {
+    return mp_obj_new_int(SDL_JoystickGetButton(USDL2_JOY(joystick_in), (int)mp_obj_get_int(button_in)));
+}
+
+static mp_obj_t SDL_JoystickGetHat_obj(mp_obj_t joystick_in, mp_obj_t hat_in) {
+    return mp_obj_new_int(SDL_JoystickGetHat(USDL2_JOY(joystick_in), (int)mp_obj_get_int(hat_in)));
+}
+
+static mp_obj_t SDL_JoystickAttachVirtual_obj(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    return mp_obj_new_int(SDL_JoystickAttachVirtual(
+        (SDL_JoystickType)mp_obj_get_int(args[0]),
+        (int)mp_obj_get_int(args[1]),
+        (int)mp_obj_get_int(args[2]),
+        (int)mp_obj_get_int(args[3])));
+}
+
+static mp_obj_t SDL_JoystickDetachVirtual_obj(mp_obj_t index_in) {
+    return mp_obj_new_int(SDL_JoystickDetachVirtual((int)mp_obj_get_int(index_in)));
+}
+
+static mp_obj_t SDL_JoystickSetVirtualAxis_obj(mp_obj_t joystick_in, mp_obj_t axis_in, mp_obj_t value_in) {
+    return mp_obj_new_int(SDL_JoystickSetVirtualAxis(
+        USDL2_JOY(joystick_in), (int)mp_obj_get_int(axis_in), (Sint16)mp_obj_get_int(value_in)));
+}
+
+static mp_obj_t SDL_JoystickSetVirtualButton_obj(mp_obj_t joystick_in, mp_obj_t button_in, mp_obj_t value_in) {
+    return mp_obj_new_int(SDL_JoystickSetVirtualButton(
+        USDL2_JOY(joystick_in), (int)mp_obj_get_int(button_in), (Uint8)mp_obj_get_int(value_in)));
+}
+
+static mp_obj_t SDL_JoystickSetVirtualHat_obj(mp_obj_t joystick_in, mp_obj_t hat_in, mp_obj_t value_in) {
+    return mp_obj_new_int(SDL_JoystickSetVirtualHat(
+        USDL2_JOY(joystick_in), (int)mp_obj_get_int(hat_in), (Uint8)mp_obj_get_int(value_in)));
+}
+
+// --- Window and renderer sizes, and reading pixels back -----------------
+
+static mp_obj_t SDL_GetWindowSize_obj(mp_obj_t window_in) {
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize((SDL_Window *)usdl2_ptr_from_obj(window_in), &w, &h);
+    mp_obj_t items[2] = { mp_obj_new_int(w), mp_obj_new_int(h) };
+    return mp_obj_new_tuple(2, items);
+}
+
+static mp_obj_t SDL_GetRendererOutputSize_obj(mp_obj_t renderer_in) {
+    int w = 0;
+    int h = 0;
+    if (SDL_GetRendererOutputSize((SDL_Renderer *)usdl2_ptr_from_obj(renderer_in), &w, &h) != 0) {
+        mp_raise_msg_varg(&mp_type_RuntimeError, MP_ERROR_TEXT("%s"), SDL_GetError());
+    }
+    mp_obj_t items[2] = { mp_obj_new_int(w), mp_obj_new_int(h) };
+    return mp_obj_new_tuple(2, items);
+}
+
+// SDL_RenderReadPixels(renderer, rect, format, pixels, pitch): rect is None
+// for the whole target; pixels is a writable buffer of pitch * height bytes.
+static mp_obj_t SDL_RenderReadPixels_obj(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    SDL_Rect rect_storage;
+    SDL_Rect *rect = usdl2_optional_rect(args[1], &rect_storage);
+    mp_buffer_info_t bufinfo;
+    mp_get_buffer_raise(args[3], &bufinfo, MP_BUFFER_WRITE);
+    int pitch = (int)mp_obj_get_int(args[4]);
+    int rc = SDL_RenderReadPixels(
+        (SDL_Renderer *)usdl2_ptr_from_obj(args[0]),
+        rect,
+        (Uint32)mp_obj_get_int_truncated(args[2]),
+        bufinfo.buf,
+        pitch);
+    if (rc != 0) {
+        mp_raise_msg_varg(&mp_type_RuntimeError, MP_ERROR_TEXT("%s"), SDL_GetError());
+    }
+    return mp_const_none;
+}
+
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_WasInit_fun_obj, SDL_WasInit_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_QuitSubSystem_fun_obj, SDL_QuitSubSystem_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickName_fun_obj, SDL_JoystickName_obj);
+MP_DEFINE_CONST_FUN_OBJ_0(SDL_JoystickUpdate_fun_obj, SDL_JoystickUpdate_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickEventState_fun_obj, SDL_JoystickEventState_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickGetAttached_fun_obj, SDL_JoystickGetAttached_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickNumAxes_fun_obj, SDL_JoystickNumAxes_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickNumButtons_fun_obj, SDL_JoystickNumButtons_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickNumHats_fun_obj, SDL_JoystickNumHats_obj);
+MP_DEFINE_CONST_FUN_OBJ_2(SDL_JoystickGetAxis_fun_obj, SDL_JoystickGetAxis_obj);
+MP_DEFINE_CONST_FUN_OBJ_2(SDL_JoystickGetButton_fun_obj, SDL_JoystickGetButton_obj);
+MP_DEFINE_CONST_FUN_OBJ_2(SDL_JoystickGetHat_fun_obj, SDL_JoystickGetHat_obj);
+MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(SDL_JoystickAttachVirtual_fun_obj, 4, 4, SDL_JoystickAttachVirtual_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_JoystickDetachVirtual_fun_obj, SDL_JoystickDetachVirtual_obj);
+MP_DEFINE_CONST_FUN_OBJ_3(SDL_JoystickSetVirtualAxis_fun_obj, SDL_JoystickSetVirtualAxis_obj);
+MP_DEFINE_CONST_FUN_OBJ_3(SDL_JoystickSetVirtualButton_fun_obj, SDL_JoystickSetVirtualButton_obj);
+MP_DEFINE_CONST_FUN_OBJ_3(SDL_JoystickSetVirtualHat_fun_obj, SDL_JoystickSetVirtualHat_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_GetWindowSize_fun_obj, SDL_GetWindowSize_obj);
+MP_DEFINE_CONST_FUN_OBJ_1(SDL_GetRendererOutputSize_fun_obj, SDL_GetRendererOutputSize_obj);
+MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(SDL_RenderReadPixels_fun_obj, 5, 5, SDL_RenderReadPixels_obj);
+
 // --- Module registration ---
 //
 // Here for MicroPython and for CircuitPython. CircuitPython's unix port sets

@@ -1,4 +1,4 @@
-# displayif on the unix port: every qstr reachable on every port that compiles it, usdl2 opens a window headless, the lifecycle API, and the packed fill in C. (These checks moved here with displayif from its own repository, 2026-10-19.)
+# displayif on the unix port: every qstr reachable on every port that compiles it, usdl2 in step with omnipython's usdl2.py, usdl2 opens a window headless and passes its smoke test, the lifecycle API, and the packed fill in C. (These checks moved here with displayif from its own repository, 2026-10-19.)
 name: displayif
 
 on:
@@ -47,6 +47,17 @@ jobs:
       - uses: actions/checkout@v7
       - name: Every qstr is reachable on every port that compiles it
         run: python3 modules/displayif/tools/check_qstr_reachability.py
+      # usdl2 is also a single usdl2.py in omnipython, for CPython: code
+      # written against one runs on the other only while both offer the same
+      # calls and constants. The weekly run catches a change on that side.
+      - uses: actions/checkout@v7
+        with:
+          repository: PyDevices/omnipython
+          path: omnipython
+          sparse-checkout: utils/usdl2.py
+          sparse-checkout-cone-mode: false
+      - name: usdl2's C module and omnipython's usdl2.py offer the same names
+        run: python3 modules/displayif/tools/check_usdl2_sync.py omnipython/utils/usdl2.py
       - name: The packed framebuffer fill, every depth
         working-directory: modules/displayif
         run: cc -I src/include -o /tmp/t tests/test_fb_fill_packed.c && /tmp/t
@@ -70,6 +81,10 @@ jobs:
           print('displayif OK: usdl2 window created:', win)
           usdl2.SDL_DestroyWindow(win)
           usdl2.SDL_Quit()"
+      - name: tools/test_usdl2.py under the built interpreter (calls, events, timers, a virtual joystick)
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: ./builds/unix/standard/micropython modules/displayif/tools/test_usdl2.py
       - name: tests/test_lifecycle_api.py under the built interpreter
         run: ./builds/unix/standard/micropython modules/displayif/tests/test_lifecycle_api.py
       - name: tests/test_window_icon.py under the built interpreter
