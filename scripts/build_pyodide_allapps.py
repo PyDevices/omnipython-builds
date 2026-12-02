@@ -192,11 +192,15 @@ def marker_holds(marker):
     """Whether a requirement's environment marker holds in the page: the
     markers our packages use, and nothing else."""
     marker = marker.strip()
+    if "(" not in marker and " or " not in marker and " and " in marker:
+        return all(marker_holds(part) for part in marker.split(" and "))
     if re.fullmatch(r"""extra\s*==\s*["'][^"']+["']""", marker):
         return False
-    m = re.fullmatch(r"""sys_platform\s*(==|!=)\s*["']([^"']+)["']""", marker)
+    # The page's Python: Pyodide reports sys_platform emscripten, machine wasm32.
+    m = re.fullmatch(r"""(sys_platform|platform_machine)\s*(==|!=)\s*["']([^"']+)["']""", marker)
     if m:
-        return (m.group(2) == "emscripten") == (m.group(1) == "==")
+        page = {"sys_platform": "emscripten", "platform_machine": "wasm32"}[m.group(1)]
+        return (m.group(3) == page) == (m.group(2) == "==")
     die("a requirement's marker %r is one this build can't judge: teach marker_holds() about it" % marker)
 
 
