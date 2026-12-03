@@ -17,6 +17,7 @@
 # in, and says what it lacks when it starts.
 import json
 import os
+import re
 import sys
 
 _apps = os.environ.get("OMNIPYTHON_APPS")
@@ -108,7 +109,12 @@ _for_pages = {
 for _name in sorted(_for_pages):
     if _name not in _library:
         continue
-    _have = [f for f in _for_pages[_name] if os.path.isfile(os.path.join(_tree, _name, _name, f))]
+    # A file the package's own manifest.py names is frozen with the package
+    # already (midiports' endpoints since omnipython 0.8.3.dev4); twice
+    # would define its frozen module twice.
+    with open(os.path.join(_tree, _name, "manifest.py")) as _f:
+        _own = set(re.findall(r"[\"']([\w.]+\.py)[\"']", _f.read()))
+    _have = [f for f in _for_pages[_name] if f not in _own and os.path.isfile(os.path.join(_tree, _name, _name, f))]
     package(_name, files=_have, base_path=os.path.join(_tree, _name), opt=3)
 for _name in sorted(_upstream):
     require(_name, opt=3)
