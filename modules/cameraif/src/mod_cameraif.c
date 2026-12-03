@@ -1674,10 +1674,10 @@ static mp_obj_t cameraif_make_new(const mp_obj_type_t *type, size_t n_args,
         .lane_bit_rate_mbps = args[ARG_lane_mbps].u_int > 0
             ? (uint32_t)args[ARG_lane_mbps].u_int
             : chosen->mipi_info.mipi_clk / 1000000,
-        #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-        // From ESP-IDF 6.0 the CSI bridge converts colour itself, from the
-        // input type to the output type, and refuses RAW8 to RGB565 with
-        // ESP_ERR_NOT_SUPPORTED. With the ISP in the path the bridge receives
+        #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 6)
+        // From ESP-IDF 6.0, and 5.5.6 on the 5.5 line, the CSI bridge
+        // converts colour itself, from the input type to the output type, and
+        // refuses RAW8 to RGB565 with ESP_ERR_NOT_SUPPORTED. With the ISP in the path the bridge receives
         // the ISP's output, so its input is RGB565 too and it passes the
         // frames through, as esp_video configures it on 6.0.
         .input_data_color_type = c->raw ? cameraif_cam_raw_type(c->raw_bits)
