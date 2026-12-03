@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """PNG encoding and decoding.
 
-`PngEncoder` turns an RGB565, greyscale or RGB888 buffer into a compressed PNG
+`PngEncoder` turns an RGB565, greyscale, RGB888 or one-bit buffer into a compressed PNG
 and `PngDecoder` reads one back into RGB565, a row at a time, so a decode
 holds two rows and a 32 KB window rather than the whole image. A 480x270
 screen of flat panels encodes to about 3 KB.
@@ -23,6 +23,10 @@ GS8: int
 """`PngEncoder.encode` format: one byte of grey per pixel."""
 RGB888: int
 """`PngEncoder.encode` format: three bytes per pixel, red, green, blue."""
+MONO_HLSB: int
+"""`PngEncoder.encode` format: one bit per pixel, the leftmost in a byte's top
+bit, each row starting on a new byte, as a MONO_HLSB framebuffer holds them. It
+makes a one-bit greyscale PNG, so a set bit is white."""
 
 class PngEncoder:
     """Compresses images to PNG.
@@ -56,7 +60,7 @@ class PngEncoder:
             buffer: The pixels, row-major.
             width: Pixels per row.
             height: Number of rows.
-            format: `RGB565`, `GS8` or `RGB888`.
+            format: `RGB565`, `GS8`, `RGB888` or `MONO_HLSB`.
             stride: Pixels from the start of one row to the next, to encode
                 a block of a bigger picture. None means the rows follow each
                 other with nothing between.

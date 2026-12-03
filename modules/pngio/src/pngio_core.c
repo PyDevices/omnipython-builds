@@ -59,12 +59,23 @@ static uint32_t get_be32(const uint8_t *p) {
 
 // --- formats ---------------------------------------------------------------
 
-int pngio_in_bpp(int fmt) {
-    return fmt == PNGIO_RGB565 ? 2 : fmt == PNGIO_GS8 ? 1 : 3;
+int pngio_channels(int fmt) {
+    return fmt == PNGIO_GS8 || fmt == PNGIO_MONO_HLSB ? 1 : 3;
 }
 
-int pngio_channels(int fmt) {
-    return fmt == PNGIO_GS8 ? 1 : 3;
+size_t pngio_src_row(uint32_t stride, int fmt) {
+    if (fmt == PNGIO_MONO_HLSB) {
+        return ((size_t)stride + 7) / 8;
+    }
+    return (size_t)stride * (fmt == PNGIO_RGB565 ? 2 : fmt == PNGIO_GS8 ? 1 : 3);
+}
+
+size_t pngio_png_row(uint32_t w, int fmt) {
+    return fmt == PNGIO_MONO_HLSB ? ((size_t)w + 7) / 8 : (size_t)w * pngio_channels(fmt);
+}
+
+size_t pngio_src_need(uint32_t w, uint32_t h, uint32_t stride, int fmt) {
+    return pngio_src_row(stride, fmt) * (h - 1) + pngio_src_row(w, fmt);
 }
 
 // --- deflate: fixed Huffman, hashed LZ77 -------------------------------------
@@ -231,13 +242,13 @@ static void deflate_fixed(bitw_t *w, const uint8_t *src, size_t n, int level, ui
 // --- PNG encode --------------------------------------------------------------
 
 size_t pngio_encode_bound(uint32_t w, uint32_t h, int fmt) {
-    const size_t raw = (size_t)h * (1 + (size_t)w * pngio_channels(fmt));
+    const size_t raw = (size_t)h * (1 + pngio_png_row(w, fmt));
     // fixed Huffman is at most 9 bits a byte; signature, chunks and zlib framing besides
     return raw + raw / 8 + 128;
 }
 
 size_t pngio_encode_work(uint32_t w, uint32_t h, int fmt, int level) {
-    const size_t row = (size_t)w * pngio_channels(fmt);
+    const size_t row = pngio_png_row(w, fmt);
     size_t n = (size_t)h * (1 + row)        // the filtered scanlines
         + 2 * row                           // this row and the last, unfiltered
         + (sizeof(uint32_t) << HASH_BITS);  // hash heads
@@ -256,6 +267,14 @@ static void row_to_png(const uint8_t *s, uint8_t *d, uint32_t w, int fmt, bool s
             d[0] = (uint8_t)(r << 3 | r >> 2);
             d[1] = (uint8_t)(g << 2 | g >> 4);
             d[2] = (uint8_t)(b << 3 | b >> 2);
+        }
+    } else if (fmt == PNGIO_MONO_HLSB) {
+        // MONO_HLSB rows are PNG's 1-bit rows already; the bits past the last
+        // pixel are cleared so the same picture always encodes the same.
+        const size_t n = pngio_png_row(w, fmt);
+        memcpy(d, s, n);
+        if (w & 7) {
+            d[n - 1] &= (uint8_t)(0xFF << (8 - (w & 7)));
         }
     } else {
         memcpy(d, s, (size_t)w * pngio_channels(fmt));
@@ -312,8 +331,8 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
     if (w == 0 || h == 0 || w > 0x7FFFFFFF / 4 || h > 0x7FFFFFFF / 4) {
         return "width and height must be 1 or more";
     }
-    if (fmt != PNGIO_RGB565 && fmt != PNGIO_GS8 && fmt != PNGIO_RGB888) {
-        return "format must be RGB565, GS8 or RGB888";
+    if (fmt != PNGIO_RGB565 && fmt != PNGIO_GS8 && fmt != PNGIO_RGB888 && fmt != PNGIO_MONO_HLSB) {
+        return "format must be RGB565, GS8, RGB888 or MONO_HLSB";
     }
     if (cap < pngio_encode_bound(w, h, fmt)) {
         return "output buffer too small";
@@ -322,8 +341,9 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
     if (stride == 0) {
         stride = w;
     }
-    const int ch = pngio_channels(fmt), ibpp = pngio_in_bpp(fmt);
-    const size_t row = (size_t)w * ch, line = 1 + row;
+    // the filters step back a whole pixel, or a byte when pixels are smaller
+    const int ch = pngio_channels(fmt);
+    const size_t row = pngio_png_row(w, fmt), line = 1 + row, srow = pngio_src_row(stride, fmt);
     // carve the scratch: scanlines, two raw rows, hash heads, chain
     uint8_t *scan = (uint8_t *)work;
     uint8_t *cur = scan + (size_t)h * line, *prev = cur + row;
@@ -334,7 +354,7 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
 
     memset(prev, 0, row);
     for (uint32_t y = 0; y < h; y++) {
-        row_to_png(src + (size_t)y * stride * ibpp, cur, w, fmt, swap);
+        row_to_png(src + (size_t)y * srow, cur, w, fmt, swap);
         filter_row(cur, prev, scan + (size_t)y * line, row, ch);
         uint8_t *t = prev;
         prev = cur;
@@ -348,8 +368,8 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
     uint8_t ihdr[13];
     put_be32(ihdr, w);
     put_be32(ihdr + 4, h);
-    ihdr[8] = 8;                            // bit depth
-    ihdr[9] = fmt == PNGIO_GS8 ? 0 : 2;     // grey or RGB
+    ihdr[8] = fmt == PNGIO_MONO_HLSB ? 1 : 8;     // bit depth
+    ihdr[9] = pngio_channels(fmt) == 1 ? 0 : 2;     // grey or RGB
     ihdr[10] = ihdr[11] = ihdr[12] = 0;     // deflate, adaptive filters, no interlace
     p = chunk(p, "IHDR", ihdr, 13);
 

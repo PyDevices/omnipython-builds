@@ -30,7 +30,9 @@ scratch memory stays allocated between frames.
 ### `encode(buffer, width, height, *, format=pngio.RGB565, stride=None, swap=False) -> bytes`
 
 `format` is `RGB565` (native-order 16-bit, what displaydev framebuffers hold),
-`GS8` (a byte of grey) or `RGB888` (R, G, B bytes). `stride` is the distance
+`GS8` (a byte of grey), `RGB888` (R, G, B bytes) or `MONO_HLSB` (a bit a pixel,
+the leftmost in the top bit, each row starting on a new byte, written as a
+one-bit grey PNG). `stride` is the distance
 between rows in pixels, for encoding a block of a bigger picture. `swap=True`
 reads RGB565 as big-endian. RGB565 becomes 8-bit RGB by bit replication, so
 31 is 255.
