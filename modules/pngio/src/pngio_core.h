@@ -23,11 +23,19 @@ enum {
     PNGIO_RGB565 = 0,   // native-order 16-bit; widened by bit replication (31 -> 255)
     PNGIO_GS8 = 1,      // one byte of grey
     PNGIO_RGB888 = 2,   // R, G, B bytes
+    PNGIO_MONO_HLSB = 3, // one bit a pixel, most significant first; a 1-bit grey PNG
 };
 
-// Bytes of input per pixel, and channels in the PNG.
-int pngio_in_bpp(int fmt);
+// Channels in the PNG.
 int pngio_channels(int fmt);
+
+// Bytes of one input row `stride` pixels long, and of one PNG scanline
+// without its filter byte.
+size_t pngio_src_row(uint32_t stride, int fmt);
+size_t pngio_png_row(uint32_t w, int fmt);
+
+// The input bytes a w x h image with rows `stride` pixels apart reaches.
+size_t pngio_src_need(uint32_t w, uint32_t h, uint32_t stride, int fmt);
 
 // The most bytes a w x h image can encode to, and the scratch encode needs.
 size_t pngio_encode_bound(uint32_t w, uint32_t h, int fmt);

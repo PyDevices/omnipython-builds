@@ -11,6 +11,8 @@ Bars fixed before the first run:
 - RGB565 out and back is identical (the encoder widens 5/6 bits by
   replication, the decoder truncates them back);
 - GS8 decodes to the grey it was; RGB888 to its RGB565 truncation;
+- MONO_HLSB decodes to black and white, with a stride, junk in the padding
+  bits changing nothing;
 - a stride wider than the image, and decode() at (x, y) into a bigger
   target, place pixels where they belong and touch nothing else;
 - a flat 480x270 UI frame encodes to under 2 % of the stored 389 KB;
@@ -118,6 +120,37 @@ def main():
         want = rgb565(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2])
         assert back[2 * i] | back[2 * i + 1] << 8 == want, i
     print("GS8 decodes to its grey; RGB888 to its RGB565")
+
+    # 13 pixels wide, 3 rows apart in a 21-pixel-wide picture: rows are 3
+    # bytes, and the bits past pixel 13 hold junk that must not change the PNG
+    w, h, sw = 13, 9, 21
+    row = (sw + 7) // 8
+    mono = bytearray(row * h)
+    for y in range(h):
+        for x in range(sw):
+            if (x * 3 + y) % 5 < 2 or x >= w:
+                mono[y * row + (x >> 3)] |= 0x80 >> (x & 7)
+    png = pngio.PngEncoder().encode(mono, w, h, format=pngio.MONO_HLSB, stride=sw)
+    clean = bytearray(mono)
+    for y in range(h):
+        for x in range(w, sw):
+            clean[y * row + (x >> 3)] &= ~(0x80 >> (x & 7)) & 255
+    assert pngio.PngEncoder().encode(clean, w, h, format=pngio.MONO_HLSB, stride=sw) == png, "junk past the last pixel changed the PNG"
+    assert png[24] == 1 and png[25] == 0, "a 1-bit grey PNG"
+    back = bytearray(w * h * 2)
+    d.open(png)
+    d.decode(back)
+    for y in range(h):
+        for x in range(w):
+            on = (mono[y * row + (x >> 3)] >> (7 - (x & 7))) & 1
+            v = back[2 * (y * w + x)] | back[2 * (y * w + x) + 1] << 8
+            assert v == (0xFFFF if on else 0), (x, y, v)
+    if OUT:
+        with open("%s/rt_mono_13x9.png" % OUT, "wb") as f:
+            f.write(png)
+        with open("%s/rt_mono_13x9.raw" % OUT, "wb") as f:
+            f.write(back)
+    print("MONO_HLSB decodes to its black and white")
 
     print("== 3. stride, and decode at (x, y)")
     big_w, big_h = 50, 20

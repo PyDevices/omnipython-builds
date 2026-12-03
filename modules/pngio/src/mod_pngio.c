@@ -79,8 +79,8 @@ static mp_obj_t pngio_encoder_encode(size_t n_args, const mp_obj_t *pos, mp_map_
     if (w < 1 || h < 1 || w > 32767 || h > 32767) {
         mp_raise_ValueError(MP_ERROR_TEXT("width and height must be 1..32767"));
     }
-    if (fmt != PNGIO_RGB565 && fmt != PNGIO_GS8 && fmt != PNGIO_RGB888) {
-        mp_raise_ValueError(MP_ERROR_TEXT("format must be RGB565, GS8 or RGB888"));
+    if (fmt != PNGIO_RGB565 && fmt != PNGIO_GS8 && fmt != PNGIO_RGB888 && fmt != PNGIO_MONO_HLSB) {
+        mp_raise_ValueError(MP_ERROR_TEXT("format must be RGB565, GS8, RGB888 or MONO_HLSB"));
     }
     mp_int_t stride = a[ARG_stride].u_obj == mp_const_none ? w : mp_obj_get_int(a[ARG_stride].u_obj);
     if (stride < w) {
@@ -88,7 +88,7 @@ static mp_obj_t pngio_encoder_encode(size_t n_args, const mp_obj_t *pos, mp_map_
     }
     mp_buffer_info_t src;
     mp_get_buffer_raise(a[ARG_buffer].u_obj, &src, MP_BUFFER_READ);
-    const size_t need = ((size_t)stride * (h - 1) + w) * pngio_in_bpp(fmt);
+    const size_t need = pngio_src_need(w, h, stride, fmt);
     if (src.len < need) {
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("buffer has %d bytes; %dx%d needs %d"),
             (int)src.len, (int)w, (int)h, (int)need);
@@ -389,6 +389,7 @@ static const mp_rom_map_elem_t pngio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(PNGIO_RGB565) },
     { MP_ROM_QSTR(MP_QSTR_GS8), MP_ROM_INT(PNGIO_GS8) },
     { MP_ROM_QSTR(MP_QSTR_RGB888), MP_ROM_INT(PNGIO_RGB888) },
+    { MP_ROM_QSTR(MP_QSTR_MONO_HLSB), MP_ROM_INT(PNGIO_MONO_HLSB) },
 };
 static MP_DEFINE_CONST_DICT(pngio_module_globals, pngio_module_globals_table);
 
