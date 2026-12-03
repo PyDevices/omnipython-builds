@@ -1,0 +1,119 @@
+espidf's heap_caps_get_total_size(), heap_caps_get_free_size() and
+heap_caps_get_largest_free_block() always asked about MALLOC_CAP_8BIT, which
+on a board with PSRAM is PSRAM and internal RAM added together. Wi-Fi, lwIP
+and the hardware SHA and AES engines take their memory from internal RAM
+alone, so a board could run out of it while those counters still read
+megabytes free, and nothing in Python could show it.
+
+Each now takes an optional caps argument (MALLOC_CAP_8BIT when left out, so
+existing calls read the same), and the module has the MALLOC_CAP_* values to
+pass: espidf.heap_caps_get_free_size(espidf.MALLOC_CAP_INTERNAL) is internal
+RAM alone. heap_caps_get_minimum_free_size() is new, the low-water mark
+since boot. The results are ints, not small ints, so a 32 MB PSRAM total
+still fits.
+
+diff --git a/ports/espressif/bindings/espidf/__init__.c b/ports/espressif/bindings/espidf/__init__.c
+--- a/ports/espressif/bindings/espidf/__init__.c
++++ b/ports/espressif/bindings/espidf/__init__.c
+@@ -22,38 +22,72 @@
+ //|
+ //|
+ 
+-//| def heap_caps_get_total_size() -> int:
+-//|     """Return the total size of the ESP-IDF, which includes the CircuitPython heap."""
++//| MALLOC_CAP_EXEC: int
++//| """Memory that can hold code. A ``caps`` value for the ``heap_caps_*`` functions."""
++//| MALLOC_CAP_32BIT: int
++//| """Memory that allows 32-bit aligned access only."""
++//| MALLOC_CAP_8BIT: int
++//| """Memory that allows byte access: all the memory a program can use. The default ``caps``."""
++//| MALLOC_CAP_DMA: int
++//| """Memory that peripherals can reach by DMA, which is always internal RAM."""
++//| MALLOC_CAP_SPIRAM: int
++//| """External PSRAM."""
++//| MALLOC_CAP_INTERNAL: int
++//| """The chip's own RAM. Wi-Fi, the network stack and the hardware crypto engines take theirs
++//|    from here, so a board can run out of it while the CircuitPython heap in PSRAM is mostly free."""
++//|
++
++static uint32_t espidf_caps(size_t n_args, const mp_obj_t *args) {
++    return n_args > 0 ? (uint32_t)mp_obj_get_int(args[0]) : MALLOC_CAP_8BIT;
++}
++
++//| def heap_caps_get_total_size(caps: int = MALLOC_CAP_8BIT) -> int:
++//|     """Return the total size of the ESP-IDF heap regions that have all of ``caps``. The default
++//|     is all of them, which includes the CircuitPython heap. Pass `MALLOC_CAP_INTERNAL` for the
++//|     chip's own RAM alone, or `MALLOC_CAP_SPIRAM` for PSRAM alone; combine capabilities with ``|``."""
+ //|     ...
+ //|
+ //|
+ 
+-static mp_obj_t espidf_heap_caps_get_total_size(void) {
+-    return MP_OBJ_NEW_SMALL_INT(heap_caps_get_total_size(MALLOC_CAP_8BIT));
++static mp_obj_t espidf_heap_caps_get_total_size(size_t n_args, const mp_obj_t *args) {
++    return mp_obj_new_int_from_uint(heap_caps_get_total_size(espidf_caps(n_args, args)));
+ }
+-MP_DEFINE_CONST_FUN_OBJ_0(espidf_heap_caps_get_total_size_obj, espidf_heap_caps_get_total_size);
++MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(espidf_heap_caps_get_total_size_obj, 0, 1, espidf_heap_caps_get_total_size);
+ 
+-//| def heap_caps_get_free_size() -> int:
+-//|     """Return total free memory in the ESP-IDF heap."""
++//| def heap_caps_get_free_size(caps: int = MALLOC_CAP_8BIT) -> int:
++//|     """Return the free memory in the ESP-IDF heap regions that have all of ``caps``."""
+ //|     ...
+ //|
+ //|
+ 
+-static mp_obj_t espidf_heap_caps_get_free_size(void) {
+-    return MP_OBJ_NEW_SMALL_INT(heap_caps_get_free_size(MALLOC_CAP_8BIT));
++static mp_obj_t espidf_heap_caps_get_free_size(size_t n_args, const mp_obj_t *args) {
++    return mp_obj_new_int_from_uint(heap_caps_get_free_size(espidf_caps(n_args, args)));
+ }
+-MP_DEFINE_CONST_FUN_OBJ_0(espidf_heap_caps_get_free_size_obj, espidf_heap_caps_get_free_size);
++MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(espidf_heap_caps_get_free_size_obj, 0, 1, espidf_heap_caps_get_free_size);
+ 
+-//| def heap_caps_get_largest_free_block() -> int:
+-//|     """Return the size of largest free memory block in the ESP-IDF heap."""
++//| def heap_caps_get_largest_free_block(caps: int = MALLOC_CAP_8BIT) -> int:
++//|     """Return the size of the largest free block in the ESP-IDF heap regions that have all of
++//|     ``caps``: the largest single allocation that could succeed there now."""
+ //|     ...
+ //|
+ //|
+ 
+-static mp_obj_t espidf_heap_caps_get_largest_free_block(void) {
+-    return MP_OBJ_NEW_SMALL_INT(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
++static mp_obj_t espidf_heap_caps_get_largest_free_block(size_t n_args, const mp_obj_t *args) {
++    return mp_obj_new_int_from_uint(heap_caps_get_largest_free_block(espidf_caps(n_args, args)));
+ }
+-MP_DEFINE_CONST_FUN_OBJ_0(espidf_heap_caps_get_largest_free_block_obj, espidf_heap_caps_get_largest_free_block);
++MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(espidf_heap_caps_get_largest_free_block_obj, 0, 1, espidf_heap_caps_get_largest_free_block);
++
++//| def heap_caps_get_minimum_free_size(caps: int = MALLOC_CAP_8BIT) -> int:
++//|     """Return the least free memory there has been since the board started in the ESP-IDF heap
++//|     regions that have all of ``caps``."""
++//|     ...
++//|
++//|
++
++static mp_obj_t espidf_heap_caps_get_minimum_free_size(size_t n_args, const mp_obj_t *args) {
++    return mp_obj_new_int_from_uint(heap_caps_get_minimum_free_size(espidf_caps(n_args, args)));
++}
++MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(espidf_heap_caps_get_minimum_free_size_obj, 0, 1, espidf_heap_caps_get_minimum_free_size);
+ 
+ //| def erase_nvs() -> None:
+ //|     """Erase all data in the non-volatile storage (nvs), including data stored by with `microcontroller.nvm`
+@@ -135,6 +169,13 @@
+     { MP_ROM_QSTR(MP_QSTR_heap_caps_get_total_size), MP_ROM_PTR(&espidf_heap_caps_get_total_size_obj)},
+     { MP_ROM_QSTR(MP_QSTR_heap_caps_get_free_size), MP_ROM_PTR(&espidf_heap_caps_get_free_size_obj)},
+     { MP_ROM_QSTR(MP_QSTR_heap_caps_get_largest_free_block), MP_ROM_PTR(&espidf_heap_caps_get_largest_free_block_obj)},
++    { MP_ROM_QSTR(MP_QSTR_heap_caps_get_minimum_free_size), MP_ROM_PTR(&espidf_heap_caps_get_minimum_free_size_obj)},
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_EXEC), MP_ROM_INT(MALLOC_CAP_EXEC) },
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_32BIT), MP_ROM_INT(MALLOC_CAP_32BIT) },
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_8BIT), MP_ROM_INT(MALLOC_CAP_8BIT) },
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_DMA), MP_ROM_INT(MALLOC_CAP_DMA) },
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_SPIRAM), MP_ROM_INT(MALLOC_CAP_SPIRAM) },
++    { MP_ROM_QSTR(MP_QSTR_MALLOC_CAP_INTERNAL), MP_ROM_INT(MALLOC_CAP_INTERNAL) },
+ 
+     { MP_ROM_QSTR(MP_QSTR_erase_nvs), MP_ROM_PTR(&espidf_erase_nvs_obj)},
+ 
