@@ -78,7 +78,7 @@ jobs:
         run: |
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
           make -C mpy/mpy-cross -j4
-          python3 -m pip install pyelftools
+          python3 -m pip install pyelftools ar
 
       - name: Toolchain for ${{ matrix.arch }}
         run: |
