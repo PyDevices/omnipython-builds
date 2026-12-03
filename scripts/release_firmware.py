@@ -329,10 +329,27 @@ def asset_stem(c):
     return c.get("stem") or "-".join(p.lower() for p in (c["board"], c["variant"]) if p)
 
 
+# Making a SoundFont drum kit with the frozen audioinstruments takes about
+# 1.7 KB of CircuitPython's default 2 KB Python call stack (pystack), so an app
+# that makes one a few calls down runs out. A CircuitPython cell that freezes
+# audioinstruments sets a deeper one in its board's mpconfigboard.mk.
+PYSTACK_MIN = 8192
+
+
+def board_pystack(c):
+    """The CIRCUITPY_PYSTACK_SIZE a CircuitPython cell's board .mk sets, or None."""
+    mk = REPO / "boards" / "circuitpython" / c["port"] / c["board"] / "mpconfigboard.mk"
+    if not mk.exists():
+        return None
+    m = re.search(r"^CFLAGS\s*\+=.*-DCIRCUITPY_PYSTACK_SIZE=(\d+)", mk.read_text(), re.M)
+    return int(m.group(1)) if m else None
+
+
 def check_cells():
     """Every cell whose filesystem build_mp.py places names the size it keeps,
-    or says it autosizes or keeps its board's table, and no two cells' files
-    share a name."""
+    or says it autosizes or keeps its board's table, no two cells' files
+    share a name, and every CircuitPython cell that freezes audioinstruments
+    has a pystack deep enough for it."""
     problems = []
     stems = {}
     for c in CELLS:
@@ -349,6 +366,11 @@ def check_cells():
                             "could move it and empty every board that updates")
         elif not keeps_fs(c) and "fs" in c:
             problems.append(f"{c['id']}: fs is for MicroPython's esp32 and rp2 cells")
+        if c["interpreter"] == "circuitpython" and "audioinstruments" in c["modules"].split(","):
+            size = board_pystack(c)
+            if size is None or size < PYSTACK_MIN:
+                problems.append(f"{c['id']}: freezes audioinstruments, so its board's mpconfigboard.mk needs "
+                                f"CFLAGS += -DCIRCUITPY_PYSTACK_SIZE={PYSTACK_MIN} or more (has {size})")
     if problems:
         raise Failed("\n".join(problems))
 

@@ -28,6 +28,11 @@ CIRCUITPY_ESP_PSRAM_SIZE = 32MB
 CIRCUITPY_ESP_PSRAM_MODE = hpi
 CIRCUITPY_ESP_PSRAM_FREQ = 200m
 
+# Making a SoundFont drum kit with the frozen audioinstruments takes about
+# 1.7 KB of CircuitPython's default 2 KB Python call stack (pystack), so an app
+# that makes one a few calls down runs out. 8 KB leaves room, out of PSRAM.
+CFLAGS += -DCIRCUITPY_PYSTACK_SIZE=8192
+
 CIRCUITPY_ESP32P4_REV = 3
 
 # One 6 MB app partition and a 10 MB CIRCUITPY, in place of the 16 MB layout's
