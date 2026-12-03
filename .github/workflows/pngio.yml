@@ -58,3 +58,65 @@ jobs:
         run: |
           python3 -m pip install numpy pillow
           python3 modules/pngio/tests/check_pngio_pillow.py ./builds/unix/standard/micropython pngout
+
+  # pngio as a native .mpy for stock MicroPython, one file per architecture.
+  # The .mpy format is tied to the MicroPython release it's built against.
+  natmod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, xtensawin, rv32imc, armv6m, armv7emsp]
+    env:
+      MPY_TAG: v1.29.0
+      XTENSA_GCC: esp-15.2.0_20251204
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: MicroPython ${{ env.MPY_TAG }} and its mpy-cross
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          make -C mpy/mpy-cross -j4
+          python3 -m pip install pyelftools
+
+      - name: Toolchain for ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          case "${{ matrix.arch }}" in
+            armv*) sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ;;
+            rv32imc) sudo apt-get install -y gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf ;;
+            xtensawin)
+              curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
+              echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Build pngio.mpy
+        run: |
+          make -C modules/pngio/natmod MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }}
+          mkdir -p dist
+          cp modules/pngio/natmod/pngio.mpy dist/pngio-${{ matrix.arch }}.mpy
+          ls -l dist
+
+      - name: Stock unix port to load it
+        if: matrix.arch == 'x64'
+        run: |
+          sudo apt-get install -y libffi-dev pkg-config
+          make -C mpy/ports/unix submodules
+          make -C mpy/ports/unix -j4
+
+      - name: pngio's tests against the native file, and Pillow both ways
+        if: matrix.arch == 'x64'
+        run: |
+          mkdir -p natrun/out
+          cp modules/pngio/natmod/pngio.mpy modules/pngio/tests/test_pngio.py natrun/
+          cp modules/pngio/natmod/pngio.mpy natrun/out/
+          mpy/ports/unix/build-standard/micropython -X heapsize=32M -c "import sys; sys.path[:0] = ['natrun']; import pngio; print(pngio.__file__)" | grep -q 'natrun/pngio.mpy'
+          (cd natrun && ../mpy/ports/unix/build-standard/micropython -X heapsize=32M test_pngio.py --out out)
+          python3 -m pip install numpy pillow
+          python3 modules/pngio/tests/check_pngio_pillow.py mpy/ports/unix/build-standard/micropython natrun/out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pngio-natmod-${{ matrix.arch }}
+          path: dist/pngio-${{ matrix.arch }}.mpy
