@@ -119,3 +119,12 @@ ours, in [`boards/circuitpython/`](https://github.com/PyDevices/omnipython-build
 | `lilygo_twatch_s3_single_app` | The T-Watch S3 with one 6 MB app slot, so LVGL and the audio packages fit, and the Qualia's 10,176 KB CIRCUITPY. |
 | `waveshare_esp32p4_wifi6_dev_kit` | A revision 3 chip, console on USB Serial/JTAG, one 6 MB app slot. `wifi`, `socketpool` and `ssl` go through the ESP32-C6 over ESP-Hosted. |
 | `waveshare_esp32p4_wifi6_touch_lcd_4b` | Revision 1, console on the CH343 UART, one 6 MB app slot. Its panel isn't set up. `wifi`, `socketpool` and `ssl` go through the ESP32-C6 over ESP-Hosted, with the C6 firmware the board ships with; `wifi.radio.version` is `None` on that firmware, which doesn't report its version. |
+
+On these espressif boards, `espidf.heap_caps_get_free_size()`,
+`heap_caps_get_largest_free_block()` and `heap_caps_get_total_size()` take a
+capabilities argument, and `heap_caps_get_minimum_free_size()` reads the lowest
+free there has been since the board started.
+`espidf.heap_caps_get_free_size(espidf.MALLOC_CAP_INTERNAL)` is the chip's own
+RAM, apart from PSRAM. Wi-Fi, TLS and the hardware crypto engines take their
+memory from there, so when a network call raises `MemoryError` while
+`gc.mem_free()` shows megabytes free, read that number.
