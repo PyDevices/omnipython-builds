@@ -23,6 +23,11 @@ CIRCUITPY_ESP_PSRAM_SIZE = 8MB
 CIRCUITPY_ESP_PSRAM_MODE = opi
 CIRCUITPY_ESP_PSRAM_FREQ = 80m
 
+# Making a SoundFont drum kit with the frozen audioinstruments takes about
+# 1.7 KB of CircuitPython's default 2 KB Python call stack (pystack), so an app
+# that makes one a few calls down runs out. 8 KB leaves room, out of PSRAM.
+CFLAGS += -DCIRCUITPY_PYSTACK_SIZE=8192
+
 UF2_BOOTLOADER = 0
 FLASH_SIZE_SDKCONFIG = boards/$(BOARD)/sdkconfig-flash.defaults
 # Neither CIRCUITPY nor an update can use a second app slot that isn't there.

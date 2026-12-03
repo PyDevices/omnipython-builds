@@ -229,6 +229,32 @@ class Table(unittest.TestCase):
             with self.assertRaisesRegex(rf.Failed, "cp-feather-rp2040: fs is for"):
                 rf.check_cells()
 
+    def test_every_circuitpython_cell_with_audioinstruments_has_a_deep_pystack(self):
+        rf.check_cells()
+        cp = [c for c in rf.CELLS if c["interpreter"] == "circuitpython"]
+        frozen = [c["id"] for c in cp if "audioinstruments" in c["modules"].split(",")]
+        self.assertEqual(len(frozen), 6)
+        for c in cp:
+            if c["id"] in frozen:
+                self.assertGreaterEqual(rf.board_pystack(c), rf.PYSTACK_MIN, c["id"])
+
+    def test_a_circuitpython_cell_with_audioinstruments_and_the_default_pystack_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for size, line in ((None, "CIRCUITPY_ESP_PSRAM_SIZE = 8MB\n"),
+                               (2048, "CFLAGS += -DCIRCUITPY_PYSTACK_SIZE=2048\n"),
+                               (None, "# CFLAGS += -DCIRCUITPY_PYSTACK_SIZE=8192\n")):
+                c = rf.cell("cp-twatch")
+                mk = Path(tmp) / "boards" / "circuitpython" / c["port"] / c["board"] / "mpconfigboard.mk"
+                mk.parent.mkdir(parents=True, exist_ok=True)
+                mk.write_text(line)
+                with mock.patch.object(rf, "REPO", Path(tmp)):
+                    self.assertEqual(rf.board_pystack(c), size)
+                    with self.assertRaises(rf.Failed) as cm:
+                        rf.check_cells()
+                self.assertIn(f"cp-twatch: freezes audioinstruments, so its board's mpconfigboard.mk needs "
+                              f"CFLAGS += -DCIRCUITPY_PYSTACK_SIZE={rf.PYSTACK_MIN} or more (has {size})",
+                              str(cm.exception))
+
     def test_circuitpython_names_lvgl_like_micropython(self):
         c = rf.cell("cp-s3-lcd7")
         args = rf.build_args(c)
