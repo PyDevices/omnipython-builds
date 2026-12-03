@@ -183,6 +183,8 @@ def main():
         print("level %d: %d bytes, %.2f %% of stored, %d ms to encode" % (level, len(png), 100 * len(png) / stored, ms))
         assert len(png) < stored * 0.02
     d.open(png)
+    enc = None          # its scratch goes too, so a board with 2 MB of RAM has room for the frame
+    gc.collect()
     back = bytearray(480 * 270 * 2)
     t = ticks()
     d.decode(back)
