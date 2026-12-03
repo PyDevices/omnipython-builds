@@ -180,6 +180,10 @@ def wanted_versions(lock, apps, omnipython):
         # The apps' libraries come from the same release as the apps.
         if entry["repository"] == "PyDevices/apps":
             continue
+        # A native module (pngio) is a board's .mpy, not a PyPI project: on
+        # a computer or a page its Python stand-in comes with omnipython-desktop.
+        if entry.get("native"):
+            continue
         got.append(("omnipython-" + name, version_of(entry["ref"], entry["repository"])))
     for name in OMNIPYTHON_PACKAGES:
         version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
