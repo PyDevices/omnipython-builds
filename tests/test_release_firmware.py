@@ -107,19 +107,19 @@ def fake_set(root, pico2=False):
 
 
 class Table(unittest.TestCase):
-    def test_twenty_eight_cells_by_default_and_the_pico2_only_when_asked(self):
-        self.assertEqual(len(rf.matrix(False)["include"]), 28)
+    def test_thirty_one_cells_by_default_and_the_pico2_only_when_asked(self):
+        self.assertEqual(len(rf.matrix(False)["include"]), 31)
         ids = [c["id"] for c in rf.matrix(True)["include"]]
-        self.assertEqual(len(ids), 29)
+        self.assertEqual(len(ids), 32)
         self.assertIn("mp-pico2", ids)
         self.assertNotIn("mp-pico2", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertIn("mp-pico-plus2-w", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertEqual(len(set(ids)), len(ids))
 
-    def test_twenty_one_micropython_and_seven_circuitpython(self):
+    def test_twenty_one_micropython_and_ten_circuitpython(self):
         rows = rf.wanted(False)
         self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 21)
-        self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 7)
+        self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 10)
 
     def test_no_two_cells_name_their_files_alike(self):
         rf.check_cells()
@@ -233,7 +233,7 @@ class Table(unittest.TestCase):
         rf.check_cells()
         cp = [c for c in rf.CELLS if c["interpreter"] == "circuitpython"]
         frozen = [c["id"] for c in cp if "audioinstruments" in c["modules"].split(",")]
-        self.assertEqual(len(frozen), 6)
+        self.assertEqual(len(frozen), 9)
         for c in cp:
             if c["id"] in frozen:
                 self.assertGreaterEqual(rf.board_pystack(c), rf.PYSTACK_MIN, c["id"])
@@ -315,7 +315,7 @@ class Assemble(unittest.TestCase):
 
     def test_a_good_set_assembles(self):
         doc = self.run_assemble()
-        self.assertEqual(len(doc["builds"]), 28)
+        self.assertEqual(len(doc["builds"]), 31)
         self.assertTrue((self.out / "firmware.json").is_file())
         names = {f["name"] for b in doc["builds"] for f in b["files"]}
         for name in names:
