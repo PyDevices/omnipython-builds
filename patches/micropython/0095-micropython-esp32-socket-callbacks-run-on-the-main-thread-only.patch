@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:00:00 -0600
+Subject: [PATCH] esp32: run socket callbacks on the main thread only.
+
+With a background thread busy on the network, a long paste over WebREPL
+ends the session with "dupterm: Exception in read() method,
+deactivating" and an error that has nothing to do with the stream
+(UnicodeError, OSError ENOENT), and now and then the board crashes with
+a load access fault and restarts.
+
+socket_events_handler() runs the callbacks of sockets that registered
+one (WebREPL's listen socket, and os.dupterm_notify on its client
+socket). The port calls it from MICROPY_EVENT_POLL_HOOK and
+mp_hal_delay_ms(), on whichever thread is waiting there. So a thread
+that sleeps or polls with a timeout reads the WebREPL stream through
+dupterm_notify while the main thread reads it from
+mp_hal_stdin_rx_chr(). Both release the GIL inside lwip_recvfrom(), so
+the two reads interleave inside one websocket frame: the frame state
+goes wrong, text is taken for a binary file-transfer header, and
+webrepl opens a "file" whose name is whatever bytes followed.
+
+The handler now returns at once off the main thread. The main thread
+still polls on every wait, as before, and the VM hook (patch 0011)
+already schedules its poll, which runs on the main thread.
+
+Measured on an ESP32-P4 with the Cast app sweeping its subnet on a
+background thread: a 51-line paste over WebREPL ended the session in
+8 of 10 tries before, two of them with a crash and restart; see the PR
+for after.
+---
+--- a/ports/esp32/modsocket.c
++++ b/ports/esp32/modsocket.c
+@@ -155,10 +155,18 @@
+ }
+ 
+ // Called from MICROPY_EVENT_POLL_HOOK, i.e. whenever the VM waits or idles.
++// Only the main thread polls: another thread that waits (a sleep, a poll with
++// a timeout) would otherwise run the callbacks, and with them read the
++// WebREPL stream while the main thread reads it too.
+ void socket_events_handler(void) {
+     if (socket_events_head == NULL) {
+         return;
+     }
++    #if MICROPY_PY_THREAD
++    if (!mp_thread_is_main_thread()) {
++        return;
++    }
++    #endif
+     if (--socket_events_divisor) {
+         return;
+     }

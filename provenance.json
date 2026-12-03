@@ -280,6 +280,9 @@
   },
   "0094-micropython-windows-thread-on-win32-threads-with-a-gil.patch": {
    "sha256": "836a019103e3117847ff622aa525720a45d069684bcc116bfd83dadea3e7c008"
+  },
+  "0095-micropython-esp32-socket-callbacks-run-on-the-main-thread-only.patch": {
+   "sha256": "7ac7a814fbcd1b7e9fd0a605bf606871f35ef8c6318f69f9a8fe00f13a61a4c9"
   }
  },
  "tinyusb_patches": {
