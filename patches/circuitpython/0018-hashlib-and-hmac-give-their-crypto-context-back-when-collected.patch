@@ -1,0 +1,191 @@
+A hashlib.Hash or hmac.HMAC that was collected without being finished never
+gave back its PSA operation. On espressif that is ESP-IDF's SHA driver
+context, which it allocates in internal RAM with heap_caps_malloc() and
+frees only in psa_hash_abort(), so each one leaked 104 to 252 bytes of
+internal RAM outside the VM heap: a soft reload didn't return it, only a
+reset did. A hashlib.Hash is never finished, since digest() works on a
+clone, so every hash leaked.
+
+A program that hashes many files, as a package installer checking what it
+already has, used up internal RAM a few kilobytes at a time. With it gone,
+every TLS connection failed in wrap_socket() with an empty MemoryError,
+because the TLS handshake's own SHA contexts need internal RAM too, while
+gc.mem_free() still showed megabytes free in PSRAM.
+
+Both types now have a finaliser that aborts the operation (and destroys the
+key an HMAC imported). A clone that fails for want of memory raises
+MemoryError instead of finishing an empty clone into a zero digest, and a
+setup that fails for want of memory raises MemoryError instead of
+"Unsupported hash algorithm".
+
+diff --git a/shared-bindings/hashlib/Hash.c b/shared-bindings/hashlib/Hash.c
+--- a/shared-bindings/hashlib/Hash.c
++++ b/shared-bindings/hashlib/Hash.c
+@@ -64,7 +64,16 @@
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(hashlib_hash_digest_obj, hashlib_hash_digest);
+ 
++// Called by the GC: a Hash has no public way to be closed.
++static mp_obj_t hashlib_hash_del(mp_obj_t self_in) {
++    hashlib_hash_obj_t *self = MP_OBJ_TO_PTR(self_in);
++    common_hal_hashlib_hash_deinit(self);
++    return mp_const_none;
++}
++static MP_DEFINE_CONST_FUN_OBJ_1(hashlib_hash_del_obj, hashlib_hash_del);
++
+ static const mp_rom_map_elem_t hashlib_hash_locals_dict_table[] = {
++    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&hashlib_hash_del_obj) },
+     { MP_ROM_QSTR(MP_QSTR_digest_size), MP_ROM_PTR(&hashlib_hash_digest_size_obj) },
+     { MP_ROM_QSTR(MP_QSTR_update), MP_ROM_PTR(&hashlib_hash_update_obj) },
+     { MP_ROM_QSTR(MP_QSTR_digest), MP_ROM_PTR(&hashlib_hash_digest_obj) },
+diff --git a/shared-bindings/hashlib/Hash.h b/shared-bindings/hashlib/Hash.h
+--- a/shared-bindings/hashlib/Hash.h
++++ b/shared-bindings/hashlib/Hash.h
+@@ -22,3 +22,5 @@
+ void common_hal_hashlib_hash_update(hashlib_hash_obj_t *self, const uint8_t *data, size_t datalen);
+ void common_hal_hashlib_hash_digest(hashlib_hash_obj_t *self, uint8_t *data, size_t datalen);
+ size_t common_hal_hashlib_hash_get_digest_size(hashlib_hash_obj_t *self);
++// Gives back what the hash operation holds; safe to call more than once.
++void common_hal_hashlib_hash_deinit(hashlib_hash_obj_t *self);
+diff --git a/shared-bindings/hashlib/__init__.c b/shared-bindings/hashlib/__init__.c
+--- a/shared-bindings/hashlib/__init__.c
++++ b/shared-bindings/hashlib/__init__.c
+@@ -39,7 +39,10 @@
+ 
+     const char *algorithm = mp_obj_str_get_str(args[ARG_name].u_obj);
+ 
+-    hashlib_hash_obj_t *self = mp_obj_malloc(hashlib_hash_obj_t, &hashlib_hash_type);
++    // CIRCUITPY-CHANGE: with a finaliser. psa_hash_setup() can allocate outside the VM heap
++    // (ESP-IDF's SHA driver takes its context from internal RAM), and only psa_hash_abort()
++    // gives that back, so a Hash the GC collects must abort its operation first.
++    hashlib_hash_obj_t *self = mp_obj_malloc_with_finaliser(hashlib_hash_obj_t, &hashlib_hash_type);
+ 
+     if (!common_hal_hashlib_new(self, algorithm)) {
+         mp_raise_ValueError(MP_ERROR_TEXT("Unsupported hash algorithm"));
+diff --git a/shared-bindings/hmac/HMAC.c b/shared-bindings/hmac/HMAC.c
+--- a/shared-bindings/hmac/HMAC.c
++++ b/shared-bindings/hmac/HMAC.c
+@@ -121,7 +121,16 @@
+ MP_DEFINE_CONST_FUN_OBJ_1(hmac_hmac_get_name_obj, hmac_hmac_get_name);
+ MP_PROPERTY_GETTER(hmac_hmac_name_obj, (mp_obj_t)&hmac_hmac_get_name_obj);
+ 
++// Called by the GC.
++static mp_obj_t hmac_hmac_del(mp_obj_t self_in) {
++    hmac_hmac_obj_t *self = MP_OBJ_TO_PTR(self_in);
++    common_hal_hmac_deinit(self);
++    return mp_const_none;
++}
++static MP_DEFINE_CONST_FUN_OBJ_1(hmac_hmac_del_obj, hmac_hmac_del);
++
+ static const mp_rom_map_elem_t hmac_hmac_locals_dict_table[] = {
++    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&hmac_hmac_del_obj) },
+     { MP_ROM_QSTR(MP_QSTR_update), MP_ROM_PTR(&hmac_hmac_update_obj) },
+     { MP_ROM_QSTR(MP_QSTR_digest), MP_ROM_PTR(&hmac_hmac_digest_obj) },
+     { MP_ROM_QSTR(MP_QSTR_hexdigest), MP_ROM_PTR(&hmac_hmac_hexdigest_obj) },
+diff --git a/shared-bindings/hmac/HMAC.h b/shared-bindings/hmac/HMAC.h
+--- a/shared-bindings/hmac/HMAC.h
++++ b/shared-bindings/hmac/HMAC.h
+@@ -20,6 +20,8 @@
+ void common_hal_hmac_update(hmac_hmac_obj_t *self, const uint8_t *data, size_t data_len);
+ void common_hal_hmac_digest(hmac_hmac_obj_t *self, uint8_t *out, size_t out_len);
+ size_t common_hal_hmac_get_digest_size(hmac_hmac_obj_t *self);
++// Gives back the MAC operation and an imported key; safe to call more than once.
++void common_hal_hmac_deinit(hmac_hmac_obj_t *self);
+ size_t common_hal_hmac_get_block_size(hmac_hmac_obj_t *self);
+ // Returns "hmac-sha256" / "hmac-sha1" for the .name property (CPython format).
+ const char *common_hal_hmac_get_name(hmac_hmac_obj_t *self);
+diff --git a/shared-bindings/hmac/__init__.c b/shared-bindings/hmac/__init__.c
+--- a/shared-bindings/hmac/__init__.c
++++ b/shared-bindings/hmac/__init__.c
+@@ -41,7 +41,9 @@
+ }
+ 
+ static hmac_hmac_obj_t *hmac_new_internal(mp_obj_t key_in, psa_algorithm_t hash_alg) {
+-    hmac_hmac_obj_t *self = mp_obj_malloc(hmac_hmac_obj_t, &hmac_hmac_type);
++    // CIRCUITPY-CHANGE: with a finaliser, so an HMAC that is never finished aborts its MAC
++    // operation and destroys the key it imported (see hashlib.new()).
++    hmac_hmac_obj_t *self = mp_obj_malloc_with_finaliser(hmac_hmac_obj_t, &hmac_hmac_type);
+ 
+     #if CIRCUITPY_HARDWAREKEY
+     if (mp_obj_is_type(key_in, &hardwarekey_hardwarekey_type)) {
+diff --git a/shared-module/hashlib/Hash.c b/shared-module/hashlib/Hash.c
+--- a/shared-module/hashlib/Hash.c
++++ b/shared-module/hashlib/Hash.c
+@@ -8,6 +8,7 @@
+ #include "shared-module/hashlib/__init__.h"
+ 
+ #include "psa/crypto.h"
++#include "py/runtime.h"
+ 
+ void common_hal_hashlib_hash_update(hashlib_hash_obj_t *self, const uint8_t *data, size_t datalen) {
+     psa_hash_update(&self->hash_op, data, datalen);
+@@ -19,9 +20,25 @@
+     }
+     // Clone the operation so we can continue to update or get digest again.
+     psa_hash_operation_t clone = PSA_HASH_OPERATION_INIT;
+-    psa_hash_clone(&self->hash_op, &clone);
++    // CIRCUITPY-CHANGE: a clone can fail for want of memory (the copy's context is allocated),
++    // and finishing a clone that was never made would hand back zeros as the digest.
++    psa_status_t status = psa_hash_clone(&self->hash_op, &clone);
++    if (status != PSA_SUCCESS) {
++        psa_hash_abort(&clone);
++        if (status == PSA_ERROR_INSUFFICIENT_MEMORY) {
++            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
++        }
++        mp_raise_RuntimeError(NULL);
++    }
+     size_t hash_len;
+-    psa_hash_finish(&clone, data, datalen, &hash_len);
++    // psa_hash_finish() aborts the clone, freeing its context, whatever it returns.
++    if (psa_hash_finish(&clone, data, datalen, &hash_len) != PSA_SUCCESS) {
++        mp_raise_RuntimeError(NULL);
++    }
++}
++
++void common_hal_hashlib_hash_deinit(hashlib_hash_obj_t *self) {
++    psa_hash_abort(&self->hash_op);
+ }
+ 
+ size_t common_hal_hashlib_hash_get_digest_size(hashlib_hash_obj_t *self) {
+diff --git a/shared-module/hashlib/__init__.c b/shared-module/hashlib/__init__.c
+--- a/shared-module/hashlib/__init__.c
++++ b/shared-module/hashlib/__init__.c
+@@ -8,6 +8,7 @@
+ #include "shared-module/hashlib/__init__.h"
+ 
+ #include "psa/crypto.h"
++#include "py/runtime.h"
+ 
+ bool common_hal_hashlib_new(hashlib_hash_obj_t *self, const char *algorithm) {
+     if (strcmp(algorithm, "md5") == 0) {
+@@ -26,5 +27,10 @@
+         return false;
+     }
+     self->hash_op = psa_hash_operation_init();
+-    return psa_hash_setup(&self->hash_op, self->hash_alg) == PSA_SUCCESS;
++    psa_status_t status = psa_hash_setup(&self->hash_op, self->hash_alg);
++    // CIRCUITPY-CHANGE: running out of memory isn't an unsupported algorithm.
++    if (status == PSA_ERROR_INSUFFICIENT_MEMORY) {
++        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
++    }
++    return status == PSA_SUCCESS;
+ }
+diff --git a/shared-module/hmac/HMAC.c b/shared-module/hmac/HMAC.c
+--- a/shared-module/hmac/HMAC.c
++++ b/shared-module/hmac/HMAC.c
+@@ -109,6 +109,15 @@
+     memcpy(out, self->digest, out_len);
+ }
+ 
++void common_hal_hmac_deinit(hmac_hmac_obj_t *self) {
++    // Aborting a finished or never-started operation does nothing.
++    psa_mac_abort(&self->mac_op);
++    if (self->owns_key) {
++        psa_destroy_key(self->key_id);
++        self->owns_key = false;
++    }
++}
++
+ size_t common_hal_hmac_get_digest_size(hmac_hmac_obj_t *self) {
+     return PSA_HASH_LENGTH(self->hash_alg);
+ }
