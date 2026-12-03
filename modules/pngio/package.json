@@ -1,0 +1,17 @@
+{
+  "description": "PNG encoding and decoding for RGB565 framebuffers, as a native module for stock MicroPython",
+  "stands_in_for": "pngio",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin",
+      "rv32imc",
+      "armv6m",
+      "armv7emsp"
+    ],
+    "asset": "pngio-{arch}.mpy",
+    "module": "pngio.mpy"
+  }
+}

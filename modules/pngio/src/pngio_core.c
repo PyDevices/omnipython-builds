@@ -8,10 +8,15 @@
 
 // --- checksums -------------------------------------------------------------
 
-static uint32_t crc_table[256];
+// A native .mpy can't hold static zeroed data, so its build makes this table
+// global (natmod/natmod_prefix.h).
+#ifndef PNGIO_BSS
+#define PNGIO_BSS static
+#endif
+PNGIO_BSS uint32_t pngio_crc_table[256];
 
 static void crc_init(void) {
-    if (crc_table[1] != 0) {
+    if (pngio_crc_table[1] != 0) {
         return;
     }
     for (uint32_t n = 0; n < 256; n++) {
@@ -19,14 +24,14 @@ static void crc_init(void) {
         for (int k = 0; k < 8; k++) {
             c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
         }
-        crc_table[n] = c;
+        pngio_crc_table[n] = c;
     }
 }
 
 static uint32_t crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
     crc = ~crc;
     while (n--) {
-        crc = crc_table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
+        crc = pngio_crc_table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
     }
     return ~crc;
 }

@@ -16,7 +16,9 @@ d.decode(fb, 10, 10, stride=480)                    # RGB565 into fb at (10, 10)
 The same code runs on every runtime. On MicroPython it's this C module, on
 every port (`--modules all` has it). On CPython, `pngio.py` in
 omnipython-desktop gives the same API over Pillow, so `pip install pillow` is
-all a desktop needs.
+all a desktop needs. On stock MicroPython 1.29 and later, `pngio.mpy` is a
+native module built from the same C, one file per CPU family: copy the one
+for your board onto it as `/lib/pngio.mpy` ([below](#a-native-mpy-for-stock-micropython)).
 
 [`examples/pngio_simpletest.py`](examples/pngio_simpletest.py) saves a picture as a PNG, loads it back, and checks every pixel.
 
@@ -64,6 +66,32 @@ one deflate stream with fixed Huffman codes. Matches come from a hash of the
 next three bytes, with a chain of earlier positions that the level makes
 deeper. Decoding inflates one scanline at a time through MicroPython's own
 uzlib, so it holds two rows and a 32 KB window rather than the whole image.
+
+## A native .mpy for stock MicroPython
+
+[`natmod/`](natmod) builds `pngio.mpy` from this module's C, with its own copy
+of MicroPython's uzlib inflate, so `decode()` works whether the firmware has
+`deflate` or not. Build it against the MicroPython release the board runs,
+since a native file's format is tied to it:
+
+```bash
+make -C modules/pngio/natmod MPY_DIR=/path/to/micropython ARCH=xtensawin
+```
+
+| `ARCH` | Chips | Size |
+|---|---|---|
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 9.5 KB |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 11.0 KB |
+| `armv6m` | RP2040 | 9.9 KB |
+| `armv7emsp` | RP2350, STM32 | 8.9 KB |
+| `x64` | the unix port on a PC | 12.2 KB |
+
+It needs that architecture's GCC on `PATH`, and pyelftools: Espressif's
+`xtensa-esp-elf` for `xtensawin`, and `riscv64-unknown-elf-gcc` with picolibc
+for `rv32imc`. CI builds all five.
+
+On MicroPython a package folder, or a `.py`, wins over a `.mpy` of the same
+name in the same folder, so remove any other `pngio` from that folder.
 
 ## Tests
 

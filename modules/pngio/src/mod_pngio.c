@@ -33,6 +33,14 @@ typedef TINF_DATA uzlib_uncomp_t;
 #endif
 #endif
 
+// Argument tables for mp_arg_parse_all. Constant in a firmware build; a native
+// .mpy builds them on the stack, because its qstrs aren't constants.
+#if MICROPY_ENABLE_DYNRUNTIME
+#define PNGIO_ARG_TABLE const
+#else
+#define PNGIO_ARG_TABLE static const
+#endif
+
 // --- PngEncoder ----------------------------------------------------------------
 
 typedef struct {
@@ -44,7 +52,7 @@ typedef struct {
 
 static mp_obj_t pngio_encoder_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_level };
-    static const mp_arg_t allowed[] = {
+    PNGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_level, MP_ARG_INT, { .u_int = 1 } },
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
@@ -62,7 +70,7 @@ static mp_obj_t pngio_encoder_make_new(const mp_obj_type_t *type, size_t n_args,
 // encode(buffer, width, height, *, format=RGB565, stride=None, swap=False) -> bytes
 static mp_obj_t pngio_encoder_encode(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { ARG_self, ARG_buffer, ARG_width, ARG_height, ARG_format, ARG_stride, ARG_swap };
-    static const mp_arg_t allowed[] = {
+    PNGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_buffer, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_width, MP_ARG_REQUIRED | MP_ARG_INT, { .u_int = 0 } },
@@ -115,6 +123,7 @@ static mp_obj_t pngio_encoder_encode(size_t n_args, const mp_obj_t *pos, mp_map_
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(pngio_encoder_encode_obj, 4, pngio_encoder_encode);
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t pngio_encoder_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_encode), MP_ROM_PTR(&pngio_encoder_encode_obj) },
 };
@@ -127,6 +136,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     make_new, pngio_encoder_make_new,
     locals_dict, &pngio_encoder_locals
     );
+#endif
 
 // --- PngDecoder ----------------------------------------------------------------
 
@@ -249,7 +259,7 @@ static const char *pngio_inflate_finish(pngio_inflate_t *z) {
 // decode(target, x=0, y=0, *, stride=None): native-order RGB565 into target
 static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { ARG_self, ARG_target, ARG_x, ARG_y, ARG_stride };
-    static const mp_arg_t allowed[] = {
+    PNGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_target, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_x, MP_ARG_INT, { .u_int = 0 } },
@@ -358,6 +368,7 @@ static void pngio_decoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t pngio_decoder_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_open), MP_ROM_PTR(&pngio_decoder_open_obj) },
     { MP_ROM_QSTR(MP_QSTR_decode), MP_ROM_PTR(&pngio_decoder_decode_obj) },
@@ -372,6 +383,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     attr, pngio_decoder_attr,
     locals_dict, &pngio_decoder_locals
     );
+#endif
 
 // pngio.__revision__: which pngio this firmware was built from. The build
 // passes PNGIO_REVISION (git describe) as a compile definition; a build with no
@@ -379,6 +391,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
 #ifndef PNGIO_REVISION
 #define PNGIO_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(pngio_revision_obj, PNGIO_REVISION);
 
 static const mp_rom_map_elem_t pngio_module_globals_table[] = {
@@ -399,3 +412,4 @@ const mp_obj_module_t pngio_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_pngio, pngio_user_cmodule);
+#endif
