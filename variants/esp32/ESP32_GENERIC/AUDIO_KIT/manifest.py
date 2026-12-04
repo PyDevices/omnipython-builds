@@ -21,7 +21,8 @@
 # other packages.
 #
 # To make room, the omnipython package goes in without hmilink, medialink,
-# mp4mux and usb_hid, which Bluetooth Receiver doesn't use, and
+# mp4mux, usb_hid and bthid, which Bluetooth Receiver doesn't use (bthid and the
+# rest install with omip), and
 # mpconfigvariant.cmake leaves LVGL's largest fonts out.
 import os
 
@@ -36,7 +37,7 @@ include(
     "../../../../modules/manifest.py",
     module_options={
         "icons": {"deflate": True},
-        "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid")},
+        "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid", "bthid")},
     },
 )
 include("../../../../modules/library.py")
