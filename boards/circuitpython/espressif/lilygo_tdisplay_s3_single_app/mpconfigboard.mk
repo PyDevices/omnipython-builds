@@ -1,6 +1,8 @@
 # LilyGO T-Display-S3 (ESP32-S3, 16 MB flash, 8 MB octal PSRAM) with one large
 # app partition. The rest is CircuitPython's own lilygo_tdisplay_s3 board,
-# copied unchanged: board.c, pins.c and mpconfigboard.h.
+# copied, with one change in board.c: the display is made with auto-refresh off,
+# because with it on the board never shows up on USB. pins.c and mpconfigboard.h
+# are unchanged.
 #
 # CircuitPython's 16 MB layout has two 2 MB OTA slots and a UF2 bootloader.
 # With LVGL (about 1 MB), audiodsp, pygraphics and the frozen audioinstruments

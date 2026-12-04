@@ -86,7 +86,7 @@ static void display_init(void) {
         1.0f, // brightness
         false, // single_byte_bounds
         false, // data_as_commands
-        true, // auto_refresh
+        false, // auto_refresh: off here, CircuitPython turns it on after start-up
         60, // native_frames_per_second
         true, // backlight_on_high
         false, // SH1107_addressing
