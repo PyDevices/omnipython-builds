@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 12:00:00 -0600
+Subject: [PATCH] dcd_dwc2: on the ESP32-S3 the device interrupt runs from
+ IRAM too.
+
+An ESP32-S3 on its native USB port stopped passing data on both CDC
+endpoints during a script that downloads over HTTPS, writes flash and
+prints: the controller was left with both bulk endpoints armed, the host
+no longer polling them and no answer to a bus reset. A flash write turns
+the cache off, and an interrupt whose handler is in flash waits until it
+is back, so a bus event that comes then is handled late, in an order the
+driver doesn't expect. The S3 now takes the P4's path (the previous
+patch): the DWC2 device interrupt is allocated with ESP_INTR_FLAG_IRAM,
+its code is in IRAM, and while the cache is off it holds what would touch
+memory behind it. The S2 is unchanged.
+---
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 290f255..d8dde35 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -52,6 +52,11 @@ set(ldfragments)
+ if(${target} STREQUAL "esp32p4")
+     list(APPEND requirements_private
+                 esp_mm # required by dcd_dwc2.c: #include "esp_cache.h"
++        )
++endif()
++
++if(${target} STREQUAL "esp32p4" OR ${target} STREQUAL "esp32s3")
++    list(APPEND requirements_private
+                 spi_flash # dcd_dwc2.c and usbd.c: spi_flash_cache_enabled()
+         )
+     # The device interrupt and what it calls, in IRAM (TUP_DCD_ISR_IN_IRAM)
+diff --git a/src/common/tusb_mcu.h b/src/common/tusb_mcu.h
+index 559e5e8..0307218 100644
+--- a/src/common/tusb_mcu.h
++++ b/src/common/tusb_mcu.h
+@@ -469,6 +469,12 @@
+     #define TUP_MCU_MULTIPLE_CORE 1
+   #endif
+ 
++  // On the ESP32-S3 the device interrupt runs from IRAM as it does on the
++  // P4 (see the P4 branch below).
++  #if CFG_TUSB_MCU == OPT_MCU_ESP32S3
++    #define TUP_DCD_ISR_IN_IRAM                 1
++  #endif
++
+ #elif TU_CHECK_MCU(OPT_MCU_ESP32P4)
+   #define TUP_USBIP_DWC2
+   #define TUP_USBIP_DWC2_ESP32
+-- 
+2.43.0

@@ -34,7 +34,7 @@ none.
 -    mp_obj_base_t base;
 +// TinyUSB's TUP_DCD_ISR_IN_IRAM, decided here from sdkconfig so that the qstr
 +// pass, which doesn't see TinyUSB's settings, agrees with the build.
-+#if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
++#if (defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4) || (defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3)
 +#define MP_USBD_ISR_IN_IRAM (1)
 +#else
 +#define MP_USBD_ISR_IN_IRAM (0)
