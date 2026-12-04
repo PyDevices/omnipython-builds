@@ -19,8 +19,8 @@ micropython       https://github.com/micropython/micropython          b9620707e3
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castif is not here: it lives in modules/castif, tracked in this
 # repository.
-audiodsp          https://github.com/PyDevices/audiodsp.git           b0e409ac6a658d742d5c6f69801e862f0674e8b9  # tag v0.6.18
-pygraphics        https://github.com/PyDevices/pygraphics.git         8a3a17c2c5a420f9f5ee30fd164499d88f2dc980  # tag v0.2.3.dev0
+audiodsp          https://github.com/PyDevices/audiodsp.git           74643bb3ea165dc7aebd2b0de492ed9fab8976b0  # tag v0.6.20
+pygraphics        https://github.com/PyDevices/pygraphics.git         1577e1815da07f8df7485a0db9727710f06a2f01  # tag v0.3.0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
 # omnipython-lvgl is not a module directory: it is LVGL, its generated
@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    a3565a4cc5
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          cf06898a7c665f36407e083d945ed8423a66fd85  # tag v0.8.3.dev5
+omnipython-lib    https://github.com/PyDevices/omnipython.git          e299fdb09b8f4902d9a9c67aaf092312fc39c325  # tag v0.9.0
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at
