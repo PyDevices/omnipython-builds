@@ -1,0 +1,55 @@
+paralleldisplaybus: send a color buffer larger than the bus's transfer size in pieces.
+
+On the ESP32 a ParallelBus is made with a 512-byte transfer limit, and
+esp_lcd_panel_io_tx_color() refuses anything larger with ESP_ERR_INVALID_ARG.
+The legacy displayio splits its work into small pieces, but the LVGL BusDisplay
+hands over a whole draw buffer (ten lines, 6.4 KB on a 320-pixel display), so
+every flush raised IDFError. A board whose board_init() made a parallel display
+with auto-refresh on, the T-Display-S3, raised it before USB was up and never
+enumerated. With auto-refresh off it came up, but nothing ever reached the
+panel, which kept showing whatever it showed last.
+
+The bus now sends a larger buffer as consecutive 512-byte transfers.
+
+--- a/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
++++ b/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
+@@ -24,6 +24,8 @@
+  *  Current pin limitations for ESP32-S2 ParallelBus:
+  *   - data0 pin must be byte aligned
+  */
++#define PARALLELBUS_MAX_TRANSFER_BYTES 512
++
+ static bool _transfer_done(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx) {
+     paralleldisplaybus_parallelbus_obj_t *self = user_ctx;
+     self->transfer_done = true;
+@@ -49,7 +51,7 @@
+     self->config.wr_gpio_num = common_hal_mcu_pin_number(write);   // write strobe
+     self->config.clk_src = LCD_CLK_SRC_DEFAULT;
+     self->config.bus_width = n_pins;
+-    self->config.max_transfer_bytes = 512;
++    self->config.max_transfer_bytes = PARALLELBUS_MAX_TRANSFER_BYTES;
+     for (uint8_t i = 0; i < n_pins; i++) {
+         self->config.data_gpio_nums[i] = common_hal_mcu_pin_number(data_pins[i]);
+     }
+@@ -188,10 +190,17 @@
+     if (byte_type == DISPLAY_DATA) {
+         // We don't use the color transmit function because this buffer will be small-ish. displayio
+         // will already partition it into small pieces.
+-        self->transfer_done = false;
+-        CHECK_ESP_RESULT(esp_lcd_panel_io_tx_color(self->panel_io_handle, -1, data, data_length));
+-        while (!self->transfer_done) {
+-            RUN_BACKGROUND_TASKS;
++        // The bus takes at most max_transfer_bytes (512) in one call; a bigger buffer, as
++        // the LVGL BusDisplay sends, is rejected with ESP_ERR_INVALID_ARG. Send it in pieces.
++        while (data_length > 0) {
++            uint32_t piece = data_length > PARALLELBUS_MAX_TRANSFER_BYTES ? PARALLELBUS_MAX_TRANSFER_BYTES : data_length;
++            self->transfer_done = false;
++            CHECK_ESP_RESULT(esp_lcd_panel_io_tx_color(self->panel_io_handle, -1, data, piece));
++            while (!self->transfer_done) {
++                RUN_BACKGROUND_TASKS;
++            }
++            data += piece;
++            data_length -= piece;
+         }
+     } else if (data_length == 1) {
+         CHECK_ESP_RESULT(esp_lcd_panel_io_tx_param(self->panel_io_handle, data[0], NULL, 0));
