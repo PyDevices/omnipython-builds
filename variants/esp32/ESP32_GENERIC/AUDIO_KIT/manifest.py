@@ -22,7 +22,8 @@
 #
 # To make room, the omnipython package goes in without hmilink, medialink,
 # mp4mux and usb_hid, which Bluetooth Receiver doesn't use, and
-# mpconfigvariant.cmake leaves LVGL's largest fonts out.
+# the usb.device packages stay out too (the classic ESP32 has no native USB;
+# mip and omip still install them), and mpconfigvariant.cmake leaves LVGL's largest fonts out.
 import os
 
 _named = {n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")}
@@ -37,6 +38,7 @@ include(
     module_options={
         "icons": {"deflate": True},
         "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid")},
+        "micropython-lib": {"usb_device": False},
     },
 )
 include("../../../../modules/library.py")
