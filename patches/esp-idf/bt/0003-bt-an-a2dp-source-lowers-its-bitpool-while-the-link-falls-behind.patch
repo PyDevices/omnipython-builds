@@ -1,0 +1,138 @@
+bt: an A2DP source lowers its bitpool while the link falls behind
+
+ESP-IDF v5.5.6 (880a203ae603d08a94d06aa01e0d6761958e5e9e),
+components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c.
+
+Bluedroid's A2DP source encodes SBC at one bitrate for the whole stream:
+328 kbit/s, bitpool 53 at 44.1 kHz joint stereo, against an EDR sink.
+When the link can't carry that, frames back up in TxAaQ, the media task
+makes fewer of them each tick, and the sink runs dry in bursts. A classic
+ESP32 sharing its radio with a joined Wi-Fi network got 24 to 56% of the
+stream onto the air, and with Wi-Fi off 70 to 100% to a speaker heard at
+-76 dBm, so the speaker played in short bursts.
+
+Each media tick now looks at what is still queued from earlier ticks.
+Three ticks running with a whole tick's frames left over step the bitpool
+down by 6, to no lower than 18 or the sink's own minimum; two seconds with
+the queue empty step it back up by 2, to the top the sink accepted. The
+SBC header carries the bitpool in every frame, so a change inside the
+agreed range needs no renegotiation, and the encoder is not reset, so the
+change makes no click. A link with room never backs up and stays at the
+top. A restart on the same link starts at the bitpool it had come down
+to. btc_a2dp_source_bitpool() reports the bitpool in use.
+
+--- a/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c
++++ b/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c
+@@ -165,6 +165,26 @@
+     UINT64                      last_frame_us;
+ } a2dp_source_local_param_t;
+ 
++/* The bitpool follows the link. While frames back up in TxAaQ the link can't
++ * carry the stream, so the bitpool steps down; once the queue has stayed
++ * empty for a while it steps back up, to the most the sink accepts. A link
++ * with room never backs up, so it stays at the top. */
++#define BTC_A2DP_ADAPT_MIN_BITPOOL      (18)  /* about 135 kbit/s at 44.1 kHz joint stereo */
++#define BTC_A2DP_ADAPT_BEHIND_FRAMES    (10)  /* a whole tick's frames still queued */
++#define BTC_A2DP_ADAPT_IDLE_FRAMES      (2)
++#define BTC_A2DP_ADAPT_DOWN_TICKS       (3)   /* 90 ms behind before a step down */
++#define BTC_A2DP_ADAPT_UP_TICKS         (67)  /* 2 s keeping up before a step up */
++#define BTC_A2DP_ADAPT_STEP_DOWN        (6)
++#define BTC_A2DP_ADAPT_STEP_UP          (2)
++
++static SINT16 btc_adapt_max_bitpool;  /* 0 until the encoder is set up */
++static SINT16 btc_adapt_min_bitpool;
++static SINT16 btc_adapt_bitpool;      /* kept across a suspend and restart */
++static UINT8 btc_adapt_behind;
++static UINT8 btc_adapt_keeping_up;
++
++int btc_a2dp_source_bitpool(void);
++
+ static BOOLEAN btc_a2dp_source_stop_audio_req(void);
+ static BOOLEAN btc_a2dp_source_tx_flush_req(void);
+ static BOOLEAN btc_a2dp_source_audio_feeding_init_req(tBTC_MEDIA_INIT_AUDIO_FEEDING *p_msg);
+@@ -942,9 +962,76 @@
+ 
+         /* make sure we reinitialize encoder with new settings */
+         SBC_Encoder_Init(&(a2dp_source_local_param.btc_aa_src_cb.encoder));
++
++        /* The most the link may use. A restart on the same link starts at the
++         * bitpool it had come down to, rather than backing up all over again. */
++        if (btc_adapt_max_bitpool == pstrEncParams->s16BitPool && btc_adapt_bitpool > 0
++                && btc_adapt_bitpool < pstrEncParams->s16BitPool) {
++            pstrEncParams->s16BitPool = btc_adapt_bitpool;
++        }
++        btc_adapt_max_bitpool = s16BitPool;
++        btc_adapt_min_bitpool = (pUpdateAudio->MinBitPool > BTC_A2DP_ADAPT_MIN_BITPOOL)
++                                ? pUpdateAudio->MinBitPool : BTC_A2DP_ADAPT_MIN_BITPOOL;
++        if (btc_adapt_min_bitpool > btc_adapt_max_bitpool) {
++            btc_adapt_min_bitpool = btc_adapt_max_bitpool;
++        }
++        btc_adapt_bitpool = pstrEncParams->s16BitPool;
++        btc_adapt_behind = 0;
++        btc_adapt_keeping_up = 0;
+     }
+ }
+ 
++/* Called each media tick, before the tick's frames are made: what is still
++ * queued from earlier ticks is what the link hasn't carried. The SBC header
++ * carries the bitpool in every frame, so a change inside the range the sink
++ * accepted needs no renegotiation, and the encoder's filters run on
++ * undisturbed. */
++static void btc_a2dp_source_adapt_bitpool(void)
++{
++    SBC_ENC_PARAMS *enc = &a2dp_source_local_param.btc_aa_src_cb.encoder;
++    size_t queued = fixed_queue_length(a2dp_source_local_param.btc_aa_src_cb.TxAaQ);
++    SINT16 bitpool = enc->s16BitPool;
++
++    if (btc_adapt_max_bitpool <= 0 || enc->sbc_mode == SBC_MODE_MSBC) {
++        return;
++    }
++    if (queued >= BTC_A2DP_ADAPT_BEHIND_FRAMES) {
++        btc_adapt_keeping_up = 0;
++        if (++btc_adapt_behind < BTC_A2DP_ADAPT_DOWN_TICKS) {
++            return;
++        }
++        btc_adapt_behind = 0;
++        bitpool -= BTC_A2DP_ADAPT_STEP_DOWN;
++        if (bitpool < btc_adapt_min_bitpool) {
++            bitpool = btc_adapt_min_bitpool;
++        }
++    } else if (queued <= BTC_A2DP_ADAPT_IDLE_FRAMES) {
++        btc_adapt_behind = 0;
++        if (bitpool >= btc_adapt_max_bitpool || ++btc_adapt_keeping_up < BTC_A2DP_ADAPT_UP_TICKS) {
++            return;
++        }
++        btc_adapt_keeping_up = 0;
++        bitpool += BTC_A2DP_ADAPT_STEP_UP;
++        if (bitpool > btc_adapt_max_bitpool) {
++            bitpool = btc_adapt_max_bitpool;
++        }
++    } else {
++        btc_adapt_behind = 0;
++        return;
++    }
++    if (bitpool != enc->s16BitPool) {
++        APPL_TRACE_EVENT("bitpool %d -> %d, %d frames queued", enc->s16BitPool, bitpool, (int)queued);
++        enc->s16BitPool = bitpool;
++        btc_adapt_bitpool = bitpool;
++    }
++}
++
++/* The bitpool the encoder uses now, or -1 before a stream is set up. */
++int btc_a2dp_source_bitpool(void)
++{
++    return btc_adapt_max_bitpool > 0 ? btc_adapt_bitpool : -1;
++}
++
+ #if A2D_SRC_BQB_INCLUDED
+ /*******************************************************************************
+  **
+@@ -1471,6 +1558,8 @@
+     /* if external codec is used, skip generate audio frame */
+     UINT8 nb_frame_2_send;
+ 
++    btc_a2dp_source_adapt_bitpool();
++
+     /* get the number of frame to send */
+     nb_frame_2_send = btc_get_num_aa_frame();
+ 

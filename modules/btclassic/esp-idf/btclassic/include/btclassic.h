@@ -492,6 +492,7 @@ typedef struct {
     bool avrcp;             // the remote control link is up
     uint8_t sbc_channel_mode, sbc_block_length, sbc_subbands, sbc_allocation;
     uint8_t sbc_min_bitpool, sbc_max_bitpool;
+    int16_t sbc_bitpool;    // the bitpool the encoder uses now, -1 if the build can't say
     uint16_t delay_ms;      // the delay the sink reported, 0 if none
     bool metadata;          // this build answers the remote's track and play status queries
     int play_status;        // what the target reports: btc_play_status_t
