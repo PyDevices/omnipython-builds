@@ -1,0 +1,34 @@
+esp_driver_sdmmc: deleting a controller gives back its mutex
+
+ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+components/esp_driver_sdmmc/src/sd_host_sdmmc.c.
+
+sd_host_del_sdmmc_controller() takes the controller's mutex and then
+deletes it without giving it back. FreeRTOS still counts the mutex as held
+by the task that deleted it, and returns a task to its own priority only
+when that count reaches zero. From then on, any priority lent to the task
+through any other mutex stays with it.
+
+On an ESP32-S31, releasing a machine.SDCard runs this in the interpreter's
+task, at priority 1. The next time the
+Wi-Fi task (priority 23) waited on a Wi-Fi lock the interpreter held, the
+interpreter kept priority 23 for good. Above the USB host task (priority 7)
+on the same core, a busy interpreter then held off USB audio, and a USB
+speaker lost most of its packets until a hard reset.
+
+The mutex is now given back before it is deleted.
+
+diff --git a/components/esp_driver_sdmmc/src/sd_host_sdmmc.c b/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
+--- a/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
++++ b/components/esp_driver_sdmmc/src/sd_host_sdmmc.c
+@@ -437,6 +437,10 @@
+ #endif
+ 
+     if (ctlr_ctx->mutex) {
++        // Give back the mutex taken above before deleting it: the deleting
++        // task otherwise counts it as held for good, and keeps any priority
++        // lent to it from then on.
++        xSemaphoreGive(ctlr_ctx->mutex);
+         vSemaphoreDeleteWithCaps(ctlr_ctx->mutex);
+     }
+ 
