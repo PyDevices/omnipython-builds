@@ -22,8 +22,10 @@ Run it:
 The board's serial port stays up beside the shared files
 (``builtin_driver=True``), so the REPL keeps working over the same cable.
 
-Tested on: LilyGO T-HMI (ESP32-S3) on MicroPython v1.30.0-preview, plugged
-into a Windows computer.
+Tested on: LilyGO T-HMI (ESP32-S3) on MicroPython
+v1.30.0-preview.322.gb9620707e3 (built 2026-12-07), plugged into a Windows 11
+computer: Explorer showed the board as T-HMI, and log.txt copied off it with
+all 60 lines.
 """
 
 import time
