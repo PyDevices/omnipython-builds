@@ -41,6 +41,12 @@ static const char *TAG = "btclassic";
 
 static struct {
     bool started;
+    // Bluedroid registers the profile after esp_hf_client_init() returns, and
+    // drops a connect asked for before then without a word. A connect asked
+    // for early waits in `want` until the profile is registered (`ready`).
+    bool ready;
+    bool want;
+    btc_addr_t want_peer;
     uint8_t channels;
     uint32_t ring_ms;
     btc_ring_t ring;
@@ -169,10 +175,39 @@ static void audio_stop(void) {
     mark(BTC_CHANGED_AUDIO);
 }
 
+// Connect to the phone at `addr`, now if the profile is registered, else as
+// soon as it is.
+static esp_err_t connect_to(const uint8_t *addr) {
+    esp_bd_addr_t a;
+    memcpy(a, addr, sizeof(a));
+    BTC_LOCK();
+    bool ready = h.ready;
+    if (!ready) {
+        h.want = true;
+        memcpy(h.want_peer, addr, sizeof(btc_addr_t));
+    }
+    BTC_UNLOCK();
+    return ready ? esp_hf_client_connect(a) : ESP_OK;
+}
+
 // ---- the phone's events ----
 
 static void hf_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *param) {
     switch (event) {
+        case ESP_HF_CLIENT_PROF_STATE_EVT:
+            if (param->prof_stat.state == ESP_HF_INIT_SUCCESS || param->prof_stat.state == ESP_HF_INIT_ALREADY) {
+                esp_bd_addr_t a;
+                BTC_LOCK();
+                h.ready = true;
+                bool want = h.want && !h.connected;
+                h.want = false;
+                memcpy(a, h.want_peer, sizeof(a));
+                BTC_UNLOCK();
+                if (want) {
+                    esp_hf_client_connect(a);
+                }
+            }
+            break;
         case ESP_HF_CLIENT_CONNECTION_STATE_EVT:
             if (param->conn_stat.state == ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED) {
                 BTC_LOCK();
@@ -336,7 +371,7 @@ int btc_hf_start(uint32_t ring_ms, uint8_t channels) {
     // Follow a sender that's already here.
     btc_addr_t peer;
     if (btc_sink_peer(peer)) {
-        esp_hf_client_connect(peer);
+        connect_to(peer);
     }
     return BTC_OK;
 }
@@ -352,6 +387,9 @@ void btc_hf_stop(void) {
         }
     }
     h.started = false;
+    BTC_LOCK();
+    h.ready = h.want = false;
+    BTC_UNLOCK();
     esp_hf_client_deinit();
     btc_radio_profile(BTC_PROFILE_HF, false, 0);
     // Bluedroid's task may still be finishing a callback that writes the ring.
@@ -369,9 +407,7 @@ bool btc_hf_started(void) {
 
 void btc_hf_follow(const uint8_t *bda) {
     if (h.started && !h.connected) {
-        esp_bd_addr_t a;
-        memcpy(a, bda, sizeof(a));
-        esp_hf_client_connect(a);
+        connect_to(bda);
     }
 }
 
@@ -554,7 +590,7 @@ int btc_hf_connect(const uint8_t *addr) {
     } else if (!btc_sink_peer(a)) {
         return BTC_ERR_STATE;
     }
-    return btc_err(esp_hf_client_connect(a));
+    return btc_err(connect_to(a));
 }
 
 int btc_hf_disconnect(void) {

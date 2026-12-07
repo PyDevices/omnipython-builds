@@ -16,24 +16,30 @@
 #
 # So these files are compiled with NDEBUG undefined, keeping their asserts.
 # The rest of ESP-IDF keeps them off.
+#
+# The files are found in the bt component the build really compiles, which
+# is a patched copy rather than ESP-IDF's own when the firmware carries bt
+# patches. A source property set on a path the build never compiles is
+# silently ignored, so a driver that isn't where it should be stops the build.
 function(btclassic_vhci_assert)
     if(NOT CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE OR NOT CONFIG_BT_BLUEDROID_ENABLED)
-        return()
-    endif()
-    idf_build_get_property(idf_path IDF_PATH)
-    set(files)
-    foreach(dir porting porting_btdm)
-        set(file ${idf_path}/components/bt/${dir}/transport/driver/vhci/hci_driver_standard.c)
-        if(EXISTS ${file})
-            list(APPEND files ${file})
-        endif()
-    endforeach()
-    if(NOT files)
         return()
     endif()
     if(NOT TARGET __idf_bt)
         message(FATAL_ERROR "btclassic: ESP-IDF's bt component isn't a target yet, so its VHCI driver "
             "can't keep its asserts, and BLE would send empty packets (vhci_assert.cmake)")
+    endif()
+    idf_component_get_property(bt_dir bt COMPONENT_DIR)
+    set(files)
+    foreach(dir porting porting_btdm)
+        set(file ${bt_dir}/${dir}/transport/driver/vhci/hci_driver_standard.c)
+        if(EXISTS ${file})
+            list(APPEND files ${file})
+        endif()
+    endforeach()
+    if(NOT files)
+        message(FATAL_ERROR "btclassic: no VHCI driver under ${bt_dir}/porting*/transport/driver/vhci, "
+            "so BLE may send empty packets (vhci_assert.cmake)")
     endif()
     set_property(SOURCE ${files} TARGET_DIRECTORY __idf_bt APPEND PROPERTY COMPILE_OPTIONS "-UNDEBUG")
 endfunction()
