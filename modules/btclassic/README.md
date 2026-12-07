@@ -233,14 +233,15 @@ static RAM, and go back when you close it:
 
 | Opened | Heap |
 |---|---|
-| `AudioSink` or `AudioSource` | 48 KB at 250 ms, 96 KB at 500 ms |
+| `AudioSink` or `AudioSource` | 48 KB at 250 ms, 96 KB at 500 ms, 144 KB at 750 ms |
 | `HandsFree` | 32 KB |
 | Serial port (SPP) | 6 KB |
 | `PhoneBook` | Only its replies: about 150 bytes a contact |
 
-`buffer_ms` defaults to 500 on a board with PSRAM and 250 otherwise. Both
-boards fit any one profile; on a Pico W, a sink and hands-free open together
-leave little heap for anything else.
+`buffer_ms` defaults to 250 on these boards. A board with PSRAM gets 500
+for `AudioSink` and 750 for `AudioSource`. Both boards fit any one profile;
+on a Pico W, a sink and hands-free open together leave little heap for
+anything else.
 
 Call audio is a known limit on these boards. The CYW43439's Bluetooth
 firmware accepts the audio link a call needs but never completes it

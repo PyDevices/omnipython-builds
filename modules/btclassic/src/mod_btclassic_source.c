@@ -72,12 +72,15 @@ typedef struct {
 static uint32_t src_rate = 44100;
 static uint8_t src_channels = 2;
 
-// The default buffer: 500 ms on a board with megabytes of heap (PSRAM),
-// 250 ms otherwise, where 500 ms of 48 kHz stereo is 96 KB.
+// The default buffer: 750 ms on a board with megabytes of heap (PSRAM),
+// 250 ms otherwise, where 750 ms of 48 kHz stereo would be 144 KB. A
+// program writing from Python stops while the heap is collected, and on a
+// classic ESP32 with 2 MB of PSRAM that took up to 300 ms: 750 ms covers it
+// two and a half times over and stays under a second's delay.
 static mp_int_t src_default_ms(void) {
     gc_info_t info;
     gc_info(&info);
-    return info.total > 1024 * 1024 ? 500 : 250;
+    return info.total > 1024 * 1024 ? 750 : 250;
 }
 
 // AudioSource(bt, *, rate=44100, channels=2, buffer_ms=None)

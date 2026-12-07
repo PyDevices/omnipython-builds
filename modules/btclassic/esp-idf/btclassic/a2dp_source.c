@@ -10,8 +10,9 @@
 // Bluedroid's encoder task pulls PCM at the stream's clock through the data
 // callback; the program, or any C producer, pushes it in with
 // btc_source_write(), which resamples to the stream's rate. The ring between
-// them is the sink's ring, run the other way round: the writer stops at half
-// full and a little, so the reader's clock correction never has to drop.
+// them is the sink's ring, run the other way round and paced: the writer may
+// fill all of it, so a program that stalls (a garbage collection takes 300 ms
+// on a board with 2 MB of PSRAM) is carried by everything it queued.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,8 @@ static const char *TAG = "btclassic";
 static uint32_t write_room(void);
 
 #define MIN_RING_FRAMES 4096
+// What the reader plays on from after running dry: 50 ms at 48 kHz.
+#define RESUME_FRAMES 2400
 #define DEFAULT_VOLUME 100
 #define KEY_QUEUE 16
 
@@ -419,6 +422,7 @@ int btc_source_start(size_t ring_frames) {
     memset(&s, 0, sizeof(s));
     s.ring_buf = buf;
     btc_ring_init(&s.ring, buf, ring_frames, 2);
+    btc_ring_set_paced(&s.ring, RESUME_FRAMES);
     s.volume = DEFAULT_VOLUME;
     s.gain = 100;
     s.channels = 2;
@@ -619,13 +623,10 @@ int btc_source_stream(bool on) {
 
 // ---- writing ----
 
-// How many frames the writer may add now: up to half the ring and an
-// eighth of that, the reader's target plus half its slack.
-// The most a write can queue: half the ring and a little over, where the
-// reader holds it.
+// The most a write can queue: all of the ring.
 static uint32_t write_cap(void) {
     btc_ring_t *r = &s.ring;
-    return r->buf == NULL ? 0 : r->limit / 2 + r->limit / 16;
+    return r->buf == NULL ? 0 : r->limit;
 }
 
 static uint32_t write_room(void) {

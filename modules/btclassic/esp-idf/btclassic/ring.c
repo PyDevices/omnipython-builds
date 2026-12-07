@@ -84,6 +84,10 @@ void btc_ring_set_limit(btc_ring_t *r, uint32_t limit) {
     r->reset = true;
 }
 
+void btc_ring_set_paced(btc_ring_t *r, uint32_t resume) {
+    r->resume = resume ? resume : 1;
+}
+
 void btc_ring_restart(btc_ring_t *r) {
     r->reset = true;
 }
@@ -148,7 +152,12 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
     uint32_t slack = r->limit / 8;
 
     if (!r->running) {
-        if (avail < target) {
+        // A paced ring plays on from a little: its writer is waiting for
+        // room and fills it far faster than it plays, so the rest follows
+        // at once. Not from a frame or two, though, or a writer that only
+        // just keeps up would come out as a buzz of tiny fragments.
+        uint32_t start = r->resume ? (r->resume < r->limit ? r->resume : r->limit) : target;
+        if (avail < start) {
             memset(dst, 0, frames * width * sizeof(int16_t));
             return 0;
         }
@@ -160,8 +169,9 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
         // loses packets. Skipping the oldest costs the first moment of the
         // stream, once. Only here: in steady state a program that keeps a
         // deep output queue reads its backlog back after a stall, and a skip
-        // then would throw away audio about to play.
-        if (avail > target + slack) {
+        // then would throw away audio about to play. A paced ring never
+        // skips: its writer only ever adds what fits.
+        if (r->resume == 0 && avail > target + slack) {
             uint32_t skip = avail - target;
             rp += skip;
             avail = target;
@@ -172,15 +182,18 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
 
     // Take one frame more or less than asked for when the ring has drifted
     // away from half full: the sender's clock and ours never quite agree.
-    uint32_t level = level_of(r, avail, frames);
+    // A paced ring's writer follows the reader's clock, so it never drifts.
     size_t take = frames;
     int adjust = 0;
-    if (level > upper_edge(r->limit) && avail > frames + 1) {
-        take = frames + 1;
-        adjust = 1;
-    } else if (level < target - slack && frames > 1) {
-        take = frames - 1;
-        adjust = -1;
+    if (r->resume == 0) {
+        uint32_t level = level_of(r, avail, frames);
+        if (level > upper_edge(r->limit) && avail > frames + 1) {
+            take = frames + 1;
+            adjust = 1;
+        } else if (level < target - slack && frames > 1) {
+            take = frames - 1;
+            adjust = -1;
+        }
     }
     size_t from_ring = take <= avail ? take : avail;
 
@@ -208,7 +221,7 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
     if (out < frames) {
         r->underruns++;
         memset(&dst[out * width], 0, (frames - out) * width * sizeof(int16_t));
-        r->running = false;  // ran dry: refill to half before playing on
+        r->running = false;  // ran dry: refill before playing on
     } else if (adjust > 0) {
         r->dropped++;
     } else if (adjust < 0) {

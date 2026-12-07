@@ -803,9 +803,11 @@ class AudioSource:
         rate: the rate of what you `write`, 8000 to 48000 Hz.
         channels: what you `write`, 1 or 2.
         buffer_ms: how much audio to hold ahead of the stream, 50 to 5000.
-            More rides out longer gaps between writes; the receiver hears
-            it later. The default depends on the board: 500 where there is
-            PSRAM, 250 otherwise.
+            More rides out longer gaps between writes, such as a garbage
+            collection; the receiver hears it later. The default depends on
+            the board: 750 where there is PSRAM, 250 otherwise. If writes
+            stop for longer, the receiver hears silence, and the audio
+            carries on once 50 ms are back.
     """
 
     connected: bool
