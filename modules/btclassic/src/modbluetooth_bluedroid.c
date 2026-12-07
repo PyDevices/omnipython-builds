@@ -42,6 +42,7 @@
 #include "esp_gatt_common_api.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 
 #include "btclassic.h"
 
@@ -51,6 +52,7 @@
 #define MAX_CCCD 32
 #define MAX_NAME 32
 #define WAIT_MS 1000
+#define CONNECT_TRIES 3   // attempts per connect whose link fails as it's made
 #define DEFAULT_MTU 256
 
 #define WRITE_FIFO 16
@@ -115,6 +117,9 @@ static struct {
     volatile bool connecting;
     esp_bd_addr_t connecting_bda;
     uint8_t connecting_type;
+    uint8_t connect_tries;
+    esp_ble_gatt_creat_conn_params_t connect_p;
+    esp_ble_conn_params_t connect_cp;
     esp_timer_handle_t scan_timer;
     esp_timer_handle_t conn_timer;
     // Pairing settings, applied whenever BLE starts.
@@ -131,6 +136,29 @@ static struct {
 // Bluedroid's own cancel for a pending connection: ESP-IDF's API has none.
 // It posts a message to Bluedroid's task, as the API calls do.
 extern void BTA_GATTC_CancelOpen(uint8_t client_if, uint8_t *remote_bda, bool is_direct);
+
+// Wi-Fi and Bluetooth take turns on one radio. With Wi-Fi's power saving off
+// (WIFI_PS_NONE) Wi-Fi keeps the radio through Bluetooth's turns, and on the
+// ESP32-S31 a connection request then takes seconds to reach the peripheral,
+// or never does. So while a connection is pending, Wi-Fi with power saving
+// off gets the lightest (WIFI_PS_MIN_MODEM), and goes back to none once the
+// link is up or the attempt ends. Only for the connect: Classic audio, for
+// one, keeps Wi-Fi answering best with power saving off.
+static bool wifi_held;
+
+static void connect_pending(bool on) {
+    b.connecting = on;
+    wifi_ps_type_t ps;
+    if (on && !wifi_held && esp_wifi_get_ps(&ps) == ESP_OK && ps == WIFI_PS_NONE) {
+        wifi_held = esp_wifi_set_ps(WIFI_PS_MIN_MODEM) == ESP_OK;
+    } else if (!on && wifi_held) {
+        wifi_held = false;
+        // Unless something else chose a power saving meanwhile.
+        if (esp_wifi_get_ps(&ps) == ESP_OK && ps == WIFI_PS_MIN_MODEM) {
+            esp_wifi_set_ps(WIFI_PS_NONE);
+        }
+    }
+}
 
 typedef struct _mp_bluetooth_bluedroid_root_pointers_t {
     mp_gatts_db_t gatts_db;
@@ -500,7 +528,7 @@ static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble
                 c->addr_type = param->connect.ble_addr_type;
             }
             if (!central && b.connecting && memcmp(b.connecting_bda, param->connect.remote_bda, 6) == 0) {
-                b.connecting = false;
+                connect_pending(false);
                 esp_timer_stop(b.conn_timer);
             }
             mp_bluetooth_gap_on_connected_disconnected(central ? MP_BLUETOOTH_IRQ_CENTRAL_CONNECT : MP_BLUETOOTH_IRQ_PERIPHERAL_CONNECT,
@@ -592,7 +620,13 @@ static void gattc_cb(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble
             } else {
                 b.open = -1;
                 if (b.connecting && memcmp(b.connecting_bda, param->open.remote_bda, 6) == 0) {
-                    b.connecting = false;
+                    // The link came up and fell at once, its first packets
+                    // lost (0x3e, as when Wi-Fi had the radio), or didn't come
+                    // up at all. Try again while the caller's time lasts.
+                    if (++b.connect_tries < CONNECT_TRIES && esp_ble_gattc_enh_open(b.gattc_if, &b.connect_p) == ESP_OK) {
+                        break;
+                    }
+                    connect_pending(false);
                     esp_timer_stop(b.conn_timer);
                     connect_failed(param->open.remote_bda, b.connecting_type);
                 }
@@ -680,7 +714,7 @@ static void scan_timeout(void *arg) {
 
 static void connect_timeout(void *arg) {
     if (b.connecting) {
-        b.connecting = false;
+        connect_pending(false);
         BTA_GATTC_CancelOpen(b.gattc_if, b.connecting_bda, true);
         connect_failed(b.connecting_bda, b.connecting_type);
     }
@@ -803,7 +837,7 @@ int mp_bluetooth_deinit(void) {
         esp_ble_gap_stop_scanning();
     }
     if (b.connecting) {
-        b.connecting = false;
+        connect_pending(false);
         BTA_GATTC_CancelOpen(b.gattc_if, b.connecting_bda, true);
     }
     #endif
@@ -1335,32 +1369,36 @@ int mp_bluetooth_gap_peripheral_connect(uint8_t addr_type, const uint8_t *addr, 
         // The controller can't scan while it opens a connection here.
         mp_bluetooth_gap_scan_stop();
     }
-    esp_ble_conn_params_t cp = {
+    // Kept in `b` for another attempt (ESP_GATTC_OPEN_EVT).
+    esp_ble_conn_params_t *cp = &b.connect_cp;
+    *cp = (esp_ble_conn_params_t) {
         .scan_interval = 0x10,
         .scan_window = 0x10,
         .latency = 0,
         .supervision_timeout = 400,     // 4 s
     };
-    esp_ble_gatt_creat_conn_params_t p = {
+    esp_ble_gatt_creat_conn_params_t *p = &b.connect_p;
+    *p = (esp_ble_gatt_creat_conn_params_t) {
         .remote_addr_type = addr_type,
         .is_direct = true,
         .is_aux = false,
         .own_addr_type = b.own_type,
     };
-    memcpy(p.remote_bda, addr, 6);
+    memcpy(p->remote_bda, addr, 6);
     if (min_conn_interval_us > 0 || max_conn_interval_us > 0) {
         int32_t lo = (min_conn_interval_us > 0 ? min_conn_interval_us : max_conn_interval_us) / 1250;
         int32_t hi = (max_conn_interval_us > 0 ? max_conn_interval_us : min_conn_interval_us) / 1250;
-        cp.interval_min = lo < 6 ? 6 : (lo > 0xc80 ? 0xc80 : lo);
-        cp.interval_max = hi < cp.interval_min ? cp.interval_min : (hi > 0xc80 ? 0xc80 : hi);
-        p.phy_mask = ESP_BLE_PHY_1M_PREF_MASK;
-        p.phy_1m_conn_params = &cp;
+        cp->interval_min = lo < 6 ? 6 : (lo > 0xc80 ? 0xc80 : lo);
+        cp->interval_max = hi < cp->interval_min ? cp->interval_min : (hi > 0xc80 ? 0xc80 : hi);
+        p->phy_mask = ESP_BLE_PHY_1M_PREF_MASK;
+        p->phy_1m_conn_params = cp;
     }
     memcpy(b.connecting_bda, addr, 6);
     b.connecting_type = addr_type;
-    b.connecting = true;
-    if (esp_ble_gattc_enh_open(b.gattc_if, &p) != ESP_OK) {
-        b.connecting = false;
+    b.connect_tries = 0;
+    connect_pending(true);
+    if (esp_ble_gattc_enh_open(b.gattc_if, p) != ESP_OK) {
+        connect_pending(false);
         return MP_EIO;
     }
     if (duration_ms > 0) {
