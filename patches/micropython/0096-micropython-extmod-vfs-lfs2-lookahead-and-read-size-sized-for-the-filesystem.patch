@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 00:00:00 -0600
+Subject: [PATCH] extmod/vfs_lfsx: size littlefs v2's lookahead and read size
+ for the filesystem.
+
+A write to a nearly full littlefs v2 filesystem could hold the
+interpreter for most of a minute, long enough to starve a Bluetooth
+audio stream fed from Python. littlefs finds free blocks through a
+lookahead buffer, one bit per block. When the blocks it covers are used
+up, it walks the whole filesystem to fill it again. The default 32
+bytes cover 256 blocks, 1 MB of 4 KB blocks, so once a 24 MB filesystem
+was nearly full almost every block written cost a walk of the whole
+filesystem: one 48 KB write took 58 s on an ESP32-S31.
+
+With lookahead left at its new default of 0, the buffer covers every
+block, up to MICROPY_VFS_LFS2_LOOKAHEAD_MAX (1024 bytes, 8192 blocks),
+so a pass needs one walk. That brought the same write to 3 s.
+
+Each walk was slow too. It reads directory tags one small read at a
+time, and each read costs far more than the bytes it moves, so with
+readsize left at its new default of 0 littlefs reads 256 bytes at a
+time (MICROPY_VFS_LFS2_READ_SIZE). That made a walk of the same
+filesystem 14,476 reads in 1.4 s before and 5,086 in 0.65 s after, and
+the write 1.7 s. A bigger cache with 32-byte reads made no difference.
+
+inline_max stays at what the old 32-byte reads gave, so small files
+are stored as before and older firmware reads everything this writes.
+The read size and the lookahead buffer are not part of the filesystem
+on flash: an existing filesystem mounts as it is. An explicit readsize
+or lookahead is used as given. littlefs v1 keeps its 32 for both.
+
+What it costs: the lookahead buffer is the block count / 8 bytes (64
+for a 2 MB filesystem of 4 KB blocks, 768 for 24 MB); with progsize 32
+the two caches grow from 128 to 1024 bytes each, and each open file's
+cache the same.
+
+Based-on: micropython b9620707e (v1.30.0-preview-322)
+---
+ docs/library/vfs.rst |   18 ++++++++++++++++--
+ extmod/vfs_lfs.c     |   19 +++++++++++++++++--
+ extmod/vfs_lfsx.c    |   34 ++++++++++++++++++++++++++++++++--
+ 3 files changed, 65 insertions(+), 6 deletions(-)
+
+diff --git a/docs/library/vfs.rst b/docs/library/vfs.rst
+--- a/docs/library/vfs.rst
++++ b/docs/library/vfs.rst
+@@ -79,7 +79,7 @@
+     .. note:: There are reports of littlefs v1 failing in certain situations,
+               for details see `littlefs issue 347`_.
+ 
+-.. class:: VfsLfs2(block_dev, readsize=32, progsize=32, lookahead=32, mtime=True)
++.. class:: VfsLfs2(block_dev, readsize=0, progsize=32, lookahead=0, mtime=True)
+ 
+     Create a filesystem object that uses the `littlefs v2 filesystem format`_.
+     Storage of the littlefs filesystem is provided by *block_dev*, which must
+@@ -94,9 +94,23 @@
+     transparently to existing files once they are opened for writing.  When *mtime*
+     is enabled `os.stat` on files without timestamps will return 0 for the timestamp.
+ 
++    *readsize* is the smallest read littlefs makes, in bytes. The default, 0,
++    reads 256 bytes at a time, or the block size if that is smaller, which
++    keeps the number of reads low when littlefs walks the filesystem. The
++    read and write cache is 4 times the larger of *readsize* and *progsize*.
++
++    *lookahead* is the size in bytes of the buffer littlefs keeps of which
++    blocks are free, one bit per block. When the blocks it covers run out,
++    littlefs walks the whole filesystem to fill it again, so a buffer too small
++    for the filesystem makes writes slow as the filesystem fills. The default,
++    0, sizes it to cover every block, up to 1024 bytes (8192 blocks).
++
++    Neither is stored on the filesystem, so an existing filesystem mounts
++    whatever they are.
++
+     See :ref:`filesystem` for more information.
+ 
+-    .. staticmethod:: mkfs(block_dev, readsize=32, progsize=32, lookahead=32)
++    .. staticmethod:: mkfs(block_dev, readsize=0, progsize=32, lookahead=0)
+ 
+         Build a Lfs2 filesystem on *block_dev*.
+ 
+diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
+--- a/extmod/vfs_lfs.c
++++ b/extmod/vfs_lfs.c
+@@ -37,9 +37,11 @@
+ 
+ static const mp_arg_t lfs_make_allowed_args[] = {
+     { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
+-    { MP_QSTR_readsize, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 32} },
++    // 0 picks the size for readsize and lookahead: see init_config in
++    // vfs_lfsx.c.
++    { MP_QSTR_readsize, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0} },
+     { MP_QSTR_progsize, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 32} },
+-    { MP_QSTR_lookahead, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 32} },
++    { MP_QSTR_lookahead, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0} },
+     { MP_QSTR_mtime, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true} },
+ };
+ 
+@@ -102,6 +104,19 @@
+ #define MP_TYPE_VFS_LFSx mp_type_vfs_lfs2
+ #define MP_TYPE_VFS_LFSx_(s) mp_type_vfs_lfs2##s
+ 
++// The read size, in bytes, picked when readsize is 0. The read and write
++// cache is 4 times the larger of the read and program sizes: each mounted
++// filesystem holds two caches and each open file one.
++#ifndef MICROPY_VFS_LFS2_READ_SIZE
++#define MICROPY_VFS_LFS2_READ_SIZE (256)
++#endif
++
++// The largest lookahead buffer, in bytes, picked when lookahead is 0. 1024
++// bytes cover 8192 blocks, a 32 MB filesystem of 4 KB blocks.
++#ifndef MICROPY_VFS_LFS2_LOOKAHEAD_MAX
++#define MICROPY_VFS_LFS2_LOOKAHEAD_MAX (1024)
++#endif
++
+ // Attribute ids for lfs2_attr.type.
+ #define LFS_ATTR_MTIME (1) // 64-bit little endian, nanoseconds since 1970/1/1
+ 
+diff --git a/extmod/vfs_lfsx.c b/extmod/vfs_lfsx.c
+--- a/extmod/vfs_lfsx.c
++++ b/extmod/vfs_lfsx.c
+@@ -87,19 +87,49 @@
+     int bc = MP_VFS_LFSx(dev_ioctl)(config, MP_BLOCKDEV_IOCTL_BLOCK_COUNT, 0, true); // get block count
+     self->blockdev.block_size = bs;
+ 
+-    config->read_size = read_size;
+     config->prog_size = prog_size;
+     config->block_size = bs;
+     config->block_count = bc;
+ 
+     #if LFS_BUILD_VERSION == 1
++    if (read_size == 0) {
++        read_size = 32;
++    }
++    if (lookahead == 0) {
++        lookahead = 32;
++    }
++    config->read_size = read_size;
+     config->lookahead = lookahead;
+     config->read_buffer = m_new(uint8_t, config->read_size);
+     config->prog_buffer = m_new(uint8_t, config->prog_size);
+     config->lookahead_buffer = m_new(uint8_t, config->lookahead / 8);
+     #else
+     config->block_cycles = 100;
+-    config->cache_size = MIN(config->block_size, (4 * MAX(read_size, prog_size)));
++    // Files up to the size the cache had with the old default readsize of 32
++    // stay inline in their directory, so the filesystem on flash is laid out
++    // as before and firmware with that smaller cache still reads every file.
++    config->cache_size = MIN(config->block_size, (4 * MAX(read_size ? read_size : 32, prog_size)));
++    config->inline_max = MIN(MIN(config->cache_size, config->block_size / 8), LFSx_MACRO(_ATTR_MAX));
++    if (read_size == 0) {
++        // Walking the filesystem, which littlefs does to find free blocks,
++        // reads directory tags one small read at a time, and each read costs
++        // far more than the bytes it moves. On an ESP32-S31 with 24 MB nearly
++        // full, 32-byte reads made 14,476 reads and took 1.4 s for one walk;
++        // 256-byte reads made 5,086 and took 0.65 s.
++        read_size = MIN(MICROPY_VFS_LFS2_READ_SIZE, config->block_size);
++        config->cache_size = MIN(config->block_size, (4 * MAX(read_size, prog_size)));
++    }
++    config->read_size = read_size;
++    if (lookahead == 0) {
++        // Each bit of the lookahead buffer is one block. Once the blocks it
++        // covers are used up, littlefs walks the whole filesystem to find
++        // free ones, so a buffer that covers every block makes that walk once
++        // per pass over the filesystem. With the old 32 bytes, a nearly full
++        // filesystem walked again for almost every block it wrote. Cover the
++        // whole filesystem, up to MICROPY_VFS_LFS2_LOOKAHEAD_MAX bytes.
++        lookahead = (bc + 63) / 64 * 8;
++        lookahead = MAX(32, MIN(lookahead, MICROPY_VFS_LFS2_LOOKAHEAD_MAX));
++    }
+     config->lookahead_size = lookahead;
+     config->read_buffer = m_new(uint8_t, config->cache_size);
+     config->prog_buffer = m_new(uint8_t, config->cache_size);
