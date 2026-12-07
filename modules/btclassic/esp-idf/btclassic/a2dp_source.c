@@ -28,6 +28,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "nvs.h"
 
 #include "btc_bluedroid.h"
@@ -35,6 +36,28 @@
 static const char *TAG = "btclassic";
 
 static uint32_t write_room(void);
+
+// Wi-Fi and Bluetooth take turns on one radio, and with Wi-Fi's power saving
+// off (WIFI_PS_NONE) Wi-Fi keeps it through Bluetooth's turns: a receiver
+// lost about 70 ms of audio once or twice a second, with the ring full the
+// whole time. So while the stream runs, Wi-Fi with power saving off gets the
+// lightest (WIFI_PS_MIN_MODEM), which brought the losses down to what the
+// receiver had with Wi-Fi off; it goes back to none when the stream stops.
+// Replies over Wi-Fi are slower meanwhile.
+static bool wifi_held;
+
+static void hold_wifi(bool on) {
+    wifi_ps_type_t ps;
+    if (on && !wifi_held && esp_wifi_get_ps(&ps) == ESP_OK && ps == WIFI_PS_NONE) {
+        wifi_held = esp_wifi_set_ps(WIFI_PS_MIN_MODEM) == ESP_OK;
+    } else if (!on && wifi_held) {
+        wifi_held = false;
+        // Unless something else chose a power saving meanwhile.
+        if (esp_wifi_get_ps(&ps) == ESP_OK && ps == WIFI_PS_MIN_MODEM) {
+            esp_wifi_set_ps(WIFI_PS_NONE);
+        }
+    }
+}
 
 #define MIN_RING_FRAMES 4096
 // What the reader plays on from after running dry: 50 ms at 48 kHz.
@@ -200,6 +223,7 @@ static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
                 s.text[BTC_SOURCE_PEER_NAME][0] = 0;
                 BTC_UNLOCK();
                 btc_ring_restart(&s.ring);
+                hold_wifi(false);
                 mark(BTC_CHANGED_CONNECTION | BTC_CHANGED_STREAM | BTC_CHANGED_FORMAT | BTC_CHANGED_PEER);
             }
             break;
@@ -209,6 +233,7 @@ static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
             BTC_LOCK();
             s.streaming = streaming;
             BTC_UNLOCK();
+            hold_wifi(streaming);
             mark(BTC_CHANGED_STREAM);
             break;
         }
@@ -554,6 +579,7 @@ void btc_source_stop(void) {
         ESP_LOGW(TAG, "source: A2DP is slow to stop");
     }
     avrcp_stop();
+    hold_wifi(false);
     btc_radio_profile(BTC_PROFILE_SOURCE, false, 0);
     // Bluedroid's encoder task may still be in the data callback.
     vTaskDelay(pdMS_TO_TICKS(50));

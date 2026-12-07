@@ -797,6 +797,10 @@ class AudioSource:
     `AudioSource` takes over the running one.
 
     SBC is the only codec. AAC needs ESP-IDF 6.1, and isn't offered yet.
+    On the ESP32, Wi-Fi and Bluetooth share one radio. While the stream
+    runs, Wi-Fi with power saving off is given the lightest power saving,
+    or it would hold the radio through Bluetooth's turns and the receiver
+    would lose audio. Replies over Wi-Fi are a little slower meanwhile.
 
     Args:
         bt: the radio, `Bluetooth()`. It is turned on if it's off.
