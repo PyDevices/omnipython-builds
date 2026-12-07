@@ -5,7 +5,7 @@
 #
 # This workflow publishes nothing. It builds every cell, checks the files and
 # keeps them as a run artifact (14 days). Run it by hand under Actions >
-# Release firmware > Run workflow, or let it run every Monday: that run keeps
+# Release firmware > Run workflow (name some cells to build just those), or let it run every Monday: that run keeps
 # the caches warm and says the week an upstream pin moves and a board stops
 # building. Changes to the recipe run the same builds on their pull request.
 #
@@ -39,6 +39,10 @@ on:
         type: boolean
       omnipython-lvgl-ref:
         description: omnipython-lvgl branch, tag or full 40-character commit for every LVGL build (left empty, it takes the commit DEPENDENCIES.lock pins)
+        default: ''
+        type: string
+      cells:
+        description: Build only these cells, as a comma list of ids such as mp-esp32-pico,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
         default: ''
         type: string
   schedule:
@@ -83,12 +87,25 @@ jobs:
       # the whole set for anything else in release_firmware.py or this workflow.
       # A manual or weekly run, or a base git can't find, builds the whole set.
       - uses: actions/checkout@v7
+      # A manual run that names its cells builds just those, so a fix can be
+      # tried on one board without waiting for the whole set.
       - name: Scope
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
+          CELLS: ${{ inputs.cells }}
+          DRAFT: ${{ inputs.draft_release }}
+        run: |
+          if [ -n "$CELLS" ]; then
+            if [ "$DRAFT" = "true" ]; then
+              echo "::error::A draft needs the whole set: leave cells empty."
+              exit 1
+            fi
+            { echo "build=true"; echo "full=false"; echo "only=$CELLS"; } | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
+          fi
       - name: The checks themselves pass
         run: PYTHONPATH=tests python3 -m unittest test_release_firmware test_stage_firmware_page test_ci_scope -v
       - name: Which cells this run builds
