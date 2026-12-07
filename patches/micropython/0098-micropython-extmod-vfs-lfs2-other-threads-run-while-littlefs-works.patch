@@ -1,0 +1,304 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 00:00:00 -0600
+Subject: [PATCH] extmod/vfs_lfs: other threads run while littlefs works on
+ a native block device.
+
+On a large littlefs filesystem that is nearly full, finding free blocks
+walks the whole filesystem: on a 24 MB one on an ESP32-S31 about 300 ms
+even with reads through the cache, and a 48 KB write about 1 s. All of
+it ran with the GIL held, so a thread feeding a Bluetooth audio stream
+starved and the stream dropped out.
+
+littlefs is now built with LFS2_THREADSAFE on the esp32 port, and a
+VfsLfs2 on a block device that the port implements in C (an
+esp32.Partition with 4 KB blocks) runs littlefs without the GIL: a port
+hook, mp_vfs_lfs2_native_bdev(), hands littlefs C read, program and
+erase calls instead of the Python methods. Each filesystem has a lock
+that littlefs takes for every call, so one thread at a time is inside
+it. The thread holding the lock never waits for the GIL: it releases
+the GIL before taking the lock and takes it back after letting go. A
+call made while the heap is locked, as when a finaliser closes a file
+during a collection, keeps the GIL and only takes the lock. A block
+device written in Python keeps the GIL throughout, as before.
+
+A relative path is now joined into a new string rather than into the
+filesystem's current-directory buffer, which another thread could
+change while littlefs walks it. esp32.Partition's mapped read windows
+get a lock of their own, since littlefs reads them without the GIL.
+
+Based-on: micropython b9620707e (v1.30.0-preview-322)
+---
+ extmod/vfs_lfs.c               |  8 ++++
+ extmod/vfs_lfs.h               | 14 +++++++
+ extmod/vfs_lfsx.c              | 90 ++++++++++++++++++++++++++++++++++++++++++
+ ports/esp32/esp32_common.cmake |  1 +
+ ports/esp32/esp32_partition.c  | 49 ++++++++++++++++++++++-
+ 5 files changed, 161 insertions(+), 1 deletion(-)
+
+diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
+--- a/extmod/vfs_lfs.c
++++ b/extmod/vfs_lfs.c
+@@ -32,6 +32,8 @@
+ #include "shared/timeutils/timeutils.h"
+ #include "extmod/vfs.h"
+ #include "extmod/vfs_lfs.h"
++#include "py/gc.h"
++#include "py/mpthread.h"
+ 
+ enum { LFS_MAKE_ARG_bdev, LFS_MAKE_ARG_readsize, LFS_MAKE_ARG_progsize, LFS_MAKE_ARG_lookahead, LFS_MAKE_ARG_mtime };
+ 
+@@ -127,6 +129,12 @@ typedef struct _mp_obj_vfs_lfs2_t {
+     vstr_t cur_dir;
+     struct lfs2_config config;
+     lfs2_t lfs;
++    #if defined(LFS2_THREADSAFE)
++    const mp_vfs_lfs2_native_t *native; // NULL for a block device written in Python
++    void *native_ctx;
++    mp_thread_mutex_t lock; // held by the thread inside littlefs
++    bool gil_released; // whether that thread let go of the GIL
++    #endif
+ } mp_obj_vfs_lfs2_t;
+ 
+ typedef struct _mp_obj_vfs_lfs2_file_t {
+diff --git a/extmod/vfs_lfs.h b/extmod/vfs_lfs.h
+--- a/extmod/vfs_lfs.h
++++ b/extmod/vfs_lfs.h
+@@ -36,4 +36,18 @@ extern const mp_obj_type_t mp_type_vfs_lfs2;
+ extern const mp_obj_type_t mp_type_vfs_lfs2_fileio;
+ extern const mp_obj_type_t mp_type_vfs_lfs2_textio;
+ 
++#if defined(LFS2_THREADSAFE)
++// A block device that littlefs can use without the GIL: each call takes the
++// context the port handed out, and returns 0 or a negative errno. A port
++// built with LFS2_THREADSAFE provides mp_vfs_lfs2_native_bdev(), which
++// returns these calls for a block device it implements in C, or NULL.
++typedef struct _mp_vfs_lfs2_native_t {
++    int (*read)(void *ctx, uint32_t block, uint32_t off, void *buf, size_t len);
++    int (*prog)(void *ctx, uint32_t block, uint32_t off, const void *buf, size_t len);
++    int (*erase)(void *ctx, uint32_t block);
++} mp_vfs_lfs2_native_t;
++
++const mp_vfs_lfs2_native_t *mp_vfs_lfs2_native_bdev(mp_obj_t bdev, void **ctx);
++#endif
++
+ #endif // MICROPY_INCLUDED_EXTMOD_VFS_LFS_H
+diff --git a/extmod/vfs_lfsx.c b/extmod/vfs_lfsx.c
+--- a/extmod/vfs_lfsx.c
++++ b/extmod/vfs_lfsx.c
+@@ -68,6 +68,73 @@ static int MP_VFS_LFSx(dev_sync)(const struct LFSx_API (config) * c) {
+     return MP_VFS_LFSx(dev_ioctl)(c, MP_BLOCKDEV_IOCTL_SYNC, 0, false);
+ }
+ 
++#if LFS_BUILD_VERSION == 2 && defined(LFS2_THREADSAFE)
++
++#if !MICROPY_PY_THREAD_GIL
++#error "LFS2_THREADSAFE needs MICROPY_PY_THREAD_GIL"
++#endif
++
++// On a block device implemented in C, littlefs runs without the GIL, so a
++// large filesystem's walk for free blocks, which takes hundreds of ms when
++// nearly full, doesn't stop other Python threads. Each filesystem has a lock
++// that littlefs takes for each call, so only one thread is inside it at a
++// time. The thread holding that lock never waits for the GIL: it lets go of
++// the GIL before taking the lock and takes the GIL back after releasing it.
++// While the heap is locked, as when a finaliser closes a file during a
++// collection, the thread keeps the GIL and only takes the lock.
++
++#define MP_VFS_LFSx_FROM_CONFIG(c) ((MP_OBJ_VFS_LFSx *)((char *)(c) - offsetof(MP_OBJ_VFS_LFSx, config)))
++
++static int MP_VFS_LFSx(native_read)(const struct LFSx_API (config) * c, LFSx_API(block_t) block, LFSx_API(off_t) off, void *buffer, LFSx_API(size_t) size) {
++    MP_OBJ_VFS_LFSx *self = MP_VFS_LFSx_FROM_CONFIG(c);
++    return self->native->read(self->native_ctx, block, off, buffer, size);
++}
++
++static int MP_VFS_LFSx(native_prog)(const struct LFSx_API (config) * c, LFSx_API(block_t) block, LFSx_API(off_t) off, const void *buffer, LFSx_API(size_t) size) {
++    MP_OBJ_VFS_LFSx *self = MP_VFS_LFSx_FROM_CONFIG(c);
++    return self->native->prog(self->native_ctx, block, off, buffer, size);
++}
++
++static int MP_VFS_LFSx(native_erase)(const struct LFSx_API (config) * c, LFSx_API(block_t) block) {
++    MP_OBJ_VFS_LFSx *self = MP_VFS_LFSx_FROM_CONFIG(c);
++    return self->native->erase(self->native_ctx, block);
++}
++
++static int MP_VFS_LFSx(native_sync)(const struct LFSx_API (config) * c) {
++    (void)c;
++    return 0;
++}
++
++static int MP_VFS_LFSx(lock)(const struct LFSx_API (config) * c) {
++    MP_OBJ_VFS_LFSx *self = MP_VFS_LFSx_FROM_CONFIG(c);
++    if (self->native == NULL) {
++        // littlefs calls back into Python, so the GIL stays held throughout.
++        return 0;
++    }
++    bool release = !gc_is_locked();
++    if (release) {
++        MP_THREAD_GIL_EXIT();
++    }
++    mp_thread_mutex_lock(&self->lock, 1);
++    self->gil_released = release;
++    return 0;
++}
++
++static int MP_VFS_LFSx(unlock)(const struct LFSx_API (config) * c) {
++    MP_OBJ_VFS_LFSx *self = MP_VFS_LFSx_FROM_CONFIG(c);
++    if (self->native == NULL) {
++        return 0;
++    }
++    bool released = self->gil_released;
++    mp_thread_mutex_unlock(&self->lock);
++    if (released) {
++        MP_THREAD_GIL_ENTER();
++    }
++    return 0;
++}
++
++#endif
++
+ static void MP_VFS_LFSx(init_config)(MP_OBJ_VFS_LFSx * self, mp_obj_t bdev, size_t read_size, size_t prog_size, size_t lookahead) {
+     self->blockdev.flags = MP_BLOCKDEV_FLAG_FREE_OBJ;
+     mp_vfs_blockdev_init(&self->blockdev, bdev);
+@@ -82,6 +149,19 @@ static void MP_VFS_LFSx(init_config)(MP_OBJ_VFS_LFSx * self, mp_obj_t bdev, size
+     config->erase = MP_VFS_LFSx(dev_erase);
+     config->sync = MP_VFS_LFSx(dev_sync);
+ 
++    #if LFS_BUILD_VERSION == 2 && defined(LFS2_THREADSAFE)
++    self->native = mp_vfs_lfs2_native_bdev(bdev, &self->native_ctx);
++    mp_thread_mutex_init(&self->lock);
++    config->lock = MP_VFS_LFSx(lock);
++    config->unlock = MP_VFS_LFSx(unlock);
++    if (self->native != NULL) {
++        config->read = MP_VFS_LFSx(native_read);
++        config->prog = MP_VFS_LFSx(native_prog);
++        config->erase = MP_VFS_LFSx(native_erase);
++        config->sync = MP_VFS_LFSx(native_sync);
++    }
++    #endif
++
+     MP_VFS_LFSx(dev_ioctl)(config, MP_BLOCKDEV_IOCTL_INIT, 1, false); // initialise block device
+     int bs = MP_VFS_LFSx(dev_ioctl)(config, MP_BLOCKDEV_IOCTL_BLOCK_SIZE, 0, true); // get block size
+     int bc = MP_VFS_LFSx(dev_ioctl)(config, MP_BLOCKDEV_IOCTL_BLOCK_COUNT, 0, true); // get block count
+@@ -148,9 +228,19 @@ const char *MP_VFS_LFSx(make_path)(MP_OBJ_VFS_LFSx * self, mp_obj_t path_in) {
+     if (path[0] != '/') {
+         size_t l = vstr_len(&self->cur_dir);
+         if (l > 0) {
++            #if LFS_BUILD_VERSION == 2 && defined(LFS2_THREADSAFE)
++            // Another thread can run while littlefs walks this path, and
++            // may build its own path in cur_dir, so this one gets a copy.
++            vstr_t joined;
++            vstr_init(&joined, l + strlen(path) + 1);
++            vstr_add_strn(&joined, vstr_str(&self->cur_dir), l);
++            vstr_add_str(&joined, path);
++            path = vstr_null_terminated_str(&joined);
++            #else
+             vstr_add_str(&self->cur_dir, path);
+             path = vstr_null_terminated_str(&self->cur_dir);
+             self->cur_dir.len = l;
++            #endif
+         }
+     }
+     return path;
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -285,6 +285,7 @@ target_compile_definitions(${MICROPY_TARGET} PUBLIC
+     FFCONF_H=\"${MICROPY_OOFATFS_DIR}/ffconf.h\"
+     LFS1_NO_MALLOC LFS1_NO_DEBUG LFS1_NO_WARN LFS1_NO_ERROR LFS1_NO_ASSERT
+     LFS2_NO_MALLOC LFS2_NO_DEBUG LFS2_NO_WARN LFS2_NO_ERROR LFS2_NO_ASSERT
++    LFS2_THREADSAFE
+ )
+ 
+ # Disable some warnings to keep the build output clean.
+diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
+--- a/ports/esp32/esp32_partition.c
++++ b/ports/esp32/esp32_partition.c
+@@ -30,10 +30,12 @@
+ #include "py/mperrno.h"
+ #include "py/mphal.h"
+ #include "extmod/vfs.h"
++#include "extmod/vfs_lfs.h"
+ #include "modesp32.h"
+ #include "esp_ota_ops.h"
+ #include "esp_flash.h"
+ #include "spi_flash_mmap.h"
++#include <sys/lock.h>
+ 
+ // esp_partition_read and esp_partition_write can operate on arbitrary bytes
+ // but esp_partition_erase_range operates on 4k blocks.  The default block size
+@@ -92,6 +94,8 @@ typedef struct _esp32_partition_window_t {
+ 
+ static esp32_partition_window_t esp32_partition_windows[MAPPED_WINDOWS_MAX];
+ static uint32_t esp32_partition_window_clock;
++// littlefs reads without the GIL, so the windows have a lock of their own.
++static _lock_t esp32_partition_window_lock;
+ static int esp32_partition_window_budget = -1; // windows that may be mapped at once
+ 
+ static int esp32_partition_window_budget_get(void) {
+@@ -106,7 +110,7 @@ static int esp32_partition_window_budget_get(void) {
+ 
+ // Copy len bytes from flash address addr. Returns false, having copied
+ // nothing that the caller can't read again, if a window can't be mapped.
+-static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len) {
++static bool esp32_partition_read_mapped_locked(uint32_t addr, uint8_t *buf, size_t len) {
+     int windows = esp32_partition_window_budget_get();
+     if (windows == 0) {
+         return false;
+@@ -154,6 +158,13 @@ static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len)
+     return true;
+ }
+ 
++static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len) {
++    _lock_acquire(&esp32_partition_window_lock);
++    bool ok = esp32_partition_read_mapped_locked(addr, buf, len);
++    _lock_release(&esp32_partition_window_lock);
++    return ok;
++}
++
+ #endif // MICROPY_HW_PARTITION_READ_MAPPED
+ 
+ static esp_err_t esp32_partition_read(const esp_partition_t *part, uint32_t offset, void *buf, size_t len) {
+@@ -401,6 +412,42 @@ static mp_obj_t esp32_partition_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(esp32_partition_ioctl_obj, esp32_partition_ioctl);
+ 
++#if defined(LFS2_THREADSAFE)
++// littlefs on a Partition with 4 KB blocks reads, writes and erases through
++// these, without the GIL; see vfs_lfsx.c.
++static int esp32_partition_native_read(void *ctx, uint32_t block, uint32_t off, void *buf, size_t len) {
++    uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
++    return esp32_partition_read(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
++}
++
++static int esp32_partition_native_prog(void *ctx, uint32_t block, uint32_t off, const void *buf, size_t len) {
++    uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
++    return esp_partition_write(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
++}
++
++static int esp32_partition_native_erase(void *ctx, uint32_t block) {
++    uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES;
++    return esp_partition_erase_range(ctx, addr, NATIVE_BLOCK_SIZE_BYTES) == ESP_OK ? 0 : -MP_EIO;
++}
++
++static const mp_vfs_lfs2_native_t esp32_partition_native = {
++    .read = esp32_partition_native_read,
++    .prog = esp32_partition_native_prog,
++    .erase = esp32_partition_native_erase,
++};
++
++const mp_vfs_lfs2_native_t *mp_vfs_lfs2_native_bdev(mp_obj_t bdev, void **ctx) {
++    if (mp_obj_is_type(bdev, &esp32_partition_type)) {
++        esp32_partition_obj_t *self = MP_OBJ_TO_PTR(bdev);
++        if (self->block_size == NATIVE_BLOCK_SIZE_BYTES) {
++            *ctx = (void *)self->part;
++            return &esp32_partition_native;
++        }
++    }
++    return NULL;
++}
++#endif
++
+ static mp_obj_t esp32_partition_set_boot(mp_obj_t self_in) {
+     esp32_partition_obj_t *self = MP_OBJ_TO_PTR(self_in);
+     check_esp_err(esp_ota_set_boot_partition(self->part));

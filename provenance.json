@@ -289,6 +289,9 @@
   },
   "0097-micropython-esp32-partition-reads-data-through-the-cache.patch": {
    "sha256": "a7524b8d97823e1dc0ef4952fb21283938fd1d658ae2bfbbe9565651a58855c7"
+  },
+  "0098-micropython-extmod-vfs-lfs2-other-threads-run-while-littlefs-works.patch": {
+   "sha256": "e798c420ce2e4bf081ecf8e4a93e17a1b6affef360090f81d280587cff19a60b"
   }
  },
  "tinyusb_patches": {
