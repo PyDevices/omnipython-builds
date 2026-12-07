@@ -175,7 +175,12 @@ def main():
         enc = None
         gc.collect()        # the last encoder's scratch goes before the next one's
         enc = pngio.PngEncoder(level=level)
+        before = gc.mem_free()
         enc.encode(ui, 480, 270)
+        gc.collect()
+        held = before - gc.mem_free()
+        print("level %d: the encoder, still referenced, holds %d bytes" % (level, held))
+        assert held < 4096, "an encoder keeps its scratch after encode returns"
         t = ticks()
         png = enc.encode(ui, 480, 270)
         ms = ticks() - t
