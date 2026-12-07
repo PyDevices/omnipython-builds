@@ -1,14 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 00:00:00 -0600
-Subject: [PATCH] extmod/vfs_lfs: other threads run while littlefs works on
- a native block device.
+Subject: [PATCH] extmod/vfs_lfs: other threads run while littlefs works on a
+ native block device.
 
 On a large littlefs filesystem that is nearly full, finding free blocks
-walks the whole filesystem: on a 24 MB one on an ESP32-S31 about 300 ms
-even with reads through the cache, and a 48 KB write about 1 s. All of
-it ran with the GIL held, so a thread feeding a Bluetooth audio stream
-starved and the stream dropped out.
+walks the whole filesystem: on a 24 MB one on an ESP32-S31 a 48 KB write
+spends about 1 s doing so. All of it ran with the GIL held, so a thread
+feeding a Bluetooth audio stream starved and the stream dropped out.
 
 littlefs is now built with LFS2_THREADSAFE on the esp32 port, and a
 VfsLfs2 on a block device that the port implements in C (an
@@ -24,17 +23,16 @@ device written in Python keeps the GIL throughout, as before.
 
 A relative path is now joined into a new string rather than into the
 filesystem's current-directory buffer, which another thread could
-change while littlefs walks it. esp32.Partition's mapped read windows
-get a lock of their own, since littlefs reads them without the GIL.
+change while littlefs walks it.
 
 Based-on: micropython b9620707e (v1.30.0-preview-322)
 ---
- extmod/vfs_lfs.c               |  8 ++++
- extmod/vfs_lfs.h               | 14 +++++++
- extmod/vfs_lfsx.c              | 90 ++++++++++++++++++++++++++++++++++++++++++
+ extmod/vfs_lfs.c               |  8 +++
+ extmod/vfs_lfs.h               | 14 ++++++
+ extmod/vfs_lfsx.c              | 90 ++++++++++++++++++++++++++++++++++
  ports/esp32/esp32_common.cmake |  1 +
- ports/esp32/esp32_partition.c  | 49 ++++++++++++++++++++++-
- 5 files changed, 161 insertions(+), 1 deletion(-)
+ ports/esp32/esp32_partition.c  | 37 ++++++++++++++
+ 5 files changed, 150 insertions(+)
 
 diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
 --- a/extmod/vfs_lfs.c
@@ -214,52 +212,15 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
 diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 --- a/ports/esp32/esp32_partition.c
 +++ b/ports/esp32/esp32_partition.c
-@@ -30,10 +30,12 @@
+@@ -30,6 +30,7 @@
  #include "py/mperrno.h"
  #include "py/mphal.h"
  #include "extmod/vfs.h"
 +#include "extmod/vfs_lfs.h"
  #include "modesp32.h"
  #include "esp_ota_ops.h"
- #include "esp_flash.h"
- #include "spi_flash_mmap.h"
-+#include <sys/lock.h>
  
- // esp_partition_read and esp_partition_write can operate on arbitrary bytes
- // but esp_partition_erase_range operates on 4k blocks.  The default block size
-@@ -92,6 +94,8 @@ typedef struct _esp32_partition_window_t {
- 
- static esp32_partition_window_t esp32_partition_windows[MAPPED_WINDOWS_MAX];
- static uint32_t esp32_partition_window_clock;
-+// littlefs reads without the GIL, so the windows have a lock of their own.
-+static _lock_t esp32_partition_window_lock;
- static int esp32_partition_window_budget = -1; // windows that may be mapped at once
- 
- static int esp32_partition_window_budget_get(void) {
-@@ -106,7 +110,7 @@ static int esp32_partition_window_budget_get(void) {
- 
- // Copy len bytes from flash address addr. Returns false, having copied
- // nothing that the caller can't read again, if a window can't be mapped.
--static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len) {
-+static bool esp32_partition_read_mapped_locked(uint32_t addr, uint8_t *buf, size_t len) {
-     int windows = esp32_partition_window_budget_get();
-     if (windows == 0) {
-         return false;
-@@ -154,6 +158,13 @@ static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len)
-     return true;
- }
- 
-+static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len) {
-+    _lock_acquire(&esp32_partition_window_lock);
-+    bool ok = esp32_partition_read_mapped_locked(addr, buf, len);
-+    _lock_release(&esp32_partition_window_lock);
-+    return ok;
-+}
-+
- #endif // MICROPY_HW_PARTITION_READ_MAPPED
- 
- static esp_err_t esp32_partition_read(const esp_partition_t *part, uint32_t offset, void *buf, size_t len) {
-@@ -401,6 +412,42 @@ static mp_obj_t esp32_partition_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_
+@@ -275,6 +276,42 @@ static mp_obj_t esp32_partition_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_
  }
  static MP_DEFINE_CONST_FUN_OBJ_3(esp32_partition_ioctl_obj, esp32_partition_ioctl);
  
@@ -268,7 +229,7 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 +// these, without the GIL; see vfs_lfsx.c.
 +static int esp32_partition_native_read(void *ctx, uint32_t block, uint32_t off, void *buf, size_t len) {
 +    uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
-+    return esp32_partition_read(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
++    return esp_partition_read(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
 +}
 +
 +static int esp32_partition_native_prog(void *ctx, uint32_t block, uint32_t off, const void *buf, size_t len) {

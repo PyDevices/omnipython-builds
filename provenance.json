@@ -287,11 +287,8 @@
   "0096-micropython-extmod-vfs-lfs2-lookahead-and-read-size-sized-for-the-filesystem.patch": {
    "sha256": "52ceed45d0af76fc1f10413be6c9ac5aca5c46b65dcd618aff2810e8dbd5ddab"
   },
-  "0097-micropython-esp32-partition-reads-data-through-the-cache.patch": {
-   "sha256": "a7524b8d97823e1dc0ef4952fb21283938fd1d658ae2bfbbe9565651a58855c7"
-  },
-  "0098-micropython-extmod-vfs-lfs2-other-threads-run-while-littlefs-works.patch": {
-   "sha256": "e798c420ce2e4bf081ecf8e4a93e17a1b6affef360090f81d280587cff19a60b"
+  "0097-micropython-extmod-vfs-lfs2-other-threads-run-while-littlefs-works.patch": {
+   "sha256": "7c4d1975b4cda50af3a299f2dab17d2c7d675bd6d6953e22f2f420a80ec6b0c5"
   }
  },
  "tinyusb_patches": {
