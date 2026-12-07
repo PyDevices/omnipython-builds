@@ -24,7 +24,7 @@
 # mp4mux, usb_hid and bthid, which Bluetooth Receiver doesn't use (bthid and the
 # rest install with omip), and without loraradio and threadnet, whose radios
 # the kit doesn't have. mpconfigvariant.cmake also leaves LVGL's largest fonts
-# out.
+# out, and every audiodsp module the kit's code doesn't import.
 import os
 
 _named = {n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")}
