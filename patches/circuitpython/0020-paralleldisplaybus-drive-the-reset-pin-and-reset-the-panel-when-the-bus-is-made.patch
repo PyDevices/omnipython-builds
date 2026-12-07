@@ -1,0 +1,56 @@
+paralleldisplaybus: drive the reset pin, and reset the panel when the bus is made.
+
+On the ESP32 a ParallelBus kept its reset pin's number but never made the pin
+an output, so reset() set the level of a pin that was still an input. After a
+power-on, the reset button or a reset by esptool, the pin floats, and the
+T-Display-S3's panel stayed in reset: the backlight came on, and nothing drawn
+by displayio ever showed. A software reset can leave the pin pulled up from
+before, so the panel worked after microcontroller.reset() and not after the
+reset button, which made the fault look intermittent.
+
+The bus now makes the reset pin an output, high, and resets the panel once
+when it is made, as FourWire and the RP2040 ParallelBus do. reset() holds the
+pin low for 1 ms, as FourWire does: the 4 us it held it before is shorter than
+the 10 us an ST7789 needs to see a reset.
+
+--- a/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
++++ b/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
+@@ -91,9 +91,19 @@
+         gpio_set_level(read->number, true);
+     }
+ 
++    // Drive the reset pin. Left as an input, it floats and can hold the panel in reset.
+     self->reset_pin_number = NO_PIN;
+     if (reset != NULL) {
++        gpio_config_t reset_config = {
++            .pin_bit_mask = 1ull << reset->number,
++                .mode = GPIO_MODE_OUTPUT,
++                .pull_up_en = GPIO_PULLUP_DISABLE,
++                .pull_down_en = GPIO_PULLDOWN_DISABLE,
++                .intr_type = GPIO_INTR_DISABLE,
++        };
++        gpio_config(&reset_config);
+         self->reset_pin_number = reset->number;
++        gpio_set_level(reset->number, true);
+     }
+ 
+     self->cs_pin_number = common_hal_mcu_pin_number(chip_select);
+@@ -118,6 +128,7 @@
+     }
+     if (reset != NULL) {
+         claim_pin(reset);
++        common_hal_paralleldisplaybus_parallelbus_reset(MP_OBJ_FROM_PTR(self));
+     }
+ }
+ 
+@@ -163,8 +174,9 @@
+     }
+ 
+     gpio_set_level(self->reset_pin_number, false);
+-    common_hal_mcu_delay_us(4);
++    common_hal_mcu_delay_us(1000);
+     gpio_set_level(self->reset_pin_number, true);
++    common_hal_mcu_delay_us(1000);
+     return true;
+ 
+ }
