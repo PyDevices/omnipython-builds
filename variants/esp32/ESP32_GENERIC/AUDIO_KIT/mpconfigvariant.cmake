@@ -19,3 +19,11 @@ list(APPEND MICROPY_DEF_BOARD
 # it, and nothing on the kit encodes. The encoder's 10 KB would push the image
 # past its app slot and take 24 KB from the filesystem.
 set(JPEGIO_ENCODER OFF)
+
+# audiodsp with only the modules the kit's code imports: audiocore and
+# audiopump under every sound it plays, audiomixer and synthio for Bluetooth
+# Receiver's chimes, audiometer for its spectrum meter, and audiomath for
+# OmniPython's audio channel remix. The effects, the instruments, audiograph and
+# the MP3 and Vorbis decoders stay out, so importing one raises ImportError
+# here; an app that needs one won't run on this firmware until it's added.
+set(AUDIODSP_MODULES audiocore audiopump audiomixer synthio audiometer audiomath)
