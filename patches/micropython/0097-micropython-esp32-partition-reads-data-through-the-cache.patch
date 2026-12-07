@@ -17,13 +17,16 @@ even for 4 bytes (220 us for 256), and the other core, where Bluetooth
 and Wi-Fi run, stands still for it too.
 
 Reads from an unencrypted data partition on the main flash now copy
-from up to four 256 KB windows of flash mapped into the data cache,
-remapped least recently used first; a window that can't be mapped falls
-back to esp_partition_read(). The windows are aligned to flash
-addresses, so no page is mapped twice. ESP-IDF invalidates the cache
-for every mapped page after each erase and write through esp_flash,
-which is how this object writes, so a read always sees what was just
-written.
+from windows of flash mapped into the data cache: 1 MB each (256 KB on
+the ESP32, which maps only 4 MB of data), mapped on first read and kept,
+up to a budget that leaves a quarter of the free address space (at
+least 1 MB) for other mappings such as OTA image checks. Past the
+budget the least recently used window is remapped; a window that can't
+be mapped falls back to esp_partition_read(). The windows are aligned
+to flash addresses, so no page is mapped twice. ESP-IDF invalidates the
+cache for every mapped page after each erase and write through
+esp_flash, which is how this object writes, so a read always sees what
+was just written.
 
 Where code and read-only data run from PSRAM (the ESP32-P4 builds), a
 plain read keeps the cache on and doesn't stop the other core, while a
@@ -33,8 +36,8 @@ overrides the choice.
 
 Based-on: micropython b9620707e (v1.30.0-preview-322)
 ---
- ports/esp32/esp32_partition.c | 106 +++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 104 insertions(+), 2 deletions(-)
+ ports/esp32/esp32_partition.c | 130 +++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 128 insertions(+), 2 deletions(-)
 
 diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 --- a/ports/esp32/esp32_partition.c
@@ -48,7 +51,7 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
  
  // esp_partition_read and esp_partition_write can operate on arbitrary bytes
  // but esp_partition_erase_range operates on 4k blocks.  The default block size
-@@ -41,6 +43,106 @@
+@@ -41,6 +43,130 @@
  // be less efficient.
  #define NATIVE_BLOCK_SIZE_BYTES (4096)
  
@@ -62,13 +65,16 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 +// full filesystem a write cost about a second of reads.
 +//
 +// So reads from an unencrypted data partition on the main flash are copied
-+// from a few windows of flash mapped into the data cache instead, remapped
-+// least recently used first. ESP-IDF invalidates the cache for every mapped
-+// page after each erase and write through esp_flash, which is the only way
-+// this file changes flash, so a read sees what was written before it. The
-+// windows are aligned to flash addresses, not partition offsets, so no two
-+// windows map the same page. Where the mapping can't be made (no address
-+// space left), the read falls back to esp_partition_read().
++// from windows of flash mapped into the data cache instead. Each window is
++// mapped the first time it's read and stays mapped, up to a budget taken from
++// the address space free at that moment, which leaves a quarter of it (at
++// least 1 MB) for other mappings such as OTA image checks. Past the budget,
++// the least recently used window is remapped, which turns the cache off once.
++// ESP-IDF invalidates the cache for every mapped page after each erase and
++// write through esp_flash, which is the only way this file changes flash, so
++// a read sees what was written before it. The windows are aligned to flash
++// addresses, not partition offsets, so no two windows map the same page.
++// Where no window can be mapped, the read falls back to esp_partition_read().
 +//
 +// Where code and read-only data run from PSRAM, a read without the cache
 +// doesn't stop the other core, while a mapped flash page makes every erase
@@ -79,8 +85,14 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 +
 +#if MICROPY_HW_PARTITION_READ_MAPPED
 +
++#if CONFIG_IDF_TARGET_ESP32
++// The ESP32 maps at most 4 MB of flash data, shared with the app's own.
 +#define MAPPED_WINDOW_SIZE (256 * 1024)
-+#define MAPPED_WINDOWS (4)
++#else
++#define MAPPED_WINDOW_SIZE (1024 * 1024)
++#endif
++#define MAPPED_WINDOWS_MAX (32)
++#define MAPPED_RESERVE_MIN (1024 * 1024)
 +
 +typedef struct _esp32_partition_window_t {
 +    uint32_t addr; // flash address of the window, a multiple of MAPPED_WINDOW_SIZE
@@ -90,23 +102,38 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 +    spi_flash_mmap_handle_t handle;
 +} esp32_partition_window_t;
 +
-+static esp32_partition_window_t esp32_partition_windows[MAPPED_WINDOWS];
++static esp32_partition_window_t esp32_partition_windows[MAPPED_WINDOWS_MAX];
 +static uint32_t esp32_partition_window_clock;
++static int esp32_partition_window_budget = -1; // windows that may be mapped at once
++
++static int esp32_partition_window_budget_get(void) {
++    if (esp32_partition_window_budget < 0) {
++        size_t free = spi_flash_mmap_get_free_pages(SPI_FLASH_MMAP_DATA) * SPI_FLASH_MMU_PAGE_SIZE;
++        size_t reserve = MAX(free / 4, MAPPED_RESERVE_MIN);
++        size_t budget = free > reserve ? (free - reserve) / MAPPED_WINDOW_SIZE : 0;
++        esp32_partition_window_budget = MIN(budget, MAPPED_WINDOWS_MAX);
++    }
++    return esp32_partition_window_budget;
++}
 +
 +// Copy len bytes from flash address addr. Returns false, having copied
 +// nothing that the caller can't read again, if a window can't be mapped.
 +static bool esp32_partition_read_mapped(uint32_t addr, uint8_t *buf, size_t len) {
++    int windows = esp32_partition_window_budget_get();
++    if (windows == 0) {
++        return false;
++    }
 +    while (len > 0) {
 +        uint32_t base = addr & ~(MAPPED_WINDOW_SIZE - 1);
 +        esp32_partition_window_t *w = NULL;
 +        esp32_partition_window_t *oldest = &esp32_partition_windows[0];
-+        for (size_t i = 0; i < MAPPED_WINDOWS; ++i) {
++        for (int i = 0; i < windows; ++i) {
 +            esp32_partition_window_t *c = &esp32_partition_windows[i];
 +            if (c->len != 0 && c->addr == base) {
 +                w = c;
 +                break;
 +            }
-+            if (c->len == 0 || (oldest->len != 0 && c->used < oldest->used)) {
++            if (oldest->len != 0 && (c->len == 0 || c->used < oldest->used)) {
 +                oldest = c;
 +            }
 +        }
@@ -155,7 +182,7 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
  enum {
      ESP32_PARTITION_BOOT,
      ESP32_PARTITION_RUNNING,
-@@ -203,7 +305,7 @@ static mp_obj_t esp32_partition_readblocks(size_t n_args, const mp_obj_t *args)
+@@ -203,7 +329,7 @@ static mp_obj_t esp32_partition_readblocks(size_t n_args, const mp_obj_t *args)
      if (n_args == 4) {
          offset += mp_obj_get_int(args[3]);
      }
@@ -164,7 +191,7 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
      return mp_const_none;
  }
  static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(esp32_partition_readblocks_obj, 3, 4, esp32_partition_readblocks);
-@@ -225,7 +327,7 @@ static mp_obj_t esp32_partition_writeblocks(size_t n_args, const mp_obj_t *args)
+@@ -225,7 +351,7 @@ static mp_obj_t esp32_partition_writeblocks(size_t n_args, const mp_obj_t *args)
              uint32_t top_addr = offset + bufinfo.len;
              while (addr < top_addr) {
                  if (o > 0 || top_addr < addr + NATIVE_BLOCK_SIZE_BYTES) {
