@@ -22,6 +22,12 @@ or missing for you, open an
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or
   Windows Wireless Display with `castif.Cast`.
 
+## Cameras on a computer
+
+- **Camera capture in the desktop interpreters.** Media Foundation on Windows
+  and V4L2 on Linux give `micropython` and `micropython.exe` a camera of their
+  own, so the camera apps run there without CPython or ffmpeg.
+
 ## CircuitPython-compatible builds
 
 [What builds today](docs/reference/modules.md#which-modules-build-on-circuitpython).
@@ -91,6 +97,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **A board as an LE Audio speaker or source,** for a computer, phone or
   earbuds that choose LE Audio over classic Bluetooth audio. It needs LE
   isochronous channels, which the ESP32-S31 has and the ESP32 and S3 don't.
+- **Auracast broadcast and LC3.** A board sends one stream to every receiver in
+  range, and plays one a phone or a hearing aid broadcasts, with the LC3 codec
+  on the board. It needs the same LE isochronous support as an LE Audio speaker.
 
 ## Module roadmaps
 
