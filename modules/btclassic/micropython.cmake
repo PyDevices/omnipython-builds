@@ -56,6 +56,8 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
         ${BTCLASSIC_IDF}/sdp_shared.c
         ${BTCLASSIC_IDF}/service.c)
     target_include_directories(usermod_btclassic INTERFACE ${BTCLASSIC_IDF}/include ${BTCLASSIC_IDF})
+    # Wi-Fi keeps some power saving while Bluetooth runs (radio.c).
+    target_link_libraries(usermod_btclassic INTERFACE "-Wl,--wrap=esp_wifi_set_ps")
     # The source's track metadata for a remote, through link-time hooks into
     # Bluedroid (avrcp_tg.c); off where they aren't known to fit.
     include(${BTCLASSIC_IDF}/avrcp_tg.cmake)

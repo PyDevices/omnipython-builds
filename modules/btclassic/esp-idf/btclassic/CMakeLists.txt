@@ -14,8 +14,10 @@ if(CONFIG_BT_CLASSIC_ENABLED AND CONFIG_BT_A2DP_ENABLE)
 endif()
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "include"
-                       REQUIRES bt nvs_flash esp_timer)
+                       REQUIRES bt nvs_flash esp_timer esp_wifi)
 if(srcs)
+    # Wi-Fi keeps some power saving while Bluetooth runs (radio.c).
+    target_link_libraries(${COMPONENT_LIB} PUBLIC "-Wl,--wrap=esp_wifi_set_ps")
     include(${CMAKE_CURRENT_LIST_DIR}/avrcp_tg.cmake)
     btclassic_avrcp_tg(${COMPONENT_LIB} ${CMAKE_CURRENT_LIST_DIR}/avrcp_tg.c)
     include(${CMAKE_CURRENT_LIST_DIR}/a2dp_guard.cmake)
