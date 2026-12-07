@@ -995,11 +995,17 @@ static mp_obj_t sbc_pick(uint8_t bits, int v8, int v4, int v2, int v1) {
 }
 
 // The sink's default buffer: 500 ms on a board with megabytes of heap
-// (PSRAM), 250 ms otherwise, where 500 ms of 48 kHz stereo is 96 KB.
+// (PSRAM), 250 ms otherwise, where 500 ms of 48 kHz stereo is 96 KB. A heap
+// that grows on demand counts what it can still take, or a sink made just
+// after boot would get the small buffer.
 static mp_int_t sink_default_ms(void) {
     gc_info_t info;
     gc_info(&info);
-    return info.total > 1024 * 1024 ? 500 : 250;
+    size_t heap = info.total;
+    #if MICROPY_GC_SPLIT_HEAP_AUTO
+    heap += info.max_new_split;
+    #endif
+    return heap > 1024 * 1024 ? 500 : 250;
 }
 
 // AudioSink(bt, *, buffer_ms=None, reconnect=True)

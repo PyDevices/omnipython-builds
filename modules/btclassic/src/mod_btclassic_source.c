@@ -76,11 +76,17 @@ static uint8_t src_channels = 2;
 // 250 ms otherwise, where 750 ms of 48 kHz stereo would be 144 KB. A
 // program writing from Python stops while the heap is collected, and on a
 // classic ESP32 with 2 MB of PSRAM that took up to 300 ms: 750 ms covers it
-// two and a half times over and stays under a second's delay.
+// two and a half times over and stays under a second's delay. A heap that
+// grows on demand counts what it can still take, or a source made just
+// after boot would get the small buffer.
 static mp_int_t src_default_ms(void) {
     gc_info_t info;
     gc_info(&info);
-    return info.total > 1024 * 1024 ? 750 : 250;
+    size_t heap = info.total;
+    #if MICROPY_GC_SPLIT_HEAP_AUTO
+    heap += info.max_new_split;
+    #endif
+    return heap > 1024 * 1024 ? 750 : 250;
 }
 
 // AudioSource(bt, *, rate=44100, channels=2, buffer_ms=None)
