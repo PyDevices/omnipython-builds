@@ -164,10 +164,10 @@ stays clean with Wi-Fi up, even under a steady download, though Wi-Fi gets
 only a small share of the air while it plays. If you hear gaps, or for calls,
 turn Wi-Fi off, as the examples do.
 
-While Bluetooth runs, Wi-Fi keeps its lightest power saving even when it's
-asked for none (`WLAN.config(pm=WLAN.PM_NONE)`), and goes back when Bluetooth
-stops. With none, Wi-Fi holds the radio through Bluetooth's turns too, and BLE
-connections take seconds or never land.
+While `bluetooth.BLE().gap_connect()` waits for its link, Wi-Fi that has power
+saving off sleeps between beacons, and goes back once the link is up or the
+attempt ends. Without that, Wi-Fi keeps the radio through Bluetooth's turns,
+and on the ESP32-S31 a connect takes seconds or never lands.
 
 On ESP32, it's the classic ESP32 and the ESP32-S31, the two chips in that
 family with Bluetooth Classic. The Pico W and Pico 2 W are covered below,

@@ -13,7 +13,6 @@
 
 #include "esp_bt.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
 #include "esp_log.h"
@@ -562,48 +561,6 @@ static uint8_t users;
 static const char *failed_call;
 static esp_err_t failed_err;
 
-// ---- Wi-Fi beside Bluetooth ----
-
-// Wi-Fi and Bluetooth share one radio, in turns. With Wi-Fi's power saving
-// off (WIFI_PS_NONE) Wi-Fi holds the radio through Bluetooth's turns as well:
-// on the S31, BLE connections then take seconds, and one in seven or so
-// never lands. So while Bluetooth runs, Wi-Fi asked for no power saving gets
-// the lightest (WIFI_PS_MIN_MODEM) instead, however it's asked and whichever
-// comes up first, and goes back to none when Bluetooth stops. Every caller
-// of esp_wifi_set_ps() reaches it through this wrapper, linked with
-// -Wl,--wrap=esp_wifi_set_ps (CMakeLists.txt and ../../micropython.cmake).
-static bool wifi_sharing;   // Bluetooth is up
-static bool wifi_ps_held;   // Wi-Fi was asked for none and has the lightest
-
-esp_err_t __real_esp_wifi_set_ps(wifi_ps_type_t type);
-
-esp_err_t __wrap_esp_wifi_set_ps(wifi_ps_type_t type) {
-    if (wifi_sharing && type == WIFI_PS_NONE) {
-        esp_err_t err = __real_esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
-        wifi_ps_held = err == ESP_OK;
-        return err;
-    }
-    wifi_ps_held = false;
-    return __real_esp_wifi_set_ps(type);
-}
-
-static void wifi_share_start(void) {
-    wifi_sharing = true;
-    // Wi-Fi started later begins with ESP-IDF's default, the lightest.
-    wifi_ps_type_t ps;
-    if (esp_wifi_get_ps(&ps) == ESP_OK && ps == WIFI_PS_NONE) {
-        __wrap_esp_wifi_set_ps(WIFI_PS_NONE);
-    }
-}
-
-static void wifi_share_stop(void) {
-    wifi_sharing = false;
-    if (wifi_ps_held) {
-        wifi_ps_held = false;
-        __real_esp_wifi_set_ps(WIFI_PS_NONE);
-    }
-}
-
 static int stack_up(void) {
     esp_err_t err = ESP_OK;
     const char *call = NULL;
@@ -634,8 +591,6 @@ static int stack_up(void) {
         failed_call = call;
         failed_err = err;
         ESP_LOGE(TAG, "Bluetooth didn't start: %s: %s", call, esp_err_to_name(err));
-    } else {
-        wifi_share_start();
     }
     return btc_err(err);
 }
@@ -646,7 +601,6 @@ const char *btc_stack_failure(int *esp_err) {
 }
 
 static void stack_down(void) {
-    wifi_share_stop();
     esp_bluedroid_disable();
     esp_bluedroid_deinit();
     esp_bt_controller_disable();
