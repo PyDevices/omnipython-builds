@@ -37,7 +37,7 @@ include(
     "../../../../modules/manifest.py",
     module_options={
         "icons": {"deflate": True},
-        "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid", "bthid")},
+        "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid", "bthid", "loraradio")},
     },
 )
 include("../../../../modules/library.py")
