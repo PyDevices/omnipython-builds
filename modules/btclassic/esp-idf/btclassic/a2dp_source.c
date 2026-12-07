@@ -718,6 +718,9 @@ uint32_t btc_source_changes(void) {
     return c;
 }
 
+// From patches/esp-idf/bt: an ESP-IDF without it leaves this NULL.
+extern int btc_a2dp_source_bitpool(void) __attribute__((weak));
+
 void btc_source_status(btc_source_status_t *out) {
     BTC_LOCK();
     out->connected = s.connected;
@@ -734,6 +737,8 @@ void btc_source_status(btc_source_status_t *out) {
     out->sbc_allocation = s.sbc_allocation;
     out->sbc_min_bitpool = s.sbc_min_bitpool;
     out->sbc_max_bitpool = s.sbc_max_bitpool;
+    // Bluedroid with the adaptive bitpool patch reports the one in use.
+    out->sbc_bitpool = (s.streaming && btc_a2dp_source_bitpool) ? btc_a2dp_source_bitpool() : -1;
     out->delay_ms = s.delay_ms;
     out->metadata = BTC_TG_METADATA;
     out->play_status = s.play_status;
