@@ -172,7 +172,8 @@ CELLS = [
          modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
     # 4 MB of flash holds only what its Bluetooth receiver needs, in the board's own partition table,
     # with appkit and the libraries under it frozen by the variant. svgio is left out to keep a 128 KB
-    # filesystem: controlkit draws the player's icons from the icons font without it.
+    # filesystem: controlkit draws the player's icons from the icons font without it. The variant
+    # also builds only the audiodsp modules the kit's code imports (AUDIODSP_MODULES).
     dict(id="mp-esp32-audiokit", label="Ai-Thinker ESP32-Audio-Kit (ESP32-A1S)", interpreter="micropython",
          port="esp32", board="ESP32_GENERIC", variant="AUDIO_KIT", flash="4MB",
          modules="omnipython,lvgl,btclassic,audioif,audiodsp,jpegio,ttfio,icons",
