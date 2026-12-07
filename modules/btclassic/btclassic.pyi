@@ -886,8 +886,12 @@ class AudioSource:
         Returns:
             address (bytes or None) and name: the receiver's. codec
             ("SBC"), sample_rate, channels, channel_mode, bitpool_min and
-            bitpool_max: the stream as agreed. delay_ms: the delay the
-            receiver reported, for moving video to match. avrcp: the remote
+            bitpool_max: the stream as agreed. bitpool: the one in use
+            while it streams, or None where the firmware can't say. On the
+            ESP32 it comes down while the link can't carry the stream, so
+            the receiver keeps playing, and goes back up once it can.
+            delay_ms: the delay the receiver reported, for moving video to
+            match. avrcp: the remote
             control is connected. absolute_volume: the receiver takes
             `volume` itself. metadata: this firmware can send the track to
             the receiver's display.

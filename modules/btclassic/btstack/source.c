@@ -748,6 +748,7 @@ void btc_source_status(btc_source_status_t *out) {
     out->sbc_allocation = s.sbc_allocation;
     out->sbc_min_bitpool = s.sbc_min_bitpool;
     out->sbc_max_bitpool = s.sbc_max_bitpool;
+    out->sbc_bitpool = -1;
     out->delay_ms = s.delay_ms;
     out->metadata = true;
     out->play_status = s.play_status;

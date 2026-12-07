@@ -271,7 +271,7 @@ static const qstr status_names[] = {
 static mp_obj_t src_link(mp_obj_t self_in) {
     btc_source_status_t st;
     btc_source_status(&st);
-    mp_obj_t d = mp_obj_new_dict(14);
+    mp_obj_t d = mp_obj_new_dict(15);
     put(d, MP_QSTR_address, st.connected ? mp_obj_new_bytes(st.peer, 6) : mp_const_none);
     put(d, MP_QSTR_name, src_text(BTC_SOURCE_PEER_NAME));
     put(d, MP_QSTR_codec, st.sample_rate ? MP_OBJ_NEW_QSTR(MP_QSTR_SBC) : mp_const_none);
@@ -282,6 +282,7 @@ static mp_obj_t src_link(mp_obj_t self_in) {
         : m & 0x2 ? MP_OBJ_NEW_QSTR(MP_QSTR_stereo) : m & 0x1 ? mp_obj_new_str("joint stereo", 12) : mp_const_none);
     put(d, MP_QSTR_bitpool_min, MP_OBJ_NEW_SMALL_INT(st.sbc_min_bitpool));
     put(d, MP_QSTR_bitpool_max, MP_OBJ_NEW_SMALL_INT(st.sbc_max_bitpool));
+    put(d, MP_QSTR_bitpool, st.sbc_bitpool < 0 ? mp_const_none : MP_OBJ_NEW_SMALL_INT(st.sbc_bitpool));
     put(d, MP_QSTR_delay_ms, MP_OBJ_NEW_SMALL_INT(st.delay_ms));
     put(d, MP_QSTR_avrcp, mp_obj_new_bool(st.avrcp));
     put(d, MP_QSTR_absolute_volume, mp_obj_new_bool(st.absolute_volume));
