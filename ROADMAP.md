@@ -16,6 +16,8 @@ or missing for you, open an
 - **A pull request is linked for each chip family.** A check builds an ESP32-S3,
   an ESP32-P4 and a classic ESP32 image, so a change that compiles for one chip
   and doesn't link for another is caught before it merges.
+- **Firmware updates over Wi-Fi.** The board writes the new image to a spare
+  partition and boots it, falling back to the old one if it fails to start.
 
 ## Watching a board
 
