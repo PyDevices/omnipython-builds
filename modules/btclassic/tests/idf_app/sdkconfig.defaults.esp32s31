@@ -1,1 +1,5 @@
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# The S31 build with everything on, Wi-Fi's driver included, is over the
+# 1.5 MB "large" app partition, so it gets a 3 MB one of its own.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

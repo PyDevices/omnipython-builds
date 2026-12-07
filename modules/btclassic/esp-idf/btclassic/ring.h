@@ -8,6 +8,13 @@
 // agree exactly, so the reader holds the ring near half full of its limit
 // by dropping or repeating one frame now and then.
 //
+// A source's ring runs the other way round: the program writes and the
+// stack reads at the stream's clock. A writer that waits for room is paced
+// by the reader, so there is no drift to correct. Such a ring is paced
+// (btc_ring_set_paced): the writer may fill all of it, the reader never
+// drops, repeats or skips a frame, and after running dry it plays on as soon
+// as a few tens of milliseconds are back.
+//
 // Plain C with GCC's __atomic loads and stores (no compare-and-swap, so it
 // builds for a Cortex-M0+ as well): any backend can use it.
 
@@ -29,6 +36,7 @@ typedef struct {
     volatile uint32_t read_pos;
     volatile bool reset;        // set by the writer's side: start over from empty
     bool running;               // the reader's: false while it refills to half
+    uint32_t resume;            // a paced ring: the frames it plays on from; 0 if not paced
     // The reader's view of the fill: a sender's bursts swing it far either
     // way, so the trim follows the middle of each window's swing.
     uint32_t swing_lo, swing_hi, swing_frames;
@@ -49,6 +57,10 @@ void btc_ring_init(btc_ring_t *r, int16_t *buf, uint32_t capacity, uint8_t chann
 // Use `limit` frames of the ring (a call holds less than music does), and
 // start over from empty.
 void btc_ring_set_limit(btc_ring_t *r, uint32_t limit);
+
+// Make the ring paced (see above): the reader starts and plays on after
+// running dry once `resume` frames are in it. Call it after btc_ring_init.
+void btc_ring_set_paced(btc_ring_t *r, uint32_t resume);
 
 // Start over from empty at the reader's next read: a new stream or format.
 void btc_ring_restart(btc_ring_t *r);
