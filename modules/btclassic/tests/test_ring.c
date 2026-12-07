@@ -10,6 +10,7 @@
 //   cc -std=c11 -Wall -Wextra -Werror -Iesp-idf/btclassic -Iesp-idf/btclassic/include
 //      -o /tmp/test_ring tests/test_ring.c esp-idf/btclassic/ring.c
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -222,12 +223,75 @@ static void test_a_small_ring_trims_at_an_eighth(void) {
     }
 }
 
+// A source's ring is paced: the program writes whenever there's room and
+// the stream reads at its own clock. Kept full, it rides out a stall in the
+// writer as long as the ring, and never drops or repeats a frame.
+static void test_a_paced_ring_rides_out_a_stalled_writer(void) {
+    for (size_t i = 0; i < COUNT(sizes); i++) {
+        static btc_ring_t r;
+        btc_ring_init(&r, storage, sizes[i], 2);
+        btc_ring_set_paced(&r, 2400);
+        uint32_t read = 0, stall = sizes[i] - sizes[i] / 10, stalled = 0;
+        for (int n = 0; n < 4000; n++) {
+            // The writer tops the ring up between reads, except while it
+            // stalls once for nine tenths of the ring.
+            bool stalling = n >= 1000 && stalled < stall;
+            if (!stalling) {
+                for (;;) {
+                    btc_ring_stats_t st;
+                    btc_ring_stats(&r, &st);
+                    uint32_t room = sizes[i] - st.buffered;
+                    if (room == 0) {
+                        break;
+                    }
+                    btc_ring_write(&r, packet, room < PACKET ? room : PACKET, 2);
+                }
+            }
+            read += (uint32_t)btc_ring_read(&r, block, BLOCK, 2, 16129);
+            if (stalling) {
+                stalled += BLOCK;
+            }
+        }
+        btc_ring_stats_t st;
+        btc_ring_stats(&r, &st);
+        CHECK(st.underruns == 0 && st.dropped == 0 && st.repeated == 0 && st.skipped == 0,
+            "%u frames: underruns %u, dropped %u, repeated %u, skipped %u",
+            (unsigned)sizes[i], (unsigned)st.underruns, (unsigned)st.dropped,
+            (unsigned)st.repeated, (unsigned)st.skipped);
+        CHECK(read == st.received - st.buffered, "%u frames: read %u of %u written",
+            (unsigned)sizes[i], (unsigned)read, (unsigned)(st.received - st.buffered));
+    }
+}
+
+// Run dry, a paced ring plays on once `resume` frames are back, not half the
+// ring: the gap is as short as the writer's stall allows.
+static void test_a_paced_ring_plays_on_from_its_resume_point(void) {
+    static btc_ring_t r;
+    btc_ring_init(&r, storage, 48 * 750, 2);
+    btc_ring_set_paced(&r, 2400);
+    btc_ring_write(&r, packet, BLOCK, 2);
+    CHECK(btc_ring_read(&r, block, BLOCK, 2, 16129) == 0, "started before the resume point");
+    btc_ring_write(&r, packet, 2400 - BLOCK, 2);
+    CHECK(btc_ring_read(&r, block, BLOCK, 2, 16129) == BLOCK, "didn't start at the resume point");
+    while (btc_ring_read(&r, block, BLOCK, 2, 16129) == BLOCK) {
+    }
+    btc_ring_stats_t st;
+    btc_ring_stats(&r, &st);
+    CHECK(st.underruns == 1, "underruns %u", (unsigned)st.underruns);
+    btc_ring_write(&r, packet, 2400 - 1, 2);
+    CHECK(btc_ring_read(&r, block, BLOCK, 2, 16129) == 0, "played on short of the resume point");
+    btc_ring_write(&r, packet, 1, 2);
+    CHECK(btc_ring_read(&r, block, BLOCK, 2, 16129) == BLOCK, "didn't play on at the resume point");
+}
+
 int main(void) {
     test_ordinary_bursts_drop_nothing();
     test_bursts_alone_are_never_trimmed();
     test_a_fast_sender_never_overruns();
     test_a_slow_sender_is_stretched();
     test_a_small_ring_trims_at_an_eighth();
+    test_a_paced_ring_rides_out_a_stalled_writer();
+    test_a_paced_ring_plays_on_from_its_resume_point();
     if (failures) {
         printf("%d failed\n", failures);
         return EXIT_FAILURE;

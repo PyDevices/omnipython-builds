@@ -10,8 +10,8 @@
 // The program, or any C producer, pushes PCM in with btc_source_write(),
 // which resamples to the stream's rate into a ring. A run-loop timer drains
 // the ring at the stream's clock, encodes SBC frames and sends them as media
-// packets. The writer stops at half full and a little, so the reader's clock
-// correction never has to drop. Everything runs on the thread that runs
+// packets. The ring is paced (see ring.h): the writer may fill all of it, so
+// a program that stalls is carried by everything it queued. Everything runs on the thread that runs
 // BTstack, so nothing here takes a lock.
 
 #include <string.h>
@@ -22,6 +22,8 @@
 #include "ring.h"
 
 #define MIN_RING_FRAMES 4096
+// What the reader plays on from after running dry: 50 ms at 48 kHz.
+#define RESUME_FRAMES 2400
 #define DEFAULT_VOLUME 100
 #define KEY_QUEUE 16
 #define TEXT_MAX 128
@@ -503,6 +505,7 @@ int btc_source_start(size_t ring_frames) {
     memset(&s, 0, sizeof(s));
     s.ring_buf = buf;
     btc_ring_init(&s.ring, buf, ring_frames, 2);
+    btc_ring_set_paced(&s.ring, RESUME_FRAMES);
     s.volume = DEFAULT_VOLUME;
     s.gain = 100;
     s.channels = 2;
@@ -649,8 +652,8 @@ int btc_source_stream(bool on) {
 
 // ---- writing ----
 
-// How many frames the writer may add now: up to half the ring and an
-// eighth of that, the reader's target plus half its slack.
+// How many frames the writer may add now: up to all of the ring, which is
+// paced (see ring.h).
 static uint32_t write_room(void) {
     btc_ring_t *r = &s.ring;
     if (r->buf == NULL) {
@@ -660,8 +663,7 @@ static uint32_t write_room(void) {
     if (r->reset) {
         used = 0;   // the reader starts over from what's written next
     }
-    uint32_t cap = r->limit / 2 + r->limit / 16;
-    return used < cap ? cap - used : 0;
+    return used < r->limit ? r->limit - used : 0;
 }
 
 #define RS_CHUNK 128
