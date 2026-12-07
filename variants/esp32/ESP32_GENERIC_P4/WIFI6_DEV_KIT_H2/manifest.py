@@ -37,6 +37,8 @@ if any(n in ("all", "usbhost") or os.path.realpath(n) == _usbhost for n in _name
         "usb-device-audio",
         "usb-device-video",
         "usb-device-msc",
+        "usb-device-mtp",
+        "usb-device-endpoints",
         # midiports' board half (UART, USB device, USB host); the desktop ports
         # stay out. adafruit_midi isn't in it: a firmware that wants it frozen
         # adds Adafruit's files itself.
