@@ -64,6 +64,10 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
     # dispatched into freed memory (a2dp_guard.c).
     include(${BTCLASSIC_IDF}/a2dp_guard.cmake)
     btclassic_a2dp_guard(usermod_btclassic ${BTCLASSIC_IDF}/a2dp_guard.c)
+    # Classic pairing asks the other device to keep the key, as the board
+    # does (bonding.c).
+    include(${BTCLASSIC_IDF}/bonding.cmake)
+    btclassic_bonding(usermod_btclassic ${BTCLASSIC_IDF}/bonding.c)
     # The sender's repeat and shuffle, read back through two more link-time
     # hooks (avrcp_settings.c).
     include(${BTCLASSIC_IDF}/avrcp_settings.cmake)

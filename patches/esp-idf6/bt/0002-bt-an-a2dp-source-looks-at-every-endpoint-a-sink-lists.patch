@@ -1,0 +1,63 @@
+bt: an A2DP source looks at every endpoint a sink lists
+
+ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+components/bt/host/bluedroid/stack/avdt/avdt_msg.c and two headers.
+
+Bluedroid cut a sink's AVDTP Discover answer down to the number of stream
+endpoints the board itself registers, AVDT_NUM_SEPS, which is 1 with the
+built-in SBC codec. Only the sink's first endpoint was ever looked at. A
+PipeWire machine lists one endpoint per codec and role, about 18, and its
+first is often not an SBC sink, so the board found nothing to use and
+closed the signalling channel without asking any endpoint's capabilities.
+With the sink limited to SBC the first endpoint happened to fit, and the
+connect worked.
+
+The answer is now kept up to the 32 endpoints the A2DP layer has room for,
+and the source asks each sink in turn until one takes SBC. This is
+upstream's own fix, 93e93fa58b on release/v6.1 (esp-idf#18848), which came
+two days after the v6.1 tag; ESP-IDF v5.5.6, which the other ESP32 builds
+use, already has it. Drop this patch when the pin moves to v6.1.1 or later.
+
+diff --git a/components/bt/host/bluedroid/bta/av/include/bta_av_int.h b/components/bt/host/bluedroid/bta/av/include/bta_av_int.h
+--- a/components/bt/host/bluedroid/bta/av/include/bta_av_int.h
++++ b/components/bt/host/bluedroid/bta/av/include/bta_av_int.h
+@@ -145,8 +145,8 @@ enum {
+ 
+ #define BTA_AV_LAST_EVT             BTA_AV_API_SET_DELAY_VALUE_EVT
+ 
+-/* maximum number of SEPS in stream discovery results */
+-#define BTA_AV_NUM_SEPS         32
++/* maximum number of SEPS in stream discovery results (keep in sync with AVDT) */
++#define BTA_AV_NUM_SEPS         AVDT_DIS_RES_MAX_NUM_SEPS
+ 
+ /* initialization value for AVRC handle */
+ #define BTA_AV_RC_HANDLE_NONE   0xFF
+diff --git a/components/bt/host/bluedroid/common/include/common/bt_target.h b/components/bt/host/bluedroid/common/include/common/bt_target.h
+--- a/components/bt/host/bluedroid/common/include/common/bt_target.h
++++ b/components/bt/host/bluedroid/common/include/common/bt_target.h
+@@ -2345,6 +2345,11 @@
+ #define AVDT_NUM_SEPS               UC_BT_A2DP_SEP_NUM_MAX
+ #endif
+ 
++/* Maximum number of peer SEPs accepted in AVDTP Discover results. */
++#ifndef AVDT_DIS_RES_MAX_NUM_SEPS
++#define AVDT_DIS_RES_MAX_NUM_SEPS    32
++#endif
++
+ /* Number of transport channels setup per media stream(audio or video) */
+ #ifndef AVDT_NUM_CHANNELS
+ 
+diff --git a/components/bt/host/bluedroid/stack/avdt/avdt_msg.c b/components/bt/host/bluedroid/stack/avdt/avdt_msg.c
+--- a/components/bt/host/bluedroid/stack/avdt/avdt_msg.c
++++ b/components/bt/host/bluedroid/stack/avdt/avdt_msg.c
+@@ -992,8 +992,8 @@ static UINT8 avdt_msg_prs_discover_rsp(tAVDT_MSG *p_msg, UINT8 *p, UINT16 len)
+     if (p_msg->discover_rsp.num_seps > (len / 2)) {
+         p_msg->discover_rsp.num_seps = (len / 2);
+     }
+-    if (p_msg->discover_rsp.num_seps > AVDT_NUM_SEPS) {
+-        p_msg->discover_rsp.num_seps = AVDT_NUM_SEPS;
++    if (p_msg->discover_rsp.num_seps > AVDT_DIS_RES_MAX_NUM_SEPS) {
++        p_msg->discover_rsp.num_seps = AVDT_DIS_RES_MAX_NUM_SEPS;
+     }
+ 
+     /* parse out sep info */
