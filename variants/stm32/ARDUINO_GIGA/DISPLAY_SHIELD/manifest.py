@@ -32,6 +32,7 @@ for _pkg in (
 include("../../../../modules/library.py")
 require("usb-device-msc", library="omnipython-lib")
 require("usb-device-mtp", library="omnipython-lib")
+require("usb-device-endpoints", library="omnipython-lib")
 
 # The USB host packages, when the build carries usbhost, in the ROMFS for the
 # same reason: a usb package in /rom is found once and hides the usb/ that mip

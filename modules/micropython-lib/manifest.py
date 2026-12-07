@@ -38,7 +38,7 @@ for _pkg in (
 import os
 
 include("../library.py")
-for _pkg in ("usb-device-audio", "usb-device-video", "usb-device-msc", "usb-device-mtp", "usb-device-net"):
+for _pkg in ("usb-device-audio", "usb-device-video", "usb-device-msc", "usb-device-mtp", "usb-device-net", "usb-device-endpoints"):
     require(_pkg, library="omnipython-lib")
 _names = [n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")]
 _usbhost = os.path.realpath("../usbhost")
