@@ -32,8 +32,8 @@ class PngEncoder:
     """Compresses images to PNG.
 
     Each row takes the PNG filter whose output has the smallest sum, then the
-    image is one deflate stream. Keep one encoder and reuse it: its scratch
-    memory stays allocated between frames.
+    image is one deflate stream. An encoder holds no memory between calls: each
+    encode takes its scratch and gives it back before it returns.
     """
 
     def __init__(self, level: int = 1) -> None:

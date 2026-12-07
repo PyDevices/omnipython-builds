@@ -26,8 +26,9 @@ for your board onto it as `/lib/pngio.mpy` ([below](#a-native-mpy-for-stock-micr
 
 ### `pngio.PngEncoder(level=1)`
 
-`level` is 1 (fastest) to 9 (smallest). Keep one encoder and reuse it: its
-scratch memory stays allocated between frames.
+`level` is 1 (fastest) to 9 (smallest). An encoder holds no memory between
+calls: each `encode` takes its scratch (about 0.85 MB for a 480x270 frame) and
+gives it back before it returns.
 
 ### `encode(buffer, width, height, *, format=pngio.RGB565, stride=None, swap=False) -> bytes`
 

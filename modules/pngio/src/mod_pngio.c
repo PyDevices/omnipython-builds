@@ -46,8 +46,6 @@ typedef TINF_DATA uzlib_uncomp_t;
 typedef struct {
     mp_obj_base_t base;
     int level;
-    uint8_t *work, *out;
-    size_t work_len, out_len;
 } pngio_encoder_obj_t;
 
 static mp_obj_t pngio_encoder_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
@@ -62,8 +60,6 @@ static mp_obj_t pngio_encoder_make_new(const mp_obj_type_t *type, size_t n_args,
     }
     pngio_encoder_obj_t *self = mp_obj_malloc(pngio_encoder_obj_t, type);
     self->level = a[ARG_level].u_int;
-    self->work = self->out = NULL;
-    self->work_len = self->out_len = 0;
     return MP_OBJ_FROM_PTR(self);
 }
 
@@ -101,25 +97,25 @@ static mp_obj_t pngio_encoder_encode(size_t n_args, const mp_obj_t *pos, mp_map_
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("buffer has %d bytes; %dx%d needs %d"),
             (int)src.len, (int)w, (int)h, (int)need);
     }
-    // scratch and output, kept between calls and grown as needed
-    const size_t work = pngio_encode_work(w, h, fmt, self->level), cap = pngio_encode_bound(w, h, fmt);
-    if (self->work_len < work) {
-        self->work = m_renew(uint8_t, self->work, self->work_len, work);
-        self->work_len = work;
-    }
-    if (self->out_len < cap) {
-        self->out = m_renew(uint8_t, self->out, self->out_len, cap);
-        self->out_len = cap;
-    }
+    // The scratch (the deflate window and hash tables, about 0.8 MB for a
+    // 480x270 frame) lives only for this call, so an encoder that stays
+    // referenced holds nothing. A raise below leaves it to the collector.
+    const size_t work_len = pngio_encode_work(w, h, fmt, self->level), cap = pngio_encode_bound(w, h, fmt);
+    uint8_t *work = m_new(uint8_t, work_len);
+    uint8_t *out = m_new(uint8_t, cap);
     size_t len = 0;
     MP_THREAD_GIL_EXIT();
     const char *why = pngio_encode(src.buf, w, h, stride, fmt, a[ARG_swap].u_bool, self->level,
-        self->work, self->out, self->out_len, &len);
+        work, out, cap, &len);
     MP_THREAD_GIL_ENTER();
+    m_del(uint8_t, work, work_len);
     if (why != NULL) {
+        m_del(uint8_t, out, cap);
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("pngio: %s"), why);
     }
-    return mp_obj_new_bytes(self->out, len);
+    mp_obj_t result = mp_obj_new_bytes(out, len);
+    m_del(uint8_t, out, cap);
+    return result;
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(pngio_encoder_encode_obj, 4, pngio_encoder_encode);
 
