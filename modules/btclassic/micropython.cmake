@@ -84,6 +84,10 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
     # (osi_psram.cmake).
     include(${BTCLASSIC_IDF}/osi_psram.cmake)
     btclassic_osi_psram()
+    # Room in Bluedroid's OBEX and GOEP tables for cover art, the phone book,
+    # Messages and Object Push at once (obex_slots.cmake).
+    include(${BTCLASSIC_IDF}/obex_slots.cmake)
+    btclassic_obex_slots()
 
     # With audiodsp in the build, AudioSink and HandsFree are also sources the
     # audio pump pulls in C. It's found the way audioif finds it: among the
