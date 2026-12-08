@@ -211,6 +211,25 @@ esp_err_t usbhost_host_pipe_transfer_alloc(size_t size, usb_transfer_t **out) {
     return usbhost_host_in_transfer_alloc(size, 0, out);
 }
 
+// An isochronous stream's transfer. On the ESP32-S31 its buffer goes to PSRAM
+// whatever its size: a stream holds its transfers for as long as it's open,
+// and internal DMA-capable RAM is what Bluetooth and Wi-Fi run short of there.
+// A USB speaker's out took 8 KB of it, and with Bluetooth Classic up there
+// were tens of bytes left. The ESP32-P4 has internal RAM to spare and keeps
+// its streams there.
+esp_err_t usbhost_host_stream_transfer_alloc(size_t size, int num_isoc_packets, usb_transfer_t **out) {
+    #if defined(USB_HOST_TRANSFER_ALLOC_PSRAM) && CONFIG_IDF_TARGET_ESP32S31
+    esp_err_t err = usb_host_transfer_alloc_psram(size, num_isoc_packets, out);
+    if (err == ESP_OK) {
+        memset((*out)->data_buffer, 0, (*out)->data_buffer_size);
+        usbhost_host_in_transfer_clean(*out);
+    }
+    return err;
+    #else
+    return usbhost_host_in_transfer_alloc(size, num_isoc_packets, out);
+    #endif
+}
+
 // The client handle is not safe to drive from two tasks at once. The host
 // task sits in usb_host_client_handle_events(), which runs enumeration --
 // opening devices, fetching descriptors, claiming and releasing interfaces
