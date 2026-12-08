@@ -11,3 +11,14 @@
 // that outgrew the 16 KB default: the interpreter raised "maximum recursion
 // depth exceeded" or the board reset.
 #define MICROPY_TASK_STACK_SIZE (32 * 1024)
+
+// At ESP-IDF's full drive strength (3) the microSD slot's pins ring enough
+// that every 4-bit write failed. At the chip's default strength (2), 40
+// writes of 0.5 to 16 KB all succeeded.
+#define MICROPY_HW_SDMMC_DRIVE_STRENGTH (2)
+
+// GPIO45 switches the microSD card's power off when driven high. A card left
+// powered while its slot is idle can stop answering until a power cycle, and
+// a reset doesn't cut its power, so card init switches it off and on when
+// the card doesn't answer.
+#define MICROPY_HW_SDMMC_POWER_PIN (45)
