@@ -104,6 +104,7 @@ static struct {
     uint16_t obex_server;
     uint16_t sconn;
     uint16_t smtu;
+    BT_HDR *part;               // a request still arriving, frame by frame
     uint32_t record;
     bool record_pending;
     bool refusing;              // the current PUT is turned away
@@ -537,8 +538,8 @@ static void respond(uint16_t conn, uint8_t opcode, uint8_t code) {
     info.opcode = opcode;
     info.response_code = code | OBEX_FINAL_BIT_MASK;
     if (opcode == OBEX_OPCODE_CONNECT) {
-        // Bluedroid's RFCOMM hands each frame up whole and alone, so a
-        // packet must fit one: the link's MTU caps it.
+        // The link's MTU caps it, so most packets fit one RFCOMM frame;
+        // whole_request() puts back together the ones a sender splits.
         info.obex_version_number = OBEX_VERSION_NUMBER;
         info.max_packet_length = o.smtu >= 255 && o.smtu < OPP_MTU ? o.smtu : OPP_MTU;
     }
@@ -547,6 +548,50 @@ static void respond(uint16_t conn, uint8_t opcode, uint8_t code) {
         return;
     }
     OBEX_SendPacket(conn, pkt);
+}
+
+// OBEX over RFCOMM is a byte stream: a sender may split one request across
+// RFCOMM frames, and Bluedroid hands each frame up alone. Windows does,
+// splitting a request of the full packet size it was offered into two frames.
+// So the request is put back together from the length in its first three
+// bytes, and only a whole one is parsed. Returns the whole request, the
+// caller's to free, or NULL while it's still coming; frees the frame.
+static BT_HDR *whole_request(BT_HDR *frame) {
+    if (o.part == NULL) {
+        const uint8_t *p = frame->data + frame->offset;
+        size_t need = frame->len >= 3 ? (size_t)(p[1] << 8 | p[2]) : OPP_MTU;
+        if (frame->len >= need || need > OPP_MTU) {
+            return frame;       // whole, or too big to be ours: parsed as it is
+        }
+        o.part = osi_malloc(sizeof(BT_HDR) + need);
+        if (o.part == NULL) {
+            return frame;
+        }
+        *o.part = *frame;
+        o.part->offset = 0;
+        o.part->len = 0;
+        o.part->layer_specific = (uint16_t)need;    // the room it has
+    }
+    BT_HDR *w = o.part;
+    size_t room = w->layer_specific - w->len;
+    size_t n = frame->len < room ? frame->len : room;
+    memcpy(w->data + w->len, frame->data + frame->offset, n);
+    w->len += n;
+    osi_free(frame);
+    size_t need = w->len >= 3 ? (size_t)(w->data[1] << 8 | w->data[2]) : w->layer_specific;
+    if (w->len < need && w->len < w->layer_specific) {
+        return NULL;
+    }
+    o.part = NULL;
+    w->layer_specific = 0;
+    return w;
+}
+
+static void drop_part(void) {
+    if (o.part) {
+        osi_free(o.part);
+        o.part = NULL;
+    }
 }
 
 // The sender: the paired device whose link is up. OBEX doesn't say.
@@ -624,6 +669,7 @@ static void on_server(cb_msg_t *c) {
             }
             o.sconn = c->handle;
             o.smtu = c->obex.conn_income.our_mtu;
+            drop_part();
             o.in_put = o.refusing = false;
             find_sender();
             mark(BTC_CHANGED_CONNECTION);
@@ -637,12 +683,17 @@ static void on_server(cb_msg_t *c) {
             }
             o.sconn = 0;
             o.in_put = o.refusing = false;
+            drop_part();
             mark(BTC_CHANGED_CONNECTION);
             break;
         case OBEX_DATA_EVT: {
             BT_HDR *pkt = c->obex.data.pkt;
             if (c->handle != o.sconn) {
                 osi_free(pkt);
+                break;
+            }
+            pkt = whole_request(pkt);
+            if (pkt == NULL) {
                 break;
             }
             tOBEX_PARSE_INFO info = {0};
@@ -707,6 +758,7 @@ static void on_listen(void) {
 }
 
 static void on_unlisten(void) {
+    drop_part();
     if (o.sconn) {
         OBEX_RemoveConn(o.sconn);
         if (o.in_put && !o.refusing) {
