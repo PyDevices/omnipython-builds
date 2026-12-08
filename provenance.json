@@ -295,6 +295,9 @@
   },
   "0099-micropython-esp32-a-board-with-psram-gets-the-large-gc-mark-stack.patch": {
    "sha256": "fd5d764c44c315afeca78a388fd60321c729b2cf3da98fb4bb4d36c8978a8106"
+  },
+  "0100-micropython-esp32-ble-active-raises-when-the-nimble-host-task-cant-start.patch": {
+   "sha256": "b75261368e4b4cec2e2b61f2aa53c52f38c25486da2782fbbf2fabffc4cd44b8"
   }
  },
  "tinyusb_patches": {

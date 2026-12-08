@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 13:40:00 -0600
+Subject: [PATCH] esp32: BLE().active(True) raises when the NimBLE host task
+ can't start.
+
+On an ESP32-P4 whose Bluetooth goes through a C6 over ESP-Hosted,
+BLE().active(True) restarted the board when internal RAM was short (a
+cast holding most of it, say):
+
+    E BLE_INIT: nimble_port_freertos_init: esp_nimble_enable failed (257)
+    abort() was called
+
+ESP-IDF v5.5.6's nimble_port_freertos_init() calls abort() when it can't
+create the host task, and mp_bluetooth_nimble_port_start() had nowhere to
+send a failure anyway. The esp32 port now creates the task with
+esp_nimble_enable() itself, undoes nimble_port_init() if that fails, and
+returns ENOMEM (EIO for any other error).
+mp_bluetooth_nimble_port_start() returns an errno for this, which
+mp_bluetooth_init() hands back, so active(True) raises OSError and the
+stack is left off. The default implementation returns 0.
+
+nimble_port_init() returns an esp_err_t on ESP-IDF, where ESP_ERR_NO_MEM
+and the controller's other errors are positive: the check after it now
+treats anything but 0 as a failure, not only a negative value.
+
+The deinit that patch 0023 extended is moved into a function both the
+shutdown and the failed start use.
+
+Based-on: micropython b9620707e (v1.30.0-preview.322)
+---
+diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
+index 4b8b6529e..acf72d74b 100644
+--- a/extmod/nimble/modbluetooth_nimble.c
++++ b/extmod/nimble/modbluetooth_nimble.c
+@@ -540,10 +540,11 @@ void mp_bluetooth_nimble_port_hci_deinit(void) {
+     mp_bluetooth_hci_uart_deinit();
+ }
+ 
+-void mp_bluetooth_nimble_port_start(void) {
++int mp_bluetooth_nimble_port_start(void) {
+     DEBUG_printf("mp_bluetooth_nimble_port_start (nimble default)\n");
+     // By default, assume port is already running its own background task (e.g. SysTick on STM32).
+     // ESP32 runs a FreeRTOS task, Unix has a thread.
++    return 0;
+ }
+ 
+ // Called when the host stop procedure has completed.
+@@ -619,7 +620,9 @@ int mp_bluetooth_init(void) {
+     // On some ports `nimble_port_init` may return an error code indicating a
+     // failed initialisation.
+     #if MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR
+-    if (nimble_port_init() < 0) {
++    // ESP-IDF's errors are esp_err_t: ESP_FAIL is negative, ESP_ERR_NO_MEM
++    // and the controller's other errors are positive.
++    if (nimble_port_init() != 0) {
+         mp_bluetooth_deinit();
+         return MP_EIO;
+     }
+@@ -640,8 +643,13 @@ int mp_bluetooth_init(void) {
+     ble_hs_cfg.store_delete_cb = ble_secret_store_delete;
+     #endif // MICROPY_PY_BLUETOOTH_ENABLE_PAIRING_BONDING
+ 
+-    // Make sure that the HCI UART and event handling task is running.
+-    mp_bluetooth_nimble_port_start();
++    // Make sure that the HCI UART and event handling task is running. If it
++    // can't start, the port has already undone nimble_port_init().
++    int ret = mp_bluetooth_nimble_port_start();
++    if (ret != 0) {
++        mp_bluetooth_deinit();
++        return ret;
++    }
+ 
+     // Run the scheduler while we wait for stack startup.
+     // On non-ringbuffer builds (NimBLE on STM32/Unix) this will also poll the UART and run the event queue.
+diff --git a/extmod/nimble/modbluetooth_nimble.h b/extmod/nimble/modbluetooth_nimble.h
+index 0dd20eb65..a04013d47 100644
+--- a/extmod/nimble/modbluetooth_nimble.h
++++ b/extmod/nimble/modbluetooth_nimble.h
+@@ -81,7 +81,8 @@ void mp_bluetooth_nimble_port_hci_init(void);
+ void mp_bluetooth_nimble_port_hci_deinit(void);
+ 
+ // Tell the port to run its background task (i.e. poll the UART and pump events).
+-void mp_bluetooth_nimble_port_start(void);
++// Returns 0, or an MP_Exxx error code when the task can't be started.
++int mp_bluetooth_nimble_port_start(void);
+ 
+ // Tell the port to stop its background task.
+ int mp_bluetooth_nimble_port_shutdown(void);
+diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
+index 5f16e6b8c..efbd60dc9 100644
+--- a/ports/esp32/mpnimbleport.c
++++ b/ports/esp32/mpnimbleport.c
+@@ -65,23 +65,8 @@ void mp_bluetooth_nimble_port_hci_deinit(void) {
+     // (called below)
+ }
+ 
+-void mp_bluetooth_nimble_port_start(void) {
+-    DEBUG_printf("mp_bluetooth_nimble_port_start\n");
+-    nimble_port_freertos_init(ble_host_task);
+-}
+-
+-int mp_bluetooth_nimble_port_shutdown(void) {
+-    DEBUG_printf("mp_bluetooth_nimble_port_shutdown\n");
+-
+-    #if MICROPY_PY_BLUETOOTH_USE_SYNC_EVENTS_WITH_INTERLOCK
+-    // Release the GIL so any callbacks can run during the shutdown calls below.
+-    MP_THREAD_GIL_EXIT();
+-    #endif
+-
+-    // Despite the name, these is an ESP32-specific (no other NimBLE ports have these functions).
+-    // Calls ble_hs_stop() and waits for stack shutdown.
+-    nimble_port_stop();
+-
++// Undoes nimble_port_init(), with the host task stopped or never started.
++static void mp_bluetooth_nimble_port_deinit(void) {
+     #if MP_NIMBLE_FINISH_DFLT_EVENTQ
+     // The FreeRTOS queue handle, read while the pool holding it is valid.
+     struct ble_npl_eventq *dflt_eventq = nimble_port_get_dflt_eventq();
+@@ -101,6 +86,35 @@ int mp_bluetooth_nimble_port_shutdown(void) {
+         dflt_eventq->eventq = NULL;
+     }
+     #endif
++}
++
++int mp_bluetooth_nimble_port_start(void) {
++    DEBUG_printf("mp_bluetooth_nimble_port_start\n");
++    // ESP-IDF's nimble_port_freertos_init() aborts when the host task can't
++    // be created, which restarts the board when internal RAM is short (an
++    // ESP32-P4 casting, say). Create it here instead, and give the error back,
++    // so BLE().active(True) raises OSError and the stack is left off.
++    esp_err_t err = esp_nimble_enable(ble_host_task);
++    if (err != ESP_OK) {
++        mp_bluetooth_nimble_port_deinit();
++        return err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;
++    }
++    return 0;
++}
++
++int mp_bluetooth_nimble_port_shutdown(void) {
++    DEBUG_printf("mp_bluetooth_nimble_port_shutdown\n");
++
++    #if MICROPY_PY_BLUETOOTH_USE_SYNC_EVENTS_WITH_INTERLOCK
++    // Release the GIL so any callbacks can run during the shutdown calls below.
++    MP_THREAD_GIL_EXIT();
++    #endif
++
++    // Despite the name, these is an ESP32-specific (no other NimBLE ports have these functions).
++    // Calls ble_hs_stop() and waits for stack shutdown.
++    nimble_port_stop();
++
++    mp_bluetooth_nimble_port_deinit();
+ 
+     #if MICROPY_PY_BLUETOOTH_USE_SYNC_EVENTS_WITH_INTERLOCK
+     MP_THREAD_GIL_ENTER();
