@@ -1,0 +1,33 @@
+spi_flash: the GD25Q256E suspends an erase
+
+ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+components/spi_flash/spi_flash_chip_gd.c.
+
+With CONFIG_SPI_FLASH_AUTO_SUSPEND on, IDF lets the flash controller pause
+an erase or program whenever a core reads flash, but only on the chips it
+lists. The GigaDevice list stops at the GD25Q128E (C8 40 18). The
+GD25Q256E (C8 40 19) has the same Program/Erase Suspend (75h) and Resume
+(7Ah) commands and the same SUS1 and SUS2 bits at S15 and S10, which is
+what spi_flash_chip_gd_suspend_cmd_conf already sets up for the family.
+Its datasheet (DS-00526 Rev1.3) gives tSUS 20 us at most and tRS 100 us at
+least; a board that turns suspend on sets
+CONFIG_SPI_FLASH_SUSPEND_TRS_VAL_US to 100 to match.
+
+Without it, every 4 KB sector erase on an ESP32-S31-Zero turns the cache
+off and stops both cores for about 60 ms, and I2S audio goes silent for
+half of each one.
+
+The capability is only read when CONFIG_SPI_FLASH_AUTO_SUSPEND is on, so a
+build that leaves suspend off is unchanged.
+
+diff --git a/components/spi_flash/spi_flash_chip_gd.c b/components/spi_flash/spi_flash_chip_gd.c
+--- a/components/spi_flash/spi_flash_chip_gd.c
++++ b/components/spi_flash/spi_flash_chip_gd.c
+@@ -41,6 +41,7 @@
+     case 0xC84016:
+     case 0xC84017:
+     case 0xC84018:
++    case 0xC84019:  // GD25Q256E
+     case 0xC84319:
+         caps_flags |= SPI_FLASH_CHIP_CAP_SUSPEND;
+         break;
