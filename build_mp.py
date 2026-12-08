@@ -1724,17 +1724,23 @@ def stm32_m4_settle(image, text, pad, pad_at, relink):
 # ESP-IDF adds it later, so it wins.) Each is name: (chips, manifest key);
 # ESP-IDF names a component after its directory. The USB host library comes
 # from the registry's archive (the usb download line, CircuitPython's too), so
-# its copy is that archive unpacked with patches/usb/ applied on top.
+# its copy is that archive unpacked with patches/usb/ applied on top. The
+# H.264 encoder's comes the same way, with patches/esp_h264/.
 TINYUSB = "espressif__tinyusb"
 ESP_HOSTED = "espressif__esp_hosted"
 USB_HOST = "espressif__usb"
+ESP_H264 = "espressif__esp_h264"
 COMPONENTS = {
     TINYUSB: (("esp32s2", "esp32s3", "esp32p4"), "espressif/tinyusb"),
     ESP_HOSTED: (("esp32p4",), "espressif/esp_hosted"),
     USB_HOST: (("esp32p4", "esp32s31"), "espressif/usb"),
+    ESP_H264: (("esp32p4",), "espressif/esp_h264"),
 }
 # Copies made from a download line rather than a git pin: name: download.
-COMPONENT_DOWNLOADS = {USB_HOST: "usb"}
+COMPONENT_DOWNLOADS = {USB_HOST: "usb", ESP_H264: "esp_h264"}
+# A component a module asks for rather than the port: name: (module, the
+# manifest that asks for it). Its copy is made only when that module is built.
+COMPONENT_MODULES = {ESP_H264: ("h264enc", MODULES_DIR / "h264enc" / "components" / "h264enc_esp_h264" / "idf_component.yml")}
 
 
 def make_submodules(shell, make, mp):
@@ -1808,7 +1814,8 @@ def download_copy(mp, name, key):
     own files, so a changed series is put on a clean copy."""
     source = ensure_dep(COMPONENT_DOWNLOADS[name], None)
     version = dep_version(COMPONENT_DOWNLOADS[name], source)
-    manifest = (mp / "ports" / "esp32" / "main" / "idf_component.yml").read_text()
+    asker = COMPONENT_MODULES[name][1] if name in COMPONENT_MODULES else mp / "ports" / "esp32" / "main" / "idf_component.yml"
+    manifest = asker.read_text()
     block = re.search(rf"^  {re.escape(key)}:\n((?:    .*\n|\s*\n)+)", manifest, re.M)
     asked = re.search(r"^\s+version:\s*\"?([^\s\"]+)", block.group(1), re.M) if block else None
     if not asked or asked.group(1) != version:
@@ -3077,7 +3084,10 @@ def main():
                 die("--coredump: this board's table has no coredump partition yet, and the dump needs one. "
                     "The ESP32-S3 boards' table has it.")
             idf_copies = idf_component_copies("esp-idf6" if s31 else "esp-idf", idf)
+            built = {module_name(d) for d in module_dirs}
             for name in COMPONENTS:
+                if name in COMPONENT_MODULES and COMPONENT_MODULES[name][0] not in built:
+                    continue
                 copy = component_copy(mp, chip, name)
                 if copy:
                     copies[name] = copy
