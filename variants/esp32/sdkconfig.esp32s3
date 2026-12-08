@@ -90,3 +90,16 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
+
+# Flash auto-suspend, so a file write doesn't stop the program. Without it,
+# each erase turns the flash cache off and stops both cores until it ends, and
+# I2S output plays silence once its DMA (about 30 ms) runs dry: on a T-Watch S3
+# a 4 KB write cost 45 ms of silence and a 128 KB write 1.5 s. With suspend,
+# the flash pauses the erase whenever a core reads it.
+#
+# ESP-IDF suspends only the flash chips it lists, and a chip it doesn't list
+# used to stop startup at an assert. patches/esp-idf/spi_flash makes that a
+# warning and a fallback to the cache-off writes of a build without suspend,
+# so one image still boots on every board, and adds the W25Q128JV to the list.
+CONFIG_SPI_FLASH_AUTO_SUSPEND=y
+CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y
