@@ -3,3 +3,14 @@
 # flash, isn't made.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=n
 CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+
+# Flash auto-suspend. Without it each 4 KB sector erase turns the cache off
+# and stops both cores for about 60 ms, and I2S audio played through a file
+# write went silent for half of each erase (a 32 KB write lost 260 ms). With
+# it the controller pauses the erase whenever a core reads flash. The
+# GD25Q256E suspends (75h/7Ah, SUS1/SUS2 at S15/S10), and our ESP-IDF patch
+# adds it to IDF's list (patches/esp-idf6/spi_flash). tRS is 100 us at least
+# in its datasheet, above IDF's default of 50.
+CONFIG_SPI_FLASH_AUTO_SUSPEND=y
+CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y
+CONFIG_SPI_FLASH_SUSPEND_TRS_VAL_US=100
