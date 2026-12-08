@@ -18,6 +18,9 @@ or missing for you, open an
   and doesn't link for another is caught before it merges.
 - **Firmware updates over Wi-Fi.** The board writes the new image to a spare
   partition and boots it, falling back to the old one if it fails to start.
+- **About 9 MB more PSRAM on the ESP32-P4.** P4 firmware runs from PSRAM so a
+  flash write can't stop the sound; letting the flash suspend its erase instead,
+  as the ESP32-S3 builds do, would keep the sound going and free that PSRAM.
 
 ## Watching a board
 

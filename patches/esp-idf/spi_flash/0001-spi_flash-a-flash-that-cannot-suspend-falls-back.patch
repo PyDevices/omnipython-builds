@@ -1,0 +1,145 @@
+spi_flash: a flash that can't suspend falls back instead of stopping startup
+
+ESP-IDF v5.5.6 (880a203ae60), components/spi_flash.
+
+With CONFIG_SPI_FLASH_AUTO_SUSPEND on, IDF lets the flash controller pause
+an erase or program whenever a core reads flash, but only on the chips it
+lists. On any other chip esp_flash_suspend_cmd_init() fails, startup
+asserts on it, and the board resets in a loop. The choice is made at build
+time, so one image can't turn suspend on for boards that carry different
+flash chips.
+
+This makes the failure a warning. esp_flash_init_default_chip() clears the
+host's auto-suspend and auto-resume flags, so each erase is waited out as
+in a build without suspend, and spi1_start() and spi1_end() turn the cache
+off and back on around every SPI1 operation, as that build does. A chip
+IDF lists is unchanged.
+
+It also adds the Winbond W25Q128JV (EF 40 18) to the Winbond list. Its
+datasheet (Rev F, March 27, 2018) gives the same Erase/Program Suspend
+(75h) and Resume (7Ah) commands as the W25Q64 already listed, the SUS flag
+at S15, read as bit 7 of Status Register-2 (35h), which is what
+spi_flash_chip_winbond_suspend_cmd_conf sets up, and tSUS of 20 us at
+most, with at least tSUS between a Resume and the next Suspend. The
+default CONFIG_SPI_FLASH_SUSPEND_TSUS_VAL_US of 50 covers both.
+
+Without suspend, every 4 KB erase on a LilyGO T-Watch S3 turns the cache
+off and stops both cores, and I2S output went silent for 45 ms on a 4 KB
+file write and 1.5 s on a 128 KB one.
+
+diff --git a/components/spi_flash/esp_flash_spi_init.c b/components/spi_flash/esp_flash_spi_init.c
+index 1c72e17..928b8c9 100644
+--- a/components/spi_flash/esp_flash_spi_init.c
++++ b/components/spi_flash/esp_flash_spi_init.c
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: Apache-2.0
+  */
+ 
++#include <inttypes.h>
+ #include "sdkconfig.h"
+ #include "esp_flash.h"
+ #include "memspi_host_driver.h"
+@@ -470,6 +471,11 @@ extern const esp_flash_os_functions_t esp_flash_noos_functions;
+ 
+ static DRAM_ATTR memspi_host_inst_t esp_flash_default_host;
+ 
++#if CONFIG_SPI_FLASH_AUTO_SUSPEND
++/* Set at startup when the main flash can't suspend; read by spi_flash_os_func_app.c. */
++DRAM_ATTR bool esp_flash_auto_suspend_off = false;
++#endif
++
+ static DRAM_ATTR esp_flash_t default_chip = {
+     .read_mode = DEFAULT_FLASH_MODE,
+     .host = (spi_flash_host_inst_t*)&esp_flash_default_host,
+@@ -603,7 +609,13 @@ esp_err_t esp_flash_init_default_chip(void)
+ #ifdef CONFIG_SPI_FLASH_AUTO_SUSPEND
+     err = esp_flash_suspend_cmd_init(&default_chip);
+     if (err != ESP_OK) {
+-        return err;
++        // This flash can't suspend an erase, or IDF doesn't know that it can.
++        // Run without suspend, as a build without CONFIG_SPI_FLASH_AUTO_SUSPEND
++        // does: the host stops suspending and waits out each erase, and
++        // spi_flash_os_func_app.c turns the cache off around every operation.
++        ESP_EARLY_LOGW(TAG, "Flash %06" PRIx32 " can't suspend an erase; the cache is off during flash writes", default_chip.chip_id);
++        esp_flash_default_host.flags &= ~(SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_SUSPEND | SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_RESUME);
++        esp_flash_auto_suspend_off = true;
+     }
+ #endif
+ 
+diff --git a/components/spi_flash/spi_flash_chip_winbond.c b/components/spi_flash/spi_flash_chip_winbond.c
+index 1f25165..a3fe8dc 100644
+--- a/components/spi_flash/spi_flash_chip_winbond.c
++++ b/components/spi_flash/spi_flash_chip_winbond.c
+@@ -178,6 +178,7 @@ spi_flash_caps_t spi_flash_chip_winbond_get_caps(esp_flash_t *chip)
+     switch (chip->chip_id) {
+     /* The flash listed here can support suspend */
+     case 0xEF4017:
++    case 0xEF4018:  // W25Q128JV
+         caps_flags |= SPI_FLASH_CHIP_CAP_SUSPEND;
+         break;
+     default:
+diff --git a/components/spi_flash/spi_flash_os_func_app.c b/components/spi_flash/spi_flash_os_func_app.c
+index d97505e..ddcd69e 100644
+--- a/components/spi_flash/spi_flash_os_func_app.c
++++ b/components/spi_flash/spi_flash_os_func_app.c
+@@ -71,7 +71,6 @@ static inline void on_spi_acquired(app_func_arg_t* ctx);
+ static inline void on_spi_yielded(app_func_arg_t* ctx);
+ static inline bool on_spi_check_yield(app_func_arg_t* ctx);
+ 
+-#if !CONFIG_SPI_FLASH_AUTO_SUSPEND
+ IRAM_ATTR static void cache_enable(void* arg)
+ {
+     spi_flash_enable_interrupts_caches_and_other_cpu();
+@@ -81,7 +80,12 @@ IRAM_ATTR static void cache_disable(void* arg)
+ {
+     spi_flash_disable_interrupts_caches_and_other_cpu();
+ }
+-#endif  //#if !CONFIG_SPI_FLASH_AUTO_SUSPEND
++
++#if CONFIG_SPI_FLASH_AUTO_SUSPEND
++// True when the main flash can't suspend (see esp_flash_init_default_chip):
++// SPI1 then turns the cache off, as a build without auto suspend does.
++extern bool esp_flash_auto_suspend_off;
++#endif
+ 
+ static IRAM_ATTR esp_err_t acquire_spi_bus_lock(void *arg)
+ {
+@@ -251,11 +255,16 @@ static IRAM_ATTR esp_err_t spi1_start(void *arg, uint32_t flags)
+ #   endif
+ 
+ #else //CONFIG_SPI_FLASH_AUTO_SUSPEND
+-    _lock_acquire(&s_spi1_flash_mutex);
++    if (esp_flash_auto_suspend_off) {
++        cache_disable(NULL);
++        ctx->current_op_type = OP_TYPE_CACHE_DIS;
++    } else {
++        _lock_acquire(&s_spi1_flash_mutex);
+ #   if CONFIG_SPI_FLASH_DISABLE_SCHEDULER_IN_SUSPEND
+-    disable_scheduler();
++        disable_scheduler();
+ #   endif // CONFIG_SPI_FLASH_DISABLE_SCHEDULER_IN_SUSPEND
+-    ctx->current_op_type = OP_TYPE_SCHEDULER_DIS;
++        ctx->current_op_type = OP_TYPE_SCHEDULER_DIS;
++    }
+ 
+ #endif //CONFIG_SPI_FLASH_AUTO_SUSPEND
+ 
+@@ -299,11 +308,15 @@ static IRAM_ATTR esp_err_t spi1_end(void *arg)
+ #   endif
+ 
+ #else //!CONFIG_SPI_FLASH_AUTO_SUSPEND
++    if (ctx->current_op_type == OP_TYPE_CACHE_DIS) {
++        cache_enable(NULL);
++    } else {
+ #   if CONFIG_SPI_FLASH_DISABLE_SCHEDULER_IN_SUSPEND
+-    restore_scheduler();
++        restore_scheduler();
+ #   endif // CONFIG_SPI_FLASH_DISABLE_SCHEDULER_IN_SUSPEND
+-    assert(ctx->current_op_type == OP_TYPE_SCHEDULER_DIS);
+-    _lock_release(&s_spi1_flash_mutex);
++        assert(ctx->current_op_type == OP_TYPE_SCHEDULER_DIS);
++        _lock_release(&s_spi1_flash_mutex);
++    }
+ 
+ #endif //!CONFIG_SPI_FLASH_AUTO_SUSPEND
+ 
