@@ -93,6 +93,8 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **btclassic firmware for the Pico W and Pico 2 W.** The Pimoroni Pico Plus 2
   W's firmware has it today; a plain Pico W or Pico 2 W gets Bluetooth Classic
   from the firmware page too, without building its own.
+- **Two Bluetooth speakers at once.** A classic ESP32 or ESP32-S31 plays the
+  same sound through two speakers or headphones, as a phone's dual audio does.
 
 ## Bluetooth LE Audio
 
