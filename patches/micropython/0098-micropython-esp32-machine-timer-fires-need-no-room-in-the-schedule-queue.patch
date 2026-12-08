@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 00:00:00 -0500
+Subject: [PATCH] esp32: a machine.Timer fire is never dropped when the
+ schedule queue is full.
+
+machine_timer_handler() scheduled the Python callback with
+mp_sched_schedule() and ignored its result. That queue holds eight
+callbacks, and an interpreter kept busy by its own scheduled work (a UI
+loop, an audio feed, micropython.schedule() from other timers) fills it.
+A fire that came then was lost, with nothing said: a one-shot timer never
+ran at all, and a periodic one skipped beats.
+
+The handler now schedules through a node in the timer object itself
+(mp_sched_schedule_node(), which esp32 enables with
+MICROPY_SCHEDULER_STATIC_NODES), so a fire needs no room in the queue.
+The scheduler runs every pending node before its next queued callback.
+A periodic fire that comes while the previous one is still waiting joins
+it instead of queueing a second call, as a hardware timer's own pending
+flag would.
+
+The node lives in the timer object, so the object must outlive it:
+
+- The check for a callback and the scheduling are one atomic step, and
+  deinit() clears the callback in the same atomic section and reads
+  whether the node is still pending. A fire either lands before deinit()
+  or finds no callback.
+- A virtual timer deinitialised with its node still pending stays on the
+  timer list, so the GC keeps it, until the node has run and found no
+  callback. Hardware timers never leave the list.
+- A timer initialised with callback=None (the default) now does nothing
+  when it fires, instead of printing a TypeError from the scheduler.
+
+Proven on an ESP32 (QT Py ESP32 Pico) with the schedule queue held full by
+Python callbacks that reschedule themselves: a one-shot Timer(2) of 300 ms
+fired 0 times out of 2 without this patch and 2 out of 2 with it. With it,
+a one-shot Timer(-1) fired once, a periodic Timer(-1) of 10 ms fired 91
+times in 1 s, and 300 periodic 1 ms virtual timers each deinitialised and
+dropped mid-run, with a collection every tenth, left the board running.
+
+Based-on: micropython b9620707e (with the overlay before this patch)
+---
+diff --git a/ports/esp32/machine_timer.c b/ports/esp32/machine_timer.c
+index af8d2c13d..414ad3b68 100644
+--- a/ports/esp32/machine_timer.c
++++ b/ports/esp32/machine_timer.c
+@@ -27,6 +27,7 @@
+  * THE SOFTWARE.
+  */
+ 
++#include <stddef.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ 
+@@ -93,12 +94,49 @@ static void machine_timer_isr_virtual(void *self_in) {
+     }
+ }
+ 
+-static bool machine_timer_handler(machine_timer_obj_t *self) {
++static void machine_timer_unlink(machine_timer_obj_t *self) {
++    for (machine_timer_obj_t **t = &MP_STATE_PORT(machine_timer_obj_head); *t != NULL; t = &(*t)->next) {
++        if (*t == self) {
++            *t = self->next;
++            break;
++        }
++    }
++}
++
++// Runs on the interpreter, from the scheduler.
++static void machine_timer_scheduled(mp_sched_node_t *node) {
++    machine_timer_obj_t *self = (machine_timer_obj_t *)((uint8_t *)node - offsetof(machine_timer_obj_t, sched_node));
++    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
+     mp_obj_t callback = self->handler_ctx;
++    MICROPY_END_ATOMIC_SECTION(atomic_state);
+     if (callback == MP_OBJ_NULL) {
++        // Deinitialised since this fire was scheduled.
++        if (self->unlink_when_run) {
++            self->unlink_when_run = false;
++            machine_timer_unlink(self);
++        }
++        return;
++    }
++    if (callback != mp_const_none) {
++        mp_call_function_1_protected(callback, MP_OBJ_FROM_PTR(self));
++    }
++}
++
++// A fire is scheduled through the timer's own node rather than the schedule
++// queue, so it is never dropped when that queue is full: a busy interpreter
++// with eight callbacks waiting used to lose one-shot timers outright. The
++// check and the scheduling are one atomic step, so a fire either lands
++// before deinit() (which then sees it pending) or finds no callback.
++static bool machine_timer_handler(machine_timer_obj_t *self) {
++    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
++    bool armed = self->handler_ctx != MP_OBJ_NULL;
++    if (armed) {
++        mp_sched_schedule_node(&self->sched_node, machine_timer_scheduled);
++    }
++    MICROPY_END_ATOMIC_SECTION(atomic_state);
++    if (!armed) {
+         return false;
+     }
+-    mp_sched_schedule(callback, self);
+     mp_hal_wake_main_task_from_isr();
+     // Above function already yields, thus we return false
+     // so the timer ISR doesn't needlessly yield again
+@@ -138,6 +176,9 @@ machine_timer_obj_t *machine_timer_create(mp_int_t id) {
+     self->virtual_stopped = 0;
+     self->handler = NULL;
+     self->handler_ctx = NULL;
++    self->sched_node.callback = NULL;
++    self->sched_node.next = NULL;
++    self->unlink_when_run = false;
+ 
+     if (id >= 0) {
+         const gptimer_config_t hardware_config = {
+@@ -194,6 +235,7 @@ void machine_timer_configure(machine_timer_obj_t *self) {
+         // Virtual timers need no configuration but should be
+         // be added to the linked-list of timers so they are
+         // not automatically garbage collected while running
++        self->unlink_when_run = false;
+         for (machine_timer_obj_t *t = MP_STATE_PORT(machine_timer_obj_head); t; t = t->next) {
+             if (t == self) {
+                 return;
+@@ -243,22 +285,28 @@ mp_obj_t machine_timer_deinit(mp_obj_t self_in) {
+                 check_esp_err(result);
+             }
+         }
+-    } else {
++    }
++    // From here a fire finds no callback, and one already scheduled finds
++    // none when it runs.
++    mp_uint_t atomic_state = MICROPY_BEGIN_ATOMIC_SECTION();
++    self->handler = NULL;
++    self->handler_ctx = NULL;
++    bool scheduled = self->sched_node.callback != NULL;
++    MICROPY_END_ATOMIC_SECTION(atomic_state);
++    if (self->id < 0) {
+         // Virtual timers may be immediately garbage collected
+-        // (hardware timers must stay in the list to be reused)
+-        for (machine_timer_obj_t **t = &MP_STATE_PORT(machine_timer_obj_head); *t != NULL; t = &(*t)->next) {
+-            if (*t == self) {
+-                *t = self->next;
+-                break;
+-            }
++        // (hardware timers must stay in the list to be reused), but not while
++        // the scheduler still holds their node.
++        if (scheduled) {
++            self->unlink_when_run = true;
++        } else {
++            machine_timer_unlink(self);
+         }
+     }
+     self->period = 0;
+     self->repeat = false;
+     self->virtual_started = 0;
+     self->virtual_stopped = 0;
+-    self->handler = NULL;
+-    self->handler_ctx = NULL;
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(machine_timer_deinit_obj, machine_timer_deinit);
+@@ -359,12 +407,7 @@ static mp_obj_t machine_timer_del(mp_obj_t self_in) {
+     if (self->id >= 0) {
+         // Hardware timers must first be removed from the linked-list of timers,
+         // virtual timers will already have been removed during deinitialization
+-        for (machine_timer_obj_t **t = &MP_STATE_PORT(machine_timer_obj_head); *t != NULL; t = &(*t)->next) {
+-            if (*t == self) {
+-                *t = self->next;
+-                break;
+-            }
+-        }
++        machine_timer_unlink(self);
+         check_esp_err(gptimer_del_timer(self->handle.hardware));
+     } else {
+         check_esp_err(esp_timer_delete(self->handle.virtual));
+diff --git a/ports/esp32/machine_timer.h b/ports/esp32/machine_timer.h
+index d8afe38a6..c780a61d9 100644
+--- a/ports/esp32/machine_timer.h
++++ b/ports/esp32/machine_timer.h
+@@ -32,6 +32,7 @@
+ 
+ #include "driver/gptimer.h"
+ #include "esp_timer.h"
++#include "py/runtime.h"
+ 
+ typedef struct _machine_timer_obj_t {
+     mp_obj_base_t base;
+@@ -59,6 +60,15 @@ typedef struct _machine_timer_obj_t {
+     bool (*handler)(struct _machine_timer_obj_t *timer);
+     mp_obj_t handler_ctx;
+ 
++    // The default handler schedules the callback through this node, which
++    // needs no room in the schedule queue. A fire that comes while the last
++    // one is still waiting to run joins it.
++    mp_sched_node_t sched_node;
++
++    // A virtual timer deinitialised while its callback was still scheduled
++    // stays in the linked list until that has run, so the GC keeps the node.
++    bool unlink_when_run;
++
+     // Pointer to next timer in linked list of active timers
+     struct _machine_timer_obj_t *next;
+ } machine_timer_obj_t;
+--
+2.43.0
+

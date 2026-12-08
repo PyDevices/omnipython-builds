@@ -289,6 +289,9 @@
   },
   "0097-micropython-extmod-vfs-lfs2-other-threads-run-while-littlefs-works.patch": {
    "sha256": "7c4d1975b4cda50af3a299f2dab17d2c7d675bd6d6953e22f2f420a80ec6b0c5"
+  },
+  "0098-micropython-esp32-machine-timer-fires-need-no-room-in-the-schedule-queue.patch": {
+   "sha256": "b48ed497417ed8726940d9b34a05cde6834f14f834b135094036ee5df5df88c1"
   }
  },
  "tinyusb_patches": {
