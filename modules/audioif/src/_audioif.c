@@ -1604,12 +1604,6 @@ static struct {
 } audioif_graph_slab[AUDIOIF_GRAPH_SLABS];
 static size_t audioif_graph_slabs;
 
-// How much internal RAM live graphs hold, for an error that needs to say why
-// there isn't enough (h264enc).
-size_t audioif_graph_internal_bytes(void) {
-    return audioif_graph_slabs * AUDIOIF_GRAPH_SLAB_BYTES;
-}
-
 // A slab at the top of the largest free piece: a filler takes the bottom of the
 // piece for a moment, so the slab lands above it.
 static int audioif_graph_slab_new(void) {

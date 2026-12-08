@@ -1,0 +1,50 @@
+esp_h264: the hardware encoder's reference rows and de-blocking rows in PSRAM.
+
+The ESP32-P4 encoder took its reference rows (1,152 bytes per 16 pixels of
+width: 92,160 bytes at 1280) and its de-blocking scratch row (10 KB at 1280)
+from internal RAM only, each in one piece. On a board that has run for a
+while, internal RAM is in pieces, so an encoder that opened at boot couldn't
+open again later, and while it ran it held about 100 KB that sound and
+Bluetooth also need. Both now come from PSRAM first, and from internal RAM
+only when PSRAM has no room. The encoder's DMA already reads and writes the
+de-blocking buffer in PSRAM (it never fits internal RAM at 720p), and the
+allocator writes the cache back over a new block before the DMA uses it.
+
+The DMA descriptors stay in internal RAM.
+
+diff --git a/hw/src/esp_h264_enc_hw_param.c b/hw/src/esp_h264_enc_hw_param.c
+index c33a835..3975f93 100644
+--- a/hw/src/esp_h264_enc_hw_param.c
++++ b/hw/src/esp_h264_enc_hw_param.c
+@@ -379,7 +379,13 @@ esp_h264_err_t esp_h264_enc_hw_new_param(esp_h264_enc_hw_param_cfg_t *cfg, esp_h
+     param->nal_bit_len += esp_h264_enc_set_pps(param->nal_buf + (param->nal_bit_len >> 3), param->nal_buf_len - (param->nal_bit_len >> 3), param->qp_init, true);
+ 
+     /** Allocated reference frame and DB memory (malloc: large buffers, no need to zero) */
+-    param->ref = (uint8_t *)esp_h264_aligned_malloc(16, 1, max_refame_buffer_size(param->mb_width), &actual_size, ESP_H264_MEM_INTERNAL);
++    /* PyDevices: PSRAM first. The encoder's DMA reads and writes it like the
++     * de-blocking buffer below, and 92 KB of internal RAM in one piece at 1280
++     * wide is often not there once a program has run for a while. */
++    param->ref = (uint8_t *)esp_h264_aligned_malloc(16, 1, max_refame_buffer_size(param->mb_width), &actual_size, ESP_H264_MEM_SPIRAM);
++    if (param->ref == NULL) {
++        param->ref = (uint8_t *)esp_h264_aligned_malloc(16, 1, max_refame_buffer_size(param->mb_width), &actual_size, ESP_H264_MEM_INTERNAL);
++    }
+     ESP_H264_GOTO_ON_FALSE(param->ref, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for reference frame");
+     param->db = (uint8_t *)esp_h264_malloc_prefer(1, max_db_buffer_size(param->mb_width, param->mb_height), &actual_size, ESP_H264_MEM_INTERNAL, ESP_H264_MEM_SPIRAM);
+     ESP_H264_GOTO_ON_FALSE(param->db, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for data");
+diff --git a/hw/src/esp_h264_enc_single_hw.c b/hw/src/esp_h264_enc_single_hw.c
+index 0102369..21bc9c5 100644
+--- a/hw/src/esp_h264_enc_single_hw.c
++++ b/hw/src/esp_h264_enc_single_hw.c
+@@ -404,7 +404,11 @@ esp_h264_err_t esp_h264_enc_hw_new(const esp_h264_enc_cfg_hw_t *cfg, esp_h264_en
+ #endif
+ 
+     /** Allocated de-blocking filter temporary parameter memory*/
+-    hw_hd->db_tmp = (uint8_t *)esp_h264_aligned_calloc(16, 1, esp_h264_enc_hw_max_db_tmp_buffer_size(cfg->res.width), &actual_size, ESP_H264_MEM_INTERNAL);
++    /* PyDevices: PSRAM first, as for the reference rows. */
++    hw_hd->db_tmp = (uint8_t *)esp_h264_aligned_calloc(16, 1, esp_h264_enc_hw_max_db_tmp_buffer_size(cfg->res.width), &actual_size, ESP_H264_MEM_SPIRAM);
++    if (hw_hd->db_tmp == NULL) {
++        hw_hd->db_tmp = (uint8_t *)esp_h264_aligned_calloc(16, 1, esp_h264_enc_hw_max_db_tmp_buffer_size(cfg->res.width), &actual_size, ESP_H264_MEM_INTERNAL);
++    }
+     ESP_H264_GOTO_ON_FALSE(hw_hd->db_tmp != NULL, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for db_tmp");
+ 
+     /** Allocated descriptor memory*/

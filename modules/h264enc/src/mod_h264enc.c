@@ -68,8 +68,6 @@ typedef struct {
     bool yuv_limited;
     bool approx;
 } ppa_mod_srm_t;
-// audioif's count of the internal RAM audio graphs hold, for the error below.
-extern size_t audioif_graph_internal_bytes(void) __attribute__((weak));
 
 extern ppa_mod_client_t *ppa_mod_open(int hw) __attribute__((weak));
 extern void ppa_mod_close(ppa_mod_client_t *c) __attribute__((weak));
@@ -289,25 +287,15 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     esp_h264_err_t herr = esp_h264_enc_hw_new(&cfg, &s->enc);
     if (herr != ESP_H264_ERR_OK) {
         s->enc = NULL;
-        // Its reference rows need one block of internal RAM, 1,152 bytes per
-        // 16 pixels of width (92 KB at 1280); the canvases and the output
-        // buffer come from PSRAM. Either pool can be short, free in total but
-        // in pieces, so say which one and how big its largest piece is.
+        // Its buffers come from PSRAM: the canvases, the output buffer, and
+        // (patches/esp_h264) its reference rows, which take internal RAM only
+        // when PSRAM has no piece big enough. A pool can be free in total but
+        // in pieces, so say how big each one's largest piece is.
         if (herr == ESP_H264_ERR_MEM) {
-            static char msg[176];
-            const size_t need = (size_t)((cw + 15) / 16) * 1152;
-            const size_t internal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-            if (internal < need) {
-                const size_t graphs = audioif_graph_internal_bytes != NULL ? audioif_graph_internal_bytes() : 0;
-                int n = snprintf(msg, sizeof(msg), "not enough internal RAM in one piece for the encoder (needs %u bytes, largest free piece %u)",
-                    (unsigned)need, (unsigned)internal);
-                if (graphs != 0 && n > 0 && (size_t)n < sizeof(msg)) {
-                    snprintf(msg + n, sizeof(msg) - n, "; audio graphs hold %u bytes of it, deinit() them first", (unsigned)graphs);
-                }
-            } else {
-                snprintf(msg, sizeof(msg), "not enough PSRAM in one piece for the encoder (largest free piece %u bytes)",
-                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-            }
+            static char msg[160];
+            snprintf(msg, sizeof(msg), "not enough memory in one piece for the encoder (largest free piece: PSRAM %u bytes, internal RAM %u)",
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             why = msg;
         } else {
             why = "the encoder refused these settings (qp_min <= qp_max <= 51?)";
@@ -334,8 +322,8 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         why = "no memory for the output buffer";
         goto fail;
     }
-    // After the encoder, whose reference rows want the largest piece of
-    // internal RAM: the task's stack comes from what is left.
+    // After the encoder, whose reference rows take internal RAM if PSRAM is
+    // short: the task's stack comes from what is left.
     if (pipeline) {
         why = h264enc_worker_start();
         if (why != NULL) {
