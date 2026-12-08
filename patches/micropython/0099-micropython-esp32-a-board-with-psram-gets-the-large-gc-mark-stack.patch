@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 23:40:00 -0600
+Subject: [PATCH] esp32: Every board with PSRAM gets the large GC mark stack.
+
+On an ESP32 with 2 MB of PSRAM, a collection during MP3 playback took
+335-372 ms. That is longer than the 325 ms an audio ring holds, so the I2S
+output ran dry at every collection. The collector's mark stack was
+overflowing: 64 entries are far too few for a heap that size, and every
+overflow walks the whole heap again from PSRAM.
+
+The ESP32-P4 already had a 4096-entry stack allocated from PSRAM. Every
+board with PSRAM now gets it. On the ESP32, an idle collection of 1.3 MB
+took 211-295 ms before and 74-81 ms after, and collections during
+playback fell to 150-180 ms. Three 20 s MP3 takes on I2S then ran with
+no underruns. The stack costs 32 KB of PSRAM.
+
+Based-on: micropython b9620707e (v1.30.0-preview-322)
+---
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -60,14 +60,16 @@
+ // Python internal features
+ #define MICROPY_READER_VFS                  (1)
+ #define MICROPY_ENABLE_GC                   (1)
+-#if CONFIG_IDF_TARGET_ESP32P4 && !defined(MICROPY_ALLOC_GC_STACK_SIZE)
++#if (CONFIG_IDF_TARGET_ESP32P4 || CONFIG_SPIRAM) && !defined(MICROPY_ALLOC_GC_STACK_SIZE)
+ // The collector's mark stack. When it overflows, the collector walks the
+-// whole heap again for every overflow: with the default 64 entries a
+-// collection of 1 MB of live objects took 77 ms on an ESP32-P4, and 28 ms
+-// with room for 4096. Each entry is 8 bytes, so the stack is allocated at
+-// start-up, from PSRAM when the board has some (main.c): as part of the
+-// interpreter's state it took 32 KB of internal RAM, and the H.264
+-// encoder's one large internal block with it.
++// whole heap again for every overflow, and a heap in PSRAM is slow to walk:
++// with the default 64 entries a collection of 1 MB of live objects took
++// 77 ms on an ESP32-P4, and 28 ms with room for 4096; on an ESP32 with
++// 2 MB of PSRAM, a collection of 1.3 MB took 211-295 ms, and 74-81 ms.
++// Each entry is 8 bytes, so the stack is allocated at start-up, from PSRAM
++// when the board has some (main.c): as part of the interpreter's state it
++// took 32 KB of internal RAM, and the H.264 encoder's one large internal
++// block with it.
+ #define MICROPY_ALLOC_GC_STACK_SIZE         (4096)
+ #define MICROPY_GC_STACK_FROM_PORT          (1)
+ #endif

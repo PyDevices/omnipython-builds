@@ -292,6 +292,9 @@
   },
   "0098-micropython-esp32-machine-timer-fires-need-no-room-in-the-schedule-queue.patch": {
    "sha256": "b48ed497417ed8726940d9b34a05cde6834f14f834b135094036ee5df5df88c1"
+  },
+  "0099-micropython-esp32-a-board-with-psram-gets-the-large-gc-mark-stack.patch": {
+   "sha256": "fd5d764c44c315afeca78a388fd60321c729b2cf3da98fb4bb4d36c8978a8106"
   }
  },
  "tinyusb_patches": {
