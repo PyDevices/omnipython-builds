@@ -1534,11 +1534,14 @@ static void audioif_mem_free(void *ptr) {
 // half speed in more than half of the runs measured, and never with them in
 // internal RAM. So internal RAM first, but only while this much of it stays
 // free afterwards for Wi-Fi, Bluetooth and DMA; past that, PSRAM as before.
+// With Bluetooth Classic streaming and Wi-Fi joined, a QT Py ESP32 Pico has
+// about 52 KB of internal RAM free, so a 48 KB reserve sent every large
+// buffer to PSRAM and the decoder fell behind (omnipython-builds#860).
 // Zeroed, as the decoder needs. Only the classic ESP32 is measured; the S3's
 // and P4's PSRAM is faster, and they keep the GC heap until one is.
 #if AUDIOIF_DRV_ESP && defined(AUDIODSP_PORT_MEM_HOT_HOOKS) \
     && CONFIG_IDF_TARGET_ESP32 && CONFIG_SPIRAM
-#define AUDIOIF_MEM_HOT_RESERVE (48 * 1024)
+#define AUDIOIF_MEM_HOT_RESERVE (24 * 1024)
 #define AUDIOIF_MEM_INTERNAL (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 #define AUDIOIF_MEM_HOT_HOOKS (1)
 
