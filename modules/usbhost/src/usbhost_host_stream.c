@@ -87,8 +87,9 @@ typedef struct {
 // and kept from then on, so a firmware that never streams spends no internal
 // RAM on them. Nothing reads them from an interrupt: the library calls
 // usbhost_stream_cb() from whoever pumps the client's events. The packets are
-// in the transfers, which come from DMA-capable internal RAM
-// (usbhost_stream_open_locked()). NULL until the first stream.
+// in the transfers, which come from PSRAM on the ESP32-S31 and DMA-capable
+// internal RAM elsewhere (usbhost_host_stream_transfer_alloc()).
+// NULL until the first stream.
 static usbhost_stream_t *usbhost_streams;
 
 // The producers' gate on each playback stream's ring: the interpreter's
@@ -432,11 +433,12 @@ static int usbhost_stream_open_locked(uint32_t dev_id, uint8_t ep, const usbhost
         s->vid.max_frame = cfg->max_frame;
         usbhost_uvc_frame_start(&s->vid);
     }
-    // Transfers come from DMA-capable internal RAM, the scarce kind: stream
-    // with what fits, as long as that's no less than the minimum queue.
+    // Transfers come from PSRAM on the ESP32-S31 and from DMA-capable
+    // internal RAM, the scarce kind, elsewhere: stream with what fits, as
+    // long as that's no less than the minimum queue.
     const size_t buf = (size_t)packet * s->pkts;
     for (int i = 0; i < q.num_xfer; i++) {
-        if (usbhost_host_in_transfer_alloc(buf, s->pkts, &s->xfer[i]) != ESP_OK) {
+        if (usbhost_host_stream_transfer_alloc(buf, s->pkts, &s->xfer[i]) != ESP_OK) {
             s->xfer[i] = NULL;
             break;
         }
