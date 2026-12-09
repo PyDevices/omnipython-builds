@@ -14,11 +14,11 @@ register. There, recovery deinitialises and initialises the slot alone:
 the host's init resets the controller, its DMA and FIFO itself when the
 slot was its last. On ESP-IDF 5 nothing changes.
 ---
- ports/esp32/machine_sdcard.c | 13 +++++++++++++
- 1 file changed, 13 insertions(+)
+ ports/esp32/machine_sdcard.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
 
 diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
-index 3694be731..6ab842bd0 100644
+index 5548fe473..8631f8e14 100644
 --- a/ports/esp32/machine_sdcard.c
 +++ b/ports/esp32/machine_sdcard.c
 @@ -36,7 +36,12 @@
@@ -34,7 +34,7 @@ index 3694be731..6ab842bd0 100644
  #include "driver/gpio.h"
  #if SOC_SDMMC_IO_POWER_EXTERNAL
  #include "sd_pwr_ctrl_by_on_chip_ldo.h"
-@@ -642,9 +647,11 @@ static esp_err_t sdcard_transfer_once(sdcard_card_obj_t *self, uint8_t *buf, siz
+@@ -724,9 +729,11 @@ static esp_err_t sdcard_transfer_once(sdcard_card_obj_t *self, uint8_t *buf, siz
  }
  
  #if SOC_SDMMC_HOST_SUPPORTED
@@ -46,17 +46,19 @@ index 3694be731..6ab842bd0 100644
  
  // Send one command to the card. ESP-IDF holds the host's request lock for the
  // whole exchange, so a second slot on the same controller isn't disturbed.
-@@ -689,8 +696,14 @@ static esp_err_t sdcard_stop(sdcard_card_obj_t *self) {
- // slot on the same controller keeps its settings, but the reset happens
- // outside ESP-IDF's request lock and so can cut short a transfer on that slot.
+@@ -776,11 +783,16 @@ static esp_err_t sdcard_stop(sdcard_card_obj_t *self) {
+ // this slot and its card are set up again.
  static esp_err_t sdcard_recover(sdcard_card_obj_t *self) {
+     esp_err_t err = ESP_OK;
 +    #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
-     SDMMC.bmod.sw_reset = 1; // the DMA engine
-     esp_err_t err = sdmmc_host_reset();
+     sdmmc_host_state_t state;
+     if (sdmmc_host_get_state(&state) != ESP_OK || state.num_of_init_slots <= 1) {
+         SDMMC.bmod.sw_reset = 1; // the DMA engine
+         err = sdmmc_host_reset();
+     }
 +    #else
 +    // ESP-IDF 6's SD host driver keeps its reset to itself; its init below
 +    // resets the controller, DMA and FIFO when this was its last slot.
-+    esp_err_t err = ESP_OK;
 +    #endif
      if (err == ESP_OK) {
          err = self->host.deinit_p(self->host.slot);
