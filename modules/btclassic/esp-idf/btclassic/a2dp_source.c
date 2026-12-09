@@ -222,6 +222,7 @@ static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
                 s.delay_ms = 0;
                 s.text[BTC_SOURCE_PEER_NAME][0] = 0;
                 BTC_UNLOCK();
+                btc_radio_stream(BTC_PROFILE_SOURCE, false);
                 btc_ring_restart(&s.ring);
                 hold_wifi(false);
                 mark(BTC_CHANGED_CONNECTION | BTC_CHANGED_STREAM | BTC_CHANGED_FORMAT | BTC_CHANGED_PEER);
@@ -233,6 +234,7 @@ static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
             BTC_LOCK();
             s.streaming = streaming;
             BTC_UNLOCK();
+            btc_radio_stream(BTC_PROFILE_SOURCE, streaming);
             hold_wifi(streaming);
             mark(BTC_CHANGED_STREAM);
             break;
