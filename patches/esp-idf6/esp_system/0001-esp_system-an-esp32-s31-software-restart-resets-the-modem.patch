@@ -1,0 +1,49 @@
+esp_system: an ESP32-S31 software restart resets the modem
+
+ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+components/esp_system/port/soc/esp32s31/system_internal.c.
+
+On the other chips with a radio (the C5, C6 and C61),
+esp_system_reset_modules_on_exit() resets the modem before a software
+restart: modem_syscon_ll_reset_all(), modem_lpcon_ll_reset_all() and the
+modem's reset bit in the clock and reset registers. The ESP32-S31's version
+flushes the UARTs and sets the ECC memory bits, and leaves the modem alone.
+
+After esp_restart() on an ESP32-S31 that had Bluetooth Classic running, the
+modem kept the old state. Wi-Fi's scan found no networks, every join timed
+out, and the board stayed offline until a reset through its EN pin. A
+restart with Bluetooth never started joined as usual.
+
+The S31's version now resets the modem the same way, through its own
+HP_SYS_CLKRST_MODEM_CONF_REG reset bit.
+
+--- a/components/esp_system/port/soc/esp32s31/system_internal.c
++++ b/components/esp_system/port/soc/esp32s31/system_internal.c
+@@ -37,6 +37,10 @@
+ #include "soc/hp_sys_clkrst_reg.h"
+ #include "soc/lp_clkrst_reg.h"
+ #include "soc/hp_system_reg.h"
++#if SOC_MODEM_CLOCK_SUPPORTED
++#include "hal/modem_syscon_ll.h"
++#include "hal/modem_lpcon_ll.h"
++#endif
+ 
+ // TODO: [ESP32S31] IDF-14841
+ 
+@@ -49,6 +53,16 @@
+         }
+     }
+ 
++#if SOC_MODEM_CLOCK_SUPPORTED
++    // Reset the modem (Wi-Fi, Bluetooth and coexistence), as the other chips
++    // with a radio do. A software restart otherwise leaves the Bluetooth
++    // controller's state in the modem, and Wi-Fi can't join after the restart.
++    modem_syscon_ll_reset_all(&MODEM_SYSCON);
++    modem_lpcon_ll_reset_all(&MODEM_LPCON);
++    SET_PERI_REG_MASK(HP_SYS_CLKRST_MODEM_CONF_REG, HP_SYS_CLKRST_MODEM_RST_EN);
++    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_MODEM_CONF_REG, HP_SYS_CLKRST_MODEM_RST_EN);
++#endif
++
+     CLEAR_PERI_REG_MASK(HP_SYSTEM_ECC_MEM_LP_CTRL_REG, HP_SYSTEM_ECC_MEM_LP_EN);
+     SET_PERI_REG_MASK(HP_SYSTEM_ECC_MEM_LP_CTRL_REG, HP_SYSTEM_ECC_MEM_LP_FORCE_CTRL);
+ }
