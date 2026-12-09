@@ -51,7 +51,6 @@ first build fetches it from npm again; on a slow link that alone took
 | `manifest.webmanifest`, `icon.svg`, `icon-maskable.svg` | What makes the page an installable web app: its name, icons and window. |
 | `sw.js` | The service worker, which keeps the page and its runtime so it opens offline. The build writes its id into it. |
 | `detect.mjs`, `ort/`, `models/` | Object detection: the page side of its `espdl`, ONNX Runtime Web 1.31.1, and the YOLOX-nano model it runs, with YOLOX's licence. |
-| `backline-drums.sf2` | Backline's drum kit, 1.6 MB, fetched at build time and checked against the SHA-256 Backline carries. A browser can't download it from GitHub's release files, which send no CORS header, so Backline reads it from here. |
 
 The page takes `?width=` and `?height=` to size the screen, and `?app=clock`
 to start in an app, as a restart into one does.
@@ -223,8 +222,8 @@ first: the version is there, it has a wheel Pyodide installs, and everything
 it needs is in the list or left out on purpose, with the reason, in the
 script's `LEFT_OUT`.
 
-`--files` adds a file beside the page, as CI does with Backline's drum kit
-from the MicroPython page. `--wheel` serves a wheel you built in place of
+`--files` adds a file beside the page, such as a SoundFont an app reads.
+`--wheel` serves a wheel you built in place of
 its project's PyPI release, so you can try a package before publishing it;
 CI's check fails on a page built that way.
 
