@@ -302,6 +302,9 @@ both roles, the GATT server and client, and pairing. Where it differs:
 - When `active(True)` fails, the OSError names the ESP-IDF call that failed
   and what it returned, for example `[Errno 5] EIO: BLE start:
   esp_ble_gatts_app_register: ESP_ERR_INVALID_STATE`.
+- With less than 48 KB of internal RAM free, `active(True)` raises
+  `[Errno 12] ENOMEM` and leaves Bluetooth off. The stack takes about 44 KB
+  as it starts, and running out part way through would restart the board.
 
 ## Sending audio
 

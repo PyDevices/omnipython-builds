@@ -14,6 +14,7 @@
 #include "esp_bt.h"
 #include "esp_bt_device.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
@@ -565,10 +566,22 @@ static uint8_t users;
 static const char *failed_call;
 static esp_err_t failed_err;
 
+// Internal RAM the controller and Bluedroid need to come up, with room to
+// spare. Bluedroid's tasks allocate from internal RAM as they start, and a
+// failed allocation there restarts the chip. On an ESP32 the BLE stack took
+// 44 KB, so with less than 48 KB free the start is refused instead.
+#define STACK_INTERNAL_RAM (48 * 1024)
+
+static void stack_down(void);
+
 static int stack_up(void) {
     esp_err_t err = ESP_OK;
     const char *call = NULL;
-    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE
+        && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < STACK_INTERNAL_RAM) {
+        call = "free internal RAM";
+        err = ESP_ERR_NO_MEM;
+    } else if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
         #if !CONFIG_BTDM_CTRL_MODE_BTDM
         // Classic only: give the BLE half of the controller's memory back.
         // Harmless if it has gone already.
@@ -595,6 +608,8 @@ static int stack_up(void) {
         failed_call = call;
         failed_err = err;
         ESP_LOGE(TAG, "Bluetooth didn't start: %s: %s", call, esp_err_to_name(err));
+        // Give back what did come up, so the next start begins from nothing.
+        stack_down();
     }
     return btc_err(err);
 }

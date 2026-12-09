@@ -777,11 +777,13 @@ int mp_bluetooth_init(void) {
     }
     MP_STATE_PORT(bluetooth_bluedroid_root_pointers) = m_new0(mp_bluetooth_bluedroid_root_pointers_t, 1);
     mp_bluetooth_gatts_db_create(&MP_STATE_PORT(bluetooth_bluedroid_root_pointers)->gatts_db);
-    if (btc_stack_ble_start() != BTC_OK) {
+    int stack_ret = btc_stack_ble_start();
+    if (stack_ret != BTC_OK) {
         MP_STATE_PORT(bluetooth_bluedroid_root_pointers) = NULL;
         int stack_err;
         const char *call = btc_stack_failure(&stack_err);
-        start_failed(MP_EIO, call ? call : "btc_stack_ble_start", esp_err_to_name(stack_err));
+        start_failed(stack_ret == BTC_ERR_NOMEM ? MP_ENOMEM : MP_EIO,
+            call ? call : "btc_stack_ble_start", esp_err_to_name(stack_err));
     }
     memset(b.conn, 0, sizeof(b.conn));
     b.n_services = 0;

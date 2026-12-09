@@ -301,6 +301,9 @@
   },
   "0101-micropython-esp32-sdcard-power-cycles-a-silent-card-and-spares-a-shared-controller.patch": {
    "sha256": "61629ab27b0c5a191b06a90056b1949c97b5c1ae49288ff39d4c84ec3068b376"
+  },
+  "0102-micropython-esp32-ble-active-raises-enomem-when-the-controller-would-run-short.patch": {
+   "sha256": "10746074b016517b4f31f55c73577bb979b429bfda66a6328bdc3530dc639ec6"
   }
  },
  "tinyusb_patches": {

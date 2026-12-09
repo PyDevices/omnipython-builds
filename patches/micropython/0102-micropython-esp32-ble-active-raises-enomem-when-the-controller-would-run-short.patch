@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 22:00:00 -0600
+Subject: [PATCH] esp32: BLE().active(True) raises ENOMEM when the controller
+ would run out of internal DMA RAM.
+
+On an ESP32-S3 with little internal DMA-capable RAM free (a display's
+bounce buffers and a few threads, say), BLE().active(True) restarted the
+board. The Bluetooth controller allocates from that RAM as it starts and
+while it answers the host's first commands, and some of those allocations
+are made by its ROM code, which doesn't check them: one that fails asserts
+with interrupts off, and the chip restarts. On an
+ESP32-S3 the controller and host took 41 KB in all. BLE started with
+34.7 KB free and restarted the board with 33 KB or less.
+
+The esp32 port now checks before it starts the stack. On the ESP32-S3 and
+ESP32-C3, which share the controller, it wants 36 KB free before
+nimble_port_init(). On every chip with its own controller, it wants 3 KB
+left over once nimble_port_init() has returned and the host task's stack
+is counted, since the controller holds about 1.5 KB more after start-up and
+briefly asks for up to 750 bytes beyond that. Short of either,
+active(True) raises OSError(ENOMEM) and leaves the stack off, and a later
+active(True) with the RAM back starts normally. A chip with no controller
+of its own (the ESP32-P4 over ESP-Hosted) isn't checked.
+
+nimble_port_init() is now called through mp_bluetooth_nimble_port_init(),
+which a port defining MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR
+provides. The esp32 port's returns ENOMEM for ESP_ERR_NO_MEM, so a
+controller that can't get its memory raises ENOMEM rather than EIO.
+
+On a Qualia ESP32-S3 with the shortage planted by idle threads, seven
+starts with 26 to 33 KB free restarted the board before this. Now seven
+starts with 26 to 37 KB free raise ENOMEM within 5 ms and the board
+carries on, and starts with 39 and 44 KB free turn BLE on.
+
+Based-on: micropython b9620707e (v1.30.0-preview.322)
+---
+diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
+index acf72d74b..cf5f8e1fa 100644
+--- a/extmod/nimble/modbluetooth_nimble.c
++++ b/extmod/nimble/modbluetooth_nimble.c
+@@ -620,11 +620,11 @@ int mp_bluetooth_init(void) {
+     // On some ports `nimble_port_init` may return an error code indicating a
+     // failed initialisation.
+     #if MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR
+-    // ESP-IDF's errors are esp_err_t: ESP_FAIL is negative, ESP_ERR_NO_MEM
+-    // and the controller's other errors are positive.
+-    if (nimble_port_init() != 0) {
++    // The port calls nimble_port_init() and returns an MP_Exxx error code.
++    int err = mp_bluetooth_nimble_port_init();
++    if (err != 0) {
+         mp_bluetooth_deinit();
+-        return MP_EIO;
++        return err;
+     }
+     #else
+     nimble_port_init();
+diff --git a/extmod/nimble/modbluetooth_nimble.h b/extmod/nimble/modbluetooth_nimble.h
+index a04013d47..eda6e76df 100644
+--- a/extmod/nimble/modbluetooth_nimble.h
++++ b/extmod/nimble/modbluetooth_nimble.h
+@@ -80,6 +80,11 @@ void mp_bluetooth_nimble_port_hci_init(void);
+ // Tell the port to deinit the UART and shutdown the HCI controller.
+ void mp_bluetooth_nimble_port_hci_deinit(void);
+ 
++#if MICROPY_BLUETOOTH_NIMBLE_PORT_INIT_RETURNS_ERROR
++// Call nimble_port_init(). Returns 0, or an MP_Exxx error code when it fails.
++int mp_bluetooth_nimble_port_init(void);
++#endif
++
+ // Tell the port to run its background task (i.e. poll the UART and pump events).
+ // Returns 0, or an MP_Exxx error code when the task can't be started.
+ int mp_bluetooth_nimble_port_start(void);
+diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
+index efbd60dc9..e1d2a8676 100644
+--- a/ports/esp32/mpnimbleport.c
++++ b/ports/esp32/mpnimbleport.c
+@@ -32,6 +32,7 @@
+ 
+ #define DEBUG_printf(...) // printf("nimble (esp32): " __VA_ARGS__)
+ 
++#include "esp_heap_caps.h"
+ #include "nimble/nimble_port.h"
+ #include "nimble/nimble_port_freertos.h"
+ 
+@@ -49,6 +50,25 @@
+ // frees, so it is left alone.
+ #define MP_NIMBLE_FINISH_DFLT_EVENTQ (!CONFIG_BT_CONTROLLER_ENABLED && !CONFIG_BT_NIMBLE_STATIC_TO_DYNAMIC)
+ 
++// The Bluetooth controller takes internal DMA-capable RAM as it starts and
++// while it answers the host's first commands. Some of those allocations are
++// made by its ROM code, which doesn't check them: one that fails asserts with
++// interrupts off, and the chip restarts. So
++// BLE().active(True) checks for the RAM first and raises ENOMEM without it.
++#if CONFIG_BT_CONTROLLER_ENABLED
++#define MP_NIMBLE_DMA_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)
++// What the controller must still find once nimble_port_init() has returned:
++// on an ESP32-S3 it holds about 1.5 KB more after start-up and briefly asks
++// for up to 750 bytes beyond that.
++#define MP_NIMBLE_CONTROLLER_RUNNING_RAM (3 * 1024)
++// What it needs in all, checked before nimble_port_init(). An ESP32-S3
++// started with 34.7 KB free and restarted with 33 KB. The ESP32-C3 has the
++// same controller. Other chips are left to the check after start-up.
++#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3
++#define MP_NIMBLE_CONTROLLER_RAM (36 * 1024)
++#endif
++#endif
++
+ static void ble_host_task(void *param) {
+     DEBUG_printf("ble_host_task\n");
+     nimble_port_run(); // This function will return only when nimble_port_stop() is executed.
+@@ -88,8 +108,34 @@ static void mp_bluetooth_nimble_port_deinit(void) {
+     #endif
+ }
+ 
++int mp_bluetooth_nimble_port_init(void) {
++    #ifdef MP_NIMBLE_CONTROLLER_RAM
++    if (heap_caps_get_free_size(MP_NIMBLE_DMA_CAPS) < MP_NIMBLE_CONTROLLER_RAM) {
++        return MP_ENOMEM;
++    }
++    #endif
++    // Returns an esp_err_t. On failure the controller is already undone.
++    esp_err_t err = nimble_port_init();
++    if (err != ESP_OK) {
++        return err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;
++    }
++    return 0;
++}
++
+ int mp_bluetooth_nimble_port_start(void) {
+     DEBUG_printf("mp_bluetooth_nimble_port_start\n");
++    #if CONFIG_BT_CONTROLLER_ENABLED
++    // The host task's stack comes from DMA-capable RAM when a block there is
++    // big enough, and from other internal RAM otherwise.
++    size_t dma_free = heap_caps_get_free_size(MP_NIMBLE_DMA_CAPS);
++    if (heap_caps_get_largest_free_block(MP_NIMBLE_DMA_CAPS) >= NIMBLE_HS_STACK_SIZE) {
++        dma_free -= NIMBLE_HS_STACK_SIZE;
++    }
++    if (dma_free < MP_NIMBLE_CONTROLLER_RUNNING_RAM) {
++        mp_bluetooth_nimble_port_deinit();
++        return MP_ENOMEM;
++    }
++    #endif
+     // ESP-IDF's nimble_port_freertos_init() aborts when the host task can't
+     // be created, which restarts the board when internal RAM is short (an
+     // ESP32-P4 casting, say). Create it here instead, and give the error back,
