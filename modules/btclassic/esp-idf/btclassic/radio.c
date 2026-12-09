@@ -638,9 +638,9 @@ void btc_stack_ble_stop(void) {
 // Wi-Fi joining while an A2DP stream plays. Bluedroid tells the radio's
 // scheduler when a stream starts, and the scheduler then keeps a steady share
 // of the radio for Bluetooth. On the ESP32-S31 that share leaves Wi-Fi too
-// little to join: with a stream playing into the board, a join failed with
-// its authentication timing out (reason 2) 10 times in 10, and joined 5 in 5
-// within 13 s once the scheduler was told the stream had stopped. So from the
+// little to join: with a stream playing into the board, 22 joins in 26 failed
+// with their authentication timing out (reason 2), and once the scheduler was
+// told the stream had stopped, 10 in 10 joined within 10 s. So from the
 // moment Wi-Fi starts looking for its network until it has an address, the
 // scheduler hears that no stream is playing, and after that it hears the
 // truth again. The stream keeps playing meanwhile, with the odd gap while the
