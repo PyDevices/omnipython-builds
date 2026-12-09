@@ -19,7 +19,7 @@ micropython       https://github.com/micropython/micropython          b9620707e3
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castif is not here: it lives in modules/castif, tracked in this
 # repository.
-audiodsp          https://github.com/PyDevices/audiodsp.git           f942d2d4ae6855c1740786d83830a5686ce3b3a4  # tag v0.6.21.dev1
+audiodsp          https://github.com/PyDevices/audiodsp.git           2de78db167c4dd0f4ae7825e2caad813a8607153  # tag v0.6.21.dev2
 pygraphics        https://github.com/PyDevices/pygraphics.git         ed976e3e04af72fa8eb1e22cc4d549528d48d711  # tag v0.3.1.dev0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
