@@ -24,7 +24,7 @@ Every patch applies to the whole tree, whichever port you build: a prepared
 tree serves every port and every module set.
 
 The ESP32-S31 is the exception. Upstream builds it only on ESP-IDF 6, from
-open pull requests, so its build has a tree of its own, micropython-s31/:
+an open pull request, so its build has a tree of its own, micropython-s31/:
 the same pin and series, then patches/micropython-s31/ on top. --s31 prepares
 or checks that series too. No other build applies it.
 

@@ -22,8 +22,8 @@ it doesn't recognise go straight to make.
 
 The ESP32-S31 builds on ESP-IDF 6.1 from a tree of its own, micropython-s31/:
 the micropython pin with every patch the other builds get, then
-patches/micropython-s31/ (upstream's support for the chip, still in open pull
-requests). Name its board with --board: the walk-through doesn't offer it.
+patches/micropython-s31/ (upstream's support for the chip, still in an open
+pull request). Name its board with --board: the walk-through doesn't offer it.
 
 --interpreter circuitpython builds CircuitPython-compatible firmware instead:
 CircuitPython at its DEPENDENCIES.lock pin, our C modules compiled in through its
@@ -441,8 +441,12 @@ def fetch_history(mp):
     head = git_out(mp, "rev-parse", "HEAD")
     say(f"fetching MicroPython's commits since {tag}, for its version")
     # --shallow-exclude stops at the tag's child; one more level reaches the tag's commit.
+    # No auto maintenance: newer git runs it detached after a fetch, and it rewrote
+    # the shallow file under the next fetch ("shallow file has changed since we
+    # read it") on GitHub's runners. A failed fetch gets one more try for the same reason.
+    git = ["git", "-C", str(mp), "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "-q", "origin"]
     for cmd in (["--shallow-exclude=" + tag, head], ["--deepen=1", head], [f"refs/tags/{tag}:refs/tags/{tag}"]):
-        if subprocess.run(["git", "-C", str(mp), "fetch", "-q", "origin", *cmd]).returncode != 0:
+        if subprocess.run(git + cmd).returncode != 0 and subprocess.run(git + cmd).returncode != 0:
             say(f"could not fetch {tag}; sys.version will show a commit")
             return
 

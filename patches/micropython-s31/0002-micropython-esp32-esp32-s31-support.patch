@@ -1,10 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: cumin <13809292481@163.com>
 Date: Thu, 22 Oct 2026 10:04:29 +0800
-Subject: [PATCH 2/2] esp32: add ESP32-S31 support (micropython#19726).
+Subject: [PATCH] esp32: add ESP32-S31 support (micropython#19726).
 
 The ESP32-S31 commits of micropython/micropython#19726 at 0b9512f475bd
-(8634a282a..0b9512f47), squashed and rebased onto the previous patch: the
+(8634a282a..0b9512f47), squashed and rebased onto the overlay on the
+micropython pin, which has #19725's ESP-IDF 6 support: the
 ESP32_GENERIC_S31 board, the S31 pin, ADC, touch and LDO tables, its
 partition table and its component lockfile.
 
