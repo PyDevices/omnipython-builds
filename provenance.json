@@ -298,6 +298,9 @@
   },
   "0100-micropython-esp32-ble-active-raises-when-the-nimble-host-task-cant-start.patch": {
    "sha256": "b75261368e4b4cec2e2b61f2aa53c52f38c25486da2782fbbf2fabffc4cd44b8"
+  },
+  "0101-micropython-esp32-sdcard-power-cycles-a-silent-card-and-spares-a-shared-controller.patch": {
+   "sha256": "61629ab27b0c5a191b06a90056b1949c97b5c1ae49288ff39d4c84ec3068b376"
   }
  },
  "tinyusb_patches": {
