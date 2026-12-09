@@ -22,8 +22,8 @@ it doesn't recognise go straight to make.
 
 The ESP32-S31 builds on ESP-IDF 6.1 from a tree of its own, micropython-s31/:
 the micropython pin with every patch the other builds get, then
-patches/micropython-s31/ (upstream's support for the chip, still in open pull
-requests). Name its board with --board: the walk-through doesn't offer it.
+patches/micropython-s31/ (upstream's support for the chip, still in an open
+pull request). Name its board with --board: the walk-through doesn't offer it.
 
 --interpreter circuitpython builds CircuitPython-compatible firmware instead:
 CircuitPython at its DEPENDENCIES.lock pin, our C modules compiled in through its

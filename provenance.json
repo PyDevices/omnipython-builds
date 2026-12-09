@@ -1,5 +1,5 @@
 {
- "upstream": "micropython/micropython main at b9620707e369 (v1.30.0-preview-322)",
+ "upstream": "micropython/micropython main at ced2dfa37c7f (v1.30.0-preview-395)",
  "migrated-from": "PyDevices/cmods (patches/, wasmbridge/, variants/) on 2026-08-29",
  "patches": {
   "0001-micropython-windows-enable-networking-sockets-select-ssl-msvc.patch": {
@@ -39,7 +39,7 @@
    "sha256": "909fbba5d4b8685cc4b589b22dd7c1c19ee1839618352b60d01f5cde3c0d4905"
   },
   "0014-micropython-esp32-tinyusb-0.21.patch": {
-   "sha256": "330d848c278bfefb2773eab664fca2457e3c13f1415817caf824711be61c6828"
+   "sha256": "481250ef240394055d78312d615b40d2976c23536b8af8c40d0b9dfed507823c"
   },
   "0015-micropython-windows-timing-module-and-idle-console.patch": {
    "sha256": "5060f06c4f2b831a28f56248f72815ab5cceba172ac6736556d6069de88879c3"
@@ -249,7 +249,7 @@
    "sha256": "ce6e474b6ee916fcd36e3878a820bac3f8f1ed3781bd6bf7543975c1f4220f37"
   },
   "0084-micropython-esp32-network-lan-builds-without-the-ethernet-mac.patch": {
-   "sha256": "93ec62371c40271794aa6e7eb3e3799144de7355649a0a3020464a059ce0dd61"
+   "sha256": "6d1ff2036ba6d6c0d5fed337a2c950a44a5851e817e92b5be199796f304ed082"
   },
   "0085-micropython-extmod-vfs-lfs2-statvfs-counts-each-directory-once.patch": {
    "sha256": "7cf550b00d75bcf3885ed798640fc31053a4d2e46e4fdaa92dd875016af0e1dc"

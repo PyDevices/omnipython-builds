@@ -1,11 +1,11 @@
 diff --git a/ports/esp32/main/idf_component.yml b/ports/esp32/main/idf_component.yml
-index d0f794023..2068f25b9 100644
+index 4c945c024..06f563769 100644
 --- a/ports/esp32/main/idf_component.yml
 +++ b/ports/esp32/main/idf_component.yml
-@@ -32,6 +32,25 @@ dependencies:
+@@ -35,6 +35,25 @@ dependencies:
+     version: "1.6.5"
      rules:
        - if: "target == esp32p4"
-     version: "1.6.5"
 +  # cameraif: the MIPI-CSI sensor drivers. ESP-IDF ships the CSI *controller*
 +  # (esp_driver_cam) but no sensor drivers; the OV5647 on the P4 panel's CSI
 +  # port comes from here. P4 only -- no other supported target has a CSI

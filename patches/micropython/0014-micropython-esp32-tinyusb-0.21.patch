@@ -65,7 +65,7 @@ building 0.18.
  4 files changed, 16 insertions(+), 9 deletions(-)
 
 diff --git a/ports/esp32/lockfiles/dependencies.lock.esp32p4 b/ports/esp32/lockfiles/dependencies.lock.esp32p4
-index b2548a617..687bb0430 100644
+index fb33b03e1..baa8c9489 100644
 --- a/ports/esp32/lockfiles/dependencies.lock.esp32p4
 +++ b/ports/esp32/lockfiles/dependencies.lock.esp32p4
 @@ -64,7 +64,7 @@ dependencies:
@@ -88,7 +88,7 @@ index b2548a617..687bb0430 100644
      component_hash: 1fd6968af20f0b19e421f6b519b0a8caf81d689afc3783b564c28559e45f66ef
      dependencies:
 diff --git a/ports/esp32/lockfiles/dependencies.lock.esp32s2 b/ports/esp32/lockfiles/dependencies.lock.esp32s2
-index f75d5d680..1f98569f7 100644
+index c73b3706b..d7bd65252 100644
 --- a/ports/esp32/lockfiles/dependencies.lock.esp32s2
 +++ b/ports/esp32/lockfiles/dependencies.lock.esp32s2
 @@ -10,7 +10,7 @@ dependencies:
@@ -111,7 +111,7 @@ index f75d5d680..1f98569f7 100644
      source:
        type: idf
 diff --git a/ports/esp32/lockfiles/dependencies.lock.esp32s3 b/ports/esp32/lockfiles/dependencies.lock.esp32s3
-index b2825d5e8..e541a7bb1 100644
+index ee716806c..6f10afda3 100644
 --- a/ports/esp32/lockfiles/dependencies.lock.esp32s3
 +++ b/ports/esp32/lockfiles/dependencies.lock.esp32s3
 @@ -10,7 +10,7 @@ dependencies:
@@ -134,7 +134,7 @@ index b2825d5e8..e541a7bb1 100644
      source:
        type: idf
 diff --git a/ports/esp32/main/idf_component.yml b/ports/esp32/main/idf_component.yml
-index 3913e2861..ce1265022 100644
+index 718552122..353c076a5 100644
 --- a/ports/esp32/main/idf_component.yml
 +++ b/ports/esp32/main/idf_component.yml
 @@ -5,10 +5,14 @@ dependencies:
@@ -152,9 +152,6 @@ index 3913e2861..ce1265022 100644
      git: https://github.com/micropython/tinyusb-espressif.git
 -    version: cherrypick/dwc2_zlp_fix
 +    version: v0.21.0.1-micropython1
-   espressif/esp_hosted:
-     rules:
-       - if: "target == esp32p4"
--- 
-2.43.0
-
+   # esp_hosted / esp_wifi_remote: pinned to the versions that build against
+   # both IDF v5.x and v6.x (older 0.15.x / 2.7.x don't build against IDF v6,
+   # the wifi_remote sources for v6.1 are only in 1.6.0+).
