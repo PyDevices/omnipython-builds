@@ -13,6 +13,11 @@
 # makes at start, the four clients above, and HID's two with one to spare).
 # Every table is internal to ESP-IDF's bt component and each entry is a few
 # dozen bytes. bt_target.h sets these only where they aren't set already.
+#
+# The SDP database is the same: six records, which the profiles a speaker
+# runs (audio sink, remote control, hands-free, Messages) fill, so Object
+# Push couldn't listen while a speaker ran. Ten leaves room for Object Push, a Service and HID. Each record
+# is about 600 bytes, from Bluedroid's heap.
 function(btclassic_obex_slots)
     if(NOT CONFIG_BT_BLUEDROID_ENABLED OR NOT CONFIG_BT_GOEPC_ENABLED)
         return()
@@ -24,5 +29,6 @@ function(btclassic_obex_slots)
     target_compile_definitions(__idf_bt PRIVATE
         OBEX_MAX_CONNECTION=6
         GOEPC_MAX_CONNECTION=4
-        MAX_L2CAP_CLIENTS=12)
+        MAX_L2CAP_CLIENTS=12
+        SDP_MAX_RECORDS=10)
 endfunction()
