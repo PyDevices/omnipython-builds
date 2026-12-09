@@ -27,7 +27,7 @@ folder this writes holds no Python of the apps' own:
 Every package is checked on PyPI here first: that the version exists, has a
 wheel this Pyodide can install, and needs nothing the page neither installs
 nor leaves out on purpose (`LEFT_OUT`). ``--files`` adds a file beside the
-page, as CI does with Backline's drum kit. ``--wheel`` serves a wheel you
+page. ``--wheel`` serves a wheel you
 built in place of its PyPI release, to try a package before it's published.
 docs/guides/build-the-all-apps-page.md has the rest.
 """
