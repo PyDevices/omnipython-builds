@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 00:00:00 -0600
+Subject: [PATCH] py/gc: a heap added for one large allocation is big enough
+ to hold it.
+
+With MICROPY_GC_SPLIT_HEAP_AUTO, an allocation larger than every free run
+adds a heap sized for it, estimated as the allocation plus 13/512 for the
+tables gc_setup_area() puts in front of the blocks. That covered the alloc
+and finaliser tables (3/128). The scan table (enabled at the basic feature
+level since 82dbdf8fc) adds another bit per block, so the new heap came out
+about 1.5% short and the allocation still failed: on an ESP32-S31 whose
+heap had grown only to 250 KB, bytearray(300000) raised MemoryError with
+16 MB of PSRAM free, and a 300 KB display buffer at boot failed with it.
+
+The estimate is now the blocks the allocation needs plus each enabled
+table for that many blocks, the per-table rounding byte, the gap byte, the
+area header and two blocks for aligning the pool.
+
+---
+diff --git a/py/gc.c b/py/gc.c
+index ae7abdfdc..8dedae7d4 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -376,13 +376,29 @@ void gc_add(void *start, void *end) {
+ // The caller must hold the GC mutex.
+ static bool gc_try_add_heap(size_t failed_alloc) {
+     // 'needed' is the size of a heap large enough to hold failed_alloc, with
+-    // the additional metadata overheads as calculated in gc_setup_area().
+-    //
+-    // Rather than reproduce all of that logic here, we approximate that adding
+-    // (13/512) is enough overhead for sufficiently large heap areas (the
+-    // overhead converges to 3/128, but there's some fixed overhead and some
+-    // rounding up of partial block sizes).
+-    size_t needed = failed_alloc + MAX(2048, failed_alloc * 13 / 512);
++    // the metadata gc_setup_area() puts in front of the blocks: one bit pair
++    // per block in the alloc table, and one bit per block in each of the
++    // finaliser, weakref and scan tables that are enabled, plus a byte of
++    // rounding slack per table, the gap byte and the area header. A flat
++    // overhead of 13/512 covered the alloc and finaliser tables only, so with
++    // the weakref or scan table enabled a heap added for one large allocation
++    // came out too small to hold it, and the allocation failed.
++    size_t needed_blocks = (failed_alloc + BYTES_PER_BLOCK - 1) / BYTES_PER_BLOCK;
++    size_t needed = needed_blocks * BYTES_PER_BLOCK
++        + (needed_blocks + BLOCKS_PER_ATB - 1) / BLOCKS_PER_ATB + 1
++        #if MICROPY_ENABLE_FINALISER
++        + (needed_blocks + BLOCKS_PER_FTB - 1) / BLOCKS_PER_FTB + 1
++        #endif
++        #if MICROPY_PY_WEAKREF
++        + (needed_blocks + BLOCKS_PER_WTB - 1) / BLOCKS_PER_WTB + 1
++        #endif
++        #if MICROPY_GC_ENABLE_CONTAINS_NO_GC_POINTERS
++        + (needed_blocks + BLOCKS_PER_STB - 1) / BLOCKS_PER_STB + 1
++        #endif
++        + ALLOC_TABLE_GAP_BYTE
++        + sizeof(mp_state_mem_area_t)
++        + 2 * BYTES_PER_BLOCK; // aligning the pool start
++    needed = MAX(needed, failed_alloc + 2048);
+ 
+     size_t avail = gc_get_max_new_split();
+ 
