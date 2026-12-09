@@ -441,8 +441,12 @@ def fetch_history(mp):
     head = git_out(mp, "rev-parse", "HEAD")
     say(f"fetching MicroPython's commits since {tag}, for its version")
     # --shallow-exclude stops at the tag's child; one more level reaches the tag's commit.
+    # No auto maintenance: newer git runs it detached after a fetch, and it rewrote
+    # the shallow file under the next fetch ("shallow file has changed since we
+    # read it") on GitHub's runners. A failed fetch gets one more try for the same reason.
+    git = ["git", "-C", str(mp), "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "-q", "origin"]
     for cmd in (["--shallow-exclude=" + tag, head], ["--deepen=1", head], [f"refs/tags/{tag}:refs/tags/{tag}"]):
-        if subprocess.run(["git", "-C", str(mp), "fetch", "-q", "origin", *cmd]).returncode != 0:
+        if subprocess.run(git + cmd).returncode != 0 and subprocess.run(git + cmd).returncode != 0:
             say(f"could not fetch {tag}; sys.version will show a commit")
             return
 
