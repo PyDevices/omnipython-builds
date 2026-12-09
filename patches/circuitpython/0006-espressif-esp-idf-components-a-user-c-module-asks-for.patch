@@ -19,12 +19,11 @@ Two things the camera needs beyond that. esp_cam_sensor keeps each sensor's
 probe in a linker section nothing names, and its CMakeLists.txt adds
 `-u <sensor>_detect` for each sensor whose AUTO_DETECT option is on; this
 link isn't CMake's, so the same options are read from the sdkconfig. And like
-esp-camera, the cameraif module holds an SCCB device on the board I2C, so it
-is closed in reset_port_early(), before the board buses are deleted, when it
-is in the firmware.
-
+esp-camera, the cameraif module holds an SCCB device on the board I2C, along
+with the CSI controller, the ISP and the PHY's LDO, so reset_port() closes
+it at the end of every program when it is in the firmware.
 diff --git a/ports/espressif/CMakeLists.txt b/ports/espressif/CMakeLists.txt
-index c644a96..c21f5f9 100644
+index c644a96644..c21f5f9bec 100644
 --- a/ports/espressif/CMakeLists.txt
 +++ b/ports/espressif/CMakeLists.txt
 @@ -29,6 +29,20 @@ if(CIRCUITPY_ESP_HOSTED)
@@ -49,10 +48,10 @@ index c644a96..c21f5f9 100644
  set(ENV{ESP_IDF_VERSION} "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}")
  project(circuitpython)
 diff --git a/ports/espressif/Makefile b/ports/espressif/Makefile
-index 7dbc94d..6f21c1f 100644
+index 0cd0918ed1..8a95bca13d 100644
 --- a/ports/espressif/Makefile
 +++ b/ports/espressif/Makefile
-@@ -993,13 +993,19 @@ endif
+@@ -997,13 +997,19 @@ endif
  
  SDKCONFIGS := esp-idf-config/sdkconfig.defaults;$(DEBUG_SDKCONFIG);$(FLASH_SIZE_SDKCONFIG);$(FLASH_MODE_SDKCONFIG);$(FLASH_SPEED_SDKCONFIG);$(PSRAM_SDKCONFIG);$(PSRAM_SIZE_SDKCONFIG);$(PSRAM_MODE_SDKCONFIG);$(PSRAM_SPEED_SDKCONFIG);$(BLE_SDKCONFIG)$(NATIVE_SDKCONFIG)$(HARDWAREKEY_SDKCONFIG);$(TARGET_SDKCONFIG);boards/$(BOARD)/sdkconfig
  
@@ -73,7 +72,7 @@ index 7dbc94d..6f21c1f 100644
  	$(Q)$(PYTHON) tools/check-sdkconfig.py \
  		CIRCUITPY_DUALBANK=$(CIRCUITPY_DUALBANK) \
  		CIRCUITPY_STORAGE_EXTEND=$(CIRCUITPY_STORAGE_EXTEND) \
-@@ -1190,6 +1196,24 @@ ifneq ($(CIRCUITPY_SDIOIO),0)
+@@ -1196,6 +1202,24 @@ ifneq ($(CIRCUITPY_SDIOIO),0)
  	ESP_IDF_COMPONENTS_LINK += sdmmc esp_driver_sdmmc esp_driver_sd_intf esp_hal_sd
  endif
  
@@ -99,31 +98,25 @@ index 7dbc94d..6f21c1f 100644
  
  MBEDTLS_COMPONENTS_LINK = crypto tls x509
 diff --git a/ports/espressif/supervisor/port.c b/ports/espressif/supervisor/port.c
-index b4743ba..f173927 100644
+index d7b5268200..97585c74b2 100644
 --- a/ports/espressif/supervisor/port.c
 +++ b/ports/espressif/supervisor/port.c
-@@ -497,6 +497,9 @@ void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
+@@ -509,7 +509,18 @@ void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
  }
  #endif
  
 +// Defined by the cameraif user C module, when it is in this firmware.
 +extern void cameraif_reset(void) __attribute__((weak));
 +
- void reset_port_early(void) {
-     // Deinit the camera now, before reset_board_buses() deinits board.I2C().
-     //
-@@ -511,6 +514,14 @@ void reset_port_early(void) {
-     #if CIRCUITPY_ESPCAMERA
-     espcamera_reset();
-     #endif
-+
-+    // The cameraif user C module (MIPI-CSI cameras) holds its SCCB device on
-+    // the board I2C the same way, along with the CSI controller, the ISP and
-+    // the PHY's LDO. When it is in the firmware, it closes the camera here,
-+    // before reset_board_buses(), for the same reason.
+ void reset_port(void) {
++    // The cameraif user C module (MIPI-CSI cameras) holds an SCCB device on
++    // the board I2C, the CSI controller, the ISP and the PHY's LDO. When it
++    // is in the firmware, it closes the camera here, at the end of every
++    // program, so none of them outlives the program that opened them.
 +    if (cameraif_reset != NULL) {
 +        cameraif_reset();
 +    }
- }
- 
- void reset_port(void) {
++
+     #if CIRCUITPY_SSL
+     ssl_reset();
+     #endif

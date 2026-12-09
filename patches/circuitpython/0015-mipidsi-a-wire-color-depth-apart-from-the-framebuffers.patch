@@ -8,12 +8,11 @@ cyan stripes. ESP-IDF's DPI panel already converts between an input and
 an output color format, so output_color_depth (16 or 24; the
 framebuffer's by default) picks the wire's: a 16-bit framebuffer can go
 out as RGB888. The M5Stack Tab5 board passes 16.
-
 diff --git a/ports/espressif/boards/m5stack_tab5/board.c b/ports/espressif/boards/m5stack_tab5/board.c
-index 9095006308..b194b3c173 100644
+index 89ea8c1de2..407ccf9c66 100644
 --- a/ports/espressif/boards/m5stack_tab5/board.c
 +++ b/ports/espressif/boards/m5stack_tab5/board.c
-@@ -352,6 +352,7 @@ void board_init(void) {
+@@ -532,6 +532,7 @@ void board_init(void) {
          1280,                   // height
          0,                      // rotation
          16,                     // color_depth
@@ -22,10 +21,10 @@ index 9095006308..b194b3c173 100644
          0.1f,                   // brightness
          60,                     // native_frames_per_second
 diff --git a/ports/espressif/common-hal/mipidsi/Display.c b/ports/espressif/common-hal/mipidsi/Display.c
-index accd0cd7bb..90a883ac2a 100644
+index e2da0b5f1d..f2994e6923 100644
 --- a/ports/espressif/common-hal/mipidsi/Display.c
 +++ b/ports/espressif/common-hal/mipidsi/Display.c
-@@ -83,6 +83,7 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -89,6 +89,7 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
      mp_uint_t height,
      mp_int_t rotation,
      mp_uint_t color_depth,
@@ -33,7 +32,7 @@ index accd0cd7bb..90a883ac2a 100644
      const mcu_pin_obj_t *backlight_pin,
      mp_float_t brightness,
      mp_uint_t native_frames_per_second,
-@@ -122,7 +123,9 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -128,7 +129,9 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
  
      CHECK_ESP_RESULT(esp_lcd_new_panel_io_dbi(bus->bus_handle, &dbi_config, &self->dbi_io_handle));
  
@@ -44,7 +43,7 @@ index accd0cd7bb..90a883ac2a 100644
      lcd_color_format_t color_format;
      if (color_depth == 16) {
          color_format = LCD_COLOR_FMT_RGB565;
-@@ -132,6 +135,15 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -138,6 +141,15 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
          clear_panel_handles(self);
          mp_raise_ValueError_varg(MP_ERROR_TEXT("Invalid %q"), MP_QSTR_color_depth);
      }
@@ -60,7 +59,7 @@ index accd0cd7bb..90a883ac2a 100644
  
      // Create the DPI panel for sending pixel data
      esp_lcd_dpi_panel_config_t dpi_config = {
-@@ -140,7 +152,7 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -146,7 +158,7 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
          // .dpi_clock_freq_mhz is a float; preserve fractional clock frequency
          .dpi_clock_freq_mhz = pixel_clock_frequency / 1000000.0f,
          .in_color_format = color_format,
@@ -70,7 +69,7 @@ index accd0cd7bb..90a883ac2a 100644
          .video_timing = {
              .h_size = width,
 diff --git a/shared-bindings/mipidsi/Display.c b/shared-bindings/mipidsi/Display.c
-index a31c84c29d..892f711e04 100644
+index ecd5a32396..06e1f20a85 100644
 --- a/shared-bindings/mipidsi/Display.c
 +++ b/shared-bindings/mipidsi/Display.c
 @@ -33,6 +33,7 @@
@@ -109,7 +108,7 @@ index a31c84c29d..892f711e04 100644
          { MP_QSTR_backlight_pin, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_obj = mp_const_none} },
          { MP_QSTR_brightness, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_obj = MP_OBJ_NEW_SMALL_INT(1)} },
          { MP_QSTR_native_frames_per_second, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_int = 60} },
-@@ -142,12 +148,21 @@ static mp_obj_t mipidsi_display_make_new(const mp_obj_type_t *type, size_t n_arg
+@@ -142,10 +148,19 @@ static mp_obj_t mipidsi_display_make_new(const mp_obj_type_t *type, size_t n_arg
          mp_raise_ValueError_varg(MP_ERROR_TEXT("Invalid %q"), MP_QSTR_color_depth);
      }
  
@@ -122,9 +121,7 @@ index a31c84c29d..892f711e04 100644
 +        mp_raise_ValueError_varg(MP_ERROR_TEXT("Invalid %q"), MP_QSTR_output_color_depth);
 +    }
 +
-     // Validate everything before taking a display bus slot.
-     mipidsi_display_obj_t *self = &allocate_display_bus_or_raise()->mipidsi;
-     self->base.type = &mipidsi_display_type;
+     mipidsi_display_obj_t *self = displayio_native_init(NULL, &mipidsi_display_type, sizeof(*self), MP_OBJ_NULL, false);
  
      common_hal_mipidsi_display_construct(self, bus, bufinfo.buf, bufinfo.len, virtual_channel, width, height,
 -        rotation, color_depth, MP_OBJ_TO_PTR(backlight_pin), brightness,
@@ -133,7 +130,7 @@ index a31c84c29d..892f711e04 100644
          args[ARG_backlight_on_high].u_bool,
          args[ARG_hsync_pulse_width].u_int,
 diff --git a/shared-bindings/mipidsi/Display.h b/shared-bindings/mipidsi/Display.h
-index fa55084751..963d652985 100644
+index eee2653775..0dfe08d03c 100644
 --- a/shared-bindings/mipidsi/Display.h
 +++ b/shared-bindings/mipidsi/Display.h
 @@ -21,6 +21,7 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,

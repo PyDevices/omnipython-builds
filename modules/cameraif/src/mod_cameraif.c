@@ -575,13 +575,12 @@ static esp_err_t cameraif_xclk_start(cameraif_obj_t *c, int pin, uint32_t hz) {
 }
 
 #if defined(CIRCUITPY)
-// CircuitPython's espressif port calls this at the end of every program,
-// before it deletes the board buses (reset_port_early in its
-// supervisor/port.c; omnipython-builds' CircuitPython patches add the
-// call). The camera's SCCB device would otherwise keep board.I2C from being
-// deleted, and the CSI controller, the ISP and the PHY's LDO would outlive
-// the program that opened them. The same job as displayif's soft-reset hook
-// on MicroPython.
+// CircuitPython's espressif port calls this at the end of every program
+// (reset_port in its supervisor/port.c; omnipython-builds' CircuitPython
+// patches add the call). Otherwise the camera's SCCB device on board.I2C,
+// the CSI controller, the ISP and the PHY's LDO would outlive the program
+// that opened them. The same job as displayif's soft-reset hook on
+// MicroPython.
 void cameraif_reset(void);
 void cameraif_reset(void) {
     cameraif_teardown();

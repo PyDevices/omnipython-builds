@@ -12,10 +12,11 @@ The bus now makes the reset pin an output, high, and resets the panel once
 when it is made, as FourWire and the RP2040 ParallelBus do. reset() holds the
 pin low for 1 ms, as FourWire does: the 4 us it held it before is shorter than
 the 10 us an ST7789 needs to see a reset.
-
+diff --git a/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c b/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
+index f245000dd0..8b6e018475 100644
 --- a/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
 +++ b/ports/espressif/common-hal/paralleldisplaybus/ParallelBus.c
-@@ -91,9 +91,19 @@
+@@ -92,9 +92,19 @@ void common_hal_paralleldisplaybus_parallelbus_construct_nonsequential(paralleld
          gpio_set_level(read->number, true);
      }
  
@@ -35,15 +36,15 @@ the 10 us an ST7789 needs to see a reset.
      }
  
      self->cs_pin_number = common_hal_mcu_pin_number(chip_select);
-@@ -118,6 +128,7 @@
+@@ -119,6 +129,7 @@ void common_hal_paralleldisplaybus_parallelbus_construct_nonsequential(paralleld
      }
      if (reset != NULL) {
          claim_pin(reset);
 +        common_hal_paralleldisplaybus_parallelbus_reset(MP_OBJ_FROM_PTR(self));
      }
- }
  
-@@ -163,8 +174,9 @@
+     displayio_register(MP_OBJ_FROM_PTR(self));
+@@ -167,8 +178,9 @@ bool common_hal_paralleldisplaybus_parallelbus_reset(mp_obj_t obj) {
      }
  
      gpio_set_level(self->reset_pin_number, false);
