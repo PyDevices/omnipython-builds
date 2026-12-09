@@ -15,7 +15,11 @@ heap had grown only to 250 KB, bytearray(300000) raised MemoryError with
 
 The estimate is now the blocks the allocation needs plus each enabled
 table for that many blocks, the per-table rounding byte, the gap byte, the
-area header and two blocks for aligning the pool.
+area header, and two alloc table bytes' worth of blocks for the table
+rounding down to whole bytes and for aligning the pool. A model of
+gc_setup_area() over allocations of 2 KB to 2 MB, with and without the
+weakref table and at every malloc alignment, finds each new heap holds its
+allocation; with a margin of two blocks some came out a block short.
 
 ---
 diff --git a/py/gc.c b/py/gc.c
@@ -54,7 +58,7 @@ index ae7abdfdc..8dedae7d4 100644
 +        #endif
 +        + ALLOC_TABLE_GAP_BYTE
 +        + sizeof(mp_state_mem_area_t)
-+        + 2 * BYTES_PER_BLOCK; // aligning the pool start
++        + 2 * BLOCKS_PER_ATB * BYTES_PER_BLOCK; // whole alloc table bytes, and aligning the pool
 +    needed = MAX(needed, failed_alloc + 2048);
  
      size_t avail = gc_get_max_new_split();

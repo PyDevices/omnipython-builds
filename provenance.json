@@ -306,7 +306,7 @@
    "sha256": "10746074b016517b4f31f55c73577bb979b429bfda66a6328bdc3530dc639ec6"
   },
   "0103-micropython-py-gc-a-heap-added-for-a-large-allocation-holds-it.patch": {
-   "sha256": "9f9a6b8ac516fac45f7a97215fd98ed6746979abc41d7be3fbaf289cff00e610"
+   "sha256": "c88b676b9000a4d03084b362b523f7abb3ec9950526c24596a9fc59b8db7e662"
   }
  },
  "tinyusb_patches": {
