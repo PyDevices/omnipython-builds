@@ -342,7 +342,13 @@ int btc_hf_start(uint32_t ring_ms, uint8_t channels) {
     }
     int16_t *mic = NULL;
     #if BTC_CALL_AUDIO
-    mic = heap_caps_malloc(MIC_FRAMES * sizeof(int16_t), MALLOC_CAP_8BIT);
+    // PSRAM first, like the ring: at 16 KB a plain malloc keeps it in internal
+    // RAM, which the radio and a USB speaker need. Both are only touched from
+    // tasks (Bluedroid's and the writer's).
+    mic = heap_caps_malloc(MIC_FRAMES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (mic == NULL) {
+        mic = heap_caps_malloc(MIC_FRAMES * sizeof(int16_t), MALLOC_CAP_8BIT);
+    }
     #endif
     if (buf == NULL || (BTC_CALL_AUDIO && mic == NULL)) {
         heap_caps_free(buf);
