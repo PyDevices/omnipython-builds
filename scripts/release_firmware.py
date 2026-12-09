@@ -253,11 +253,12 @@ CELLS = [
          modules="displayif,lvgl,pygraphics,omnipython,svgio,pngio,jpegio,ttfio,icons,palettes",
          chip="rp2040", offset=None, kind="rp2", deps="none", fs="1984K"),
     # 2 MB RP2040 boards with no board definition of their own, such as the Waveshare
-    # RP2040-Touch-LCD-1.28.
+    # RP2040-Touch-LCD-1.28. The filesystem went from 320K to 288K in 0.9.1rc1, when the frozen
+    # omnipython library outgrew the firmware's part of the flash.
     dict(id="mp-pico", label="Raspberry Pi Pico and other 2 MB RP2040 boards (Waveshare RP2040-Touch-LCD-1.28)",
          interpreter="micropython", port="rp2", board="RPI_PICO", variant=None, flash="2MB",
          modules="displayif,lvgl,pygraphics,omnipython", chip="rp2040", offset=None, kind="rp2", deps="none",
-         fs="320K"),
+         fs="288K"),
 ]
 
 # What each kind of cell must hand over, as (role, file in the build dir, required).

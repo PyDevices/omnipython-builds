@@ -544,7 +544,7 @@ class Assemble(unittest.TestCase):
         self.assertEqual(fs["mp-p4-panel"], ("0x9c0000", 22784 * 1024))
         self.assertEqual(fs["mp-p4-eye"], ("0x9c0000", 6400 * 1024))
         self.assertEqual(fs["mp-esp32-audiokit"], ("0x170000", AUTOSIZED_FS))
-        self.assertEqual(fs["mp-pico"], (hex(2048 * 1024 - 320 * 1024), 320 * 1024))
+        self.assertEqual(fs["mp-pico"], (hex(2048 * 1024 - 288 * 1024), 288 * 1024))
         self.assertEqual(fs["cp-s3-lcd7"], (None, None))
 
     def rewrite(self, cell_id, role, data):
