@@ -96,6 +96,10 @@ void btc_radio_hold_unlisted(bool unlisted);
 #define BTC_PROFILE_PUSH 0x40
 void btc_radio_profile(uint32_t profile, bool running, uint8_t hid_subclass);
 
+// An A2DP stream (BTC_PROFILE_SINK or BTC_PROFILE_SOURCE) started or stopped,
+// for the radio's turns between Wi-Fi and Bluetooth while Wi-Fi joins.
+void btc_radio_stream(uint32_t profile, bool streaming);
+
 // Set radio changes() bits, from another part of the backend.
 void btc_radio_mark(uint32_t bits);
 

@@ -12,11 +12,15 @@
 #include "freertos/task.h"
 
 #include "esp_bt.h"
+#include "esp_bt_device.h"
+#include "esp_event.h"
 #include "esp_timer.h"
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
 
 #include "btc_bluedroid.h"
 
@@ -631,6 +635,100 @@ void btc_stack_ble_stop(void) {
     }
 }
 
+// Wi-Fi joining while an A2DP stream plays. Bluedroid tells the radio's
+// scheduler when a stream starts, and the scheduler then keeps a steady share
+// of the radio for Bluetooth. On the ESP32-S31 that share leaves Wi-Fi too
+// little to join: with a stream playing into the board, a join failed with
+// its authentication timing out (reason 2) 10 times in 10, and joined 5 in 5
+// within 13 s once the scheduler was told the stream had stopped. So from the
+// moment Wi-Fi starts looking for its network until it has an address, the
+// scheduler hears that no stream is playing, and after that it hears the
+// truth again. The stream keeps playing meanwhile, with the odd gap while the
+// join runs. Wi-Fi that is on but not connected counts as joining: it isn't
+// using the radio, so Bluetooth loses nothing to it.
+#if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_BLUEDROID_ESP_COEX_VSC
+#define BTC_JOIN_TURNS 1
+
+static struct {
+    bool registered;
+    bool joining;           // Wi-Fi is on and has no address yet
+    uint32_t streams;       // BTC_PROFILE_SINK and BTC_PROFILE_SOURCE streaming
+} turns;
+
+// What the scheduler should hear now, once a stream is playing. Bluedroid
+// says "streaming" itself when a stream starts and "stopped" when it ends;
+// this corrects it while Wi-Fi joins.
+static void turns_apply(void) {
+    if (!turns.streams) {
+        return;
+    }
+    esp_bt_dev_coex_status_config(ESP_BT_DEV_COEX_TYPE_BT,
+        turns.joining ? ESP_BT_DEV_COEX_OP_CLEAR : ESP_BT_DEV_COEX_OP_SET,
+        ESP_BT_DEV_COEX_BT_ST_A2DP_STREAMING);
+}
+
+static void turns_set_joining(bool joining) {
+    if (joining != turns.joining) {
+        turns.joining = joining;
+        ESP_LOGI(TAG, "Wi-Fi %s", joining ? "joining: streams yield the radio" : "joined");
+        turns_apply();
+    }
+}
+
+static void turns_on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    if (base == WIFI_EVENT) {
+        if (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED) {
+            turns_set_joining(true);
+        } else if (id == WIFI_EVENT_STA_STOP) {
+            turns_set_joining(false);
+        }
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        turns_set_joining(false);
+    }
+}
+
+static void turns_start(void) {
+    // Wi-Fi may already be on and looking.
+    wifi_mode_t mode;
+    wifi_ap_record_t ap;
+    esp_netif_ip_info_t ip = {0};
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    bool on = esp_wifi_get_mode(&mode) == ESP_OK && (mode & WIFI_MODE_STA);
+    bool joined = esp_wifi_sta_get_ap_info(&ap) == ESP_OK
+        && sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr;
+    turns.joining = on && !joined;
+    turns.streams = 0;
+    // The firmware made the default event loop at boot; without one there is
+    // nothing to follow, and the scheduler keeps hearing Bluedroid alone.
+    turns.registered =
+        esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, turns_on_event, NULL) == ESP_OK
+        && esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, turns_on_event, NULL) == ESP_OK;
+}
+
+static void turns_stop(void) {
+    if (turns.registered) {
+        esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, turns_on_event);
+        esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, turns_on_event);
+        turns.registered = false;
+    }
+    turns.streams = 0;
+}
+#endif
+
+void btc_radio_stream(uint32_t profile, bool streaming) {
+#if BTC_JOIN_TURNS
+    uint32_t was = turns.streams;
+    turns.streams = streaming ? (was | profile) : (was & ~profile);
+    // Bluedroid has just said "streaming"; say otherwise if Wi-Fi is joining.
+    if (streaming && turns.joining && turns.registered) {
+        turns_apply();
+    }
+#else
+    (void)profile;
+    (void)streaming;
+#endif
+}
+
 int btc_radio_start(void) {
     if (r.on) {
         return BTC_OK;
@@ -642,6 +740,9 @@ int btc_radio_start(void) {
         }
     }
     users |= USER_CLASSIC;
+#if BTC_JOIN_TURNS
+    turns_start();
+#endif
     esp_bt_gap_set_device_name(r.name[0] ? r.name : "ESP32");
     esp_bt_gap_register_callback(gap_cb);
     // Secure Simple Pairing, by default with no display or keyboard.
@@ -694,6 +795,9 @@ void btc_radio_stop(void) {
         esp_timer_delete(class_timer);
         class_timer = NULL;
     }
+#if BTC_JOIN_TURNS
+    turns_stop();
+#endif
     r.on = false;
     users &= ~USER_CLASSIC;
     if (!users) {
