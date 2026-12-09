@@ -6,12 +6,11 @@ on Raspberry Pi-style panels need non-burst video with sync pulses and a
 continuous high-speed clock, or the panel stays white. Two keyword
 arguments set both, through the HAL context in ESP-IDF's DSI bus. The
 M5Stack Tab5 board passes False for both.
-
 diff --git a/ports/espressif/boards/m5stack_tab5/board.c b/ports/espressif/boards/m5stack_tab5/board.c
-index d318fe3..9095006 100644
+index e7eea5ba20..89ea8c1de2 100644
 --- a/ports/espressif/boards/m5stack_tab5/board.c
 +++ b/ports/espressif/boards/m5stack_tab5/board.c
-@@ -363,7 +363,9 @@ void board_init(void) {
+@@ -543,7 +543,9 @@ void board_init(void) {
          vsync_back_porch,
          vsync_front_porch,
          pixel_clock_frequency,
@@ -23,7 +22,7 @@ index d318fe3..9095006 100644
  
      // Create framebuffer display
 diff --git a/ports/espressif/common-hal/mipidsi/Display.c b/ports/espressif/common-hal/mipidsi/Display.c
-index f9b47f3..accd0cd 100644
+index 30522a53c6..e2da0b5f1d 100644
 --- a/ports/espressif/common-hal/mipidsi/Display.c
 +++ b/ports/espressif/common-hal/mipidsi/Display.c
 @@ -16,6 +16,19 @@
@@ -46,7 +45,7 @@ index f9b47f3..accd0cd 100644
  
  // Cache write-back function (should be from rom/cache.h but it's not always available)
  extern int Cache_WriteBack_Addr(uint32_t addr, uint32_t size);
-@@ -81,7 +94,9 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -87,7 +100,9 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
      mp_uint_t vsync_back_porch,
      mp_uint_t vsync_front_porch,
      mp_uint_t pixel_clock_frequency,
@@ -57,7 +56,7 @@ index f9b47f3..accd0cd 100644
      self->bus = bus;
      self->virtual_channel = virtual_channel;
      self->width = width;
-@@ -194,6 +209,12 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -200,6 +215,12 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
          i += 2 + data_size;
      }
  
@@ -70,7 +69,7 @@ index f9b47f3..accd0cd 100644
      // Initialize the panel after sending init commands
      ret = esp_lcd_panel_init(self->dpi_panel_handle);
      if (ret != ESP_OK) {
-@@ -212,6 +233,11 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
+@@ -218,6 +239,11 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
          CHECK_ESP_RESULT(ret);
      }
  
@@ -83,7 +82,7 @@ index f9b47f3..accd0cd 100644
      // the reference BSP flow order.
      esp_lcd_panel_io_tx_param(self->dbi_io_handle, 0x29, NULL, 0);
 diff --git a/shared-bindings/mipidsi/Display.c b/shared-bindings/mipidsi/Display.c
-index dd10239..a31c84c 100644
+index d2b0660a63..ecd5a32396 100644
 --- a/shared-bindings/mipidsi/Display.c
 +++ b/shared-bindings/mipidsi/Display.c
 @@ -38,6 +38,8 @@
@@ -124,7 +123,7 @@ index dd10239..a31c84c 100644
      };
      mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
      mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
-@@ -149,7 +157,9 @@ static mp_obj_t mipidsi_display_make_new(const mp_obj_type_t *type, size_t n_arg
+@@ -147,7 +155,9 @@ static mp_obj_t mipidsi_display_make_new(const mp_obj_type_t *type, size_t n_arg
          args[ARG_vsync_back_porch].u_int,
          args[ARG_vsync_front_porch].u_int,
          args[ARG_pixel_clock_frequency].u_int,
@@ -132,11 +131,11 @@ index dd10239..a31c84c 100644
 +        args[ARG_low_power_blanking].u_bool,
 +        args[ARG_non_burst].u_bool,
 +        args[ARG_continuous_clock].u_bool);
- 
-     return MP_OBJ_FROM_PTR(self);
+     return displayio_register(MP_OBJ_FROM_PTR(self));
  }
+ 
 diff --git a/shared-bindings/mipidsi/Display.h b/shared-bindings/mipidsi/Display.h
-index 981bde4..fa55084 100644
+index e45c359e56..eee2653775 100644
 --- a/shared-bindings/mipidsi/Display.h
 +++ b/shared-bindings/mipidsi/Display.h
 @@ -32,7 +32,9 @@ void common_hal_mipidsi_display_construct(mipidsi_display_obj_t *self,
@@ -148,5 +147,5 @@ index 981bde4..fa55084 100644
 +    bool non_burst,
 +    bool continuous_clock);
  void common_hal_mipidsi_display_deinit(mipidsi_display_obj_t *self);
- bool common_hal_mipidsi_display_deinited(mipidsi_display_obj_t *self);
+ bool common_hal_mipidsi_display_is_deinited(mipidsi_display_obj_t *self);
  void common_hal_mipidsi_display_refresh(mipidsi_display_obj_t *self);
