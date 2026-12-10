@@ -20,8 +20,8 @@ That's the whole build. Its three inputs:
 - `--apps-ref`: a branch, tag or full commit of PyDevices/apps. Its `apps/`
   folder is frozen with its shared libraries in `lib/`.
 - `--omnipython-ref`: a branch, tag or full commit of PyDevices/omnipython,
-  which the library of Python-only packages (OmniPython itself, vtterm,
-  castdisplay and the rest) is built from.
+  which the library of Python-only packages (OmniPython itself, vtterm and
+  the rest) is built from.
 - `--out`: the folder the page is written to. It's emptied first.
 
 `--apps PATH` and `--omnipython PATH` take local checkouts instead of refs,
