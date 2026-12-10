@@ -5,10 +5,10 @@
 # OmniPython's own Python, from omnipython-lib: what lib/ holds, which is
 # `omnipython` and `bledev` as the library splits them (`omnipython` carries
 # hmilink, medialink, mp4mux and usb_hid; usb_hid runs over the usb-device-hid
-# that modules/micropython-lib freezes), plus the host-only
-# parts of audiodev, bledev, displaydev and multimer that mip ships in
-# `omnipython-desktop` and that lib/ has always carried, so a build's frozen
-# files are the ones it had when this module froze lib/ itself.
+# that modules/micropython-lib freezes). A desktop build also freezes the
+# host-only parts of audiodev, bledev, displaydev and multimer that mip ships
+# in `omnipython-desktop`; a board's build leaves them out (the end of this
+# file).
 #
 # Frozen at opt=3, as before. A frozen OmniPython comes before /lib on
 # sys.path, so it shadows a copy installed with mip.
@@ -26,6 +26,12 @@ include("../library.py")
 # module names the top-level packages left partial, for omip.
 options.defaults(leave_out=())
 _gone = set(options.leave_out)
+# A MicroPython board also leaves two of bledev's modules out: cpble, the
+# backend for CircuitPython's _bleio, which MicroPython never picks, and fake,
+# the stand-in radio that tests choose by name. That's about 22 KB of every
+# image. CircuitPython and the desktop builds keep them.
+if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
+    _gone |= {"bledev.cpble", "bledev.fake"}
 _libraries = {}  # library package -> the names left out of it
 if _gone:
     _tree = os.environ["OMNIPYTHON_LIBRARY"]
@@ -33,7 +39,7 @@ if _gone:
         _parts = _name.split(".")
         for _library in ("omnipython", _parts[0]):
             _path = os.path.join(_tree, _library, *_parts)
-            if _library in ("omnipython", "endpointkit") and (os.path.isdir(_path) or os.path.isfile(_path + ".py")):
+            if _library in ("omnipython", "endpointkit", "bledev") and (os.path.isdir(_path) or os.path.isfile(_path + ".py")):
                 _libraries.setdefault(_library, set()).add(_name)
                 break
         else:
@@ -84,20 +90,27 @@ if _gone:
             if member != "omnipython":
                 require(member, **kwargs)
 
-        with open(os.path.join(base, "manifest.py")) as f:
-            exec(
-                f.read(),
-                {
-                    "package": _package,
-                    "module": _module,
-                    "require": _require,
-                    "metadata": lambda **kwargs: None,
-                    "options": _Options(),
-                },
-            )
+        # The package gets its own metadata, as require() gives it, so its
+        # files carry its version and firmware_info lists it.
+        _build = module.__self__
+        _build._metadata.append(type(_build._metadata[-1])(is_require=True))
+        try:
+            with open(os.path.join(base, "manifest.py")) as f:
+                exec(
+                    f.read(),
+                    {
+                        "package": _package,
+                        "module": _module,
+                        "require": _require,
+                        "metadata": _build.metadata,
+                        "options": _Options(),
+                    },
+                )
+        finally:
+            _build._metadata.pop()
 
     _freeze("omnipython", _libraries.get("omnipython", ()))
-    _freeze("bledev")
+    _freeze("bledev", _libraries.get("bledev", ()))
     # omip skips a package the firmware has frozen in, and installs only the
     # modules a partly frozen one lacks: _omip_left_out names the ones left
     # out here on purpose, so omip doesn't fill the filesystem with them.
