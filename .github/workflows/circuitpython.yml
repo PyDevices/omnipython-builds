@@ -74,6 +74,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - &ubuntu-sources
+        name: Restore Ubuntu's package sources if the runner left them empty
+        # Some ubuntu-26.04 runners start with an empty ubuntu.sources, so apt finds
+        # no Ubuntu packages: https://github.com/actions/runner-images/issues/15501
+        run: |
+          src=/etc/apt/sources.list.d/ubuntu.sources
+          if [ -f "$src" ] && [ ! -s "$src" ]; then
+            . /etc/os-release
+            printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: %s %s-updates %s-backports %s-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+              "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee "$src"
+          fi
+
       - name: Install the unix port's build dependencies
         run: |
           sudo apt-get update
@@ -136,6 +148,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+
+      - *ubuntu-sources
 
       - name: Install the unix port's build dependencies, and SDL2 for displayif
         run: |
@@ -272,6 +286,8 @@ jobs:
       IDF_CCACHE_ENABLE: '1'
     steps:
       - uses: actions/checkout@v7
+
+      - *ubuntu-sources
 
       - name: Packages the build needs
         run: |
