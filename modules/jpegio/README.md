@@ -160,7 +160,7 @@ display does before the engine sees it, which makes the engine's JPEG as
 faithful as the software one. With `exact=False` the engine reads the buffer
 itself: no copy, and on a 720x720 frame about 10 ms instead of 57. In return,
 red and blue run up to 7 levels dark. That's the right trade for a camera
-stream; it's what cameraif's `capture_jpeg()` uses.
+stream; it's what cameraio's `capture_jpeg()` uses.
 
 ### `encode(buffer, width, height, *, format=jpegio.RGB565, stride=None, swap=False) -> bytes`
 
@@ -205,7 +205,7 @@ same quality threshold (the test, [`tests/test_jpegio_encode.py`](tests/test_jpe
 to it).
 
 Other C modules can encode through `jpegio_encode()` in [`src/jpegio.h`](src/jpegio.h);
-cameraif's `capture_jpeg()` does.
+cameraio's `capture_jpeg()` does.
 
 ### Hardware decode (ESP32-P4)
 

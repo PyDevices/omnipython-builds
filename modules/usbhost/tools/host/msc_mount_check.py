@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Mount the flash drive on the host port through usb.host.msc, list it, then
+# Mount the flash drive on the host port through usbdev.host.msc, list it, then
 # write a small file, read it back, and remove it.
 import os
 import time
 
 import usb.core
 import vfs
-from usb.host.msc import Drive
+from usbdev.host.msc import Drive
 
 PLANT = False  # the proof matrix's host leg: one byte of the file goes bad on the way to the drive
 

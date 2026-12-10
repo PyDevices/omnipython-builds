@@ -12,7 +12,7 @@ moves data. Runs in WSL; drives the board over WebREPL with ``mcuctl hold``.
     python3 tools/matrix/run_matrix.py --dev COM4 --serial E8F60AE0F070 --in-max 7 ...   # the P4 panel, same paths
 
 The board needs ``matrix_board.py`` at its root, micropython-lib's
-usb-device-cdc, -hid and -midi, ``usb_hid``, ``usb-device-msc``, ``midiports``
+usb-device-cdc, -hid and -midi, ``usb_hid``, ``usbdev-device-msc``, ``midiports``
 and ``adafruit_hid``, and WebREPL. Each combination is brought up beside the
 board's own serial port with ``matrix_board.setup()``, then:
 

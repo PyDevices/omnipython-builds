@@ -19,7 +19,7 @@ together, so the encoder keeps up with 30 fps.
 ESP32-P4 only, and C only: the module is skipped on every other chip and port,
 so `import h264enc` raises `ImportError` there. `--modules all` includes it;
 name it with `--modules h264enc` otherwise. CircuitPython's ESP32-P4 boards
-take it too (`--interpreter circuitpython --modules h264enc,ppa`), and
+take it too (`--interpreter circuitpython --modules h264enc,pixelops`), and
 `build.py` fetches Espressif's `esp_h264` for that build.
 
 [`examples/h264enc_simpletest.py`](examples/h264enc_simpletest.py) encodes two seconds of a moving square to an H.264 file.
@@ -94,7 +94,7 @@ It's off by default because the latency changes what `encode()` returns, and
 code that pairs each frame with its own access unit (writing timestamps, or
 checking `keyframe` straight after) would quietly be off by one.
 
-The PPA does one operation at a time. Any other `ppa.srm()` call, such as a
+The PPA does one operation at a time. Any other `pixelops.srm()` call, such as a
 preview cropping and scaling each camera frame for a screen, waits while the
 encoder's conversion runs, and the conversion waits for it. A preview's PPA time
 adds to the conversion's, so with a preview running at 1080p the PPA, not
@@ -111,8 +111,8 @@ YUV 4:2:0, the only raw format the pre-revision-3 P4 accepts.
 
 [`src/h264enc.h`](src/h264enc.h) is the same session for native code: `h264enc_open()`,
 `h264enc_encode()` into the session's own buffer, `h264enc_force_idr()`,
-`h264enc_set_bitrate()`, `h264enc_close()`. castif's core-0 cast task encodes
-through it, declaring the functions weak so castif still links without
+`h264enc_set_bitrate()`, `h264enc_close()`. castio's core-0 cast task encodes
+through it, declaring the functions weak so castio still links without
 h264enc.
 
 ## Tests
@@ -133,4 +133,4 @@ with h264enc to check it compiles and links.
 [`components/h264enc_esp_h264/`](components/h264enc_esp_h264/) is an ESP-IDF component with no sources whose
 [`idf_component.yml`](components/h264enc_esp_h264/idf_component.yml) fetches Espressif's `esp_h264` (1.4.1);
 [`build.py`](../../build.py) adds it to the build whenever h264enc is selected. It lived in
-castif until the media roadmap's Phase 3 (2026-10-06).
+castio until the media roadmap's Phase 3 (2026-10-06).

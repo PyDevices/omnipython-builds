@@ -10,12 +10,12 @@
 # unix port from that pin; nothing here repeats it, so it can't go stale.
 # Check yours with: git -C <your micropython checkout> rev-parse HEAD
 #
-# SDL2 (desktop usdl2 backend): needs >= 2.0 (the SDL_* API used by
+# SDL2 (desktop _sdl2 backend): needs >= 2.0 (the SDL_* API used by
 # src/ports/desktop/usdl2/); tested locally against 2.30.0
 # (`pkg-config --modversion sdl2`). CI installs Ubuntu's libsdl2-dev package
 # (see ../../.github/workflows/displayif.yml).
 #
-# circuitpython: usdl2 desktop path only, as a user C module. Tested against
+# circuitpython: _sdl2 desktop path only, as a user C module. Tested against
 # 11.0.0. 11.0.0-alpha.2 was the first line whose USER_C_MODULES block
 # matches MicroPython 1.29's.
 circuitpython https://github.com/adafruit/circuitpython 490c2d0460ba38a6e25a71f16db35cf96d3fe7e5

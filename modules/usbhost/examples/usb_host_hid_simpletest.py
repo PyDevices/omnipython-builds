@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: MIT
 """Print the keys pressed on a USB keyboard plugged into the board.
 
-The board is the USB host and the keyboard its device. ``usb.host.hid`` opens
+The board is the USB host and the keyboard its device. ``usbdev.host.hid`` opens
 the keyboard in boot protocol, which every keyboard supports, and returns each
 key press and release as an event. The program prints the key's HID usage
 code and whether it went down or up, until the time is up. ``hid_host.py``
 turns the same events into ``events.Key`` records and lights the lock keys.
 
 Needs: a board with USB host support (firmware built with usbhost), the
-``usb-host-hid`` package, and a keyboard in the host port. A board running
+``usbdev-host-hid`` package, and a keyboard in the host port. A board running
 ``usb_device_hid_simpletest.py`` works as one. Behind a hub on an ESP32-P4,
 leave ``FULL_SPEED = True``: a high-speed hub can't reach a full-speed
 keyboard otherwise.
@@ -30,7 +30,7 @@ v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with
 import time
 
 import usb.core
-from usb.host.hid import KEY_DOWN, KEYBOARD, Device
+from usbdev.host.hid import KEY_DOWN, KEYBOARD, Device
 
 # Change these to match your setup.
 FULL_SPEED = True

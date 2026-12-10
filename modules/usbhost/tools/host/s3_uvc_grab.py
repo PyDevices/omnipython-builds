@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MIT
 
-# The S3 hosts a UVC camera through usb.host.video, streams for a while,
+# The S3 hosts a UVC camera through usbdev.host.video, streams for a while,
 # and saves the last whole frame to /frame.bin.
 import time
 
 import usb.core
-from usb.host.video import Camera
+from usbdev.host.video import Camera
 
 IN_LIMIT = 600
 

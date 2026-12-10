@@ -13,7 +13,7 @@ built with tflite and jpegio or pngio, and two downloads: the model
 mobilenet_v2_int8_channelwise.tflite from huggingface.co/litert-community/MobileNet-v2,
 and ImageNetLabels.txt from download.tensorflow.org/data/ImageNetLabels.txt.
 The model is 4 MB, so an SD card is the place for it. For the camera, set
-IMAGE to None: that needs firmware built with cameraif and a camera set up
+IMAGE to None: that needs firmware built with cameraio and a camera set up
 in board_peripherals.
 
     mcuctl put mobilenet_v2_int8_channelwise.tflite /sdcard/mobilenet_v2.tflite

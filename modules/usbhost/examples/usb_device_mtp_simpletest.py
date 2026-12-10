@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: MIT
 """Share the board's files with your computer while the board writes a log.
 
-``usb-device-mtp`` shows the board to your computer as a portable device, the
+``usbdev-device-mtp`` shows the board to your computer as a portable device, the
 way a phone or a camera appears. Your computer browses the board's flash and
 copies files on and off it, and the board keeps its filesystem the whole time,
 so this script goes on appending to ``log.txt`` while you look. Success is the
 board appearing under the board's name in your file manager, with ``log.txt``
 growing each time you open it again.
 
-Needs: a board with USB device support and the ``usb-device-mtp`` package.
+Needs: a board with USB device support and the ``usbdev-device-mtp`` package.
 Install it with ``mip`` if your firmware doesn't freeze it:
 
-    mip.install("github:PyDevices/omnipython/packages/usb/usb-device-mtp")
+    mip.install("github:PyDevices/omnipython/packages/usb/usbdev-device-mtp")
 
 Run it:
 
@@ -31,7 +31,7 @@ all 60 lines.
 import time
 
 import usb.device
-from usb.device.mtp import MTPInterface
+from usbdev.device.mtp import MTPInterface
 
 # Change these to match your setup.
 LOG = "/log.txt"

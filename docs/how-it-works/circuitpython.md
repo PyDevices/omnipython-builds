@@ -36,11 +36,11 @@ What differs is one function, and these are its parts.
   espressif port builds and links a fixed list of ESP-IDF components, which
   leaves out the camera's. With patch
   `0006-espressif-esp-idf-components-a-user-c-module-asks-for.patch`, a module's
-  `micropython.mk` adds names to `USER_ESP_IDF_COMPONENTS` (cameraif: the CSI
-  controller, the ISP and the sensor drivers; jpegio and ppa: the P4's JPEG
+  `micropython.mk` adds names to `USER_ESP_IDF_COMPONENTS` (cameraio: the CSI
+  controller, the ISP and the sensor drivers; jpegio and pixelops: the P4's JPEG
   engine and PPA; h264enc: `esp_h264`), and the make line's
   `USER_ESP_IDF_COMPONENT_DIRS` adds components ESP-IDF doesn't ship.
-  CircuitPython builds with the component manager off, so for cameraif the build
+  CircuitPython builds with the component manager off, so for cameraio the build
   fetches `esp_cam_sensor`, `esp_sccb_intf` and `cmake_utilities` at their
   `DEPENDENCIES.lock` versions into `deps/` and passes them, and `esp_h264` the same way
   for h264enc. The DEV-KIT's board sdkconfig enables the OV5647.

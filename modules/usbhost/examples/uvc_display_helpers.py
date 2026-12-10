@@ -29,7 +29,7 @@ import time
 import micropython
 
 import usb.core
-from usb.host.video import Camera
+from usbdev.host.video import Camera
 
 
 @micropython.viper

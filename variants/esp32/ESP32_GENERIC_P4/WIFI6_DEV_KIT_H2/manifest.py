@@ -11,7 +11,7 @@
 # one here only matters for a build without the omnipython module.
 #
 # They come from omnipython-lib, whose usb-* packages require each other there;
-# usb-device-audio's require("usb-device") and the device classes come from
+# usbdev-device-audio's require("usb-device") and the device classes come from
 # micropython-lib (modules/micropython-lib freezes every class; a frozen
 # usb.device hides any usb/device/ in /lib). Nothing here is frozen unless the
 # build carries usbhost, whose _usbhost the host packages need.
@@ -25,20 +25,20 @@ if any(n in ("all", "usbhost") or os.path.realpath(n) == _usbhost for n in _name
     include("../../../../modules/library.py")
     for _pkg in (
         "usb-core",
-        "usb-host-audio",
-        "usb-host-video",
-        "usb-host-net",
-        "usb-host-hid",
-        "usb-host-msc",
-        "usb-host-cdc",
-        "usb-host-mtp",
-        "usb-host-dfu",
-        "usb-host-endpoints",
-        "usb-device-audio",
-        "usb-device-video",
-        "usb-device-msc",
-        "usb-device-mtp",
-        "usb-device-endpoints",
+        "usbdev-host-audio",
+        "usbdev-host-video",
+        "usbdev-host-net",
+        "usbdev-host-hid",
+        "usbdev-host-msc",
+        "usbdev-host-cdc",
+        "usbdev-host-mtp",
+        "usbdev-host-dfu",
+        "usbdev-host-endpoints",
+        "usbdev-device-audio",
+        "usbdev-device-video",
+        "usbdev-device-msc",
+        "usbdev-device-mtp",
+        "usbdev-device-endpoints",
         # midiports' board half (UART, USB device, USB host); the desktop ports
         # stay out. adafruit_midi isn't in it: a firmware that wants it frozen
         # adds Adafruit's files itself.

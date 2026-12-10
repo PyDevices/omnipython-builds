@@ -51,7 +51,7 @@
    "sha256": "9ac33291e055b9e88977a73294bcde57116bf8b987dae609faa02e50d5eb8024"
   },
   "0018-micropython-esp32-drop-missing-usermod-include-dirs.patch": {
-   "sha256": "6e46afd5af703f77e19c952d3f9a1b8fcc264fb30fdc23510a58e041598ce930"
+   "sha256": "4a34f45c5dc05a6238ceb67a3d2c17d19eaa28b4853bdd18ff4c11650c374d42"
   },
   "0019-micropython-tools-makemanifest-c-modules-forward-slashes.patch": {
    "sha256": "22997c755adf28d9d97490a3d8ad2f1c12af00de74beb4daff24567cb4b92edd"

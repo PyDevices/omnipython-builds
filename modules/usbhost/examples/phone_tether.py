@@ -13,12 +13,12 @@ printing. The board's own Wi-Fi is turned off first, so the page can only
 have come through the phone. Set ``WIFI_OFF = False`` to keep Wi-Fi up and
 send sockets through the phone anyway with ``net.set_default()``.
 
-The interface is ``usb.host.net.Tether``, from omnipython's ``usb-host-net``
+The interface is ``usbdev.host.net.Tether``, from omnipython's ``usbdev-host-net``
 package. RNDIS is what Samsung and many other Android phones speak; CDC-ECM,
 CDC-NCM and iPhone tethering are not implemented.
 
 Needs: a board with USB host support (firmware built with usbhost) and the
-``usb-host-net`` package, installed with ``mip``. It works on an ESP32-P4's
+``usbdev-host-net`` package, installed with ``mip``. It works on an ESP32-P4's
 high-speed port, directly or through a hub, and on an ESP32-S3's full-speed
 port.
 
@@ -41,7 +41,7 @@ import socket
 import time
 
 import usb.core
-from usb.host.net import Tether
+from usbdev.host.net import Tether
 
 # Change these to match your setup.
 # True turns the board's Wi-Fi off first, so the page can only come through

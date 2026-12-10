@@ -1,5 +1,5 @@
 # tsmux: portable C, built on every port. tsmux_core.c is the muxer with no
-# MicroPython in it (castif links the same file on the P4); mod_tsmux.c is the
+# MicroPython in it (castio links the same file on the P4); mod_tsmux.c is the
 # Python binding.
 TSMUX_DIR := $(USERMOD_DIR)/src
 

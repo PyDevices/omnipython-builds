@@ -3,17 +3,17 @@
 # Discovered via USER_C_MODULES pointing at the workspace directory that
 # contains this repo (its parent), e.g. `make USER_C_MODULES=../../..`.
 # Hardware interfaces (spibus, dotclockframebuffer, …) build only on MCU ports.
-# Desktop SDL (`usdl2`) builds on unix and windows ports.
+# Desktop SDL (`_sdl2`) builds on unix and windows ports.
 
 DISPLAYIF_MOD_DIR := $(USERMOD_DIR)
 
-# CircuitPython (its py/ has circuitpy_mpconfig.h): usdl2 on the unix and
+# CircuitPython (its py/ has circuitpy_mpconfig.h): _sdl2 on the unix and
 # windows ports, nothing else. Boards there have CircuitPython's own displayio,
 # and displayif's display modules are not ported to it.
 DISPLAYIF_CIRCUITPY := $(if $(wildcard $(TOP)/py/circuitpy_mpconfig.h),1,0)
 ifeq ($(DISPLAYIF_CIRCUITPY),1)
 ifeq ($(findstring /ports/unix,$(abspath $(CURDIR)))$(findstring /ports/windows,$(abspath $(CURDIR))),)
-$(error displayif on CircuitPython is usdl2 on the unix and windows ports only; boards use CircuitPython's displayio)
+$(error displayif on CircuitPython is _sdl2 on the unix and windows ports only; boards use CircuitPython's displayio)
 endif
 CFLAGS_USERMOD += -DDISPLAYIF_USER_C_MODULE=1
 endif
@@ -128,7 +128,7 @@ ifeq ($(DISPLAYIF_PORT_STM32),1)
 include $(DISPLAYIF_MOD_DIR)/src/ports/stm32/micropython.mk
 endif
 
-# Desktop SDL bindings (`import usdl2`) for SDLDisplay / multimer.
+# Desktop SDL bindings (`import _sdl2`) for SDLDisplay / multimer.
 ifneq ($(DISPLAYIF_PORT_UNIX)$(DISPLAYIF_PORT_WINDOWS),00)
 include $(DISPLAYIF_MOD_DIR)/src/ports/desktop/usdl2/micropython.mk
 endif

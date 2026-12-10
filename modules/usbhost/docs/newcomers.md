@@ -8,7 +8,7 @@ Device classes are Python packages on MicroPython's own `machine.USBDevice`, wit
 
 ```python
 import usb.device
-from usb.device.audio import SpeakerInterface
+from usbdev.device.audio import SpeakerInterface
 
 spk = SpeakerInterface()                         # a 48 kHz stereo speaker
 usb.device.get().init(spk, builtin_driver=True)  # beside the board's console
@@ -24,7 +24,7 @@ Host classes are Python packages on `usb.core`:
 
 ```python
 import usb.core
-from usb.host.hid import Device, KEYBOARD
+from usbdev.host.hid import Device, KEYBOARD
 
 kbd = Device(usb.core.find(custom_match=Device.match(KEYBOARD)))
 event = kbd.read()      # None, or (KEY_DOWN, keycode, modifiers) with adafruit_hid's Keycode values

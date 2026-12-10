@@ -14,7 +14,7 @@ set(AUDIOPUMP_MOD_DIR ${CMAKE_CURRENT_LIST_DIR})
 # driver/i2s_std.h, and a multi-module build links every usermod into every port.
 # Without this guard an rp2 (or any non-IDF CMake) build fails at the last
 # file with "driver/i2s_std.h: No such file" whether or not it wanted the
-# pump (#15). cameraif carries the same guard for the same reason.
+# pump (#15). cameraio carries the same guard for the same reason.
 if(NOT ESP_PLATFORM)
     message(STATUS "audioif: skipped -- the platform driver is esp32-only on CMake ports")
     return()

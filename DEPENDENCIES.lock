@@ -17,7 +17,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 
 # Modules. build_mp.py clones a module at its commit only when modules/<name>
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
-# and wins. castif is not here: it lives in modules/castif, tracked in this
+# and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository.
 audiodsp          https://github.com/PyDevices/audiodsp.git           091d9aa7a780cd0279f74044840140cc6853dd82  # tag v0.6.21rc1
 pygraphics        https://github.com/PyDevices/pygraphics.git         40fa30861a5441ef2468c74f46c26c67f3f72f50  # tag v0.3.1rc1
@@ -77,7 +77,7 @@ pyodide           https://github.com/pyodide/pyodide/releases/download/314.0.8/p
 # Toolchains. A build fetches and checks only the one its port uses: esp-idf
 # for esp32, emsdk for webassembly, SDL2 for windows when displayif is
 # selected, circuitpython for --interpreter circuitpython, and the ESP-IDF
-# components below for a CircuitPython espressif build with cameraif, h264enc
+# components below for a CircuitPython espressif build with cameraio, h264enc
 # or usbhost. In a workspace deps/<name> may be a link to a shared checkout,
 # and a build refuses it if it isn't the version pinned here.
 # The ESP-IDF version is our choice, not upstream's recommendation.
@@ -118,11 +118,11 @@ esp-idf6          https://github.com/espressif/esp-idf.git            fff9895c82
 # Downloads: <name> <archive-url> <version>. A build unpacks one into deps/
 # and refuses it if its files say another version.
 SDL2              https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-devel-2.30.10-mingw.tar.gz  2.30.10
-# ESP-IDF components for cameraif on CircuitPython's espressif port: the camera
+# ESP-IDF components for cameraio on CircuitPython's espressif port: the camera
 # sensor drivers and the two components they need, from Espressif's component
 # registry, at the versions MicroPython's P4 build resolves. CircuitPython
 # builds with the component manager off, so these are fetched into deps/ when
-# an espressif build names cameraif.
+# an espressif build names cameraio.
 esp_cam_sensor    https://components-file.espressif.com/components/espressif/esp_cam_sensor/2.7.0/espressif__esp_cam_sensor-v2.7.0.zip    2.7.0
 esp_sccb_intf     https://components-file.espressif.com/components/espressif/esp_sccb_intf/1.0.0/espressif__esp_sccb_intf-v1.0.0.zip      1.0.0
 cmake_utilities   https://components-file.espressif.com/components/espressif/cmake_utilities/0.5.3/espressif__cmake_utilities-v0.5.3.zip  0.5.3

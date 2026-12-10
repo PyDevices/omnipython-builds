@@ -5,7 +5,7 @@
 //
 //   extern mp_obj_t jpegio_encode(...) __attribute__((weak));
 //
-// cameraif's capture_jpeg() does exactly that.
+// cameraio's capture_jpeg() does exactly that.
 #ifndef JPEGIO_H
 #define JPEGIO_H
 

@@ -1,4 +1,4 @@
-# Desktop SDL2 usdl2 for MicroPython unix + windows (included from displayif/micropython.mk).
+# Desktop SDL2 _sdl2 for MicroPython unix + windows (included from displayif/micropython.mk).
 #
 # Linux/unix: libsdl2-dev + pkg-config sdl2
 # Windows (MinGW): SDL2 official MinGW development zip (not vendored).
@@ -48,13 +48,13 @@ else
     SDL2_CFLAGS ?= $(shell $(USDL2_MINGW_PKG_CONFIG) --cflags sdl2 2>/dev/null)
     SDL2_LIBS ?= $(shell $(USDL2_MINGW_PKG_CONFIG) --static --libs sdl2 2>/dev/null)
   else
-    $(error displayif usdl2 windows port requires SDL2_DEV=path to unpacked SDL2 MinGW development ZIP — see displayif/tools/sdl2_dev_env.sh)
+    $(error displayif _sdl2 windows port requires SDL2_DEV=path to unpacked SDL2 MinGW development ZIP — see displayif/tools/sdl2_dev_env.sh)
   endif
 endif
 endif
 
 ifeq ($(SDL2_CFLAGS),)
-$(error displayif usdl2 SDL2 not found — unix: install libsdl2-dev; windows: set SDL2_DEV to unpacked SDL2 MinGW dev zip (see displayif/tools/sdl2_dev_env.sh))
+$(error displayif _sdl2 SDL2 not found — unix: install libsdl2-dev; windows: set SDL2_DEV to unpacked SDL2 MinGW dev zip (see displayif/tools/sdl2_dev_env.sh))
 endif
 
 CFLAGS_USERMOD += $(SDL2_CFLAGS) -I$(USDL2_DIR) -I$(DISPLAYIF_MOD_DIR)/src/include \

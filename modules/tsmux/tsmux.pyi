@@ -88,7 +88,7 @@ class Muxer:
     """Writes MPEG-TS packets, one call at a time.
 
     Each method returns the 188-byte packets it produced, joined as bytes.
-    This is the stream `castif` sends to Miracast receivers. LPCM audio is
+    This is the stream `castio` sends to Miracast receivers. LPCM audio is
     carried as HDMV stream type 0x83 on PID 0x101, which is not an HLS audio
     format: a Roku plays it silent.
     """

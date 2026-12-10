@@ -1,6 +1,6 @@
 # tsmux from a bare clone, the way a user builds it, on the unix port: the
 # canned-stream test, ffmpeg decoding what it muxed, and the check that tsmux
-# writes castif's stream byte for byte.
+# writes castio's stream byte for byte.
 name: tsmux
 
 on:
@@ -42,21 +42,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0     # extract_castif_ref.py reads castif's muxer from history
+          fetch-depth: 0     # extract_castio_ref.py reads castio's muxer from history
 
       - name: Install the unix port's build dependencies and ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y libffi-dev pkg-config ffmpeg
 
-      - name: tsmux writes castif's stream byte for byte
+      - name: tsmux writes castio's stream byte for byte
         working-directory: modules/tsmux/tests
         run: |
-          python3 extract_castif_ref.py
-          git diff --exit-code castif_ref.inc
-          cc -O2 -Wall -Wno-unused-function -I../src -o compare_castif compare_castif.c
-          ./compare_castif
-          ! ./compare_castif --plant
+          python3 extract_castio_ref.py
+          git diff --exit-code castio_ref.inc
+          cc -O2 -Wall -Wno-unused-function -I../src -o compare_castio compare_castio.c
+          ./compare_castio
+          ! ./compare_castio --plant
 
       - name: Build the unix port with tsmux
         run: python3 build_mp.py --port unix --modules tsmux

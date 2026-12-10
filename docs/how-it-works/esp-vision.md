@@ -47,8 +47,8 @@ never a linked component's); and five pieces of our own.
 One build detail follows from esp-vision's code: ESP-DL's headers are C++20, so
 the module's C++ compiles with `-std=gnu++2b`, esp-vision's own setting.
 
-esp-vision's `rtsp` module isn't built: it wraps a prebuilt library. castif's
-[`Rtsp`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/castif/README.md) streams a camera over RTSP from source.
+esp-vision's `rtsp` module isn't built: it wraps a prebuilt library. castio's
+[`Rtsp`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/castio/README.md) streams a camera over RTSP from source.
 
 ## What was checked on hardware
 
@@ -84,7 +84,7 @@ to 7.6 MiB of 16 MB). Most of it is ESP-DL. That is why they are opt-in.
 - **`sensor`** (the camera). esp-vision's camera code is per board, and every P4
   board's `camera.c` uses Espressif's Board Manager (its YAML board definitions).
   The other route: esp-vision's generic `platform/camera.c` declares the camera
-  functions weak, so our glue could provide them from cameraif, which already
+  functions weak, so our glue could provide them from cameraio, which already
   drives the OV5647.
 - **`display`**. esp-vision's display code also needs Board Manager, and
   displayif already does displays here.

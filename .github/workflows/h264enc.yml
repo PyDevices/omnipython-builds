@@ -108,7 +108,7 @@ jobs:
             ccache-h264enc-p4-
 
       - name: Build an ESP32-P4 firmware with h264enc
-        run: python3 build_mp.py --port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB --modules h264enc,ppa
+        run: python3 build_mp.py --port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB --modules h264enc,pixelops
 
       - name: h264enc is linked in
         run: |

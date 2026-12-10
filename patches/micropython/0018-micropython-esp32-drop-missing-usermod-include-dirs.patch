@@ -14,7 +14,7 @@ failed at configure with "Include directory ... is not a directory". A
 checkout that had once been at an older tag kept the empty directory and
 hid it.
 
-Seen building ESP32_GENERIC_S3 with cameraif and displayif against a fresh
+Seen building ESP32_GENERIC_S3 with cameraio and displayif against a fresh
 ESP-IDF v5.5.4 clone (micropython-pydevices' cloud exercise, 2026-10-06).
 Unchanged on upstream master as of 2026-10-06.
 ---

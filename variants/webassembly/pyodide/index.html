@@ -205,7 +205,8 @@ script = appkit.run_pending_script()
 if PAGE["round"]:
     import board_config
     board_config.display_drv.round = True
-from display_driver import app
+from appdev import lvgl
+app = lvgl.start()
 from touchkit import shell
 shell.quiet_app_timers(app)
 launcher = shell.TouchLauncher(app, home="home")

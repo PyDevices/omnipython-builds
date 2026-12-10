@@ -4,14 +4,14 @@
 """Grab one frame from a USB camera and save it on the board.
 
 The board is the USB host and the camera its device: a webcam, or anything
-else that speaks the USB Video Class. ``usb.host.video.Camera`` negotiates the
+else that speaks the USB Video Class. ``usbdev.host.video.Camera`` negotiates the
 largest mode the board's USB port can carry and streams frames. The program
 waits for the first whole frame and writes it to a file. A frame in MJPEG,
 which the camera prefers, is a JPEG file you can open as it is.
 ``uvc_display.py`` shows the stream on a screen.
 
 Needs: a board with USB host support (firmware built with usbhost), the
-``usb-host-video`` package, and a camera in the host port. A P4 hosts on a
+``usbdev-host-video`` package, and a camera in the host port. A P4 hosts on a
 port that supplies 5 V, such as the ESP32-P4-WIFI6-DEV-KIT's Type-A sockets.
 Behind a hub on a P4, a full-speed camera needs ``FULL_SPEED = True``: a
 high-speed hub can't reach one otherwise. A high-speed webcam wants it False.
@@ -25,13 +25,13 @@ Success is the frame's size printed and a picture in ``frame.jpg``.
 
 Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
 v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with FULL_SPEED = True, hosting an Arduino GIGA R1 WiFi presenting a 160x120 MJPEG camera
-(``usb.device.video``): the frame it saved was byte-identical to the JPEG the GIGA sent.
+(``usbdev.device.video``): the frame it saved was byte-identical to the JPEG the GIGA sent.
 """
 
 import time
 
 import usb.core
-from usb.host.video import Camera
+from usbdev.host.video import Camera
 
 # Change these to match your setup.
 FULL_SPEED = False

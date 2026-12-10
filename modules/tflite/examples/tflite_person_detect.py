@@ -12,7 +12,7 @@ and the answer, and how long the model took.
 Needs: an ESP32-S3 or ESP32-P4 board with firmware built with tflite and
 jpegio or pngio, person_detect.tflite from tflite-micro's
 tensorflow/lite/micro/models folder, and a picture. For the camera, set
-IMAGE to None: that needs firmware built with cameraif and a camera set up
+IMAGE to None: that needs firmware built with cameraio and a camera set up
 in board_peripherals.
 
     mcuctl put person_detect.tflite /person_detect.tflite

@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Board half of the webcam stream check: bring up usb-device-video's camera
+# Board half of the webcam stream check: bring up usbdev-device-video's camera
 # beside the console and keep its ring fed with colour bars (YUY2), so a
 # computer that opens the camera sees eight vertical bars.
 import time
 
 import usb.device
-from usb.device.video import CameraInterface
+from usbdev.device.video import CameraInterface
 
 cam = None
 # White, yellow, cyan, green, magenta, red, blue, black (Y, U, V).

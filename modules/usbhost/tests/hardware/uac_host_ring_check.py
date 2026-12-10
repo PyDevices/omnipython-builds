@@ -47,7 +47,7 @@ import time
 
 import machine
 import usb.core
-from usb.host.audio import Speaker
+from usbdev.host.audio import Speaker
 
 RATE = 48000
 SECONDS = 20

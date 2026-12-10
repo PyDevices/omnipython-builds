@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MIT
 
-# usb.host.cdc on usb.core: type a line into a hosted MicroPython board's REPL
+# usbdev.host.cdc on usb.core: type a line into a hosted MicroPython board's REPL
 # over its USB serial port and read the answer back.
 import time
 
 import usb.core
-from usb.host.cdc import Serial
+from usbdev.host.cdc import Serial
 
 PLANT = False  # the proof matrix's host leg: the line typed asks the wrong sum
 

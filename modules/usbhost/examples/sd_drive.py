@@ -6,7 +6,7 @@
 Plug the board into a computer and run this: the card in its slot appears as
 a removable drive, and files copy on and off with the file manager. Fonts and
 graphics go in, sensor logs come out, with no special tool at either end.
-``usb-device-msc`` serves any object that implements MicroPython's block
+``usbdev-device-msc`` serves any object that implements MicroPython's block
 protocol, so the computer's reads and writes reach the card itself, whether
 that is ``machine.SDCard``, mip's ``sdcard.SDCard`` over SPI, or a flash
 partition. Success is the drive appearing on the computer.
@@ -15,10 +15,10 @@ Only one side may write at a time. While the computer has the card, don't
 mount it on the board.
 
 Needs: a board with USB device support, an SD card slot, and the
-``usb-device-msc`` package. Install it with ``mip`` if your firmware doesn't
+``usbdev-device-msc`` package. Install it with ``mip`` if your firmware doesn't
 freeze it:
 
-    mip.install("github:PyDevices/omnipython/packages/usb/usb-device-msc")
+    mip.install("github:PyDevices/omnipython/packages/usb/usbdev-device-msc")
 
 Run it:
 
@@ -34,7 +34,7 @@ computer.
 import time
 
 import usb.device
-from usb.device.msc import MSCInterface
+from usbdev.device.msc import MSCInterface
 
 
 def open_card():

@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""examples/hid_host.py turns usb.host.hid's key events into OmniPython ones.
+"""examples/hid_host.py turns usbdev.host.hid's key events into OmniPython ones.
 
-``usb.host.hid`` returns ``(KEY_DOWN, keycode, modifiers)`` and the like, with
+``usbdev.host.hid`` returns ``(KEY_DOWN, keycode, modifiers)`` and the like, with
 adafruit_hid's Keycode values. The example maps each to an ``events.Key``,
 modifier keys as keys of their own, and lights Caps Lock when it is pressed.
 
-The example runs on fakes of ``usb.core`` and ``usb.host.hid``, installed
+The example runs on fakes of ``usb.core`` and ``usbdev.host.hid``, installed
 only while it loads: other test modules put their own ``usb`` packages in
 ``sys.modules``, and this one leaves theirs as it found them.
 """
@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import _env  # noqa: E402, F401
 
-import events  # noqa: E402
+from omnipython import events  # noqa: E402
 
 H = 0x0B
 CAPS = 0x39
@@ -65,7 +65,7 @@ class _UsbDevice:
 
 
 class _HidDevice:
-    """usb.host.hid.Device's surface: events from a list, LEDs recorded."""
+    """usbdev.host.hid.Device's surface: events from a list, LEDs recorded."""
 
     events = []
     leds = []
@@ -96,18 +96,20 @@ def _fakes():
     core.start = lambda full_speed=False, classes=None: None
     core.stop = lambda: None
     core.find = lambda find_all=False, **kw: _UsbDevice()
-    host = types.ModuleType("usb.host")
+    usbdev = types.ModuleType("usbdev")
+    usbdev.__path__ = []
+    host = types.ModuleType("usbdev.host")
     host.__path__ = []
-    hid = types.ModuleType("usb.host.hid")
+    hid = types.ModuleType("usbdev.host.hid")
     hid.KEYBOARD, hid.MOUSE = 1, 2
     hid.KEY_DOWN, hid.KEY_UP = KEY_DOWN, KEY_UP
     hid.Device = _HidDevice
-    usb.core, usb.host, host.hid = core, host, hid
-    return {"usb": usb, "usb.core": core, "usb.host": host, "usb.host.hid": hid}
+    usb.core, usbdev.host, host.hid = core, host, hid
+    return {"usb": usb, "usb.core": core, "usbdev": usbdev, "usbdev.host": host, "usbdev.host.hid": hid}
 
 
 def _load_example():
-    clean = {k: v for k, v in sys.modules.items() if k != "usb" and not k.startswith("usb.")}
+    clean = {k: v for k, v in sys.modules.items() if k.partition(".")[0] not in ("usb", "usbdev")}
     with mock.patch.dict(sys.modules, clean, clear=True):
         sys.modules.update(_fakes())
         spec = importlib.util.spec_from_file_location(

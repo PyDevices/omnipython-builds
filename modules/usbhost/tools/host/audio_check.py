@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MIT
 
-# usb.host.audio on usb.core: play a tone into the hosted speaker.
+# usbdev.host.audio on usb.core: play a tone into the hosted speaker.
 import math
 import time
 
 import usb.core
-from usb.host.audio import Speaker
+from usbdev.host.audio import Speaker
 
 PLANT = False  # the proof matrix's host leg: the tone stops halfway
 

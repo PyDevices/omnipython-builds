@@ -5,7 +5,7 @@
 # h264enc through micropython.cmake. CircuitPython builds every port with make,
 # its espressif port included, so this is its route in:
 #
-#   make -C ports/espressif BOARD=<an ESP32-P4 board> USER_C_MODULES="/path/to/h264enc /path/to/ppa" \
+#   make -C ports/espressif BOARD=<an ESP32-P4 board> USER_C_MODULES="/path/to/h264enc /path/to/pixelops" \
 #       USER_ESP_IDF_COMPONENT_DIRS=/path/to/esp_h264
 #
 # esp_h264 is Espressif's encoder component, from its component registry.
@@ -13,7 +13,7 @@
 # build_mp.py fetches it at the version DEPENDENCIES.lock pins (the one
 # components/h264enc_esp_h264 asks MicroPython's build for) and passes it; one
 # of its CircuitPython patches has the port build the component and link it.
-# The colour conversion is ppa's: name both modules, or Encoder() says ppa is
+# The colour conversion is pixelops's: name both modules, or Encoder() says pixelops is
 # missing.
 #
 # On any other CircuitPython target, unix included, h264enc isn't built and

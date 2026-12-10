@@ -1546,6 +1546,6 @@ const mp_obj_module_t usdl2_module = {
     .globals = (mp_obj_dict_t *)&usdl2_module_globals,
 };
 
-MP_REGISTER_MODULE(MP_QSTR_usdl2, usdl2_module);
+MP_REGISTER_MODULE(MP_QSTR__sdl2, usdl2_module);
 
 #endif

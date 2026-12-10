@@ -130,6 +130,44 @@ class Evaluate(unittest.TestCase):
             self.assertEqual(marker, "MODULES = ('gone',)\n")
 
 
+    def test_leaving_out_a_module_inside_a_package_freezes_the_rest_of_it(self):
+        # leave_out names a module as it's imported: one inside the omnipython
+        # package, one inside endpointkit. Each package keeps its other files,
+        # and _omip_left_out names the top-level packages left partial.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "omnipython-lib" / "library"
+            for name, manifest, files in (
+                ("omnipython", 'package("omnipython", opt=options.opt)\n',
+                 {"omnipython/__init__.py": "x = 1\n", "omnipython/events.py": "x = 2\n",
+                  "omnipython/mp4mux/__init__.py": "x = 3\n", "omnipython/mp4mux/box.py": "x = 4\n"}),
+                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 5\n"}),
+                ("endpointkit", 'package("endpointkit", files=("__init__.py",))\n'
+                 'package("endpointkit", files=("providers/__init__.py", "providers/wifi.py", "providers/lora.py"))\n',
+                 {"endpointkit/__init__.py": "x = 6\n", "endpointkit/providers/__init__.py": "x = 7\n",
+                  "endpointkit/providers/wifi.py": "x = 8\n", "endpointkit/providers/lora.py": "x = 9\n"}),
+            ):
+                (lib / name).mkdir(parents=True)
+                (lib / name / "manifest.py").write_text('options.defaults(opt=None)\n' + manifest)
+                for path, text in files.items():
+                    (lib / name / path).parent.mkdir(parents=True, exist_ok=True)
+                    (lib / name / path).write_text(text)
+            manifest = root / "manifest.py"
+            manifest.write_text(
+                'include(%r, leave_out=("omnipython.mp4mux", "endpointkit.providers.lora"))\n'
+                % str(HERE / "modules" / "omnipython" / "manifest.py")
+            )
+            env = {"OMNIPYTHON_LIBRARY": str(lib), "OMNIPYTHON_PLATFORM": "board"}
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertEqual(
+                sorted(doc["files"]),
+                ["_omip_left_out.py", "bledev/__init__.py", "endpointkit/__init__.py",
+                 "endpointkit/providers/__init__.py", "endpointkit/providers/wifi.py",
+                 "omnipython/__init__.py", "omnipython/events.py"],
+            )
+            marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
+            self.assertEqual(marker, "MODULES = ('endpointkit', 'omnipython')\n")
+
     def test_a_listing_freezes_only_its_modules_and_names_the_partial_packages(self):
         # modules/library_modules.py: the listed modules and their parents'
         # __init__.py, each package at its own version, and _omip_left_out

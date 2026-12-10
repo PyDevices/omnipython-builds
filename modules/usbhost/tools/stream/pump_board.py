@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Board half of the sound card through audiodsp's pump: usb-device-audio's
+# Board half of the sound card through audiodsp's pump: usbdev-device-audio's
 # speaker writes into an audiopump.Ring from the USB interrupt
 # (Ring.from_usb), and audiodsp's pump plays that ring on the board's I2S
 # wire through a BusioDriver. Python only steers the clock feedback.
@@ -13,7 +13,7 @@ import machine
 import audiopump
 import usb.device
 from audiodev import AudioFormat
-from usb.device.audio import SpeakerInterface
+from usbdev.device.audio import SpeakerInterface
 
 ring = None
 spk = None

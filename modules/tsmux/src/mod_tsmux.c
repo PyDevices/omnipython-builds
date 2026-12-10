@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // tsmux for Python: MPEG-TS from H.264 access units, and HLS segments.
 //
-//   m = tsmux.Muxer()                  # lpcm=True adds castif's audio track
+//   m = tsmux.Muxer()                  # lpcm=True adds castio's audio track
 //   ts = m.tables() + m.video(au, pts, key=True)    # bytes, 188 per packet
 //
 //   hls = tsmux.Segmenter(segments=3, target=1000)  # ms per segment
@@ -12,7 +12,7 @@
 // pts is in 90 kHz ticks. The segmenter cuts at the first keyframe at least
 // `target` ms after the segment began, keeps the last `segments` finished
 // ones, and starts each with the PAT and PMT, so any one plays alone. Every
-// port: the muxing is tsmux_core.c, which castif also uses.
+// port: the muxing is tsmux_core.c, which castio also uses.
 
 #include <string.h>
 
@@ -64,7 +64,7 @@ static mp_obj_t tsmux_muxer_end(tsmux_muxer_obj_t *self, vstr_t *vstr) {
 }
 
 static mp_uint_t tsmux_get_pts(mp_obj_t o) {
-    // a 33-bit PTS is carried modulo 2**32 here, as castif always has
+    // a 33-bit PTS is carried modulo 2**32 here, as castio always has
     return (mp_uint_t)mp_obj_get_int_truncated(o);
 }
 

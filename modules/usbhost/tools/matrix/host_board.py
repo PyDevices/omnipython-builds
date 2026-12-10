@@ -85,7 +85,7 @@ def check_msc():
 # --- hid: a real keyboard, nobody typing ---
 
 def _hid(reads=10):
-    from usb.host.hid import Device, KEYBOARD
+    from usbdev.host.hid import Device, KEYBOARD
 
     usb.core.start()
     is_kbd = Device.match(KEYBOARD)

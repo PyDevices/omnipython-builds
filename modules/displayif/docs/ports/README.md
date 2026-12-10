@@ -9,9 +9,9 @@ All interface code and **per-port build glue** live under `src/ports/`. Folder n
 | [`mimxrt/`](../../src/ports/mimxrt/) | mimxrt builds | `mimxrt` |
 | [`samd/`](../../src/ports/samd/) | samd builds | `samd` |
 | [`rp2/`](../../src/ports/rp2/) | rp2 builds | `rp2` |
-| [`desktop/usdl2/`](../../src/ports/desktop/usdl2/) | Desktop SDL (`import usdl2`) | `unix`, `windows` |
+| [`desktop/usdl2/`](../../src/ports/desktop/usdl2/) | Desktop SDL (`import _sdl2`) | `unix`, `windows` |
 
-MCU hardware interfaces (`spibus`, `mipidsi`, …) do **not** build on desktop MicroPython ports. `usdl2` is the desktop exception.
+MCU hardware interfaces (`spibus`, `mipidsi`, …) do **not** build on desktop MicroPython ports. `_sdl2` is the desktop exception.
 
 ## Build files in every port tree
 

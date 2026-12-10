@@ -5,4 +5,4 @@
 - Anything that owns DMA, IRQ, PIO or SDK handles registers with `displayif_register_soft_reset()` and tears down on the same path as `deinit` and `__del__`. Teardown runs before the heap is wiped, so release host resources and never `m_free` GC memory.
 - Don't patch the `micropython/` tree for soft-reset teardown; use a usermod `--wrap` or the registry. Fix root causes here rather than special-casing a board config.
 - After any teardown change, check on a board: construct, soft-reset, construct again. It must succeed without a hard reset ([the checklist](docs/soft-reset-and-bring-up.md)).
-- Only `usdl2` builds for CircuitPython (unix, through the root `micropython.mk`); MCU interfaces stay on stock CircuitPython. The module and port map is [docs/port-matrix.md](docs/port-matrix.md).
+- Only `_sdl2` builds for CircuitPython (unix, through the root `micropython.mk`); MCU interfaces stay on stock CircuitPython. The module and port map is [docs/port-matrix.md](docs/port-matrix.md).

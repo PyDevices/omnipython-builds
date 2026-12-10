@@ -19,7 +19,7 @@ Two things the camera needs beyond that. esp_cam_sensor keeps each sensor's
 probe in a linker section nothing names, and its CMakeLists.txt adds
 `-u <sensor>_detect` for each sensor whose AUTO_DETECT option is on; this
 link isn't CMake's, so the same options are read from the sdkconfig. And like
-esp-camera, the cameraif module holds an SCCB device on the board I2C, along
+esp-camera, the cameraio module holds an SCCB device on the board I2C, along
 with the CSI controller, the ISP and the PHY's LDO, so reset_port() closes
 it at the end of every program when it is in the firmware.
 diff --git a/ports/espressif/CMakeLists.txt b/ports/espressif/CMakeLists.txt
@@ -105,16 +105,16 @@ index d7b5268200..97585c74b2 100644
  }
  #endif
  
-+// Defined by the cameraif user C module, when it is in this firmware.
-+extern void cameraif_reset(void) __attribute__((weak));
++// Defined by the cameraio user C module, when it is in this firmware.
++extern void cameraio_reset(void) __attribute__((weak));
 +
  void reset_port(void) {
-+    // The cameraif user C module (MIPI-CSI cameras) holds an SCCB device on
++    // The cameraio user C module (MIPI-CSI cameras) holds an SCCB device on
 +    // the board I2C, the CSI controller, the ISP and the PHY's LDO. When it
 +    // is in the firmware, it closes the camera here, at the end of every
 +    // program, so none of them outlives the program that opened them.
-+    if (cameraif_reset != NULL) {
-+        cameraif_reset();
++    if (cameraio_reset != NULL) {
++        cameraio_reset();
 +    }
 +
      #if CIRCUITPY_SSL

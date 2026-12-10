@@ -5,14 +5,14 @@
 
 A keyboard plugged into the board produces the same ``events.Key`` records as
 an SDL keyboard on the desktop, so application code is the same on both.
-``usb.host.hid`` delivers key presses and releases as ``adafruit_hid``
+``usbdev.host.hid`` delivers key presses and releases as ``adafruit_hid``
 Keycode values, and ``KeyboardEvents`` below turns each into the matching
 ``events.Key``. Type on the keyboard and each press and release prints.
 
 A keyboard on a host doesn't light its own Caps Lock: the host tells it to.
 Pressing Caps, Num or Scroll Lock here toggles that LED with ``set_leds()``.
 When more keys are held than a report can carry, a keyboard fills every slot
-with ErrorRollOver (``0x01``). ``usb.host.hid`` ignores that report and keeps
+with ErrorRollOver (``0x01``). ``usbdev.host.hid`` ignores that report and keeps
 what it had, so the eventual releases still balance.
 
 Needs: a board with USB host support (firmware built with usbhost) and the
@@ -37,10 +37,10 @@ and opened. No key was typed, so the key reports are untested.
 
 import time
 
-import events
-import keys
+from omnipython import events
+from omnipython import keys
 import usb.core
-from usb.host.hid import KEY_DOWN, KEY_UP, KEYBOARD, Device
+from usbdev.host.hid import KEY_DOWN, KEY_UP, KEYBOARD, Device
 
 # Change these to match your setup.
 # True when the device is behind a hub on an ESP32-P4: the host then runs at
@@ -53,7 +53,7 @@ _LOCKS = {0x53: 0x01, 0x39: 0x02, 0x47: 0x04}   # Num, Caps, Scroll
 
 
 class KeyboardEvents:
-    """Turns ``usb.host.hid`` events into ``events.Key`` records.
+    """Turns ``usbdev.host.hid`` events into ``events.Key`` records.
 
     A key event carries the key's HID usage (an ``adafruit_hid`` Keycode) and
     the modifiers held after its report. Modifier keys are events of their

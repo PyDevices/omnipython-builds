@@ -13,7 +13,8 @@
 #
 # Either byte order counts as a match (panels differ on RGB565 byte order).
 import board_config
-import display_driver  # noqa: F401  (LVGL on board_config's display)
+from appdev import lvgl
+lvgl.start()  # LVGL on board_config's display
 import jpegio
 import lvgl as lv
 
