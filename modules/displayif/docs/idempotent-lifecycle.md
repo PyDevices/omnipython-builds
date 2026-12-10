@@ -33,7 +33,7 @@ OSError: ESP-IDF error 261 (ESP_ERR_NOT_FOUND)
 
 **Fix:** `src/ports/esp32/mod_mipidsi.c` mirrors bus/panel/LDO/FB handles in BSS, registers `mipidsi_host_teardown` with `displayif_register_soft_reset()`, and uses the same teardown from `deinit` / `__del__` / idempotent ctors (`esp_lcd_del_*`, LDO release, `heap_caps_free`). See [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
 
-The same class of bug applies to every accelerated bus that owns DMA, IRQs, PIO SMs, FlexIO, eLCDIF, HSTX, RGB panel handles, etc. — including **`dotclockframebuffer.DotClockFramebuffer`** on ESP32-S3 (Qualia).
+The same class of bug applies to every accelerated bus that owns DMA, IRQs, PIO SMs, FlexIO, eLCDIF, RGB panel handles, etc. — including **`dotclockframebuffer.DotClockFramebuffer`** on ESP32-S3 (Qualia).
 
 ---
 
@@ -74,7 +74,6 @@ Stubs under `src/ports/common/notimpl/` and ctor-raise stubs stay stubs (no hard
 | `qspibus` | `qspibus` | [`src/ports/esp32/mod_qspibus.c`](../src/ports/esp32/mod_qspibus.c) (S3); [`src/ports/common/notimpl/mod_qspibus.c`](../src/ports/common/notimpl/mod_qspibus.c) elsewhere | BusDisplay |
 | `dotclockframebuffer` | `dotclockframebuffer` | [`src/ports/esp32/mod_dotclockframebuffer.c`](../src/ports/esp32/mod_dotclockframebuffer.c), [`src/ports/mimxrt/mod_dotclockframebuffer_elcdif.c`](../src/ports/mimxrt/mod_dotclockframebuffer_elcdif.c) | FBDisplay |
 | `mipidsi` | `mipidsi` | [`src/ports/esp32/mod_mipidsi.c`](../src/ports/esp32/mod_mipidsi.c), [`src/ports/mimxrt/mod_mipidsi.c`](../src/ports/mimxrt/mod_mipidsi.c) (+ `mimxrt1176_dsi_display.*`) | FBDisplay |
-| `picodvi` | `picodvi` | [`src/ports/rp2/mod_picodvi.c`](../src/ports/rp2/mod_picodvi.c) (+ `picodvi_rp2040.*`, `picodvi_rp2350.*`) | FBDisplay |
 | `rgbmatrix` | `rgbmatrix` | [`src/ports/common/rgbmatrix/mod_rgbmatrix.c`](../src/ports/common/rgbmatrix/mod_rgbmatrix.c) (+ per-port `rgbmatrix_pm.c`) | FBDisplay |
 
 **Out of scope:** MCU CircuitPython bindings (stock CP display stack); changing omnipython board configs to avoid re-init. Desktop `usdl2` is the CP exception (unix).
@@ -95,7 +94,6 @@ Verify with grep if unsure (`displayif_register_soft_reset`, `*_host_teardown`).
 | `dotclockframebuffer` mimxrt eLCDIF | yes | yes | yes | Stops eLCDIF; GC buf not `m_free`'d on soft reset |
 | `mipidsi` esp32 | Bus + Display | yes | yes | `esp_lcd_del_dsi_bus` + LDO + SPIRAM FB; P4-proven |
 | `mipidsi` mimxrt | Bus + Display | yes | yes | Wires `*_bus_deinit` / `*_display_stop` |
-| `picodvi` rp2 | yes | yes | yes | Static HW shadow; no dangling `active_picodvi` |
 | `rgbmatrix` | yes | yes | yes (Protomatter) | PM core in BSS; bitbang path has no host IRQs |
 | `usdl2` desktop | via `SDL_Quit` | n/a (module) | yes | Stops SDL timers (`malloc` entries), `SDL_Quit`; MP unix/windows + CP unix |
 
@@ -139,7 +137,7 @@ Free or stop, as applicable:
 - Panel / panel IO / DPI / DBI handles  
 - DSI / LCD / RGB buses  
 - DMA channels, GPTIMER, RMT, LEDC  
-- PIO state machines, HSTX  
+- PIO state machines  
 - FlexIO / eLCDIF / LCDIFv2  
 - IRQs / interrupt allocations  
 - Framebuffer heap (`SPIRAM` / `aligned_alloc` / panel-owned FB) when owned by the module  
@@ -185,7 +183,7 @@ src/ports/mimxrt/mod_mipidsi.c
 src/ports/mimxrt/mimxrt1176_dsi_display.c
 src/ports/mimxrt/mod_dotclockframebuffer_elcdif.c
 src/ports/esp32/mod_i80bus.c
-src/ports/rp2/mod_i80bus.c / mod_picodvi.c
+src/ports/rp2/mod_i80bus.c
 src/ports/common/rgbmatrix/mod_rgbmatrix.c
 tests/test_lifecycle_api.py
 ```

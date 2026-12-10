@@ -54,7 +54,6 @@ _try_import("i80bus", [("I80Bus", ("deinit", "__del__"))])
 _try_import("qspibus", [("QSPIBus", ("deinit", "__del__"))])
 _try_import("dotclockframebuffer", [("DotClockFramebuffer", ("deinit", "__del__"))])
 _try_import("rgbmatrix", [("RGBMatrix", ("deinit", "__del__"))])
-_try_import("picodvi", [("Framebuffer", ("deinit", "__del__"))])
 _try_import("mipidsi", [
     ("Bus", ("deinit", "__del__")),
     ("Display", ("deinit", "__del__")),

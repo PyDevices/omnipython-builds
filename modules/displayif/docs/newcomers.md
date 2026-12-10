@@ -23,7 +23,7 @@ displaydev backend (BusDisplay, FBDisplay, or SDLDisplay)
 displayif native module for the selected MicroPython port
        |
        v
-panel bus, framebuffer, DSI, DVI, RGB matrix, or SDL2 window
+panel bus, framebuffer, DSI, RGB matrix, or SDL2 window
 ```
 
 Python does not import a wrapper package from this repository. Native modules
