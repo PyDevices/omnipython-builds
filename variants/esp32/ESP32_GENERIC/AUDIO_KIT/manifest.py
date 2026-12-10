@@ -21,9 +21,9 @@
 # other packages.
 #
 # To make room, the omnipython package goes in without hmilink, medialink,
-# mp4mux, usb_hid and bthid, which Bluetooth Receiver doesn't use (bthid and the
-# rest install with omip), and without loraradio and threadnet, whose radios
-# the kit doesn't have. mpconfigvariant.cmake also leaves LVGL's largest fonts
+# omnipython.mp4mux, usb_hid and endpointkit's bthid provider, which Bluetooth
+# Receiver doesn't use (they install with omip), and without endpointkit's lora
+# and thread providers, whose radios the kit doesn't have. mpconfigvariant.cmake also leaves LVGL's largest fonts
 # out, and every audiodsp module the kit's code doesn't import.
 import os
 
@@ -38,7 +38,12 @@ include(
     "../../../../modules/manifest.py",
     module_options={
         "icons": {"deflate": True},
-        "omnipython": {"leave_out": ("hmilink", "medialink", "mp4mux", "usb_hid", "bthid", "loraradio", "threadnet")},
+        "omnipython": {
+            "leave_out": (
+                "hmilink", "medialink", "omnipython.mp4mux", "usb_hid",
+                "endpointkit.providers.bthid", "endpointkit.providers.lora", "endpointkit.providers.thread",
+            )
+        },
     },
 )
 include("../../../../modules/library.py")

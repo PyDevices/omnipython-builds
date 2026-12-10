@@ -39,10 +39,10 @@ def _load_helpers():
         "usb": types.ModuleType("usb"),
         "usb.core": types.ModuleType("usb.core"),
         "usb.host": types.ModuleType("usb.host"),
-        "usb.host.video": types.ModuleType("usb.host.video"),
+        "usbdev.host.video": types.ModuleType("usbdev.host.video"),
     }
     fakes["micropython"].viper = lambda f: f
-    fakes["usb.host.video"].Camera = type("Camera", (), {})
+    fakes["usbdev.host.video"].Camera = type("Camera", (), {})
     saved = {name: sys.modules.get(name) for name in fakes}
     sys.modules.update(fakes)
     builtins.ptr8 = builtins.ptr16 = object

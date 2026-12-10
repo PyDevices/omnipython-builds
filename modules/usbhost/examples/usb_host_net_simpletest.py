@@ -5,11 +5,11 @@
 
 The board is the USB host and the phone its device. With USB tethering on, the
 phone offers an RNDIS network adapter and gives the board an address by DHCP.
-``usb.host.net.Tether`` is the board's end of that link. The program prints the
+``usbdev.host.net.Tether`` is the board's end of that link. The program prints the
 address it was given. ``phone_tether.py`` goes on to fetch a web page over it.
 
 Needs: a board with USB host support (firmware built with usbhost), the
-``usb-host-net`` package, and an Android phone in the host port. On the phone,
+``usbdev-host-net`` package, and an Android phone in the host port. On the phone,
 turn on Settings > Connections > Mobile Hotspot and Tethering > USB tethering.
 Its switch stays grey until the phone is plugged in.
 
@@ -27,7 +27,7 @@ phone gave the board 10.20.186.148.
 import time
 
 import usb.core
-from usb.host.net import Tether
+from usbdev.host.net import Tether
 
 # Change these to match your setup.
 WAIT_PHONE_MS = 120000  # a phone can take a while to change its USB mode

@@ -16,7 +16,7 @@ Success is hearing the computer's audio from the board.
 Needs: a board with an I2S codec, whose board config sets ``pcm_out``. The
 firmware needs machine.USBDevice's streaming endpoints, audiodsp and audioif,
 and the board needs micropython-lib's ``usb-device`` and usbhost's
-``usb-device-audio`` package:
+``usbdev-device-audio`` package:
 
     build_mp.py --modules omnipython,usbhost,audiodsp,audioif
 
@@ -39,7 +39,7 @@ import audiopump
 import usb.device
 from audiodev import AudioFormat, pump
 from boarddev import pcm_out
-from usb.device.audio import SpeakerInterface
+from usbdev.device.audio import SpeakerInterface
 
 # Change these to match your setup.
 VOLUME = 85

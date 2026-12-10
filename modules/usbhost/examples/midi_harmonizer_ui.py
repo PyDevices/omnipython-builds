@@ -18,7 +18,7 @@ reached the computer; from the main program none went missing. So the timer
 only sets a flag for the main program to send All Notes Off.
 
 Needs: a board with a touchscreen and USB device support, a firmware with
-LVGL, a ``display_driver`` module that sets up the display and touch, and
+LVGL, OmniPython's ``appdev.lvgl`` to set up the display and touch, and
 the ``usb-device-midi`` and ``adafruit_midi`` packages.
 
 Run it:
@@ -37,7 +37,8 @@ board as ``/main.py``.
 
 import time
 
-import display_driver  # noqa: F401 -- wires LVGL flush + input + event_loop
+from appdev import lvgl
+lvgl.start()  # wires LVGL flush + input + event_loop
 import lvgl as lv
 
 import adafruit_midi
@@ -136,7 +137,7 @@ def _matrix(parent, options, key, y_ofs, status_lbl):
 
 
 def build_ui():
-    inst = display_driver.event_loop.current_instance()
+    inst = lvgl.event_loop.current_instance()
     if inst is not None:
         inst.disable()
     try:

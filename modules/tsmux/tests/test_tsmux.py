@@ -127,7 +127,7 @@ def main():
     assert seg.count == 3 and seg.first == 8 and seg.segment(7) is None and seg.segment(10) is not None
     assert "#EXT-X-MEDIA-SEQUENCE:8\n" in seg.playlist()
 
-    # the LPCM track castif carries
+    # the LPCM track castio carries
     a = tsmux.Muxer(lpcm=True)
     pcm = bytes(range(256)) * 7 + bytes(1920 - 7 * 256)
     tsa = a.tables() + a.video(aus[0], 90000, True) + a.lpcm(pcm, 90000) + a.pcr(54000)

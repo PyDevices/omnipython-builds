@@ -5,7 +5,7 @@ picture, find blobs, lines, circles, QR codes and AprilTags, convert and save
 JPEG or PNG. The same module adds `espdl`, which runs ESP-DL models for
 detection, pose, classification and faces, and on the P4 `h264`, the hardware
 H.264 encoder. They are esp-vision's modules. To stream a camera over RTSP,
-use [`castif.Rtsp`](../castif/README.md), which is built from source.
+use [`castio.Rtsp`](../castio/README.md), which is built from source.
 
 It is opt-in: `--modules all` leaves it out because ESP-DL makes the image about
 2 MB bigger on the S3 and 3 MB on the P4. Name it, and ulab, which `image`

@@ -44,7 +44,7 @@ def setup(names):
     stop()
     itfs = []
     if "msc" in names:
-        from usb.device.msc import MSCInterface, RAMBlockDev
+        from usbdev.device.msc import MSCInterface, RAMBlockDev
 
         bd = RAMBlockDev(256)
         os.VfsFat.mkfs(bd)

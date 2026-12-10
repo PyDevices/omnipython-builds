@@ -109,7 +109,7 @@ class Notices(unittest.TestCase):
         )
 
     def test_a_module_of_ours_without_a_notice_adds_nothing(self):
-        mod = self.root / "modules" / "castif"
+        mod = self.root / "modules" / "castio"
         write(mod / "micropython.mk", "")
         write(mod / "LICENSE", OWN.replace("PyDevices", "Brad Barnett"))
         self.assertEqual(self.titles(mod, [self.root / "modules"]), [])

@@ -25,7 +25,7 @@ or missing for you, open an
 ## Watching a board
 
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or
-  Windows Wireless Display with `castif.Cast`.
+  Windows Wireless Display with `castio.Cast`.
 
 ## Cameras on a computer
 
@@ -39,7 +39,7 @@ or missing for you, open an
 tflite and vision stay MicroPython-only: they are esp-vision's modules, not
 ours to port.
 
-- **castif casting on the ESP32-P4.** castif and h264enc build and encode there,
+- **castio casting on the ESP32-P4.** castio and h264enc build and encode there,
   but a cast can't start until CircuitPython drives the boards' ESP32-C6 radio.
 - **More of usbhost on an ESP32-P4.** A wireless keyboard-and-mouse dongle
   works on the WIFI6 DEV-KIT and a webcam enumerates; reading a drive and a
@@ -113,6 +113,6 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 The modules plan their own work; each roadmap is next to its code.
 
 - [`audioif`](modules/audioif/ROADMAP.md), the audio hardware layer
-- [`cameraif`](modules/cameraif/ROADMAP.md), the MIPI-CSI camera
+- [`cameraio`](modules/cameraio/ROADMAP.md), the MIPI-CSI camera
 - [`displayif`](modules/displayif/ROADMAP.md), the display buses and drivers
 - [`usbhost`](modules/usbhost/ROADMAP.md), the USB host

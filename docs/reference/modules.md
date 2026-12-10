@@ -10,8 +10,8 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 |---|---|
 | [`audioif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/audioif) | The audio hardware under the audio pump, with CircuitPython's `audiobusio.I2SOut` and `audioi2sin.I2SIn` on top. |
 | [`btclassic`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/btclassic) | Bluetooth Classic: the radio, an audio sink that plays a phone or computer with its track, cover art and controls (A2DP and AVRCP), and a hands-free unit for the phone's calls, both ways (HFP). Classic ESP32. Opt-in: a firmware with it has no `bluetooth` (BLE) module. |
-| [`cameraif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/cameraif) | A MIPI-CSI camera as a MicroPython object, on the ESP32-P4. |
-| [`castif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/castif) | Casts an ESP32-P4's screen and sound to a TV over Wi-Fi Display, or serves them as live HLS. |
+| [`cameraio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/cameraio) | A MIPI-CSI camera as a MicroPython object, on the ESP32-P4. |
+| [`castio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/castio) | Casts an ESP32-P4's screen and sound to a TV over Wi-Fi Display, or serves them as live HLS. |
 | [`displayif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/displayif) | The display buses and panels under `displaydev` (SPI, I2C, i80, QSPI, dot-clock RGB, MIPI-DSI, RGB matrix, SDL2). The dot-clock, MIPI-DSI and RGB matrix modules keep CircuitPython's names. |
 | [`h264enc`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/h264enc) | RGB565 frames to H.264 on the ESP32-P4's hardware encoder. |
 | [`jpegio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/jpegio) | JPEG decode and encode, with CircuitPython's `jpegio` API. |
@@ -20,7 +20,7 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | [`openthread`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/openthread) | A Thread network node on the ESP32-S31's own 802.15.4 radio: form or join a network, read the node's role, and send UDP between nodes. Opt-in. |
 | [`picotts`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/picotts) | Text to speech on the SVOX Pico engine, with the API of Adafruit's `adafruit_picotts`. Opt-in, and it needs PSRAM. |
 | [`pngio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pngio) | PNG encode and decode, RGB565 in and out. |
-| [`ppa`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/ppa) | Scale, rotate, convert and fill pixel buffers, on the ESP32-P4's Pixel Processing Accelerator or in portable C elsewhere. |
+| [`pixelops`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pixelops) | Scale, rotate, convert and fill pixel buffers, on the ESP32-P4's Pixel Processing Accelerator or in portable C elsewhere. |
 | [`svgio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/svgio) | SVG decode at any size, RGB565 with alpha, and an LVGL image decoder. |
 | [`tsmux`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/tsmux) | MPEG-TS and HLS segments from H.264. |
 | [`ttfio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/ttfio) | TrueType glyphs drawn from a font where it lies, frozen in flash or loaded, with no heap use per glyph. |
@@ -61,21 +61,21 @@ and the windows port builds the same set, run in
 |---|---|---|---|
 | pygraphics | yes | all five | |
 | audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiopump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
-| displayif | yes (`usdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `usdl2`. |
+| displayif | yes (`_sdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `_sdl2`. |
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
 | svgio | yes | all five | |
 | tsmux | yes | all five | |
 | ttfio | yes | no | Checked by its own workflow, `ttfio.yml`, with the `icons` package frozen beside it: on the unix port, and built for the ESP32-S3-Touch-LCD-4.3. Not named in the board cells yet. It draws glyph masks; it is not a `fontio` font for displayio yet. |
-| ppa | yes (software) | ESP32-P4 | The hardware path on the P4. |
+| pixelops | yes (software) | ESP32-P4 | The hardware path on the P4. |
 | jpegio | yes | ESP32-P4 | Adds only the encoder's C API: CircuitPython has its own `jpegio` decoder. |
-| cameraif | yes (`available()` is False) | ESP32-P4 | |
+| cameraio | yes (`available()` is False) | ESP32-P4 | |
 | mdns | yes | no, on purpose | CircuitPython's boards have an `mdns` of their own; its unix port has none. |
 | offheap | yes | the ESP32 cells | Not on the RP2040: CircuitPython gives all its RAM to the garbage collector there. |
 | usbhost | yes, as `_usbhost`, with no host engine | ESP32-P4 | The host engine runs on ESP-IDF's USB host library, which from ESP-IDF 6 is Espressif's `usb` component: [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) fetches it at the version `DEPENDENCIES.lock` pins. The P4's boards leave its high-speed controller to us. Tethering is left out until the port has a network. The S3's one controller is CircuitPython's drive and REPL, so it gets the module without the engine. On the RP2040 and i.MX, CircuitPython's own `usb.core` is the host. |
 | audioif | no | no | `MICROPYTHON_ONLY`. Links against audiodsp's audio pump and `cp_compat`, which audiodsp's CircuitPython glue doesn't build. It isn't needed there: audioif gives MicroPython the `audiobusio` and `audioi2sin` that CircuitPython boards already have. |
 | ulab | CircuitPython's own | CircuitPython's own | Left out on unix and windows, whose ports build in their own. |
-| castif | builds, with nothing to import: it is the ESP32-P4's | ESP32-P4, with no network | Talks to lwIP directly, the lwIP under CircuitPython's own `socketpool`. CircuitPython's P4 port has no network until it drives the boards' ESP32-C6, so castif is built without one and `start()` says so. Name tsmux, h264enc and ppa with it. |
-| h264enc | builds, with nothing to import: it is the ESP32-P4's encoder | ESP32-P4 | Espressif's `esp_h264`, which CircuitPython's port, built with the component manager off, can't fetch itself, is pinned in `DEPENDENCIES.lock` and fetched by [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py). Name ppa with it. |
+| castio | builds, with nothing to import: it is the ESP32-P4's | ESP32-P4, with no network | Talks to lwIP directly, the lwIP under CircuitPython's own `socketpool`. CircuitPython's P4 port has no network until it drives the boards' ESP32-C6, so castio is built without one and `start()` says so. Name tsmux, h264enc and pixelops with it. |
+| h264enc | builds, with nothing to import: it is the ESP32-P4's encoder | ESP32-P4 | Espressif's `esp_h264`, which CircuitPython's port, built with the component manager off, can't fetch itself, is pinned in `DEPENDENCIES.lock` and fetched by [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py). Name pixelops with it. |
 | picotts | no | no, on purpose | CircuitPython has Adafruit's `adafruit_picotts`, the same engine and API as a native `.mpy`. |
 | btclassic | no | no | MicroPython only for now. |
 | tflite, vision | no | no, on purpose | esp-vision's modules, for MicroPython only. |

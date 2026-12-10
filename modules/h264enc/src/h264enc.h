@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // h264enc's C API, for native code that encodes without Python in the loop
-// (castif's core-0 cast task is the first user).
+// (castio's core-0 cast task is the first user).
 //
 // A module that may be built without h264enc declares these weak and checks
 // h264enc_open for NULL before using any of them, so it still links.

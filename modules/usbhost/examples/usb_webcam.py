@@ -5,7 +5,7 @@
 
 The computer sees a UVC camera, and any video app can open it: the Camera app
 on Windows, Photo Booth or QuickTime on macOS, Cheese or ffplay on Linux.
-cameraif captures each frame in the sensor mode nearest 4:3, the ESP32-P4's
+cameraio captures each frame in the sensor mode nearest 4:3, the ESP32-P4's
 PPA scales it, the JPEG engine encodes it, and machine.USBDevice's streaming
 endpoint sends it from the USB interrupt. MJPEG is the default, offered at
 640x480, 320x240 and 160x120 for the computer to choose. It asks for 15
@@ -16,9 +16,9 @@ full-speed port at 160x120. Success is live video in the computer's camera
 app.
 
 Needs: an ESP32-P4 with a MIPI camera, and a board config whose
-``board_peripherals.camera()`` opens it. The firmware needs cameraif, ppa,
+``board_peripherals.camera()`` opens it. The firmware needs cameraio, pixelops,
 jpegio and machine.USBDevice's streaming endpoints, and the board needs
-micropython-lib's ``usb-device`` with usbhost's ``usb-device-video``.
+micropython-lib's ``usb-device`` with usbhost's ``usbdev-device-video``.
 
 Run it:
 
@@ -40,7 +40,7 @@ import board_peripherals
 import machine
 import uctypes
 import usb.device
-from usb.device.video import CameraInterface
+from usbdev.device.video import CameraInterface
 
 # Change these to match your setup.
 FORMAT = "mjpeg"

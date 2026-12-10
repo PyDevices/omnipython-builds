@@ -32,7 +32,7 @@ These are **three** knobs. They are easy to mix up.
 
 **History (same day, this campaign):** Qualia black → continuous scanout; Qualia slide → **add bounce** (kept); Qualia flicker → **double-FB + `auto_refresh=False`** (`623dc04`); T-RGB black while FB had color → probes skipped `show()` on double-FB, then mistakenly switched to **single-FB + `auto_refresh=True`** (`0e3de1a`) — bounce was **not** removed; LCD-7 UI then black-with-edge under LVGL → restore double-FB + present via `show()`.
 
-**Trap:** with double-FB, `fill_rect` without `show()` leaves the panel on the old front (often black). Smoke tests must call `display_drv.show()` after paint. LVGL via `display_driver` already sets `refresh_cb=display_drv.show`.
+**Trap:** with double-FB, `fill_rect` without `show()` leaves the panel on the old front (often black). Smoke tests must call `display_drv.show()` after paint. LVGL via `appdev.lvgl` already sets `refresh_cb=display_drv.show`.
 
 **Why not `auto_refresh=True` on MP?** On CircuitPython Qualia, the app paints a
 separate `displayio.Bitmap`; `FramebufferDisplay(..., auto_refresh=True)`
@@ -159,13 +159,13 @@ approach. Do not stack silent fallbacks.
 | UI ~1–2 FPS / multi‑second full redraws | Python per-pixel / `memoryview` path into SPIRAM FB (MP has no `memoryview.cast`) | Buffer typecode `'B'` + native `blit` / `fill_rect`; `fbdisplay` calls them when present |
 | Illegal instruction / crash inside LVGL draw or early init (not only soft-reset) | `LV_GLOBAL_CUSTOM` not rooted in `MP_STATE_VM(mp_lv_roots)` | `omnipython-lvgl` conf / emit / generated |
 | LVGL seconds advance ~½ wall clock | Fixed `tick_inc(period)` vs real elapsed | `lv.tick_inc(elapsed_ms)` from wall time in the timer callback |
-| Crash / corruption if the app timer runs during LVGL DisplayDriver setup | Tick into half-initialized LVGL | Stop the app timer around setup; arm loop only when ready (`display_driver`) |
+| Crash / corruption if the app timer runs during LVGL DisplayDriver setup | Tick into half-initialized LVGL | Stop the app timer around setup; arm loop only when ready (`appdev.lvgl`) |
 | Touch down never seen / stuck pressed | indev `read_cb` polls but does not always write PRESSED/RELEASED | Always call the touch callback after poll so LVGL sees edges |
 | Touch mirrored / inverted | GT911 (or similar) axis flags wrong for panel orientation | `board_config` `reverse_axis` / `reverse_y` (validate by tapping known UI targets) |
 | Flicker only while “debugging” | Flash writes from NDJSON logging or probe files on the hot path | Delete instrumentation; keep functional fixes |
 | Faint flicker / black with one edge while UI animates (DotClock + LVGL) | Painting the **live** bounce-source FB mid-scan (single panel FB); or full-frame / per-blit msync fighting bounce on SPI0 | Keep bounce; **double panel FBs** + `refresh()`/`show()` present; skip FB msync when bounce on; `auto_refresh=False`. Do **not** “fix” by dropping bounce |
-| Black / white panel but FB memory has color (DotClock) | Double-FB: paint hit back buffer; panel still scanning front; no `show()`/`refresh()` | Call `display_drv.show()` after paint; LVGL must use `refresh_cb=show` (`display_driver`) |
-| LVGL seconds stuck at 0 after `import display_driver` then `import lv_test_timer` | `lv_test_timer` top-level `app.stop_timer()` wipes `on_tick` subs; `event_loop._timer_sub` left dangling so `_arm_sync_timer` no-ops | Only `stop_timer` before first `display_driver` import; `_arm_sync_timer` must re-arm if `app._timer` is gone |
+| Black / white panel but FB memory has color (DotClock) | Double-FB: paint hit back buffer; panel still scanning front; no `show()`/`refresh()` | Call `display_drv.show()` after paint; LVGL must use `refresh_cb=show` (`appdev.lvgl`) |
+| LVGL seconds stuck at 0 after `appdev.lvgl.start()` then `import lv_test_timer` | `lv_test_timer` top-level `app.stop_timer()` wipes `on_tick` subs; `event_loop._timer_sub` left dangling so `_arm_sync_timer` no-ops | Only `stop_timer` before first `appdev.lvgl.start()`; `_arm_sync_timer` must re-arm if `app._timer` is gone |
 
 ---
 
@@ -248,10 +248,10 @@ Stubs under `src/ports/common/notimpl/` stay stubs — no soft-reset registratio
 These are not displayif bugs but show up during the same bring-up:
 
 - **`appdev.App` + `multimer`:** one shared periodic timer; LVGL claims
-  presentation via `app.pause_refresh()` / `display_driver`.
+  presentation via `app.pause_refresh()` / `appdev.lvgl`.
 - **Interactive REPL / mcuctl:** `app.run()` / select paths must not assume a
   non-interactive process (see `appdev` / `multimer` in omnipython).
-- **Do not leave flash logging** in `display_driver`, examples, or board_config
+- **Do not leave flash logging** in `appdev.lvgl`, examples, or board_config
   on the touch/refresh path.
 
 When changing only Python on-device, soft-reset + re-import is enough. When

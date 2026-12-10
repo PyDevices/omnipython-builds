@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: MIT
 
-# usb.host.video on usb.core: open the hosted camera, stream, decode a frame.
+# usbdev.host.video on usb.core: open the hosted camera, stream, decode a frame.
 import time
 
 import usb.core
-from usb.host.video import Camera
+from usbdev.host.video import Camera
 
 PLANT = False  # the proof matrix's host leg: the last frame's JPEG header is lost
 

@@ -33,26 +33,26 @@ for _pkg in (
 # packages, which install there, can't be added with mip on this firmware.
 # They go in with it: the device classes always (they need only usb.device),
 # and usb.core with the host classes when the build carries usbhost, whose
-# _usbhost they run on. usb-host-endpoints brings endpointkit with it: it is
+# _usbhost they run on. usbdev-host-endpoints brings endpointkit with it: it is
 # what lets an app find a keyboard or speaker on the host port by kind.
 import os
 
 include("../library.py")
-for _pkg in ("usb-device-audio", "usb-device-video", "usb-device-msc", "usb-device-mtp", "usb-device-net", "usb-device-endpoints"):
+for _pkg in ("usbdev-device-audio", "usbdev-device-video", "usbdev-device-msc", "usbdev-device-mtp", "usbdev-device-net", "usbdev-device-endpoints"):
     require(_pkg, library="omnipython-lib")
 _names = [n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")]
 _usbhost = os.path.realpath("../usbhost")
 if any(n in ("all", "usbhost") or os.path.realpath(n) == _usbhost for n in _names if n):
     for _pkg in (
         "usb-core",
-        "usb-host-audio",
-        "usb-host-video",
-        "usb-host-net",
-        "usb-host-hid",
-        "usb-host-msc",
-        "usb-host-cdc",
-        "usb-host-mtp",
-        "usb-host-dfu",
-        "usb-host-endpoints",
+        "usbdev-host-audio",
+        "usbdev-host-video",
+        "usbdev-host-net",
+        "usbdev-host-hid",
+        "usbdev-host-msc",
+        "usbdev-host-cdc",
+        "usbdev-host-mtp",
+        "usbdev-host-dfu",
+        "usbdev-host-endpoints",
     ):
         require(_pkg, library="omnipython-lib")

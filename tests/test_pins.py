@@ -133,10 +133,10 @@ class FrozenLibrary(unittest.TestCase):
             self.skipTest("no network to read %s: %s" % (url, e.reason))
 
     def test_the_frozen_usb_package_reads_gamepads(self):
-        # The firmware's usb package carries usb.host.hid_generic, the gamepad
-        # and joystick reader: a copy in /lib/usb would never be imported.
-        self.assertTrue(self.has("packages/usb/usb-host-hid/usb/host/hid_generic.py"),
-                        "the pinned omnipython-lib has no usb.host.hid_generic")
+        # The firmware's usb package carries usbdev.host.hid_generic, the gamepad
+        # and joystick reader: a copy in /lib/usbdev would never be imported.
+        self.assertTrue(self.has("packages/usb/usbdev-host-hid/usbdev/host/hid_generic.py"),
+                        "the pinned omnipython-lib has no usbdev.host.hid_generic")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // tsmux: H.264 access units and LPCM blocks to MPEG-TS packets (tsmux_core.h).
 //
-// Moved out of castif (media modules roadmap, Phase 4) without changing a byte
-// it sends: tests/compare_castif.c holds castif's muxer as it was and checks
+// Moved out of castio (media modules roadmap, Phase 4) without changing a byte
+// it sends: tests/compare_castio.c holds castio's muxer as it was and checks
 // that this one writes the same packets from the same input.
 
 #include <stdlib.h>

@@ -5,7 +5,7 @@
 
 `Encoder` turns RGB565 frames into H.264 access units on the chip's encoder.
 Hand it any framebuffer; no camera or cast is involved. The colour conversion
-to YUV 4:2:0 runs on the PPA, so firmware needs the `ppa` module as well.
+to YUV 4:2:0 runs on the PPA, so firmware needs the `pixelops` module as well.
 
 Only the ESP32-P4 has the encoder. On every other chip and port the module is
 not built, so `import h264enc` raises `ImportError`.

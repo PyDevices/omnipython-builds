@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Show the computer a RAM disk as a removable drive.
 
-``usb-device-msc`` serves any MicroPython block device. Here the device is
+``usbdev-device-msc`` serves any MicroPython block device. Here the device is
 a block of RAM, formatted FAT on the board with one file on it, so the drive
 opens with something to read. ``sd_drive.py`` serves a real card the same
 way. Success is a 64 KiB drive appearing on the computer with ``hello.txt``
@@ -14,10 +14,10 @@ mount the same block device on the board, because two filesystems caching one
 disk corrupt it. Eject the drive on the computer first, then mount it on the
 board to read what was written.
 
-Needs: a board with USB device support and the ``usb-device-msc`` package.
+Needs: a board with USB device support and the ``usbdev-device-msc`` package.
 Install it with ``mip`` if your firmware doesn't freeze it:
 
-    mip.install("github:PyDevices/omnipython/packages/usb/usb-device-msc")
+    mip.install("github:PyDevices/omnipython/packages/usb/usbdev-device-msc")
 
 Run it:
 
@@ -33,7 +33,7 @@ Tested on: an ESP32-P4 board on MicroPython v1.30.0-preview.160.gb70ae1aca6
 import os
 
 import usb.device
-from usb.device.msc import MSCInterface, RAMBlockDev
+from usbdev.device.msc import MSCInterface, RAMBlockDev
 
 # Change these to match your setup.
 BLOCKS = 128  # 64 KiB

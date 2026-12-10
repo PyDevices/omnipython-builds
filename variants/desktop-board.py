@@ -20,5 +20,5 @@ include("../modules/library.py")
 _tree = os.environ["OMNIPYTHON_LIBRARY"]
 for _name in ("board_config.py", "board_peripherals.py"):
     module(_name, base_path=os.path.join(_tree, "desktop"), opt=3)
-for _name in ("usdl2.py", "uwin32.py", "frame_recorder.py"):
+for _name in ("_sdl2.py", "uwin32.py", "frame_recorder.py"):
     module(_name, base_path=os.path.join(_tree, "omnipython-desktop"), opt=3)

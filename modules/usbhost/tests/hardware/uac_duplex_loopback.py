@@ -47,7 +47,7 @@ import math
 import time
 
 import usb.core
-from usb.host.audio import Microphone, Speaker
+from usbdev.host.audio import Microphone, Speaker
 from ulab import numpy as np
 from ulab import utils
 

@@ -33,24 +33,24 @@ beside `midiports`, and installs with `mip`:
 
 - `usb-core`: `usb.core`, `usb.util` and `usb_host`, in PyUSB's and
   CircuitPython's shape.
-- `usb-host-msc`, `usb-host-hid`, `usb-host-cdc`, `usb-host-audio`, `usb-host-mtp`, `usb-host-dfu`,
-  `usb-host-video`, `usb-host-net`: a drive, a keyboard or mouse, a USB serial
+- `usbdev-host-msc`, `usbdev-host-hid`, `usbdev-host-cdc`, `usbdev-host-audio`, `usbdev-host-mtp`, `usbdev-host-dfu`,
+  `usbdev-host-video`, `usbdev-host-net`: a drive, a keyboard or mouse, a USB serial
   device, a speaker or microphone, a webcam, and the internet through a
   phone's USB tethering.
-- `usb-host-endpoints`: what's plugged into the host port, as endpointkit
+- `usbdev-host-endpoints`: what's plugged into the host port, as endpointkit
   endpoints, so an app asks for a keyboard or a speaker rather than a device.
-- `usb-device-audio`, `usb-device-video`, `usb-device-msc` and
-  `usb-device-mtp`, and `usb_hid` from OmniPython itself: the board as a sound
+- `usbdev-device-audio`, `usbdev-device-video`, `usbdev-device-msc` and
+  `usbdev-device-mtp`, and `usb_hid` from OmniPython itself: the board as a sound
   card, a webcam, a drive, a portable device sharing its files, or a keyboard, on MicroPython's own `machine.USBDevice`. These need no `_usbhost`; audio and video need the
   overlay's streaming endpoints (`USBDevice.Ring`, `USBDevice.stream()`).
 
 ```python
-mip.install("github:PyDevices/omnipython/packages/usb/usb-host-msc")   # brings usb-core with it
+mip.install("github:PyDevices/omnipython/packages/usb/usbdev-host-msc")   # brings usb-core with it
 ```
 
 ```python
 import usb.core
-from usb.host.msc import Drive
+from usbdev.host.msc import Drive
 import vfs
 
 drive = Drive(usb.core.find(custom_match=Drive.match))

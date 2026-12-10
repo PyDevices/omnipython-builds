@@ -4,7 +4,7 @@
 """Capture a few seconds from a USB microphone on the host port.
 
 The board hosts a commercial USB microphone, or any USB Audio Class capture
-device, through ``usb.host.audio.Microphone``: start it, then read PCM out a
+device, through ``usbdev.host.audio.Microphone``: start it, then read PCM out a
 whole frame at a time. The program prints the peak and RMS over the captured
 buffer, so you can see that real audio arrived and not silence. A good run
 over a speaking voice reports no dropped packets.
@@ -26,7 +26,7 @@ Tested on: a C-Media USB microphone.
 Also on a Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
 v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with
 FULL_SPEED = True, hosting an Arduino GIGA R1 WiFi presenting a microphone
-(``usb.device.audio``) with a 500 Hz tone: 3 s captured, the tone at its full level.
+(``usbdev.device.audio``) with a 500 Hz tone: 3 s captured, the tone at its full level.
 And on the same board and firmware built 2026-11-17, hosting an ESP32-P4 board
 presenting a microphone at high speed, with FULL_SPEED = False: 576000 bytes
 of a 500 Hz tone, peak 8000, no dropped packets.
@@ -35,7 +35,7 @@ of a 500 Hz tone, peak 8000, no dropped packets.
 import time
 
 import usb.core
-from usb.host.audio import Microphone
+from usbdev.host.audio import Microphone
 
 # Change these to match your setup.
 SECONDS = 3

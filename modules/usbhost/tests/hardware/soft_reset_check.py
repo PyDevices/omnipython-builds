@@ -15,7 +15,7 @@ app would, and leaves everything running for the soft reset to deal with:
 
 - the USB host, started at full speed for the UAC class (``usb.core``);
 - an audio stream, open and moving: the device's microphone through
-  ``usb.host.audio.Microphone`` when it has one, otherwise its speaker
+  ``usbdev.host.audio.Microphone`` when it has one, otherwise its speaker
   through ``Speaker``, fed silence.
 
 Then it soft-resets the board and goes again. From the second cycle on, each
@@ -49,7 +49,7 @@ def say(*a):
     print("@@", *a)
 say("host_running_before", _usbhost.host_stats()[0])
 import usb.core
-from usb.host.audio import Microphone, Speaker
+from usbdev.host.audio import Microphone, Speaker
 usb.core.start(full_speed=True, classes=("uac",))
 t0 = time.ticks_ms()
 attached = False

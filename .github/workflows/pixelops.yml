@@ -1,0 +1,53 @@
+# pixelops's software path from a bare clone, on the unix port: every operation
+# against the test's pure-Python model. The PPA half of the test runs on a P4.
+name: pixelops
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/pixelops/**'
+      - '!modules/pixelops/*.md'
+      - '!modules/pixelops/examples/**'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - '.github/workflows/pixelops.yml'
+  pull_request:
+    paths:
+      - 'modules/pixelops/**'
+      - '!modules/pixelops/*.md'
+      - '!modules/pixelops/examples/**'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - '.github/workflows/pixelops.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '55 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with pixelops
+        run: python3 build_mp.py --port unix --modules pixelops
+
+      - name: The software path matches the model
+        run: ./builds/unix/standard/micropython -X heapsize=16M modules/pixelops/tests/test_pixelops.py

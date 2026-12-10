@@ -83,8 +83,8 @@ jobs:
         run: |
           cat > smoke.py <<'PY'
           import synthio, audiocore, audiomixer, audiodelays, audiofilters, ulab, jpegio, zlib, uctypes
-          import pygraphics, audiograph, lvgl, usdl2, displaydev, svgio, pngio, ttfio, mdns
-          import events, palettes, audioinstruments
+          import pygraphics, audiograph, lvgl, _sdl2, displaydev, svgio, pngio, ttfio, mdns
+          from omnipython import events; import palettes, audioinstruments
           from audiopump import Ring
           import ffi
           k32 = ffi.open("kernel32.dll")
