@@ -40,6 +40,14 @@
 #endif
 #endif
 
+// PixelFormat's values: framebuf's numbers for RGB565 and grey, so a take()
+// buffer's format can go straight to framebuf, and JPEG's from the shared list
+// in omnipython-builds' docs/reference/pixel-formats.md.
+#define CAMERAIO_PF_RGB565 1
+#define CAMERAIO_PF_GRAYSCALE 6
+#define CAMERAIO_PF_JPEG 22
+#define CAMERAIO_PF_NONE 0xff  // an rgb888 or raw camera: take() is frame()
+
 #if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
 
 #include <math.h>
@@ -312,13 +320,6 @@ _Static_assert(MP_ARRAY_SIZE(cameraio_ctls) <= 24, "ctl_last holds one value per
 // espcamera's PixelFormat and FrameSize. take() hands back RGB565, grey or a
 // JPEG, at the sensor's own size or scaled to a FrameSize; the ISP always
 // makes RGB565, and the PPA and the JPEG engine make the rest.
-// PixelFormat's values: framebuf's numbers for RGB565 and grey, so a take()
-// buffer's format can go straight to framebuf, and JPEG's from the shared list
-// in omnipython-builds' docs/reference/pixel-formats.md.
-#define CAMERAIO_PF_RGB565 1
-#define CAMERAIO_PF_GRAYSCALE 6
-#define CAMERAIO_PF_JPEG 22
-#define CAMERAIO_PF_NONE 0xff  // an rgb888 or raw camera: take() is frame()
 
 typedef struct {
     uint16_t name;
