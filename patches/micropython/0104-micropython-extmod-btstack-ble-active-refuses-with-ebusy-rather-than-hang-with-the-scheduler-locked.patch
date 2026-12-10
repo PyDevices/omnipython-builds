@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 21:47:37 -0600
+Subject: [PATCH] extmod/btstack: BLE().active() refuses with EBUSY rather than
+ hang with the scheduler locked.
+
+On rp2, stm32 and the other ports that run BTstack's HCI poll as a
+scheduler callback, BLE().active(True) called from inside a scheduled
+callback (a machine.Timer callback, a micropython.schedule() function,
+an LVGL timer driven from either) never returned. mp_bluetooth_init()
+waits for the controller with mp_event_wait_indefinite(), but with the
+scheduler locked neither the HCI poll that ends the wait nor the BTstack
+timer that would end it with a timeout can run. On a Pico 2 W the wait
+also starved USB CDC and the CYW43, so the board dropped off USB and the
+network until it was power cycled. A stall sampler caught it with every
+sample in that loop:
+
+    stack: mp_bluetooth_init modbluetooth_btstack.c:679
+           <- bluetooth_ble_active modbluetooth.c:302
+
+Now, where the wait can't end (main thread, scheduler locked):
+
+- active(True) raises OSError(EBUSY) before touching the stack, so the
+  caller can try again from the main loop;
+- active(False) tears the stack down at once, as the 15 s timeout would,
+  instead of waiting for a clean shutdown that can't be serviced;
+- config(addr_mode=...) for a random address raises OSError(EBUSY).
+
+A wait made from another thread still waits: the main thread runs the
+poll. MICROPY_BLUETOOTH_BTSTACK_POLL_SCHEDULED (default 1) says whether a
+port polls from the scheduler; unix, which polls from a thread of its
+own, sets it to 0. NimBLE's synchronous ports wait the same way and are
+not changed here.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ extmod/btstack/modbluetooth_btstack.c | 34 ++++++++++++++++++++++++++-
+ ports/unix/mpconfigport.h             |  4 ++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/extmod/btstack/modbluetooth_btstack.c b/extmod/btstack/modbluetooth_btstack.c
+index c3bf7d6d9..1136cd18c 100644
+--- a/extmod/btstack/modbluetooth_btstack.c
++++ b/extmod/btstack/modbluetooth_btstack.c
+@@ -60,6 +60,27 @@ static uint8_t mp_bluetooth_btstack_sm_auth_req = 0;
+ 
+ #define ERRNO_BLUETOOTH_NOT_ACTIVE MP_ENODEV
+ 
++// Whether the port runs BTstack's HCI poll, and with it every BTstack timer,
++// as a scheduler callback. Unix polls from a thread of its own instead.
++#ifndef MICROPY_BLUETOOTH_BTSTACK_POLL_SCHEDULED
++#define MICROPY_BLUETOOTH_BTSTACK_POLL_SCHEDULED (1)
++#endif
++
++// Whether a wait for the stack can never end. Where the HCI poll is a
++// scheduler callback, a wait made with the scheduler locked (from inside a
++// scheduled callback, such as a machine.Timer's or a micropython.schedule()
++// function) spins forever: neither the HCI event that ends it nor the
++// timeout timer can run. The wait would also starve everything else the
++// scheduler services, USB CDC and the network included.
++static bool btstack_wait_cannot_progress(void) {
++    #if MICROPY_BLUETOOTH_BTSTACK_POLL_SCHEDULED && MICROPY_ENABLE_SCHEDULER
++    // Another thread's wait ends when the main thread runs the poll.
++    return mp_thread_is_main_thread() && MP_STATE_VM(sched_state) < 0;
++    #else
++    return false;
++    #endif
++}
++
+ static int btstack_error_to_errno(int err) {
+     DEBUG_printf("  --> btstack error: %d\n", err);
+     if (err == ERROR_CODE_SUCCESS) {
+@@ -621,6 +642,11 @@ int mp_bluetooth_init(void) {
+         return 0;
+     }
+ 
++    // Startup waits for the controller: refuse rather than wait forever.
++    if (btstack_wait_cannot_progress()) {
++        return MP_EBUSY;
++    }
++
+     // Clean up if necessary.
+     mp_bluetooth_deinit();
+ 
+@@ -748,7 +774,9 @@ int mp_bluetooth_deinit(void) {
+     // On Unix this is blocking (it joins on the poll thread), on other ports the loop below will wait unil
+     // either timeout or clean shutdown.
+     mp_bluetooth_btstack_port_deinit();
+-    while (mp_bluetooth_btstack_state == MP_BLUETOOTH_BTSTACK_STATE_ACTIVE) {
++    // With the scheduler locked the clean shutdown can't be waited for: tear
++    // the stack down now, as a timeout would.
++    while (mp_bluetooth_btstack_state == MP_BLUETOOTH_BTSTACK_STATE_ACTIVE && !btstack_wait_cannot_progress()) {
+         mp_event_wait_indefinite();
+     }
+     btstack_run_loop_remove_timer(&btstack_init_deinit_timeout);
+@@ -791,6 +819,10 @@ void mp_bluetooth_set_address_mode(uint8_t addr_mode) {
+         }
+         case MP_BLUETOOTH_ADDRESS_MODE_RANDOM: {
+             DEBUG_printf("mp_bluetooth_set_address_mode: random\n");
++            if (btstack_wait_cannot_progress()) {
++                // Waits for the controller to take the address.
++                mp_raise_OSError(MP_EBUSY);
++            }
+             set_random_address();
+             break;
+         }
+diff --git a/ports/unix/mpconfigport.h b/ports/unix/mpconfigport.h
+index be8b80331..805f2634c 100644
+--- a/ports/unix/mpconfigport.h
++++ b/ports/unix/mpconfigport.h
+@@ -245,6 +245,10 @@ static inline unsigned long mp_random_seed_init(void) {
+ #define MICROPY_PY_BLUETOOTH_ENABLE_CENTRAL_MODE (1)
+ #endif
+ 
++// BTstack polls from a thread of its own, so a wait for it can end with the
++// scheduler locked.
++#define MICROPY_BLUETOOTH_BTSTACK_POLL_SCHEDULED (0)
++
+ #ifndef MICROPY_PY_BLUETOOTH_ENABLE_L2CAP_CHANNELS
+ #define MICROPY_PY_BLUETOOTH_ENABLE_L2CAP_CHANNELS (MICROPY_BLUETOOTH_NIMBLE)
+ #endif

@@ -307,6 +307,9 @@
   },
   "0103-micropython-py-gc-a-heap-added-for-a-large-allocation-holds-it.patch": {
    "sha256": "c88b676b9000a4d03084b362b523f7abb3ec9950526c24596a9fc59b8db7e662"
+  },
+  "0104-micropython-extmod-btstack-ble-active-refuses-with-ebusy-rather-than-hang-with-the-scheduler-locked.patch": {
+   "sha256": "8beec39abc646491f07b52aa3b6d41f59b5c2b73bc478c2b74f13b12339ecffd"
   }
  },
  "tinyusb_patches": {
