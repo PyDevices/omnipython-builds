@@ -10,6 +10,8 @@ built, and the files that pin what a build uses.
   CircuitPython.
 - [Boards and variants](boards.md): the command for each board, and every variant
   in [`variants/`](https://github.com/PyDevices/omnipython-builds/tree/main/variants) and [`boards/`](https://github.com/PyDevices/omnipython-builds/tree/main/boards).
+- [Names stock MicroPython doesn't have](micropython-additions.md): what
+  our patches add to MicroPython's own modules.
 - [Files and pins](files.md): `DEPENDENCIES.lock`, the patch series and
   the scripts.
 
@@ -19,5 +21,6 @@ built, and the files that pin what a build uses.
 build-command
 modules
 boards
+micropython-additions
 files
 ```
