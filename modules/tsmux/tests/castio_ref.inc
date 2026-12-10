@@ -1,5 +1,5 @@
-// castio's MPEG-TS muxer as it was at omnipython-builds ccccb28
-// (modules/castio/src/mod_castio.c), extracted verbatim by
+// castio's MPEG-TS muxer as it was at omnipython-builds ccccb28, when castio was
+// still named castif (modules/castif/src/mod_castif.c), extracted verbatim by
 // tests/extract_castio_ref.py. compare_castio.c builds it beside tsmux_core.c
 // and checks both write the same packets. Do not edit: regenerate.
 
@@ -36,7 +36,7 @@ static uint32_t build_section(uint8_t *dst, uint8_t table_id, uint16_t ident,
     return n;
 }
 
-static void build_tables(castio_obj_t *c) {
+static void build_tables(castif_obj_t *c) {
     // PAT: program 1 -> PMT PID
     uint8_t pat_body[4];
     pat_body[0] = 0; pat_body[1] = 1;                       // program_number 1
@@ -82,7 +82,7 @@ static void pts_field(uint8_t *buf, int off, uint32_t pts) {
     buf[off + 4] = 0x01 | ((pts << 1) & 0xFE);
 }
 
-static void mux_video(castio_obj_t *c, const uint8_t *au, uint32_t au_len,
+static void mux_video(castif_obj_t *c, const uint8_t *au, uint32_t au_len,
                       uint32_t pts, int key) {
     uint8_t *pkt = c->pkt;
     uint8_t *head = c->pes_head;        // 20 bytes: PES header + AUD
@@ -145,7 +145,7 @@ static void mux_video(castio_obj_t *c, const uint8_t *au, uint32_t au_len,
     }
 }
 
-static void mux_lpcm(castio_obj_t *c, const uint8_t *pcm, uint32_t pts) {
+static void mux_lpcm(castif_obj_t *c, const uint8_t *pcm, uint32_t pts) {
     uint8_t *pkt = c->pkt;
     uint8_t *head = c->apes;               // 18 bytes
     uint32_t n = A_BLOCK + 4;
@@ -183,7 +183,7 @@ static void mux_lpcm(castio_obj_t *c, const uint8_t *pcm, uint32_t pts) {
     }
 }
 
-static void emit_tables(castio_obj_t *c) {
+static void emit_tables(castif_obj_t *c) {
     c->pat[3] = (1 << 4) | (c->cc_pat & 15); c->cc_pat = (c->cc_pat + 1) & 15;
     c->pat[0] = 0x47; c->pat[1] = 0x40; c->pat[2] = 0x00;
     rtp_push(c, c->pat);
@@ -192,7 +192,7 @@ static void emit_tables(castio_obj_t *c) {
     rtp_push(c, c->pmt);
 }
 
-static void mux_pcr_only(castio_obj_t *c, uint32_t pcr) {
+static void mux_pcr_only(castif_obj_t *c, uint32_t pcr) {
     // a PCR with no payload on the video PID, for ticks whose frame was skipped:
     // the sink's clock keeps running while the picture is static and audio plays
     uint8_t *pkt = c->pkt;

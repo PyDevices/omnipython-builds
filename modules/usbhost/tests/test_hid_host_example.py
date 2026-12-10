@@ -96,18 +96,20 @@ def _fakes():
     core.start = lambda full_speed=False, classes=None: None
     core.stop = lambda: None
     core.find = lambda find_all=False, **kw: _UsbDevice()
-    host = types.ModuleType("usb.host")
+    usbdev = types.ModuleType("usbdev")
+    usbdev.__path__ = []
+    host = types.ModuleType("usbdev.host")
     host.__path__ = []
     hid = types.ModuleType("usbdev.host.hid")
     hid.KEYBOARD, hid.MOUSE = 1, 2
     hid.KEY_DOWN, hid.KEY_UP = KEY_DOWN, KEY_UP
     hid.Device = _HidDevice
-    usb.core, usb.host, host.hid = core, host, hid
-    return {"usb": usb, "usb.core": core, "usb.host": host, "usbdev.host.hid": hid}
+    usb.core, usbdev.host, host.hid = core, host, hid
+    return {"usb": usb, "usb.core": core, "usbdev": usbdev, "usbdev.host": host, "usbdev.host.hid": hid}
 
 
 def _load_example():
-    clean = {k: v for k, v in sys.modules.items() if k != "usb" and not k.startswith("usb.")}
+    clean = {k: v for k, v in sys.modules.items() if k.partition(".")[0] not in ("usb", "usbdev")}
     with mock.patch.dict(sys.modules, clean, clear=True):
         sys.modules.update(_fakes())
         spec = importlib.util.spec_from_file_location(

@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-USDL2_DIR = Path(__file__).resolve().parent.parent / "src" / "ports" / "desktop" / "_sdl2"
+USDL2_DIR = Path(__file__).resolve().parent.parent / "src" / "ports" / "desktop" / "usdl2"
 #: The module's globals table, and the header whose constants table it includes.
 C_SOURCES = (USDL2_DIR / "usdl2_module_globals.inc", USDL2_DIR / "usdl2.h")
 #: Names _sdl2.py defines for itself that aren't part of _sdl2: MicroPython's

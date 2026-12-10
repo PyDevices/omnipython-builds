@@ -18,7 +18,7 @@ NAMES = ["crc32_mpeg", "build_section", "build_tables", "ts_header", "pts_field"
          "mux_video", "mux_lpcm", "emit_tables", "mux_pcr_only"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-src = subprocess.check_output(["git", "show", COMMIT + ":modules/castio/src/mod_castio.c"],
+src = subprocess.check_output(["git", "show", COMMIT + ":modules/castif/src/mod_castif.c"],
                               cwd=HERE, text=True)
 out = []
 for name in NAMES:
@@ -29,8 +29,8 @@ for name in NAMES:
         if src[j] == "}" and depth == 0:
             out.append(src[start:j + 1])
             break
-header = """// castio's MPEG-TS muxer as it was at omnipython-builds %s
-// (modules/castio/src/mod_castio.c), extracted verbatim by
+header = """// castio's MPEG-TS muxer as it was at omnipython-builds %s, when castio was
+// still named castif (modules/castif/src/mod_castif.c), extracted verbatim by
 // tests/extract_castio_ref.py. compare_castio.c builds it beside tsmux_core.c
 // and checks both write the same packets. Do not edit: regenerate.
 

@@ -45,7 +45,9 @@ static void rtp_push(castio_obj_t *c, const uint8_t *pkt) {
 #define build_tables ref_build_tables
 #define ts_header ref_ts_header
 #define pts_field ref_pts_field
+#define castif_obj_t castio_obj_t   // the reference predates castio's rename
 #include "castio_ref.inc"
+#undef castif_obj_t
 #undef crc32_mpeg
 #undef build_section
 #undef build_tables
