@@ -618,7 +618,7 @@ static const mp_rom_map_elem_t jpegio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_JpegEncoder), MP_ROM_PTR(&jpegio_jpegencoder_type) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(JPEGIO_FORMAT_RGB565) },
-    { MP_ROM_QSTR(MP_QSTR_GRAY), MP_ROM_INT(JPEGIO_FORMAT_GRAY) },
+    { MP_ROM_QSTR(MP_QSTR_GS8), MP_ROM_INT(JPEGIO_FORMAT_GS8) },
     #if JPEGIO_LVGL_DECODER
     { MP_ROM_QSTR(MP_QSTR___init__), MP_ROM_PTR(&jpegio___init___obj) },
     #endif

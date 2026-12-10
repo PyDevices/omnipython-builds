@@ -8,15 +8,15 @@ On every port (the software path):
   1. srm at the same size -- every rotation, with and without each mirror --
      matches a pure-Python model pixel for pixel; so does a nearest-neighbour
      scale, and a source block;
-  2. RGB565 to RGB888, ARGB8888, GRAY8, YUY2, UYVY and YUV420 match the
+  2. RGB565 to BGR888, BGRA8888, GS8, YUY2, UYVY and YUV420 match the
      Python model of each layout byte for byte, and back again;
   3. bad arguments raise.
 On the ESP32-P4 (pixelops.HARDWARE), the PPA against the software path:
   4. rotate and mirror at the same size, RGB565: identical;
   5. a scale: PSNR >= 30 dB on a smooth picture (the PPA may interpolate);
      approx=True fills its whole block and nothing around it;
-  6. RGB888 / ARGB8888 / GRAY8 within +-1 a byte; YUY2 / UYVY / YUV420 within
-     +-2 a byte; GRAY8 / YUY2 / UYVY / YUV420's round trip to RGB565 >= 35 dB
+  6. BGR888 / BGRA8888 / GS8 within +-1 a byte; YUY2 / UYVY / YUV420 within
+     +-2 a byte; GS8 / YUY2 / UYVY / YUV420's round trip to RGB565 >= 35 dB
      against software's (software samples 4:2:0 chroma as the PPA does:
      fitted on the P4);
   7. fill: exact; blend: within one RGB565 step a channel of the formula;
@@ -115,11 +115,11 @@ def widen(v):
 
 def model_convert(src, w, h, fmt):
     rgb = [widen(px(src, w, x, y)) for y in range(h) for x in range(w)]
-    if fmt == pixelops.RGB888:
+    if fmt == pixelops.BGR888:
         return bytes(c for r, g, b in rgb for c in (b, g, r))
-    if fmt == pixelops.ARGB8888:
+    if fmt == pixelops.BGRA8888:
         return bytes(c for r, g, b in rgb for c in (b, g, r, 255))
-    if fmt == pixelops.GRAY8:
+    if fmt == pixelops.GS8:
         return bytes(y_of(*p) for p in rgb)
     if fmt in (pixelops.YUY2, pixelops.UYVY):
         out = bytearray()
@@ -236,7 +236,7 @@ def main():
     print("%d rotations, mirrors, scales and blocks: identical to the model" % (n + 2))
 
     print("== 2. colour conversion, software, against the Python model")
-    names = {pixelops.RGB888: "RGB888", pixelops.ARGB8888: "ARGB8888", pixelops.GRAY8: "GRAY8",
+    names = {pixelops.BGR888: "BGR888", pixelops.BGRA8888: "BGRA8888", pixelops.GS8: "GS8",
              pixelops.YUY2: "YUY2", pixelops.UYVY: "UYVY", pixelops.YUV420: "YUV420"}
     for fmt, name in names.items():
         out = bytearray(pixelops.size(fmt, W, H))
@@ -246,7 +246,7 @@ def main():
         pixelops.convert(out, W, H, back, fmt, pixelops.RGB565, hardware=False)
         p = psnr565(src, back)
         print("%-9s matches the model; back to RGB565 at %.1f dB" % (name, p))
-        if fmt in (pixelops.RGB888, pixelops.ARGB8888):
+        if fmt in (pixelops.BGR888, pixelops.BGRA8888):
             assert back == src, name     # zero-filled bits narrow back exactly
     sw = bytearray(len(src))
     for i in range(0, len(src), 2):
@@ -357,7 +357,7 @@ def main():
         worst = max(abs(a - b) for a, b in zip(hwb, sw))
         tol = 2 if fmt in (pixelops.YUY2, pixelops.UYVY, pixelops.YUV420) else 1
         line = "%-9s worst byte %d (<= %d)" % (name, worst, tol)
-        if fmt != pixelops.RGB888 and fmt != pixelops.ARGB8888:
+        if fmt != pixelops.BGR888 and fmt != pixelops.BGRA8888:
             # and the PPA reads it back (GRAY8 too: grey to RGB565 is exact)
             bh_ = aligned(big_w * big_h * 2)
             bs_ = bytearray(big_w * big_h * 2)

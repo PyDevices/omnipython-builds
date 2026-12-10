@@ -22,11 +22,11 @@ size_t ppa_mod_size(int fmt, uint32_t w, uint32_t h) {
         case PPA_MOD_YUY2:
         case PPA_MOD_UYVY:
             return n * 2;
-        case PPA_MOD_RGB888:
+        case PPA_MOD_BGR888:
             return n * 3;
-        case PPA_MOD_ARGB8888:
+        case PPA_MOD_BGRA8888:
             return n * 4;
-        case PPA_MOD_GRAY8:
+        case PPA_MOD_GS8:
             return n;
         case PPA_MOD_YUV420:
             return n * 3 / 2;
@@ -86,21 +86,21 @@ static void read_px(const uint8_t *src, int fmt, uint32_t w, uint32_t x, uint32_
             rgb[2] = (uint8_t)((v & 31) << 3);
             return;
         }
-        case PPA_MOD_RGB888: {
+        case PPA_MOD_BGR888: {
             const uint8_t *p = src + ((size_t)y * w + x) * 3;
             rgb[0] = p[2];
             rgb[1] = p[1];
             rgb[2] = p[0];
             return;
         }
-        case PPA_MOD_ARGB8888: {
+        case PPA_MOD_BGRA8888: {
             const uint8_t *p = src + ((size_t)y * w + x) * 4;
             rgb[0] = p[2];
             rgb[1] = p[1];
             rgb[2] = p[0];
             return;
         }
-        case PPA_MOD_GRAY8:
+        case PPA_MOD_GS8:
             rgb[0] = rgb[1] = rgb[2] = src[(size_t)y * w + x];
             return;
         case PPA_MOD_YUY2:
@@ -147,18 +147,18 @@ static void write_rgb(const uint8_t *work, uint32_t bw, uint32_t bh, const ppa_m
                     dst[at * 2 + 1] = (uint8_t)(v >> 8);
                     break;
                 }
-                case PPA_MOD_RGB888:
+                case PPA_MOD_BGR888:
                     dst[at * 3] = s[2];
                     dst[at * 3 + 1] = s[1];
                     dst[at * 3 + 2] = s[0];
                     break;
-                case PPA_MOD_ARGB8888:
+                case PPA_MOD_BGRA8888:
                     dst[at * 4] = s[2];
                     dst[at * 4 + 1] = s[1];
                     dst[at * 4 + 2] = s[0];
                     dst[at * 4 + 3] = 255;
                     break;
-                case PPA_MOD_GRAY8:
+                case PPA_MOD_GS8:
                     dst[at] = rgb_to_y(s, false);
                     break;
             }
@@ -220,7 +220,7 @@ void ppa_sw_from_565(const uint8_t *src, uint32_t src_stride_px, uint32_t bw, ui
     bool lim = op->yuv_limited;
     for (uint32_t j = 0; j < bh; j++) {
         const uint8_t *s = src + (size_t)j * src_stride_px * 2;
-        if (op->dst_fmt == PPA_MOD_GRAY8) {
+        if (op->dst_fmt == PPA_MOD_GS8) {
             uint8_t *d = (uint8_t *)op->dst + (size_t)(op->y + j) * op->dst_w + op->x;
             for (uint32_t i = 0; i < bw; i++, s += 2) {
                 unsigned v = s[0] | (unsigned)s[1] << 8;
@@ -361,8 +361,7 @@ const char *ppa_sw_srm(const ppa_mod_srm_t *op) {
 
 // Checks shared by both paths. NULL when the operation is well formed.
 const char *ppa_sw_check(const ppa_mod_srm_t *op, size_t src_len) {
-    if (op->src_fmt < PPA_MOD_RGB565 || op->src_fmt > PPA_MOD_YUV420
-        || op->dst_fmt < PPA_MOD_RGB565 || op->dst_fmt > PPA_MOD_YUV420) {
+    if (!ppa_mod_fmt_known(op->src_fmt) || !ppa_mod_fmt_known(op->dst_fmt)) {
         return "unknown pixel format";
     }
     if (op->rotate % 90) {
@@ -385,7 +384,7 @@ const char *ppa_sw_check(const ppa_mod_srm_t *op, size_t src_len) {
     if (op->dst_len < ppa_mod_size(op->dst_fmt, op->dst_w, op->dst_h)) {
         return "the destination buffer is smaller than its picture";
     }
-    bool yuv_src = op->src_fmt >= PPA_MOD_YUY2, yuv_dst = op->dst_fmt >= PPA_MOD_YUY2;
+    bool yuv_src = ppa_mod_fmt_yuv(op->src_fmt), yuv_dst = ppa_mod_fmt_yuv(op->dst_fmt);
     if ((yuv_src && ((op->src_w | op->sx | sw) & 1)) || (yuv_dst && ((op->dst_w | op->x | bw) & 1))) {
         return "YUV pictures and blocks are an even number of pixels wide";
     }

@@ -12,6 +12,8 @@ built, and the files that pin what a build uses.
   in [`variants/`](https://github.com/PyDevices/omnipython-builds/tree/main/variants) and [`boards/`](https://github.com/PyDevices/omnipython-builds/tree/main/boards).
 - [Names stock MicroPython doesn't have](micropython-additions.md): what
   our patches add to MicroPython's own modules.
+- [Pixel formats](pixel-formats.md): the one numbering every module that
+  takes pixels shares, framebuf's.
 - [Files and pins](files.md): `DEPENDENCIES.lock`, the patch series and
   the scripts.
 
@@ -22,5 +24,6 @@ build-command
 modules
 boards
 micropython-additions
+pixel-formats
 files
 ```

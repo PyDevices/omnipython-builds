@@ -58,7 +58,7 @@ it can't.
 ### `pixelops.fill(dst, dst_w, dst_h, color, *, x=0, y=0, w=0, h=0, fmt=RGB565)`
 
 Fills a block with one colour, given as `0xRRGGBB` (or `0xAARRGGBB` for
-ARGB8888). Takes RGB565, RGB888 and ARGB8888. The P4 only: elsewhere it raises
+BGRA8888). Takes RGB565, BGR888 and BGRA8888. The P4 only: elsewhere it raises
 `OSError`, and so does a `dst` that breaks the alignment rule below.
 
 ### `pixelops.blend(bg, fg, dst, w, h, alpha)`
@@ -77,7 +77,10 @@ The bytes a `w` x `h` picture takes in a format.
 ### Formats
 
 `RGB565` is 16-bit and native byte order, what displaydev framebuffers hold.
-`RGB888` is three bytes (B, G, R), `ARGB8888` four (B, G, R, A), `GRAY8` one.
+`BGR888` is three bytes (B, G, R), `BGRA8888` four (B, G, R, A), `GS8` one.
+The numbers are framebuf's, so `pixelops.RGB565 == framebuf.RGB565` and
+`pixelops.GS8 == framebuf.GS8`; IDF and LVGL call BGR888 and BGRA8888 RGB888
+and ARGB8888, after the little-endian word rather than the bytes.
 `YUY2` (Y0 U Y1 V) and `UYVY` (U Y0 V Y1) are 4:2:2, two bytes a pixel, what
 webcams and USB video send. `YUV420` is the P4's packed 4:2:0 (U Y Y on the
 first line of each pair, V Y Y on the second), 12 bits a pixel, what its H.264
@@ -101,11 +104,11 @@ for `hardware=True`. The PPA's rules are these:
   lines, so the buffer must hold the picture rounded up to the next 64
   bytes. An unaligned or short buffer still works, but in software.
 - On a P4 before chip revision 3 (the Waveshare 4" panel), the PPA has no
-  YUY2, UYVY or GRAY8. Conversion from RGB565 to one of those still goes
+  YUY2, UYVY or GS8. Conversion from RGB565 to one of those still goes
   through the PPA for the scale, and then through software for the format,
   which is quick. Reading one of those formats is software only. Revision 3
   boards, like the P4 WIFI6 DEV-KIT, do YUY2 and UYVY on the PPA.
-- GRAY8 is BT.601 luma on every chip, so the PPA scales and software makes the
+- GS8 is BT.601 luma on every chip, so the PPA scales and software makes the
   grey, even on revision 3. The PPA's own GRAY8 is close to the plain mean of
   R, G and B: pure blue comes out 82 where luma is 28.
 

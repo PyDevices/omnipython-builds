@@ -31,12 +31,13 @@ def available() -> bool:
     """
 
 class PixelFormat:
-    """What `Camera.take()` returns. Small integers, as in `espcamera`."""
+    """What `Camera.take()` returns. Small integers, as in `espcamera`, with
+    framebuf's numbers, so a picture's format goes straight to `framebuf`."""
 
     RGB565: int
-    """Two bytes a pixel."""
+    """Two bytes a pixel. Equal to `framebuf.RGB565`."""
     GRAYSCALE: int
-    """One byte of brightness a pixel."""
+    """One byte of brightness a pixel. Equal to `framebuf.GS8`."""
     JPEG: int
     """A JPEG-encoded picture."""
 

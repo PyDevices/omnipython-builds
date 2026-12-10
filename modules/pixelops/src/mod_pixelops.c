@@ -137,7 +137,7 @@ static mp_obj_t ppa_py_convert(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(ppa_py_convert_obj, 6, ppa_py_convert);
 
-// fill(dst, dst_w, dst_h, color, *, x, y, w, h, fmt) -- color is 0xRRGGBB (0xAARRGGBB for ARGB8888)
+// fill(dst, dst_w, dst_h, color, *, x, y, w, h, fmt) -- color is 0xRRGGBB (0xAARRGGBB for BGRA8888)
 static mp_obj_t ppa_py_fill(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { A_dst, A_dst_w, A_dst_h, A_color, A_x, A_y, A_w, A_h, A_fmt };
     static const mp_arg_t allowed[] = {
@@ -158,14 +158,14 @@ static mp_obj_t ppa_py_fill(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     uint32_t dw = a[A_dst_w].u_int, dh = a[A_dst_h].u_int, x = a[A_x].u_int, y = a[A_y].u_int;
     uint32_t w = a[A_w].u_int ? (uint32_t)a[A_w].u_int : dw - x, h = a[A_h].u_int ? (uint32_t)a[A_h].u_int : dh - y;
     int fmt = a[A_fmt].u_int;
-    if (fmt != PPA_MOD_RGB565 && fmt != PPA_MOD_RGB888 && fmt != PPA_MOD_ARGB8888) {
-        mp_raise_ValueError(MP_ERROR_TEXT("pixelops: fill takes RGB565, RGB888 or ARGB8888"));
+    if (fmt != PPA_MOD_RGB565 && fmt != PPA_MOD_BGR888 && fmt != PPA_MOD_BGRA8888) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pixelops: fill takes RGB565, BGR888 or BGRA8888"));
     }
     if (!dw || !dh || !w || !h || x + w > dw || y + h > dh || dst.len < ppa_mod_size(fmt, dw, dh)) {
         mp_raise_ValueError(MP_ERROR_TEXT("pixelops: the block or buffer doesn't fit"));
     }
     uint32_t color = (uint32_t)mp_obj_get_int_truncated(a[A_color].u_obj);
-    if (fmt != PPA_MOD_ARGB8888) {
+    if (fmt != PPA_MOD_BGRA8888) {
         color |= 0xFF000000u;
     }
     ppa_mod_client_t *c = ppa_py_client(mp_const_true);
@@ -224,9 +224,9 @@ static const mp_rom_map_elem_t ppa_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&ppa_py_size_obj) },
     { MP_ROM_QSTR(MP_QSTR_HARDWARE), PPA_HW ? MP_ROM_TRUE : MP_ROM_FALSE },   // a PPA in this chip
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(PPA_MOD_RGB565) },
-    { MP_ROM_QSTR(MP_QSTR_RGB888), MP_ROM_INT(PPA_MOD_RGB888) },
-    { MP_ROM_QSTR(MP_QSTR_ARGB8888), MP_ROM_INT(PPA_MOD_ARGB8888) },
-    { MP_ROM_QSTR(MP_QSTR_GRAY8), MP_ROM_INT(PPA_MOD_GRAY8) },
+    { MP_ROM_QSTR(MP_QSTR_BGR888), MP_ROM_INT(PPA_MOD_BGR888) },
+    { MP_ROM_QSTR(MP_QSTR_BGRA8888), MP_ROM_INT(PPA_MOD_BGRA8888) },
+    { MP_ROM_QSTR(MP_QSTR_GS8), MP_ROM_INT(PPA_MOD_GS8) },
     { MP_ROM_QSTR(MP_QSTR_YUY2), MP_ROM_INT(PPA_MOD_YUY2) },
     { MP_ROM_QSTR(MP_QSTR_UYVY), MP_ROM_INT(PPA_MOD_UYVY) },
     { MP_ROM_QSTR(MP_QSTR_YUV420), MP_ROM_INT(PPA_MOD_YUV420) },

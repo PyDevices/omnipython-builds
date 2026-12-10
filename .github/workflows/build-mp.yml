@@ -15,6 +15,13 @@ on:
       - 'tests/test_effects_selection.py'
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
+      - 'tests/test_pixel_formats.py'
+      - 'docs/reference/pixel-formats.md'
+      - 'modules/pngio/src/pngio_core.h'
+      - 'modules/jpegio/src/jpegio.h'
+      - 'modules/pixelops/src/ppa_mod.h'
+      - 'modules/cameraio/src/mod_cameraio.c'
+      - 'modules/h264enc/src/mod_h264enc.c'
       - 'modules/icons/**'
       - 'scripts/freeze_list.py'
       - 'modules/library.py'
@@ -42,6 +49,13 @@ on:
       - 'tests/test_effects_selection.py'
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
+      - 'tests/test_pixel_formats.py'
+      - 'docs/reference/pixel-formats.md'
+      - 'modules/pngio/src/pngio_core.h'
+      - 'modules/jpegio/src/jpegio.h'
+      - 'modules/pixelops/src/ppa_mod.h'
+      - 'modules/cameraio/src/mod_cameraio.c'
+      - 'modules/h264enc/src/mod_h264enc.c'
       - 'modules/icons/**'
       - 'scripts/freeze_list.py'
       - 'modules/library.py'
@@ -71,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Unit tests
-        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_effects_selection test_icons_compress -v
+        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_effects_selection test_icons_compress test_pixel_formats -v
       - name: provenance.json is current
         run: PYTHONPATH=tests python3 -m unittest test_provenance -v
 

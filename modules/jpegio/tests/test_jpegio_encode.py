@@ -15,7 +15,7 @@ synthetic frames carry only the exactness checks.
      falls below 30 dB, so the threshold can fail;
   3. swap=True on a byte-swapped copy, and a padded stride, give the same
      bytes as the plain buffer (exact);
-  4. GRAY: an 8-bit luma plane round-trips at >= 30 dB;
+  4. GS8: an 8-bit luma plane round-trips at >= 30 dB;
   5. odd and tiny sizes (37x29, 17x9, 1x1) encode and decode back to size;
   6. bad arguments raise, naming what is wrong; hardware=True raises OSError
      where the chip has no engine;
@@ -199,17 +199,17 @@ def main():
     assert sw80.encode(padded(src, w, h, 2, 10), w, h, stride=w * 2 + 10) == q80
     print("swap=True and stride=%d give q80's bytes" % (w * 2 + 10))
 
-    print("== 4. GRAY")
+    print("== 4. GS8")
     plane = bytearray(w * h)
     for i in range(w * h):
         v = src[2 * i] | (src[2 * i + 1] << 8)
         g6 = (v >> 5) & 63
         plane[i] = (g6 << 2) | (g6 >> 4)
-    g = sw80.encode(plane, w, h, format=jpegio.GRAY)
+    g = sw80.encode(plane, w, h, format=jpegio.GS8)
     pg = psnr_gray(plane, decode(g)[2])
     print("gray q80 %d bytes %.2f dB (>= %.0f)" % (len(g), pg, PSNR_GRAY))
     assert pg >= PSNR_GRAY
-    assert sw80.encode(padded(plane, w, h, 1, 3), w, h, format=jpegio.GRAY, stride=w + 3) == g
+    assert sw80.encode(padded(plane, w, h, 1, 3), w, h, format=jpegio.GS8, stride=w + 3) == g
     save("sw_gray.jpg", g)
 
     print("== 5. odd and tiny sizes")
@@ -270,7 +270,7 @@ def main():
         print("hw q95 4:4:4 %d bytes %.2f dB (>= %.0f)" % (len(h444), p444, PSNR_Q95_444))
         assert p444 >= PSNR_Q95_444
         save("hw_q95_444.jpg", h444)
-        hg = hw.encode(plane, w, h, format=jpegio.GRAY)
+        hg = hw.encode(plane, w, h, format=jpegio.GS8)
         pg = psnr_gray(plane, decode(hg)[2])
         print("hw gray %d bytes %.2f dB (>= %.0f)" % (len(hg), pg, PSNR_GRAY))
         assert pg >= PSNR_GRAY

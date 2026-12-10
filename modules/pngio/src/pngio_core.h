@@ -18,12 +18,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Pixel formats in, and what they become in the PNG.
+// Pixel formats in, and what they become in the PNG. The numbers are
+// framebuf's, so framebuf.RGB565 means the same here; RGB888, which framebuf
+// lacks, takes its number from the shared list in docs/reference/pixel-formats.md.
 enum {
-    PNGIO_RGB565 = 0,   // native-order 16-bit; widened by bit replication (31 -> 255)
-    PNGIO_GS8 = 1,      // one byte of grey
-    PNGIO_RGB888 = 2,   // R, G, B bytes
-    PNGIO_MONO_HLSB = 3, // one bit a pixel, most significant first; a 1-bit grey PNG
+    PNGIO_RGB565 = 1,     // native-order 16-bit; widened by bit replication (31 -> 255)
+    PNGIO_MONO_HLSB = 3,  // one bit a pixel, most significant first; a 1-bit grey PNG
+    PNGIO_GS8 = 6,        // one byte of grey
+    PNGIO_RGB888 = 16,    // R, G, B bytes
 };
 
 // Channels in the PNG.

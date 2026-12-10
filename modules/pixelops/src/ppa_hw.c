@@ -73,9 +73,9 @@ bool ppa_mod_used_hw(ppa_mod_client_t *c) {
 static ppa_srm_color_mode_t hw_srm_cm(int fmt, bool out) {
     switch (fmt) {
         case PPA_MOD_RGB565: return PPA_SRM_COLOR_MODE_RGB565;
-        case PPA_MOD_RGB888: return PPA_SRM_COLOR_MODE_RGB888;
-        case PPA_MOD_ARGB8888: return PPA_SRM_COLOR_MODE_ARGB8888;
-        case PPA_MOD_GRAY8: return PPA_SRM_COLOR_MODE_GRAY8;
+        case PPA_MOD_BGR888: return PPA_SRM_COLOR_MODE_RGB888;
+        case PPA_MOD_BGRA8888: return PPA_SRM_COLOR_MODE_ARGB8888;
+        case PPA_MOD_GS8: return PPA_SRM_COLOR_MODE_GRAY8;
         case PPA_MOD_YUV420: return PPA_SRM_COLOR_MODE_YUV420;
         case PPA_MOD_UYVY: return PPA_SRM_COLOR_MODE_YUV422_UYVY;
         case PPA_MOD_YUY2: return out ? PPA_SRM_COLOR_MODE_YUV422_UYVY : PPA_SRM_COLOR_MODE_YUV422_YUYV;
@@ -183,16 +183,16 @@ static const char *hw_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) {
     // revision 3, IDF gives the PPA no YUV422 or GRAY8 at all: reading them is
     // software's, and writing YUV422 is the same hybrid.
     #if CONFIG_ESP_REV_MIN_FULL < 300
-    if (op->src_fmt == PPA_MOD_GRAY8 || op->src_fmt == PPA_MOD_YUY2 || op->src_fmt == PPA_MOD_UYVY) {
+    if (op->src_fmt == PPA_MOD_GS8 || op->src_fmt == PPA_MOD_YUY2 || op->src_fmt == PPA_MOD_UYVY) {
         return "a P4 before revision 3: its PPA has no YUV422 or GRAY8";
     }
-    bool hybrid = op->dst_fmt == PPA_MOD_GRAY8 || yuv422;
+    bool hybrid = op->dst_fmt == PPA_MOD_GS8 || yuv422;
     #else
-    bool hybrid = op->dst_fmt == PPA_MOD_GRAY8;
+    bool hybrid = op->dst_fmt == PPA_MOD_GS8;
     #endif
     if (hybrid) {
         if (op->src_fmt != PPA_MOD_RGB565) {
-            return op->dst_fmt == PPA_MOD_GRAY8 ? "GRAY8 from anything but RGB565 is software's"
+            return op->dst_fmt == PPA_MOD_GS8 ? "GS8 from anything but RGB565 is software's"
                                                 : "a P4 before revision 3: its PPA has no YUV422 or GRAY8";
         }
         size_t need = ((size_t)bw * bh * 2 + 63) & ~(size_t)63;
@@ -327,8 +327,8 @@ const char *ppa_hw_fill(ppa_mod_client_t *c, void *dst, size_t dst_len, uint32_t
     if (hw_client(&c->fill, PPA_OPERATION_FILL) == NULL) {
         return "no PPA client";
     }
-    ppa_fill_color_mode_t cm = fmt == PPA_MOD_RGB888 ? PPA_FILL_COLOR_MODE_RGB888
-        : fmt == PPA_MOD_ARGB8888 ? PPA_FILL_COLOR_MODE_ARGB8888 : PPA_FILL_COLOR_MODE_RGB565;
+    ppa_fill_color_mode_t cm = fmt == PPA_MOD_BGR888 ? PPA_FILL_COLOR_MODE_RGB888
+        : fmt == PPA_MOD_BGRA8888 ? PPA_FILL_COLOR_MODE_ARGB8888 : PPA_FILL_COLOR_MODE_RGB565;
     ppa_fill_oper_config_t cfg = {
         .out = {
             .buffer = dst, .buffer_size = dma_len,

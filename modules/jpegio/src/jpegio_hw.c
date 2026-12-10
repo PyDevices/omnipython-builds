@@ -6,7 +6,7 @@
 // the bytes it writes live in buffers of its own (jpeg_alloc_*_mem: aligned,
 // DMA-capable), except that a decode target which is exactly the engine's
 // output, cache-line aligned in PSRAM, takes it directly. A Python buffer is
-// copied in unless it is already plain native RGB565 or GRAY in DMA-capable
+// copied in unless it is already plain native RGB565 or GS8 in DMA-capable
 // memory; the copy is also where stride and swap are applied. Those buffers
 // are kept between calls, so a stream of same-sized frames allocates once, and
 // are given back when a much smaller image would leave most of one idle.
@@ -165,12 +165,12 @@ mp_obj_t jpegio_hw_encode(const void *pixels, int width, int height, size_t stri
             return MP_OBJ_NULL;
         }
     }
-    bool gray = format == JPEGIO_FORMAT_GRAY;
+    bool gray = format == JPEGIO_FORMAT_GS8;
     const uint8_t *in = pixels;
     size_t in_len;
     bool rgb888 = !gray && exact;
     if (!rgb888) {
-        // GRAY, or RGB565 as the engine reads it: from the buffer itself when
+        // GS8, or RGB565 as the engine reads it: from the buffer itself when
         // it is tight, native and DMA-readable, else from a copy.
         size_t row = (size_t)width * (gray ? 1 : 2);
         in_len = row * (size_t)height;
