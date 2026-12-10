@@ -5,10 +5,10 @@
 # OmniPython's own Python, from omnipython-lib: what lib/ holds, which is
 # `omnipython` and `bledev` as the library splits them (`omnipython` carries
 # hmilink, medialink, mp4mux and usb_hid; usb_hid runs over the usb-device-hid
-# that modules/micropython-lib freezes), plus the host-only
-# parts of audiodev, bledev, displaydev and multimer that mip ships in
-# `omnipython-desktop` and that lib/ has always carried, so a build's frozen
-# files are the ones it had when this module froze lib/ itself.
+# that modules/micropython-lib freezes). A desktop build also freezes the
+# host-only parts of audiodev, bledev, displaydev and multimer that mip ships
+# in `omnipython-desktop`; a board's build leaves them out (the end of this
+# file).
 #
 # Frozen at opt=3, as before. A frozen OmniPython comes before /lib on
 # sys.path, so it shadows a copy installed with mip.
@@ -23,38 +23,57 @@ include("../library.py")
 # frozen with the files the package's own manifest names, and a frozen
 # _omip_left_out module names what was left out, for omip.
 options.defaults(leave_out=())
-if options.leave_out:
-    _tree = os.environ["OMNIPYTHON_LIBRARY"]
-    _gone = set(options.leave_out)
+_tree = os.environ["OMNIPYTHON_LIBRARY"]
+_gone = set(options.leave_out)
+if _gone:
     _known = {n.split(".")[0] for n in os.listdir(os.path.join(_tree, "omnipython"))}
     if not _gone <= _known:
         raise ValueError("omnipython has no member %s" % ", ".join(sorted(_gone - _known)))
 
-    class _Options:
-        opt = 3
+# A MicroPython board leaves two of bledev's files out: cpble, the backend
+# for CircuitPython's _bleio, which MicroPython never picks, and fake, the
+# stand-in radio that tests choose by name. That's about 22 KB of every
+# image. CircuitPython and the desktop builds keep them.
+if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
+    _bledev_gone = {"cpble.py", "fake.py"}
+else:
+    _bledev_gone = set()
 
-        def defaults(self, **kwargs):
-            pass
 
-    def _freeze(name, gone=()):
-        # Runs the library package's own manifest, skipping the members in
-        # gone. Its require("omnipython") is skipped too: the package is
-        # frozen here already, without those members, and requiring it would
-        # freeze all of it a second time.
-        base = os.path.join(_tree, name)
+class _Options:
+    opt = 3
 
-        def _package(member, files=None, opt=None):
-            if member not in gone:
-                package(member, files=files, base_path=base, opt=3)
+    def defaults(self, **kwargs):
+        pass
 
-        def _module(member, opt=None):
-            if member.split(".")[0] not in gone:
-                module(member, base_path=base, opt=3)
 
-        def _require(member, **kwargs):
-            if member != "omnipython":
-                require(member, **kwargs)
+def _freeze(name, gone=(), gone_files=()):
+    # Runs the library package's own manifest, skipping the members in gone
+    # and the files in gone_files. Its require("omnipython") is skipped too:
+    # the package is frozen here already, perhaps without some members, and
+    # requiring it would freeze all of it a second time.
+    base = os.path.join(_tree, name)
 
+    def _package(member, files=None, opt=None):
+        if member in gone:
+            return
+        if files is not None:
+            files = [f for f in files if f not in gone_files]
+        package(member, files=files, base_path=base, opt=3)
+
+    def _module(member, opt=None):
+        if member.split(".")[0] not in gone:
+            module(member, base_path=base, opt=3)
+
+    def _require(member, **kwargs):
+        if member != "omnipython":
+            require(member, **kwargs)
+
+    # The package gets its own metadata, as require() gives it, so its files
+    # carry its version and firmware_info lists it.
+    _build = module.__self__
+    _build._metadata.append(type(_build._metadata[-1])(is_require=True))
+    try:
         with open(os.path.join(base, "manifest.py")) as f:
             exec(
                 f.read(),
@@ -62,21 +81,29 @@ if options.leave_out:
                     "package": _package,
                     "module": _module,
                     "require": _require,
-                    "metadata": lambda **kwargs: None,
+                    "metadata": _build.metadata,
                     "options": _Options(),
                 },
             )
+    finally:
+        _build._metadata.pop()
 
+
+if _gone:
     _freeze("omnipython", _gone)
-    _freeze("bledev")
-    # omip skips a package the firmware has frozen in, and installs only the
-    # modules a partly frozen one lacks: _omip_left_out names the ones left
-    # out here on purpose, so omip doesn't fill the filesystem with them.
-    include("../left_out.py")
-    module.__self__.omip_left_out(sorted(_gone))
 else:
     require("omnipython", library="omnipython-lib", opt=3)
+if _bledev_gone:
+    _freeze("bledev", gone_files=_bledev_gone)
+else:
     require("bledev", library="omnipython-lib", opt=3)
+# omip skips a package the firmware has frozen in, and installs only the
+# modules a partly frozen one lacks: _omip_left_out names the ones left out
+# here on purpose, so omip doesn't fill the filesystem with them.
+_left_out = sorted(_gone) + (["bledev"] if _bledev_gone else [])
+if _left_out:
+    include("../left_out.py")
+    module.__self__.omip_left_out(_left_out)
 # endpointkit, which audiodev's Bluetooth and USB providers and displaydev's
 # endpoints import: without it a board that doesn't build usbhost (whose
 # packages bring it) can't list a Bluetooth speaker under audio out.
