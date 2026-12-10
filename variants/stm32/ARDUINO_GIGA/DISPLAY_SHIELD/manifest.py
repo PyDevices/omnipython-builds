@@ -15,10 +15,10 @@ require("bundle-networking")
 require("logging")
 
 # The USB device classes a program adds from code with machine.USBDevice, the
-# set modules/micropython-lib/manifest.py freezes elsewhere, with usb-device-msc
+# set modules/micropython-lib/manifest.py freezes elsewhere, with usbdev-device-msc
 # for a drive (the port starts as the REPL alone). They go in the ROMFS as a
 # set, because a usb package found in /rom hides any usb/device/ in /lib. There
-# is no usb-device-net: this port has no NCM driver or network interface to
+# is no usbdev-device-net: this port has no NCM driver or network interface to
 # hand it frames.
 for _pkg in (
     "usb-device",
@@ -30,29 +30,29 @@ for _pkg in (
 ):
     require(_pkg)
 include("../../../../modules/library.py")
-require("usb-device-msc", library="omnipython-lib")
-require("usb-device-mtp", library="omnipython-lib")
-require("usb-device-endpoints", library="omnipython-lib")
+require("usbdev-device-msc", library="omnipython-lib")
+require("usbdev-device-mtp", library="omnipython-lib")
+require("usbdev-device-endpoints", library="omnipython-lib")
 
 # The USB host packages, when the build carries usbhost, in the ROMFS for the
 # same reason: a usb package in /rom is found once and hides the usb/ that mip
 # puts in /lib, so `import usb.core` fails on a board whose ROMFS has only
 # usb.device, however the host packages are installed. The set is the one the
-# DEV-KIT freezes; usb.host.msc is the USB-A port's flash drive (`sdcard`).
+# DEV-KIT freezes; usbdev.host.msc is the USB-A port's flash drive (`sdcard`).
 _names = [n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")]
 _usbhost = os.path.realpath("../../../../modules/usbhost")
 if any(n in ("all", "usbhost") or os.path.realpath(n) == _usbhost for n in _names if n):
     for _pkg in (
         "usb-core",
-        "usb-host-audio",
-        "usb-host-video",
-        "usb-host-net",
-        "usb-host-hid",
-        "usb-host-msc",
-        "usb-host-cdc",
-        "usb-host-mtp",
-        "usb-host-dfu",
-        "usb-host-endpoints",
+        "usbdev-host-audio",
+        "usbdev-host-video",
+        "usbdev-host-net",
+        "usbdev-host-hid",
+        "usbdev-host-msc",
+        "usbdev-host-cdc",
+        "usbdev-host-mtp",
+        "usbdev-host-dfu",
+        "usbdev-host-endpoints",
     ):
         require(_pkg, library="omnipython-lib")
 

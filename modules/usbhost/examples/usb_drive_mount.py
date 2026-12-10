@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Mount a USB flash drive on the host port and list its files.
 
-``usb.host.msc.Drive`` sits between the stick and MicroPython's FAT driver,
+``usbdev.host.msc.Drive`` sits between the stick and MicroPython's FAT driver,
 with ``readblocks``, ``writeblocks`` and ``ioctl``, so mounting a stick is one
 line:
 
@@ -35,7 +35,7 @@ import time
 
 import usb.core
 import vfs
-from usb.host.msc import Drive
+from usbdev.host.msc import Drive
 
 
 def main():

@@ -1,4 +1,4 @@
-# Source before Windows usdl2 builds (do not vendor SDL2 in-repo).
+# Source before Windows _sdl2 builds (do not vendor SDL2 in-repo).
 #
 # Look for SDL2 next to the workspace parent (sibling of displayif/), e.g. cmods/.
 _DISPLAYIF_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

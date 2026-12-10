@@ -73,7 +73,7 @@ needs no parameter, since Watch knows when it runs in a page.
 `?home=` takes any installed app's name; one that isn't installed boots Home,
 and the log says so. Another page that loads the runtime itself does the
 same in its own boot code: set `board_config.display_drv.round = True` before
-importing `display_driver` for a round screen, and set `launcher.home` after
+starting `appdev.lvgl` for a round screen, and set `launcher.home` after
 `launcher.scan("apps")`.
 
 ## Serve it and look

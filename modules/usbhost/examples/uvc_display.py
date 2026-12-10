@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Show a USB webcam on the board's own display.
 
-The board is the USB host. ``usb.host.video.Camera`` reads a UVC camera's
+The board is the USB host. ``usbdev.host.video.Camera`` reads a UVC camera's
 descriptors, negotiates a video mode with it and streams frames over
 isochronous transfers, and this script draws them on the display that
 ``board_config`` set up. MJPEG is preferred when the firmware has ``jpegio``,

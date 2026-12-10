@@ -8,7 +8,7 @@ carries on. The program mounts the stick's FAT filesystem read-write, appends
 to a log file, unmounts to flush, and remounts read-only to read the lines
 back. That proves the bytes reached the medium, not just a cache.
 
-``usb.host.msc.Drive`` writes with SCSI WRITE(10). Whether a mount may write
+``usbdev.host.msc.Drive`` writes with SCSI WRITE(10). Whether a mount may write
 is the mount's choice. The other drive examples pass ``readonly=True``,
 because the safe answer to "may I write to the drive somebody just plugged in"
 is no. This is the one that says yes. As on the device side, a filesystem
@@ -32,7 +32,7 @@ import time
 
 import usb.core
 import vfs
-from usb.host.msc import Drive
+from usbdev.host.msc import Drive
 
 usb.core.start(classes=("msc",))
 

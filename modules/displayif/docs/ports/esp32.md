@@ -65,7 +65,7 @@ next frame into it straight away. Three methods report on the transfer:
 | `wait()` | None, once every queued transfer is done. Raises `OSError(ETIMEDOUT)` after a second without progress |
 | `register_callback(fn)` | Calls `fn()` after every `send()` that carried data, when your buffer is free. `None` removes it |
 
-LVGL needs nothing new. `display_driver` marks a flush ready when
+LVGL needs nothing new. `appdev.lvgl` marks a flush ready when
 `blit_rect()` returns, which is when the bus has its own copy, and LVGL renders
 the next area while the DMA sends this one. The next flush's window command
 waits for the transfer ahead of it. `DisplayDriver(..., blocking=False)` works

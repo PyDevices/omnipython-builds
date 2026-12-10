@@ -5,13 +5,13 @@
 
 The board is the USB host and the microphone its device: any USB Audio Class
 capture device, such as a headset or a sound card's input.
-``usb.host.audio.Microphone`` negotiates a 16-bit stream and fills a buffer
+``usbdev.host.audio.Microphone`` negotiates a 16-bit stream and fills a buffer
 with PCM. The program prints the loudest sample it saw, so you can tell real
 sound from silence. ``usb_mic.py`` adds the RMS level and the stream's
 counters.
 
 Needs: a board with USB host support (firmware built with usbhost), the
-``usb-host-audio`` package, and a USB microphone in the host port. Behind a
+``usbdev-host-audio`` package, and a USB microphone in the host port. Behind a
 hub on an ESP32-P4, leave ``FULL_SPEED = True``: a microphone is a full-speed
 device, and a high-speed hub can't reach one otherwise.
 
@@ -23,14 +23,14 @@ Make some noise near the microphone. Success is a peak well above zero.
 
 Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
 v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with FULL_SPEED = True, hosting an Arduino GIGA R1 WiFi presenting a USB microphone
-(``usb.device.audio``) with a 500 Hz tone: it read one second of 48 kHz stereo and
+(``usbdev.device.audio``) with a 500 Hz tone: it read one second of 48 kHz stereo and
 reported the tone's peak.
 """
 
 import time
 
 import usb.core
-from usb.host.audio import Microphone
+from usbdev.host.audio import Microphone
 
 # Change these to match your setup.
 FULL_SPEED = True

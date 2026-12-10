@@ -19,7 +19,7 @@ encode on a revision 1.3 chip, against 263 ms on a revision 3 one.
   OpenMV's `ml` module uses.
 - **`vision`**: the OpenMV-style `image` API (`image`, with `image.ImageIO`), ESP-DL
   inference (`espdl`), and on the P4 the hardware H.264 encoder (`h264`). For
-  an RTSP camera, use castif's `Rtsp`.
+  an RTSP camera, use castio's `Rtsp`.
 
 esp-vision's stubs (`stubs/*.pyi` in esp-vision) document the API. The desktop
 ports skip both modules, and they build for MicroPython only.

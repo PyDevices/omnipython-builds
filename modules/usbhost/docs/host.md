@@ -33,7 +33,7 @@ reach full-speed devices at high speed (see [below](#keyboards-and-midi-controll
 appends sensor lines to one and reads them back after a remount;
 [`usb_drive_read.py`](../examples/usb_drive_read.py) reads a file end to end and checks its SHA-256), with
 Bulk-Only Reset Recovery and REQUEST SENSE behind it, both exercised by
-a deliberate device-side failure rather than assumed; HID is decoded by `usb-host-hid` into
+a deliberate device-side failure rather than assumed; HID is decoded by `usbdev-host-hid` into
 key, button and movement events (the raw reports stay available through `usb.core`); and `host_stop()` on a device that was genuinely held open is now
 reliable at realistic hold times (8 of 8 clean in this session's sample)
 after two rounds of fixes -- the teardown now closes each class driver's
@@ -65,7 +65,7 @@ class tuple, it is invisible to `host_devices()`; included, it attaches).
 
 An isochronous IN stream on the ESP32-P4's high-speed port carries one packet in every microframe, which is up to 7.5 MB/s with a 944-byte packet. A Logitech C920e streamed 640x480, 1280x720 and 1920x1080 MJPEG at 30 frames a second on it, 3 to 4 MB/s, and uncompressed 640x480 at 7.4 MB/s with no errors and nothing dropped.
 
-A camera's larger alternate settings promise two or three transactions a microframe, and the host doesn't take those: ESP-IDF's controller driver doesn't set the controller's multi-transaction count, so only the first packet of each microframe arrives and every frame is torn. `usb.host.video` leaves those settings out. A camera that asks for more than one transaction for an MJPEG mode is streamed on the largest single-transaction setting, which works because a real MJPEG frame takes far less than the camera's worst-case reservation.
+A camera's larger alternate settings promise two or three transactions a microframe, and the host doesn't take those: ESP-IDF's controller driver doesn't set the controller's multi-transaction count, so only the first packet of each microframe arrives and every frame is torn. `usbdev.host.video` leaves those settings out. A camera that asks for more than one transaction for an MJPEG mode is streamed on the largest single-transaction setting, which works because a real MJPEG frame takes far less than the camera's worst-case reservation.
 
 A slow stream from a webcam is usually the camera. Most lengthen the exposure in a dim room and send fewer frames than the mode says (a C920e asked for 30 a second gave 22 at 640x480, with every microframe polled and no errors). `Camera.hold_frame_rate()` turns that off.
 
@@ -194,8 +194,8 @@ full speed, all on the same hub:
 changed speed both ways between starts, and the WIFI6 DEV-KIT's check
 doesn't apply to the S31.
 
-The S31's firmware has no `machine.USBDevice`, so `usb.host.audio` and
-`usb.host.video` take their stream ring from `_usbhost.Ring`, which is
+The S31's firmware has no `machine.USBDevice`, so `usbdev.host.audio` and
+`usbdev.host.video` take their stream ring from `_usbhost.Ring`, which is
 `USBDevice.Ring` itself on a firmware that has one.
 
 A full-speed USB headset works behind the high-speed hub too. An ESP32-P4

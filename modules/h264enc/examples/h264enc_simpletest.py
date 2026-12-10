@@ -8,7 +8,7 @@ each one on the ESP32-P4's hardware H.264 encoder, and writes the video
 to ``clip.h264``. Copy the file to your computer and play it with
 ffplay or VLC.
 
-Needs: an ESP32-P4 board, and firmware built with h264enc, ppa and
+Needs: an ESP32-P4 board, and firmware built with h264enc, pixelops and
 pygraphics (``--modules all`` has them all).
 
 Run it:

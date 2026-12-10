@@ -9,7 +9,7 @@ FAT boot sector at block 0, and a large one with an MBR and one FAT32
 partition. The example has to mount either, and refuse a drive that is
 neither.
 
-The example runs on fakes of ``usb.core``, ``usb.host.msc`` and ``vfs``,
+The example runs on fakes of ``usb.core``, ``usbdev.host.msc`` and ``vfs``,
 installed only while it loads: other test modules put their own ``usb``
 packages in ``sys.modules``, and this one leaves theirs as it found them.
 """
@@ -27,7 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class _Drive:
-    """usb.host.msc.Drive's block-device surface, block 0 given."""
+    """usbdev.host.msc.Drive's block-device surface, block 0 given."""
 
     def __init__(self, block0, blocks):
         self.block0 = block0
@@ -63,10 +63,10 @@ def _fakes(vfs):
     core = types.ModuleType("usb.core")
     host = types.ModuleType("usb.host")
     host.__path__ = []
-    msc = types.ModuleType("usb.host.msc")
+    msc = types.ModuleType("usbdev.host.msc")
     msc.Drive = _Drive
     usb.core, usb.host, host.msc = core, host, msc
-    return {"usb": usb, "usb.core": core, "usb.host": host, "usb.host.msc": msc, "vfs": vfs}
+    return {"usb": usb, "usb.core": core, "usb.host": host, "usbdev.host.msc": msc, "vfs": vfs}
 
 
 def _load_example():

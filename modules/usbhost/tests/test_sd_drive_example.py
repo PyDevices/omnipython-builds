@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class _Stack:
-    """Stands in for micropython-lib's usb.device and usb-device-msc, and
+    """Stands in for micropython-lib's usb.device and usbdev-device-msc, and
     records what the example served."""
 
     def __init__(self):
@@ -44,14 +44,14 @@ class _Stack:
         self.usb = types.ModuleType("usb")
         self.device = types.ModuleType("usb.device")
         self.device.get = lambda: _Device()
-        self.msc = types.ModuleType("usb.device.msc")
+        self.msc = types.ModuleType("usbdev.device.msc")
         self.msc.MSCInterface = MSCInterface
         self.usb.device = self.device
         self.device.msc = self.msc
 
     def install(self):
-        self._saved = {k: sys.modules.get(k) for k in ("usb", "usb.device", "usb.device.msc")}
-        sys.modules.update({"usb": self.usb, "usb.device": self.device, "usb.device.msc": self.msc})
+        self._saved = {k: sys.modules.get(k) for k in ("usb", "usb.device", "usbdev.device.msc")}
+        sys.modules.update({"usb": self.usb, "usb.device": self.device, "usbdev.device.msc": self.msc})
 
     def remove(self):
         for k, v in self._saved.items():

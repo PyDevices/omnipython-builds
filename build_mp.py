@@ -2147,7 +2147,7 @@ CP_BOARDS = REPO / "boards" / "circuitpython"
 # component manager; CircuitPython builds with it off, so they are pinned in
 # DEPENDENCIES.lock, fetched into deps/, and handed to make as
 # USER_ESP_IDF_COMPONENT_DIRS (one of our CircuitPython patches).
-CP_ESP_IDF_COMPONENTS = {"cameraif": ("esp_cam_sensor", "esp_sccb_intf", "cmake_utilities"),
+CP_ESP_IDF_COMPONENTS = {"cameraio": ("esp_cam_sensor", "esp_sccb_intf", "cmake_utilities"),
                          "h264enc": ("esp_h264",),
                          "usbhost": ("usb",)}
 CP_ESP_IDF_COMPONENT_DEPS = {n for names in CP_ESP_IDF_COMPONENTS.values() for n in names}
@@ -2741,7 +2741,7 @@ def build_circuitpython(args, make_extra, ws):
     if component_dirs:
         make.append("USER_ESP_IDF_COMPONENT_DIRS=" + " ".join(str(d) for d in component_dirs))
     if port == "windows" and any(module_name(d) == "displayif" for d in module_dirs):
-        # usdl2 links SDL2 statically into circuitpython.exe, as it does micropython.exe.
+        # _sdl2 links SDL2 statically into circuitpython.exe, as it does micropython.exe.
         make.append(f"SDL2_DEV={ensure_dep('SDL2', ws).as_posix()}")
     make += frozen_args + make_extra
     say(f"CircuitPython {dep_version('circuitpython', cp)} {port} {board or variant or 'coverage'}; "

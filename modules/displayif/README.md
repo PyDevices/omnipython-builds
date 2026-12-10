@@ -9,7 +9,7 @@ backend map, firmware integration boundary, and lifecycle rules.
 
 MicroPython board configs in `omnipython` that raise `NotImplementedError` on import need firmware built with the matching displayif module. Native C modules register directly — **no Python re-export layer** in this repo.
 
-**CircuitPython** already has MCU display interfaces (`dotclockframebuffer`, `mipidsi`, …) — use [`omnipython/board_configs/cp/`](https://github.com/PyDevices/omnipython/tree/main/board_configs/cp) with stock CP firmware for those. **Exception:** desktop `usdl2` (unix) builds into CircuitPython's unix port as a user C module, from this repo's [`micropython.mk`](micropython.mk).
+**CircuitPython** already has MCU display interfaces (`dotclockframebuffer`, `mipidsi`, …) — use [`omnipython/board_configs/cp/`](https://github.com/PyDevices/omnipython/tree/main/board_configs/cp) with stock CP firmware for those. **Exception:** desktop `_sdl2` (unix) builds into CircuitPython's unix port as a user C module, from this repo's [`micropython.mk`](micropython.mk).
 
 **Status:** Accelerated interfaces on esp32, mimxrt, samd, and rp2. See [docs/port-matrix.md](docs/port-matrix.md).
 
@@ -33,7 +33,7 @@ failure modes (P4 `mipidsi`, Qualia `dotclockframebuffer.DotClockFramebuffer`):
 | `qspibus`           | `esp32` (S3 esp_lcd SPI quad_mode); stubs elsewhere                                             | **BusDisplay**    |
 | `mipidsi`           | `esp32` (P4), `mimxrt` (1176), `stm32` (H747/H757)                                              | **FBDisplay**     |
 | `rgbmatrix`         | `esp32` (S3) / `mimxrt` (1062) / `samd` (SAMD51) / `rp2`                                        | **FBDisplay**     |
-| `usdl2`             | `desktop` (MicroPython `unix` / `windows`; CircuitPython unix as a user C module)              | **SDLDisplay**    |
+| `_sdl2`             | `desktop` (MicroPython `unix` / `windows`; CircuitPython unix as a user C module)              | **SDLDisplay**    |
 | stubs               | `samd` / `rp2` / non-1062 mimxrt (`dotclockframebuffer.DotClockFramebuffer`, `mipidsi`); non-1176 mimxrt and non-H747/H757 stm32 (`mipidsi`); non-S3 `qspibus` | ctor raises |
 
 
@@ -60,7 +60,7 @@ RGB and DSI framebuffers prefer **PSRAM** (`MALLOC_CAP_SPIRAM`). Ensure `CONFIG_
 ## 🚀 Build
 
 Tested against the MicroPython this repository pins ([DEPENDENCIES.lock](../../DEPENDENCIES.lock)), the CircuitPython
-11.0.0 oracle, and SDL2 >= 2.0 (desktop `usdl2`) — see [this module's DEPENDENCIES.lock](DEPENDENCIES.lock) for the
+11.0.0 oracle, and SDL2 >= 2.0 (desktop `_sdl2`) — see [this module's DEPENDENCIES.lock](DEPENDENCIES.lock) for the
 other pins and how to verify them locally.
 
 On MicroPython 1.29 or later, clone omnipython-builds anywhere (displayif is
@@ -84,7 +84,7 @@ cd micropython/ports/unix && make submodules && make
 
 The manifest freezes no Python; it only names the C module, and the build glue
 picks the modules your port supports (see [docs/port-matrix.md](docs/port-matrix.md)).
-On unix that is `usdl2`; the bus and framebuffer modules are
+On unix that is `_sdl2`; the bus and framebuffer modules are
 MCU-only. Tested on the unix port against the pinned MicroPython ([DEPENDENCIES.lock](../../DEPENDENCIES.lock)).
 
 If you would rather not edit the MicroPython tree, write a manifest of your own
@@ -109,7 +109,7 @@ On Make ports (unix, windows, mimxrt, samd) point it at the directory that
 cd micropython/ports/samd && make USER_C_MODULES=../../.. BOARD=ADAFRUIT_METRO_M4_EXPRESS
 ```
 
-**Desktop SDL (`usdl2`)** builds automatically on the `unix` and `windows`
+**Desktop SDL (`_sdl2`)** builds automatically on the `unix` and `windows`
 ports. Unix needs `libsdl2-dev`. Windows (MinGW) needs an unpacked
 [SDL2 MinGW development ZIP](https://github.com/libsdl-org/SDL/releases) and
 `SDL2_DEV` pointing at its root (see [`tools/sdl2_dev_env.sh`](tools/sdl2_dev_env.sh)).
@@ -122,23 +122,23 @@ CircuitPython unix: build CircuitPython's unix port with this repository as a
 user C module, `make -C ports/unix USER_C_MODULES=/path/to/displayif` from a
 CircuitPython 11 checkout, or omnipython-builds'
 `./build.py --interpreter circuitpython --port unix --modules displayif`.
-Only `usdl2` builds there; any other CircuitPython port refuses this module,
+Only `_sdl2` builds there; any other CircuitPython port refuses this module,
 because boards there use CircuitPython's own `displayio`.
 
-### First run (unix `usdl2` smoke)
+### First run (unix `_sdl2` smoke)
 
 Once the unix port above is built, prove it imports and can drive SDL2:
 
 ```bash
 ./micropython/ports/unix/build-standard/micropython -c "
-import usdl2
-assert usdl2.SDL_Init(usdl2.SDL_INIT_VIDEO) == 0, usdl2.SDL_GetError()
-win = usdl2.SDL_CreateWindow(
-    'displayif smoke', usdl2.SDL_WINDOWPOS_UNDEFINED, usdl2.SDL_WINDOWPOS_UNDEFINED,
-    320, 240, usdl2.SDL_WINDOW_SHOWN)
-print('usdl2 OK:', win)
-usdl2.SDL_DestroyWindow(win)
-usdl2.SDL_Quit()"
+import _sdl2
+assert _sdl2.SDL_Init(_sdl2.SDL_INIT_VIDEO) == 0, _sdl2.SDL_GetError()
+win = _sdl2.SDL_CreateWindow(
+    'displayif smoke', _sdl2.SDL_WINDOWPOS_UNDEFINED, _sdl2.SDL_WINDOWPOS_UNDEFINED,
+    320, 240, _sdl2.SDL_WINDOW_SHOWN)
+print('_sdl2 OK:', win)
+_sdl2.SDL_DestroyWindow(win)
+_sdl2.SDL_Quit()"
 ```
 
 A live SDL window appears on a desktop session. Headless CI runs the same

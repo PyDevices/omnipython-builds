@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Check that the usdl2 C module and omnipython's usdl2.py offer the same names and values.
+"""Check that the _sdl2 C module and omnipython's _sdl2.py offer the same names and values.
 
-usdl2 comes two ways: this C module, built into desktop MicroPython and
-CircuitPython, and a single ``usdl2.py`` in omnipython's ``utils/`` that runs
+_sdl2 comes two ways: this C module, built into desktop MicroPython and
+CircuitPython, and a single ``_sdl2.py`` in omnipython's ``utils/`` that runs
 on CPython and on a MicroPython without the C module. Code written against one
 must run on the other, so every call and constant one offers, the other offers
 too, and each constant has the same value on both sides. This reads both
@@ -16,9 +16,9 @@ When SDL2's headers are found, from ``sdl2-config --cflags`` or
 against SDL's own value on both sides, since a value both sides get wrong
 together still sends SDL the wrong request.
 
-Run it from the repo root with the path to omnipython's ``usdl2.py``::
+Run it from the repo root with the path to omnipython's ``_sdl2.py``::
 
-    python3 modules/displayif/tools/check_usdl2_sync.py ../omnipython/utils/usdl2.py
+    python3 modules/displayif/tools/check_usdl2_sync.py ../omnipython/utils/_sdl2.py
 
 ``--list c`` or ``--list py`` prints one side's names, one a line, instead.
 """
@@ -31,10 +31,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-USDL2_DIR = Path(__file__).resolve().parent.parent / "src" / "ports" / "desktop" / "usdl2"
+USDL2_DIR = Path(__file__).resolve().parent.parent / "src" / "ports" / "desktop" / "_sdl2"
 #: The module's globals table, and the header whose constants table it includes.
 C_SOURCES = (USDL2_DIR / "usdl2_module_globals.inc", USDL2_DIR / "usdl2.h")
-#: Names usdl2.py defines for itself that aren't part of usdl2: MicroPython's
+#: Names _sdl2.py defines for itself that aren't part of _sdl2: MicroPython's
 #: ``const``, which it defines when it runs on CPython.
 PY_OWN = {"const"}
 
@@ -76,14 +76,14 @@ def _pixelformat(type_, order, layout, bits, bytes_):
     return (1 << 28) | (type_ << 24) | (order << 20) | (layout << 16) | (bits << 8) | bytes_
 
 
-#: The calls usdl2.py makes when it gives a constant its value.
+#: The calls _sdl2.py makes when it gives a constant its value.
 _PY_CALLS = {"const": lambda x: x, "SDL_DEFINE_PIXELFORMAT": _pixelformat}
 _PY_NODES = (ast.Expression, ast.Constant, ast.Name, ast.Load, ast.BinOp, ast.UnaryOp,
              ast.Call, ast.operator, ast.unaryop)
 
 
 def py_values(path: Path) -> dict[str, int | str]:
-    """The value of every constant usdl2.py gives at module level from numbers,
+    """The value of every constant _sdl2.py gives at module level from numbers,
     strings, other constants and ``const()``, following its byte-order branch
     the way it runs on this machine."""
     tree = ast.parse(path.read_text(), filename=str(path))
@@ -152,7 +152,7 @@ def sdl_values(include_dirs) -> dict[str, int]:
 
 
 def py_names(path: Path) -> set[str]:
-    """Every public name usdl2.py defines at module level, on any of its
+    """Every public name _sdl2.py defines at module level, on any of its
     branches, including the calls it binds by name from its tables of SDL
     functions (``_FFI_FUNCS``, ``_CTYPES_FUNCS``)."""
     tree = ast.parse(path.read_text(), filename=str(path))
@@ -189,7 +189,7 @@ def py_names(path: Path) -> set[str]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("usdl2_py", type=Path, help="omnipython's utils/usdl2.py")
+    parser.add_argument("usdl2_py", type=Path, help="omnipython's utils/_sdl2.py")
     parser.add_argument("--list", choices=("c", "py"), help="print one side's names instead of comparing")
     parser.add_argument("--sdl-include", type=Path, action="append",
                         help="a folder holding SDL2's headers (default: from sdl2-config)")
@@ -223,12 +223,12 @@ def main(argv=None) -> int:
                 print(f"{name}: {vals[name]!r} in {side}, but SDL2 gives {sdl[name]!r}")
 
     if only_c or only_py or differ or unread or wrong:
-        print(f"usdl2 out of sync: {len(only_c)} only in C, {len(only_py)} only in usdl2.py, "
+        print(f"_sdl2 out of sync: {len(only_c)} only in C, {len(only_py)} only in _sdl2.py, "
               f"{len(differ)} values differ, {len(unread)} values unread, {len(wrong)} differ from SDL2")
         return 1
     against = f", {len(c_vals.keys() & sdl.keys())} checked against SDL2's headers" if sdl else (
         ", SDL2's headers not found so not checked against them")
-    print(f"usdl2 in sync: {len(c)} names on each side, {len(c_vals)} constant values equal{against}")
+    print(f"_sdl2 in sync: {len(c)} names on each side, {len(c_vals)} constant values equal{against}")
     return 0
 
 

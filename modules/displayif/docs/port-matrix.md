@@ -266,4 +266,4 @@ See [docs/roadmap-notes.md](roadmap-notes.md) for the work-sequence checklist
 
 ---
 
-*Updated 2026-08-29 — Python module `dotclockframebuffer.DotClockFramebuffer` (CP-aligned name); P4 + Qualia bring-up; soft-reset lifecycle; MicroPython native modules plus the CircuitPython `usdl2` desktop path (`apply_cp_patches.sh`).*
+*Updated 2026-08-29 — Python module `dotclockframebuffer.DotClockFramebuffer` (CP-aligned name); P4 + Qualia bring-up; soft-reset lifecycle; MicroPython native modules plus the CircuitPython `_sdl2` desktop path (`apply_cp_patches.sh`).*

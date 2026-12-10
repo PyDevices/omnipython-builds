@@ -9,7 +9,7 @@ Start from a board configuration in [omnipython](https://github.com/PyDevices/om
 then identify the matching interface in [the port matrix](port-matrix.md).
 For example, an ESP32-P4 DSI board needs `mipidsi`, an RGB framebuffer may
 need `dotclockframebuffer`, and a desktop MicroPython application uses
-`usdl2`.
+`_sdl2`.
 
 ## The mental model
 
@@ -35,7 +35,7 @@ displayif backend.
 
 CircuitPython already provides its MCU display interfaces; use its stock
 firmware and the CircuitPython board configs for those targets. The exception
-is desktop `usdl2`, which displayif adds to CircuitPython unix as a user C
+is desktop `_sdl2`, which displayif adds to CircuitPython unix as a user C
 module (`make -C ports/unix USER_C_MODULES=/path/to/displayif`).
 
 For MicroPython Make ports, `USER_C_MODULES` points at the workspace parent

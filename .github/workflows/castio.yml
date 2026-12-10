@@ -1,0 +1,78 @@
+# castio on a PC: its HLS segmenter, playlist and HTTP server compiled against
+# tsmux's muxer, fed tsmux's canned stream, and ffprobe decoding what it
+# served; and its RTSP server fed the same stream, with ffmpeg playing it over
+# TCP and UDP. The encoder task and the Python API need an ESP32-P4.
+name: castio
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/castio/**'
+      - '!modules/castio/*.md'
+      - '!modules/castio/examples/**'
+      - 'modules/tsmux/src/**'
+      - 'modules/tsmux/tests/canned_160x96.h264'
+      - '.github/workflows/castio.yml'
+  pull_request:
+    paths:
+      - 'modules/castio/**'
+      - '!modules/castio/*.md'
+      - '!modules/castio/examples/**'
+      - 'modules/tsmux/src/**'
+      - 'modules/tsmux/tests/canned_160x96.h264'
+      - '.github/workflows/castio.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '20 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Build the HLS test
+        working-directory: modules/castio
+        run: cc -O2 -Wall -Werror -Wno-unused-function -Itests/host -I../tsmux/src -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
+
+      - name: Segments, playlist and HTTP answers (and a planted fault fails)
+        working-directory: modules/castio
+        run: |
+          mkdir -p planted out
+          ! ./test_castio_hls planted --plant
+          ./test_castio_hls out
+
+      - name: ffprobe decodes each segment and the playlist
+        working-directory: modules/castio
+        run: python3 tests/check_castio_hls.py out
+
+      - name: Build the RTSP test, and its planted fault
+        working-directory: modules/castio
+        run: |
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castio_rtsp tests/test_castio_rtsp.c -lm
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT -Itests/host -o test_castio_rtsp_plant tests/test_castio_rtsp.c -lm
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT_AUDIO -Itests/host -o test_castio_rtsp_plant_audio tests/test_castio_rtsp.c -lm
+
+      - name: ffmpeg plays the RTSP server's video and sound over TCP and UDP (and the planted faults fail)
+        working-directory: modules/castio
+        run: |
+          ! timeout 300 python3 tests/check_castio_rtsp.py ./test_castio_rtsp_plant 18555
+          ! timeout 300 python3 tests/check_castio_rtsp.py ./test_castio_rtsp_plant_audio 18556
+          timeout 300 python3 tests/check_castio_rtsp.py ./test_castio_rtsp 18554

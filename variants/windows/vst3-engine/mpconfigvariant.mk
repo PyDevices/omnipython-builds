@@ -1,7 +1,7 @@
 # The mpvst sidecar interpreter on windows: no sockets, no SSL, no
 # FFI (see the unix variant for why; mpconfigvariant.h is where the C side is
 # switched off), the dev variant's ROM text compression,
-# SDL2 for displayif's usdl2, and the engine's own icon.
+# SDL2 for displayif's _sdl2, and the engine's own icon.
 PROG ?= mpvst-engine
 MICROPY_ROM_TEXT_COMPRESSION = 1
 override MICROPY_PY_SOCKET = 0

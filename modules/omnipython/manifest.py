@@ -16,19 +16,28 @@ import os
 
 include("../library.py")
 
-# A board with very little flash can leave some of the omnipython package's
-# members out, as the Audio Kit's variant does:
+# A board with very little flash can leave some of the library's modules out,
+# as the Audio Kit's variant does:
 #   include(".../modules/manifest.py", module_options={"omnipython": {"leave_out": ("hmilink",)}})
-# Each name is a package or module at the top of omnipython. The rest is
-# frozen with the files the package's own manifest names, and a frozen
-# _omip_left_out module names what was left out, for omip.
+# Each name is a module or package as it's imported: one at the top of the
+# omnipython package ("hmilink"), one inside it ("omnipython.mp4mux"), or one
+# inside endpointkit ("endpointkit.providers.lora"). The rest is frozen with
+# the files the package's own manifest names, and a frozen _omip_left_out
+# module names the top-level packages left partial, for omip.
 options.defaults(leave_out=())
-if options.leave_out:
+_gone = set(options.leave_out)
+_libraries = {}  # library package -> the names left out of it
+if _gone:
     _tree = os.environ["OMNIPYTHON_LIBRARY"]
-    _gone = set(options.leave_out)
-    _known = {n.split(".")[0] for n in os.listdir(os.path.join(_tree, "omnipython"))}
-    if not _gone <= _known:
-        raise ValueError("omnipython has no member %s" % ", ".join(sorted(_gone - _known)))
+    for _name in _gone:
+        _parts = _name.split(".")
+        for _library in ("omnipython", _parts[0]):
+            _path = os.path.join(_tree, _library, *_parts)
+            if _library in ("omnipython", "endpointkit") and (os.path.isdir(_path) or os.path.isfile(_path + ".py")):
+                _libraries.setdefault(_library, set()).add(_name)
+                break
+        else:
+            raise ValueError("omnipython has no member %s" % _name)
 
     class _Options:
         opt = 3
@@ -43,9 +52,29 @@ if options.leave_out:
         # freeze all of it a second time.
         base = os.path.join(_tree, name)
 
+        def _within(module_name, left):
+            return module_name == left or module_name.startswith(left + ".")
+
         def _package(member, files=None, opt=None):
-            if member not in gone:
-                package(member, files=files, base_path=base, opt=3)
+            if member in gone:
+                return
+            inside = [g for g in gone if g.startswith(member + ".")]
+            if inside:
+                # A package with something inside it left out: its files,
+                # less those.
+                if files is None:
+                    top = os.path.join(base, member)
+                    files = [
+                        os.path.relpath(os.path.join(folder, f), top).replace(os.sep, "/")
+                        for folder, _, names in os.walk(top)
+                        for f in names
+                        if f.endswith(".py")
+                    ]
+                files = [
+                    f for f in files
+                    if not any(_within(member + "." + f[:-3].replace("/", "."), g) for g in inside)
+                ]
+            package(member, files=files, base_path=base, opt=3)
 
         def _module(member, opt=None):
             if member.split(".")[0] not in gone:
@@ -67,20 +96,23 @@ if options.leave_out:
                 },
             )
 
-    _freeze("omnipython", _gone)
+    _freeze("omnipython", _libraries.get("omnipython", ()))
     _freeze("bledev")
     # omip skips a package the firmware has frozen in, and installs only the
     # modules a partly frozen one lacks: _omip_left_out names the ones left
     # out here on purpose, so omip doesn't fill the filesystem with them.
     include("../left_out.py")
-    module.__self__.omip_left_out(sorted(_gone))
+    module.__self__.omip_left_out(sorted({g.split(".")[0] for g in _gone}))
 else:
     require("omnipython", library="omnipython-lib", opt=3)
     require("bledev", library="omnipython-lib", opt=3)
-# endpointkit, which audiodev's Bluetooth and USB providers and displaydev's
-# endpoints import: without it a board that doesn't build usbhost (whose
-# packages bring it) can't list a Bluetooth speaker under audio out.
-require("endpointkit", library="omnipython-lib", opt=3)
+# endpointkit and its providers, which audiodev's Bluetooth and USB providers
+# and displaydev's endpoints import: without it a board that doesn't build
+# usbhost (whose packages bring it) can't list a Bluetooth speaker under audio out.
+if "endpointkit" in _libraries:
+    _freeze("endpointkit", _libraries["endpointkit"])
+else:
+    require("endpointkit", library="omnipython-lib", opt=3)
 # MIDI ports for a program or app: UART, USB device and host, Bluetooth LE.
 # Frozen where the image has room for them, a flash of 8 MB or more as
 # --flash gives it; a smaller board installs midiports with omip.
@@ -90,7 +122,7 @@ if _flash.endswith("MB") and int(_flash[:-2]) >= 8:
 
 # omnipython-desktop also holds mip.py, micropython.py, pngio.py and mdns.py,
 # which would stand in front of the firmware's own mip and of the C modules
-# of the same names, and the three desktop helpers (usdl2, uwin32,
+# of the same names, and the three desktop helpers (_sdl2, uwin32,
 # frame_recorder) that only the desktop board config freezes. So only its
 # packages' files are taken, from the library tree.
 #

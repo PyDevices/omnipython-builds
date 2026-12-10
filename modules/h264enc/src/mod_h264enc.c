@@ -14,7 +14,7 @@
 // larger than the frame; esp_h264 encodes it. Limited-range BT.601, which is
 // what an H.264 decoder assumes when the stream says nothing.
 //
-// The same session is available to C (h264enc.h): castif's cast task encodes
+// The same session is available to C (h264enc.h): castio's cast task encodes
 // through it on core 0. The P4 has one encoder, so one session at a time; a
 // second open gets "busy" and the first carries on.
 //
@@ -49,7 +49,7 @@
 
 #include "h264enc.h"
 
-// The colour conversion is ppa's (modules/ppa/src/ppa_mod.h): declared here,
+// The colour conversion is ppa's (modules/pixelops/src/ppa_mod.h): declared here,
 // weak, so h264enc builds without ppa and h264enc_open() says it's missing.
 typedef struct ppa_mod_client ppa_mod_client_t;
 typedef struct {
@@ -553,7 +553,7 @@ static mp_obj_t h264enc_encoder_encode(mp_obj_t self_in, mp_obj_t frame) {
     // The PPA and the encoder are hardware waits: let other threads run, so
     // an encoder on a background thread (an HLS display, say) doesn't stall
     // the app drawing in the foreground. The frame is read as it stands,
-    // which is how castif reads a panel too.
+    // which is how castio reads a panel too.
     MP_THREAD_GIL_EXIT();
     int err = h264enc_encode(s, buf.buf, &data, &len, &idr);
     MP_THREAD_GIL_ENTER();

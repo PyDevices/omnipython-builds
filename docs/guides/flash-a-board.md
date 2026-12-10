@@ -61,11 +61,11 @@ add USB interfaces at run time with `machine.USBDevice`, such as a MIDI device
 with micropython-lib's `usb-device-midi`. The port starts as the REPL's serial
 port alone, with no `/flash` drive, and Windows gives the serial port a new COM
 number the first time. To get a drive, present one from code with
-`usb.device.msc`, which the ROMFS carries:
+`usbdev.device.msc`, which the ROMFS carries:
 
 ```python
 import usb.device, vfs
-from usb.device.msc import MSCInterface, RAMBlockDev
+from usbdev.device.msc import MSCInterface, RAMBlockDev
 
 disk = RAMBlockDev(1024)  # 512 KB of RAM; any block device works
 vfs.VfsFat.mkfs(disk)

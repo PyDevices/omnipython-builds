@@ -66,12 +66,12 @@ CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM=6
 #
 # Camera sensors (esp_cam_sensor)
 #
-# Every MIPI-CSI sensor driver esp_cam_sensor has, for cameraif, so any camera
-# on the CSI connector is found: the same settings as cameraif's
+# Every MIPI-CSI sensor driver esp_cam_sensor has, for cameraio, so any camera
+# on the CSI connector is found: the same settings as cameraio's
 # sdkconfig.esp32p4, which its tests/check_sensor_configs.py keeps in step.
 # Each driver needs both options: without CONFIG_CAMERA_<chip> the driver isn't
 # compiled, and without its AUTO_DETECT option the link drops its probe. Either
-# way cameraif finds no sensor. Builds without cameraif don't have
+# way cameraio finds no sensor. Builds without cameraio don't have
 # esp_cam_sensor, and ignore them.
 #
 # The OV5647 (the Waveshare boards' camera, the Raspberry Pi Camera (B) among
@@ -88,7 +88,7 @@ CONFIG_CAMERA_OV5647_MIPI_RAW10_1920X1080_30FPS=y
 CONFIG_CAMERA_OV5647_MIPI_RAW10_1280X960_BINNING_45FPS=y
 CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW8_800X800_50FPS=y
 
-# The Bayer sensors: cameraif streams these through the P4's ISP. The OV2710
+# The Bayer sensors: cameraio streams these through the P4's ISP. The OV2710
 # is the ESP32-P4-EYE's.
 CONFIG_CAMERA_ARDUCAM_IMX500=y
 CONFIG_CAMERA_ARDUCAM_IMX500_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
@@ -226,7 +226,7 @@ CONFIG_CAMERA_STI2250_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
 CONFIG_CAMERA_STI2250_MIPI_RAW8_800X600_50FPS=y
 
 # Sensors that send YUV or RGB rather than Bayer, and the two HDMI-to-CSI
-# bridges. cameraif finds and names them, then says it can't stream them: the
+# bridges. cameraio finds and names them, then says it can't stream them: the
 # P4's ISP takes only Bayer input.
 CONFIG_CAMERA_GC2145=y
 CONFIG_CAMERA_GC2145_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
@@ -265,7 +265,7 @@ CONFIG_CAMERA_TC358743_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
 CONFIG_CAMERA_TC358743_MIPI_RGB888_1920X1080_30FPS=y
 CONFIG_CAMERA_TC358743_MIPI_YUV422_1920X1080_30FPS=y
 
-# The sensor's clock. cameraif drives it itself when Camera(xclk=pin) is given,
+# The sensor's clock. cameraio drives it itself when Camera(xclk=pin) is given,
 # because the sensor drivers leave it to the caller: the router on the P4 first,
 # which divides 480 MHz, so 24 MHz on the ESP32-P4-EYE, and LEDC for a
 # frequency the router can't make.

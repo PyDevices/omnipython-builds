@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Read a hosted keyboard's key events through usb.host.hid for a while.
+# Read a hosted keyboard's key events through usbdev.host.hid for a while.
 import time
 
 import usb.core
-from usb.host.hid import Device, KEYBOARD, _interfaces
+from usbdev.host.hid import Device, KEYBOARD, _interfaces
 
 
 def run(seconds=6, vid=0x303A, boot=True):

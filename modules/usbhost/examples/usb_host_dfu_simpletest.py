@@ -4,13 +4,13 @@
 """Read the start of a board's flash through its DFU bootloader.
 
 The board is the USB host and the other board its device, waiting in its DFU
-bootloader. ``usb.host.dfu`` reads the flash a block at a time. The program
+bootloader. ``usbdev.host.dfu`` reads the flash a block at a time. The program
 reads 4 KB from the start of the application and prints its SHA-256 and the
 first bytes, so you can compare them with the firmware file the other board
 was flashed with. It only reads: nothing is downloaded or erased.
 
 Needs: a board with USB host support (firmware built with usbhost), the
-``usb-host-dfu`` package, and a board in its DFU bootloader in the host port.
+``usbdev-host-dfu`` package, and a board in its DFU bootloader in the host port.
 An Arduino GIGA R1 enters it when you double-tap its reset button. Behind a
 hub on an ESP32-P4, leave ``FULL_SPEED = True``: the bootloader is a
 full-speed device, and the P4's high-speed port can't reach one through a hub.
@@ -24,7 +24,7 @@ board stays in its bootloader afterwards: reset it to run its program again.
 
 Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
 v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with
-``usb-host-dfu`` copied onto the board, reading an Arduino GIGA R1 WiFi: the
+``usbdev-host-dfu`` copied onto the board, reading an Arduino GIGA R1 WiFi: the
 hash matched the first 4 KB of the firmware file the GIGA was flashed from.
 """
 
@@ -32,7 +32,7 @@ import hashlib
 import time
 
 import usb.core
-from usb.host.dfu import Dfu
+from usbdev.host.dfu import Dfu
 
 # Change these to match your setup.
 FULL_SPEED = True

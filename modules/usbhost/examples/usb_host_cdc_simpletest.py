@@ -28,7 +28,7 @@ interface took the 25 bytes and sent nothing back, as a phone does.
 import time
 
 import usb.core
-from usb.host.cdc import Serial
+from usbdev.host.cdc import Serial
 
 # Change these to match your setup.
 BAUDRATE = 115200

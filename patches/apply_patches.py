@@ -7,7 +7,7 @@
 
 The checkout is moved to the micropython commit in DEPENDENCIES.lock, then gets every patch in
 patches/micropython/ and every module's own MicroPython patches (the *.patch
-files directly inside modules/<name>/patches/, today cameraif's),
+files directly inside modules/<name>/patches/, today cameraio's),
 all applied once and recorded as one local commit. That commit's body names
 the series it was made from, so a tree prepared before a patch changed is
 caught instead of silently built.

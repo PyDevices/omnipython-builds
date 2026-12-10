@@ -11,7 +11,7 @@
 // RGB565 is native-order (what JpegDecoder.decode() writes) unless swap=True,
 // for the byte-swapped order many SPI displays keep.
 //
-// Other C modules encode through jpegio_encode() (jpegio.h): cameraif's
+// Other C modules encode through jpegio_encode() (jpegio.h): cameraio's
 // capture_jpeg() is one.
 
 #include <string.h>

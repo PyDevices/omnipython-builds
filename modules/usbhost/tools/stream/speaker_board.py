@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Board half of the sound-card stream check: bring up usb-device-audio's
+# Board half of the sound-card stream check: bring up usbdev-device-audio's
 # speaker beside the console, then drain its ring for a while and report what
 # arrived. Driven over a held REPL (tools/stream/speaker_check.py).
 import time
 
 import usb.device
-from usb.device.audio import SpeakerInterface
+from usbdev.device.audio import SpeakerInterface
 
 spk = None
 

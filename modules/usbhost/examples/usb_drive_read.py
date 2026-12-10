@@ -38,7 +38,7 @@ import time
 
 import usb.core
 import vfs
-from usb.host.msc import Drive
+from usbdev.host.msc import Drive
 
 # Change these to match your setup.
 FILE = None             # a name in the top folder, or None for the largest

@@ -76,7 +76,7 @@ Stubs under `src/ports/common/notimpl/` and ctor-raise stubs stay stubs (no hard
 | `mipidsi` | `mipidsi` | [`src/ports/esp32/mod_mipidsi.c`](../src/ports/esp32/mod_mipidsi.c), [`src/ports/mimxrt/mod_mipidsi.c`](../src/ports/mimxrt/mod_mipidsi.c) (+ `mimxrt1176_dsi_display.*`) | FBDisplay |
 | `rgbmatrix` | `rgbmatrix` | [`src/ports/common/rgbmatrix/mod_rgbmatrix.c`](../src/ports/common/rgbmatrix/mod_rgbmatrix.c) (+ per-port `rgbmatrix_pm.c`) | FBDisplay |
 
-**Out of scope:** MCU CircuitPython bindings (stock CP display stack); changing omnipython board configs to avoid re-init. Desktop `usdl2` is the CP exception (unix).
+**Out of scope:** MCU CircuitPython bindings (stock CP display stack); changing omnipython board configs to avoid re-init. Desktop `_sdl2` is the CP exception (unix).
 
 ---
 
@@ -95,9 +95,9 @@ Verify with grep if unsure (`displayif_register_soft_reset`, `*_host_teardown`).
 | `mipidsi` esp32 | Bus + Display | yes | yes | `esp_lcd_del_dsi_bus` + LDO + SPIRAM FB; P4-proven |
 | `mipidsi` mimxrt | Bus + Display | yes | yes | Wires `*_bus_deinit` / `*_display_stop` |
 | `rgbmatrix` | yes | yes | yes (Protomatter) | PM core in BSS; bitbang path has no host IRQs |
-| `usdl2` desktop | via `SDL_Quit` | n/a (module) | yes | Stops SDL timers (`malloc` entries), `SDL_Quit`; MP unix/windows + CP unix |
+| `_sdl2` desktop | via `SDL_Quit` | n/a (module) | yes | Stops SDL timers (`malloc` entries), `SDL_Quit`; MP unix/windows + CP unix |
 
-Shared: [`src/include/displayif/soft_reset.h`](../src/include/displayif/soft_reset.h) + [`src/ports/common/soft_reset.c`](../src/ports/common/soft_reset.c) (`--wrap=gc_sweep_all` primary; `--wrap=mp_deinit` idempotent second pass). ESP32 also implements `displayif_port_pre_gc_sweep()` to stop `machine.Timer` before the sweep. When initialized LVGL is linked, the common pre-GC path weakly checks `lv_is_initialized()` and calls `lv_deinit()` after timers stop and before display hardware teardown, while LVGL's GC-backed global root is still valid. Desktop `usdl2` links the same wraps from `src/ports/desktop/usdl2/micropython.mk`, on MicroPython and CircuitPython alike.
+Shared: [`src/include/displayif/soft_reset.h`](../src/include/displayif/soft_reset.h) + [`src/ports/common/soft_reset.c`](../src/ports/common/soft_reset.c) (`--wrap=gc_sweep_all` primary; `--wrap=mp_deinit` idempotent second pass). ESP32 also implements `displayif_port_pre_gc_sweep()` to stop `machine.Timer` before the sweep. When initialized LVGL is linked, the common pre-GC path weakly checks `lv_is_initialized()` and calls `lv_deinit()` after timers stop and before display hardware teardown, while LVGL's GC-backed global root is still valid. Desktop `_sdl2` links the same wraps from `src/ports/desktop/usdl2/micropython.mk`, on MicroPython and CircuitPython alike.
 
 ---
 

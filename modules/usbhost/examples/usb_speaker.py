@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Play a tone through a USB speaker on the host port.
 
-``usb.host.audio.Speaker`` opens the stream, and you write PCM to it a whole
+``usbdev.host.audio.Speaker`` opens the stream, and you write PCM to it a whole
 frame at a time. A commercial USB audio interface, a headset, or a board
 running ``usb_soundcard.py`` all look the same. Success is a 440 Hz tone from
 the speaker. A computer hosting that board works too, because standard
@@ -32,7 +32,7 @@ import math
 import time
 
 import usb.core
-from usb.host.audio import Speaker
+from usbdev.host.audio import Speaker
 
 
 def find_speaker(timeout_ms=15000):

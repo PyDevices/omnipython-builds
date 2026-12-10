@@ -1,4 +1,4 @@
-# displayif on the unix port: every qstr reachable on every port that compiles it, usdl2 in step with omnipython's usdl2.py, usdl2 opens a window headless and passes its smoke test, the lifecycle API, and the packed fill in C. (These checks moved here with displayif from its own repository, 2026-10-19.)
+# displayif on the unix port: every qstr reachable on every port that compiles it, _sdl2 in step with omnipython's _sdl2.py, _sdl2 opens a window headless and passes its smoke test, the lifecycle API, and the packed fill in C. (These checks moved here with displayif from its own repository, 2026-10-19.)
 name: displayif
 
 on:
@@ -47,14 +47,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Every qstr is reachable on every port that compiles it
         run: python3 modules/displayif/tools/check_qstr_reachability.py
-      # usdl2 is also a single usdl2.py in omnipython, for CPython: code
+      # _sdl2 is also a single _sdl2.py in omnipython, for CPython: code
       # written against one runs on the other only while both offer the same
       # calls and constants. The weekly run catches a change on that side.
       - uses: actions/checkout@v7
         with:
           repository: PyDevices/omnipython
           path: omnipython
-          sparse-checkout: utils/usdl2.py
+          sparse-checkout: utils/_sdl2.py
           sparse-checkout-cone-mode: false
       - name: The packed framebuffer fill, every depth
         working-directory: modules/displayif
@@ -65,24 +65,24 @@ jobs:
           sudo apt-get install -y libsdl2-dev libffi-dev pkg-config
       # After SDL2's headers are in, so each constant is also checked against
       # SDL's own value.
-      - name: usdl2's C module and omnipython's usdl2.py offer the same names and values
-        run: python3 modules/displayif/tools/check_usdl2_sync.py omnipython/utils/usdl2.py
+      - name: _sdl2's C module and omnipython's _sdl2.py offer the same names and values
+        run: python3 modules/displayif/tools/check_usdl2_sync.py omnipython/utils/_sdl2.py
       - name: Build the unix port with displayif
         run: python3 build_mp.py --port unix --modules displayif
-      - name: Smoke the result (usdl2 import + window init, headless)
+      - name: Smoke the result (_sdl2 import + window init, headless)
         env:
           SDL_VIDEODRIVER: dummy
         run: |
           ./builds/unix/standard/micropython -c "
-          import usdl2
-          assert usdl2.SDL_Init(usdl2.SDL_INIT_VIDEO) == 0, usdl2.SDL_GetError()
-          win = usdl2.SDL_CreateWindow(
-              'displayif smoke', usdl2.SDL_WINDOWPOS_UNDEFINED, usdl2.SDL_WINDOWPOS_UNDEFINED,
-              320, 240, usdl2.SDL_WINDOW_SHOWN)
-          assert win, usdl2.SDL_GetError()
-          print('displayif OK: usdl2 window created:', win)
-          usdl2.SDL_DestroyWindow(win)
-          usdl2.SDL_Quit()"
+          import _sdl2
+          assert _sdl2.SDL_Init(_sdl2.SDL_INIT_VIDEO) == 0, _sdl2.SDL_GetError()
+          win = _sdl2.SDL_CreateWindow(
+              'displayif smoke', _sdl2.SDL_WINDOWPOS_UNDEFINED, _sdl2.SDL_WINDOWPOS_UNDEFINED,
+              320, 240, _sdl2.SDL_WINDOW_SHOWN)
+          assert win, _sdl2.SDL_GetError()
+          print('displayif OK: _sdl2 window created:', win)
+          _sdl2.SDL_DestroyWindow(win)
+          _sdl2.SDL_Quit()"
       - name: tools/test_usdl2.py under the built interpreter (calls, events, timers, blend modes, a virtual joystick)
         env:
           SDL_VIDEODRIVER: dummy

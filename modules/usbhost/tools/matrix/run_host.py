@@ -18,7 +18,7 @@ itself (``--no-put`` skips that). The checks, in order:
 - enumerate: every device on the port listed with its strings, each
   configuration descriptor sound (``desc_check.py``), and the classes
   ``--expect`` names present (a flash drive and a keyboard by default);
-- msc: the flash drive mounted through ``usb.host.msc``, a 16 KB file
+- msc: the flash drive mounted through ``usbdev.host.msc``, a 16 KB file
   written, read back identical and removed (``msc_mount_check.py``);
 - hid: a real keyboard switched to boot protocol and read back, its LEDs
   set, and ten reads with nobody typing each timing out cleanly;
@@ -29,17 +29,17 @@ itself (``--no-put`` skips that). The checks, in order:
   serial port, ``cdc 42`` read back (``cdc_check.py``);
 - midi: 200 note-ons through the peer's MIDI echo (``matrix_board.py``),
   all back and in order;
-- audio: 3 s of 440 Hz into the peer's ``usb-device-audio`` speaker
+- audio: 3 s of 440 Hz into the peer's ``usbdev-device-audio`` speaker
   (``examples/usb_soundcard.py``), all of it taken, no bus errors;
-- video: 3 s from the peer's ``usb-device-video`` camera
+- video: 3 s from the peer's ``usbdev-device-video`` camera
   (``examples/usb_webcam.py``), at least 5 frames a second, the last MJPEG
   frame decoded at the size negotiated.
 
 A peer is a MicroPython board whose device port is on the host's port (the
 DEV-KIT's H2 on LCD-4.3 #1's hub) and whose console is ``--peer``. It needs
 micropython-lib's usb-device-cdc and -midi, ``usb_hid``, ``adafruit_hid``,
-``midiports``, and for audio and video usbhost's ``usb-device-audio`` and
-``usb-device-video`` with a firmware that streams; the runner copies the
+``midiports``, and for audio and video usbhost's ``usbdev-device-audio`` and
+``usbdev-device-video`` with a firmware that streams; the runner copies the
 scripts it runs. The runner never touches a board on the port (Espressif's
 VID) unless it is the peer.
 
@@ -81,8 +81,8 @@ WHAT_PEER = {
     "hid_typed": "a peer board typing through usb_hid",
     "cdc": "a peer board's REPL on its USB serial port",
     "midi": "a peer board running the MIDI echo",
-    "audio": "a peer board presenting usb-device-audio",
-    "video": "a peer board presenting usb-device-video",
+    "audio": "a peer board presenting usbdev-device-audio",
+    "video": "a peer board presenting usbdev-device-video",
 }
 CLASS_CODES = {"msc": 0x08, "hid": 0x03, "cdc": 0x02, "midi": 0x01, "audio": 0x01, "video": 0x0E}
 HOST_FILES = [os.path.join(HERE, "host_board.py")] + [
