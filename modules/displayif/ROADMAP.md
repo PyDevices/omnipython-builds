@@ -17,5 +17,15 @@ letting a drawing layer work with the panel's own memory rather than around it.
 - mimxrt `i80bus`: a board config in omnipython, and an optional DMA path for
   bulk transfers.
 
+## Stock MicroPython
+
+- Cleanup at soft reset through finalisers and root pointers, the way
+  MicroPython's own modules do it, instead of wrapping `gc_sweep_all` and
+  `mp_deinit` at link time, so displayif builds into an unpatched MicroPython.
+- A bus a port can't drive is simply absent: `import qspibus` fails there, as
+  MicroPython's own modules do, instead of giving a class that raises when you
+  build it. Code that caught the constructor's error checks the import instead.
+- `qspibus` proven with a panel on a board, or retired.
+
 Bugs, and things you need that don't work yet, go to
 [issues](https://github.com/PyDevices/omnipython-builds/issues).

@@ -21,6 +21,24 @@ or missing for you, open an
 - **About 9 MB more PSRAM on the ESP32-P4.** P4 firmware runs from PSRAM so a
   flash write can't stop the sound; letting the flash suspend its erase instead,
   as the ESP32-S3 builds do, would keep the sound going and free that PSRAM.
+- **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
+  an LVGL image has no use for it; code that imports it installs it first.
+- **Python in a ROMFS partition.** ESP32 and RP2 images get one sized for their
+  flash and their Python moves there, so the app partition holds only C.
+- **Board folders in MicroPython's shape.** Each product gets a folder you can
+  pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
+- **Release names that last.** Sets tagged `firmware-<version>`, files named
+  `omnipython-<version>-<product>.bin`, each built on a tagged MicroPython
+  release. Links to today's `staged-` sets don't carry over.
+
+## Native modules
+
+- **More modules as native `.mpy` files.** tsmux, jpegio's decoder, ttfio and
+  svgio install with mip, by architecture, on stock MicroPython, all built
+  from one shared native-module kit.
+- **Our C modules in your own MicroPython.** A top-level `micropython.cmake`, a
+  guide for `USER_C_MODULES`, and CI that builds each module against an
+  unpatched tagged MicroPython.
 
 ## Watching a board
 
