@@ -13,8 +13,7 @@ letting a drawing layer work with the panel's own memory rather than around it.
 
 ## Ports
 
-- Hardware runs still to do: RK043 (mimxrt eLCDIF), RT1170 DSI, and a long
-  Pico DVI soak on a full panel.
+- Hardware runs still to do: RK043 (mimxrt eLCDIF), RT1170 DSI.
 - mimxrt `i80bus`: a board config in omnipython, and an optional DMA path for
   bulk transfers.
 

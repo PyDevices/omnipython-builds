@@ -11,9 +11,9 @@ Several `omnipython` MicroPython `board_config.py` files raise `NotImplementedEr
 **No Python re-export layer in this repo.** Native C modules register directly.
 Parallel RGB on MicroPython is **`import dotclockframebuffer` → `dotclockframebuffer.DotClockFramebuffer`**,
 matching CircuitPython’s module name. Other interfaces keep their own module
-names (`mipidsi`, `i80bus`, `picodvi`, …).
+names (`mipidsi`, `i80bus`, …).
 
-**CircuitPython:** displayif does **not** ship CP bindings. CircuitPython already provides `dotclockframebuffer`, `mipidsi`, `paralleldisplaybus`, `picodvi`, etc. — use those for CP board configs under `omnipython/board_configs/cp/`.
+**CircuitPython:** displayif does **not** ship CP bindings. CircuitPython already provides `dotclockframebuffer`, `mipidsi`, `paralleldisplaybus`, etc. — use those for CP board configs under `omnipython/board_configs/cp/`.
 
 ---
 
@@ -29,7 +29,6 @@ names (`mipidsi`, `i80bus`, `picodvi`, …).
 | `src/ports/esp32` | `mipidsi` | **FBDisplay** | ESP32-P4 MIPI DSI |
 | `src/ports/esp32` / `mimxrt` / `samd` / `rp2` | `rgbmatrix` | **FBDisplay** | Protomatter backends |
 | [`src/ports/rp2`](../src/ports/rp2) | `i80bus` | bus driver | PIO+DMA |
-| `src/ports/rp2` | `picodvi` | **FBDisplay** | RP2040 PIO / RP2350 HSTX |
 | [`src/ports/mimxrt`](../src/ports/mimxrt) | `dotclockframebuffer` | **FBDisplay** | eLCDIF on MIMXRT1062 |
 | `src/ports/mimxrt` | `mipidsi` | **FBDisplay** | MIPI DSI on MIMXRT1176 |
 | `src/ports/mimxrt` | `i80bus` | bus driver | FlexIO MCULCD 8080 on MIMXRT1062 |
@@ -100,11 +99,6 @@ make USER_C_MODULES=../../.. BOARD=MIMXRT1170_EVK    # MIMXRT1176 — mipidsi
 object, and keeps MicroPython SPI extras (`id`, `sck`/`mosi`/`miso`, `bits`, `lsb_first`, `soft`)
 alongside CircuitPython `FourWire` pin names (`command`, `chip_select`, `reset`).
 
-`picodvi.Framebuffer` is **implemented** for both chips: **RP2040** uses the vendored
-[PicoDVI libdvi](https://github.com/Wren6991/PicoDVI) (BSD-3-Clause; PIO TMDS serialiser, core1
-scanline callback), **RP2350** uses the HSTX hardware serialiser ([`picodvi_rp2350.c`](../src/ports/rp2/picodvi_rp2350.c)). Exposes
-buffer protocol + `refresh()` for **FBDisplay**.
-
 `i80bus` uses a **PIO state machine** (8 consecutive data pins, WR on side-set) with **DMA** for
 bulk `send()` transfers. Kwargs match CircuitPython `ParallelBus`; `frequency` (default 30 MHz)
 is wired into the PIO clock divider. Optional `read` is accepted for CP signature parity but
@@ -114,14 +108,14 @@ unused (write-only path); **mimxrt** wires `read` into FlexIO `RDPinIndex`.
 
 Stub modules (`dotclockframebuffer`, `mipidsi`) import on all boards but raise
 `NotImplementedError` from the constructor — **RP2350 has no MIPI DSI host** (see
-[RP2350 / MIPI DSI](#rp2350--mipi-dsi) above); use `picodvi` or SPI/I80 buses instead.
+[RP2350 / MIPI DSI](#rp2350--mipi-dsi) above); use SPI/I80 buses instead.
 
 **Build** (CMake port, `USER_C_MODULES` points at this repo):
 
 ```bash
 cd micropython/ports/rp2
-make BOARD=RPI_PICO USER_C_MODULES=../../../displayif       # RP2040 — picodvi (PIO/libdvi)
-make BOARD=RPI_PICO2_W USER_C_MODULES=../../../displayif    # RP2350 — picodvi (HSTX)
+make BOARD=RPI_PICO USER_C_MODULES=../../../displayif       # RP2040
+make BOARD=RPI_PICO2_W USER_C_MODULES=../../../displayif    # RP2350
 ```
 
 MicroPython's rp2 port needs `picotool` for UF2 output — fetch a prebuilt binary from
@@ -191,7 +185,6 @@ These configs import displayif modules when firmware is built with the matching 
 | `fbdisplay/mimxrt1170_evk_waveshare_5dsi` | `mipidsi` |
 | `fbdisplay/esp32-p4-wifi6-touch-lcd-4b` | `mipidsi` |
 | `fbdisplay/arduino-giga-display-shield` | `mipidsi` |
-| `fbdisplay/pico2_dvi_sock_640x480` | `picodvi` |
 | `fbdisplay/t-rgb_480` | `dotclockframebuffer` |
 | parallel RGB `fbdisplay/*` (MP) | `dotclockframebuffer` |
 
@@ -201,7 +194,7 @@ CP siblings live under [`board_configs/cp/fbdisplay/`](https://github.com/PyDevi
 
 ## RP2350 / MIPI DSI
 
-**RP2350 has no MIPI DSI host.** The chip provides **HSTX** (high-speed serial transmit) for DVI/TMDS — used by displayif `picodvi` and CircuitPython `picodvi`. CircuitPython’s `mipidsi` module is enabled only on SoCs with a DSI PHY (e.g. **ESP32-P4**, M5Stack Tab5) — not on Raspberry Pi Pico 2 / RP2350 boards.
+**RP2350 has no MIPI DSI host.** CircuitPython’s `mipidsi` module is enabled only on SoCs with a DSI PHY (e.g. **ESP32-P4**, M5Stack Tab5) — not on Raspberry Pi Pico 2 / RP2350 boards.
 
 TFT_eSPI and similar Arduino stacks on RP2040/RP2350 use **SPI** or **8-bit parallel (I80)** bit-bang/PIO, not MIPI DSI. For DSI panels you need a bridge chip (e.g. TC358762 on MIMXRT1170) or a SoC with native DSI (ESP32-P4).
 
@@ -234,7 +227,7 @@ displayif/
 │       ├── mimxrt/      # rgbmatrix; eLCDIF dotclockframebuffer; RT1176 mipidsi; FlexIO i80bus
 │       ├── samd/        # rgbmatrix; GPIO i80bus (SAMD51); stubs
 │       ├── stm32/       # H747/H757 mipidsi; stubs
-│       └── rp2/         # rgbmatrix; i80bus PIO+DMA; picodvi
+│       └── rp2/         # rgbmatrix; i80bus PIO+DMA
 ├── docs/                # markdown (port notes under docs/ports/)
 ├── tests/               # unit tests only
 └── tools/               # developer / smoke tests

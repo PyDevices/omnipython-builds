@@ -3,16 +3,10 @@
 //
 //   cc -I src/include -o /tmp/t tests/test_fb_fill_packed.c && /tmp/t
 //
-// Why a C test and not a board: `picodvi.Framebuffer` is the one framebuffer
-// backend here that is not fixed at 16bpp -- `color_depth` is 1, 2, 4, 8, 16
-// or 32 -- so its fill needs partial-byte masking at the left and right edges
-// that none of the other five has to think about (displayif#34). That masking
-// is arithmetic, it is where this will be wrong if it is wrong, and it does
-// not need a DVI monitor to check.
-//
-// What it does NOT prove is on the issue and in the header: that the LOW bits
-// of a byte are the LEFT pixel. That is read off the RP2350 scanout and is
-// owed a look at a real screen.
+// Why a C test and not a board: below a byte a pixel, a fill needs partial-byte
+// masking at the left and right edges that the 16bpp fill never has to think
+// about. That masking is arithmetic, it is where this will be wrong if it is
+// wrong, and it does not need a display to check.
 //
 // The reference is deliberately stupid -- one pixel at a time, no cleverness
 // to share a bug with the thing under test -- and the canary bytes around
@@ -95,7 +89,7 @@ int main(void) {
     int cases = 0;
     for (size_t d = 0; d < sizeof(depths) / sizeof(depths[0]); d++) {
         const int bpp = depths[d];
-        // One row, rounded up to a word, exactly as picodvi sizes its pitch.
+        // One row, rounded up to a word, as a framebuffer sizes its pitch.
         const size_t row_bytes = ((size_t)WIDTH * bpp + 7) / 8;
         const size_t stride = ((row_bytes + 3) / 4) * 4;
         const uint32_t colour = bpp >= 16 ? 0xF81F3C7Au : 0xFFFFFFFFu;

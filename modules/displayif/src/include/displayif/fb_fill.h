@@ -38,27 +38,14 @@ static inline void displayif_fb_fill_rect16(uint8_t *buf, size_t row_stride,
 }
 
 // Fill w x h pixels at (x, y) in a buffer of `bpp` bits per pixel, where bpp
-// may be smaller than a byte, or 24 (RGB888, which mipidsi's framebuffer can be). For `picodvi.Framebuffer`, the one backend here
-// that is not fixed at 16bpp: its `color_depth` is 1, 2, 4, 8, 16 or 32 and
-// defaults to 8 (displayif#34). Everything else should use the 16bpp fill
-// above, which is this one's fast path written out.
+// may be smaller than a byte, or 24 (RGB888, which mipidsi's framebuffer can be).
+// Everything that is 16bpp should use the fill above, which is this one's fast
+// path written out.
 //
-// --- which end of the byte is the LEFT pixel ------------------------------
-//
-// LSB first: the pixel at x=0 of a byte lives in its LOW bits. That is not a
-// choice, it is read off the scanout. On RP2350 the HSTX command expander
-// pops pixels out of a 32-bit word by SHIFTING IT RIGHT --
-// `hstx_ctrl_hw->expand_shift`'s `ENC_SHIFT` is `color_depth` bits per pixel
-// and the shift register empties from the bottom -- so the first pixel on the
-// wire is the low bits, and the framebuffer is little-endian words, so byte 0
-// of a word holds the leftmost pixels.
-//
-// Getting this backwards does not crash and does not look like a bug in this
-// function: a fill comes out mirrored within each byte, which at 1bpp is a
-// four-pixel stagger along an edge and at 4bpp is two swapped pixels. Nobody
-// reading a screenshot would call that a fill_rect defect. It is stated here,
-// once, so that the board bring-up has something to check rather than
-// something to discover.
+// Below one byte a pixel, the order is LSB first: the pixel at x=0 of a byte
+// lives in its LOW bits. A fill that gets this backwards does not crash; it
+// comes out mirrored within each byte, which at 1bpp is a four-pixel stagger
+// along an edge and at 4bpp is two swapped pixels.
 //
 // The partial bytes at the two ends are the whole difficulty: a rectangle
 // whose left or right edge falls inside a byte must not touch the pixels
