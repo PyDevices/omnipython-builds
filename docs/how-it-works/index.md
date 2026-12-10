@@ -104,10 +104,12 @@ desktop variant because that one builds.
 
 - [How a CircuitPython build differs](circuitpython.md)
 - [How esp-vision's modules are built](esp-vision.md)
+- [Where each MicroPython patch belongs](micropython-patches.md)
 
 ```{toctree}
 :hidden:
 
 circuitpython
 esp-vision
+micropython-patches
 ```
