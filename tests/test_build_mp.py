@@ -808,7 +808,7 @@ class LibraryPackages(unittest.TestCase):
     def test_a_module_is_a_module_and_never_asks_the_library(self):
         with tempfile.TemporaryDirectory() as tmp:
             modules = self.modules_dir(tmp, "displayif", "palettes")
-            lib = self.FakeLibrary({"palettes", "appkit"})
+            lib = self.FakeLibrary({"palettes", "applibs"})
             spec, dirs, packages = build_mp.resolve_modules("displayif,palettes", lib)
             self.assertEqual((spec, dirs, packages), ("displayif,palettes", [modules / "displayif", modules / "palettes"], []))
             self.assertEqual(lib.asked, 0)
@@ -816,26 +816,26 @@ class LibraryPackages(unittest.TestCase):
     def test_a_name_that_is_no_module_but_a_library_package_is_required_from_the_library(self):
         with tempfile.TemporaryDirectory() as tmp:
             modules = self.modules_dir(tmp, "displayif")
-            lib = self.FakeLibrary({"appkit", "esp32-s3-touch-lcd-7"})
-            spec, dirs, packages = build_mp.resolve_modules("displayif,appkit,esp32-s3-touch-lcd-7", lib)
-            self.assertEqual(spec, "displayif,appkit,esp32-s3-touch-lcd-7")
+            lib = self.FakeLibrary({"applibs", "esp32-s3-touch-lcd-7"})
+            spec, dirs, packages = build_mp.resolve_modules("displayif,applibs,esp32-s3-touch-lcd-7", lib)
+            self.assertEqual(spec, "displayif,applibs,esp32-s3-touch-lcd-7")
             self.assertEqual(dirs, [modules / "displayif"])
-            self.assertEqual(packages, ["appkit", "esp32-s3-touch-lcd-7"])
+            self.assertEqual(packages, ["applibs", "esp32-s3-touch-lcd-7"])
 
     def test_a_name_in_neither_is_refused_and_lists_both(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.modules_dir(tmp, "displayif")
             with self.assertRaises(SystemExit) as cm:
-                build_mp.resolve_modules("nosuch", self.FakeLibrary({"appkit"}))
+                build_mp.resolve_modules("nosuch", self.FakeLibrary({"applibs"}))
             self.assertIn("no module 'nosuch'", str(cm.exception))
             self.assertIn("displayif", str(cm.exception))
-            self.assertIn("appkit", str(cm.exception))
+            self.assertIn("applibs", str(cm.exception))
 
     def test_all_stays_every_module_but_the_opt_in_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             modules = self.modules_dir(tmp, "all", "a", "b", "optional")
             (modules / "optional" / "OPT_IN").write_text("why\n")
-            _spec, dirs, packages = build_mp.resolve_modules("all", self.FakeLibrary({"appkit"}))
+            _spec, dirs, packages = build_mp.resolve_modules("all", self.FakeLibrary({"applibs"}))
             self.assertEqual(sorted(d.name for d in dirs), ["a", "b"])
             self.assertEqual(packages, [])
 

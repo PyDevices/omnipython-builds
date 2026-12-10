@@ -197,8 +197,8 @@ env_set("OMNIPYTHON_SCALE", 1)
 env_set("OMNIPYTHON_DISPLAY", "pyscript")
 env_set("OMNIPYTHON_TZ_OFFSET_MIN", PAGE["tz"])
 env_set("APPKIT_DATA", "/data")
-import appkit
-script = appkit.run_pending_script()
+import applibs.app
+script = applibs.app.run_pending_script()
 `);
     if (py.globals.get("script")) return true;
     await py.runPythonAsync(`
@@ -207,7 +207,7 @@ if PAGE["round"]:
     board_config.display_drv.round = True
 from appdev import lvgl
 app = lvgl.start()
-from touchkit import shell
+from applibs.app import boardshell as shell
 shell.quiet_app_timers(app)
 launcher = shell.TouchLauncher(app, home="home")
 launcher.scan("apps")

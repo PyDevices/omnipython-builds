@@ -655,7 +655,7 @@ def lvgl_checkout(ws):
 
 
 # omnipython-lib is the repository of our Python-only packages: omnipython,
-# palettes, pdwidgets (opt-in), appkit, audioinstruments, audioeffects, and every board
+# palettes, pdwidgets (opt-in), applibs, audioinstruments, audioeffects, and every board
 # config and driver. It is pinned in DEPENDENCIES.lock beside the modules but is not
 # one: a build asks its tools/libbuild.py for the library tree, one directory
 # per package with a manifest.py beside its sources, and registers that tree
@@ -2365,7 +2365,7 @@ def cp_board_frozen_dirs(cp, port, board):
 
 
 # CircuitPython's asyncio and the clock it runs on. A build that freezes our
-# Python freezes these too, because bledev, appkit and the rest `import asyncio`
+# Python freezes these too, because bledev, applibs and the rest `import asyncio`
 # and no CircuitPython board freezes one of its own by default. The pair come
 # from CircuitPython's frozen/ submodules, the way a board's FROZEN_MPY_DIRS
 # would name them.

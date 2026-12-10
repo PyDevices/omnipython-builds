@@ -50,7 +50,7 @@ BUILD = REPO / "builds" / "webassembly" / VARIANT
 # word.
 MODULES = "all,pdwidgets,tflite"
 # The model files the page carries in /models, where the apps look for them
-# (appkit.places): (name, path in the repository its DEPENDENCIES.lock line
+# (applibs.app.places): (name, path in the repository its DEPENDENCIES.lock line
 # pins). Wake word's "Hey Jarvis" is 52 KB with its manifest.
 MODELS = (
     ("hey_jarvis.json", "micro-wake-word-models", "models/v2/hey_jarvis.json"),

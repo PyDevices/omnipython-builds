@@ -15,7 +15,7 @@
 # is modules/all like any other name. A name that is no directory here is a
 # package of omnipython-lib (build_mp.py assembles the library and sets
 # $OMNIPYTHON_LIBRARY): palettes and the other Python-only packages have a
-# manifest here that requires theirs, and the rest, appkit, a board config or
+# manifest here that requires theirs, and the rest, applibs, a board config or
 # a driver, are required directly.
 #
 # Called by hand:
@@ -99,7 +99,7 @@ for _name in (n.strip() for n in _names.split(",")):
         _dir = os.path.join(_here, _name)
         if not os.path.isdir(_dir):
             # Not a module of ours: a package of omnipython-lib, which
-            # build_mp.py has checked it holds. appkit, audioeffects, a board
+            # build_mp.py has checked it holds. applibs, audioeffects, a board
             # config such as esp32-s3-touch-lcd-7 or a driver such as gt911 are
             # named the same way. Frozen at opt=3 like the Python modules.
             include("library.py")

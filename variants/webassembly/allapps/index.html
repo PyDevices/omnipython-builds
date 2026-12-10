@@ -98,8 +98,8 @@ env_set("OMNIPYTHON_WIDTH", ${width})
 env_set("OMNIPYTHON_HEIGHT", ${height})
 env_set("OMNIPYTHON_SCALE", 1)
 env_set("OMNIPYTHON_TZ_OFFSET_MIN", ${JSON.stringify(String(new Date().getTimezoneOffset()))})
-import appkit
-script = appkit.run_pending_script()
+import applibs.app
+script = applibs.app.run_pending_script()
 `);
   if (mp.globals.get("script")) {
     state.phase = "script";
@@ -111,7 +111,7 @@ if ${round ? "True" : "False"}:
     board_config.display_drv.round = True
 from appdev import lvgl
 app = lvgl.start()
-from touchkit import shell
+from applibs.app import boardshell as shell
 shell.quiet_app_timers(app)
 launcher = shell.TouchLauncher(app, home="home")
 launcher.scan("apps")
@@ -125,7 +125,7 @@ launcher.boot(launcher.home)
 `);
   state.phase = "running";
   // Returns when an app ends the main loop: REPL does, so the REPL can run.
-  await mp.runPythonAsync("appkit.serve()");
+  await mp.runPythonAsync("applibs.app.serve()");
   state.phase = "served";
 }
 // The service worker (sw.js) keeps the page for offline use. A new build
