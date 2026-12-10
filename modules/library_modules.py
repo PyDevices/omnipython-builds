@@ -14,6 +14,10 @@
 # followed. Each package keeps its version, from its own manifest, so
 # firmware_info and omip see the release it came from.
 #
+# A namespace bundle's member is a package of its own: applibs.ui.look
+# freezes from the applibs.ui package, under applibs/ui, and the namespace
+# applibs above it has no __init__.py to bring.
+#
 # Every package the list freezes only part of is named in _omip_left_out
 # (modules/left_out.py), so omip doesn't install the rest to a filesystem
 # where the frozen package would never import it. Installing an app that
@@ -30,14 +34,28 @@ if not options.listing or not os.path.isabs(options.listing):
 _tree = os.environ["OMNIPYTHON_LIBRARY"]
 
 
-def _source(name):
-    # (file under the package's library folder, whether it's a package), or a ValueError.
+def _unit(name):
+    # The library package that holds module *name*: the longest dotted prefix
+    # with a folder of its own. That's the first part for most packages, and
+    # the member, such as applibs.ui, for a namespace bundle's modules.
     parts = name.split(".")
-    base = os.path.join(_tree, parts[0], *parts)
+    for i in range(len(parts), 0, -1):
+        unit = ".".join(parts[:i])
+        if os.path.isfile(os.path.join(_tree, unit, "manifest.py")):
+            return unit
+    raise ValueError("library_modules: %s names %s, which omnipython-lib doesn't hold" % (options.listing, name))
+
+
+def _source(unit, name):
+    # (file under the package's library folder, whether it's a package), None
+    # for a namespace parent above the package, or a ValueError.
+    base = os.path.join(_tree, unit, *name.split("."))
     if os.path.isfile(base + ".py"):
         return base + ".py", False
     if os.path.isfile(os.path.join(base, "__init__.py")):
         return os.path.join(base, "__init__.py"), True
+    if len(name) < len(unit) and os.path.isdir(base):
+        return None
     raise ValueError("library_modules: %s names %s, which omnipython-lib doesn't hold" % (options.listing, name))
 
 
@@ -74,26 +92,25 @@ with open(options.listing) as f:
     for _line in f:
         _name = _line.split("#")[0].strip()
         if _name:
-            _wanted.setdefault(_name.split(".")[0], set()).add(_name)
+            _wanted.setdefault(_unit(_name), set()).add(_name)
 
 _partial = []
 _out = os.path.join(os.path.dirname(_tree), "library-modules")
 os.makedirs(_out, exist_ok=True)
 for _package, _names in sorted(_wanted.items()):
     _root = os.path.join(_tree, _package)
+    _path = _package.replace(".", "/")  # applibs/ui for the namespace member applibs.ui
+    _top = os.path.join(_root, _path)
     _files = set()
     for _name in _names:
         _parts = _name.split(".")
-        for _i in range(1, len(_parts)):
-            _files.add(os.path.relpath(_source(".".join(_parts[:_i]))[0], os.path.join(_root, _package)))
-        _files.add(os.path.relpath(_source(_name)[0], os.path.join(_root, _package)))
+        for _i in range(1, len(_parts) + 1):
+            _found = _source(_package, ".".join(_parts[:_i]))
+            if _found:
+                _files.add(os.path.relpath(_found[0], _top))
     _all = set()
-    for _path, _dirs, _names_here in os.walk(os.path.join(_root, _package)):
-        _all |= {
-            os.path.relpath(os.path.join(_path, n), os.path.join(_root, _package))
-            for n in _names_here
-            if n.endswith(".py")
-        }
+    for _dir, _dirs, _names_here in os.walk(_top):
+        _all |= {os.path.relpath(os.path.join(_dir, n), _top) for n in _names_here if n.endswith(".py")}
     if _files != _all:
         _partial.append(_package)
     # One manifest per package, so each carries its own metadata and version.
@@ -104,7 +121,7 @@ for _package, _names in sorted(_wanted.items()):
     _manifest = os.path.join(_out, _package, "manifest.py")
     with open(_manifest, "w") as f:
         f.write("metadata(**%r)\n" % ({k: v for k, v in _meta.items() if k in ("description", "version", "license")},))
-        f.write("package(%r, files=%r, base_path=%r, opt=%r)\n" % (_package, sorted(_files), _root, options.opt))
+        f.write("package(%r, files=%r, base_path=%r, opt=%r)\n" % (_path, sorted(_files), _root, options.opt))
     include(_manifest, is_require=True)  # its own metadata, as a require() has
 
 if _partial:

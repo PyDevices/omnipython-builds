@@ -207,6 +207,42 @@ class Evaluate(unittest.TestCase):
             marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
             self.assertEqual(marker, "MODULES = ('gone', 'kit')\n")
 
+    def test_a_listing_freezes_a_namespace_members_modules_as_that_member(self):
+        # A bundle's members sit at library/<member>/<its path>, as libbuild
+        # lays applibs out: applibs.ui at library/applibs.ui/applibs/ui.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "omnipython-lib" / "library"
+            (lib / "applibs").mkdir(parents=True)
+            (lib / "applibs" / "manifest.py").write_text('require("applibs.ui")\nrequire("applibs.app")\n')
+            for name, files in (
+                ("applibs.ui", {"applibs/ui/__init__.py": "x = 1\n", "applibs/ui/look.py": "x = 2\n",
+                                "applibs/ui/controls/__init__.py": "x = 3\n", "applibs/ui/controls/meter.py": "x = 4\n"}),
+                ("applibs.app", {"applibs/app/__init__.py": "x = 5\n"}),
+            ):
+                (lib / name).mkdir(parents=True)
+                path = name.replace(".", "/")
+                (lib / name / "manifest.py").write_text(
+                    f'options.defaults(opt=None)\nmetadata(version="0.2.1")\npackage({path!r}, opt=options.opt)\n'
+                )
+                for path, text in files.items():
+                    (lib / name / path).parent.mkdir(parents=True, exist_ok=True)
+                    (lib / name / path).write_text(text)
+            listing = root / "list.txt"
+            listing.write_text("applibs.ui.controls.meter\napplibs.app\n")
+            manifest = root / "manifest.py"
+            manifest.write_text(f"include({str(HERE / 'modules' / 'library_modules.py')!r}, listing={str(listing)!r})\n")
+            env = {"OMNIPYTHON_LIBRARY": str(lib), "OMNIPYTHON_PLATFORM": "board"}
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertEqual(
+                sorted(doc["files"]),
+                ["_omip_left_out.py", "applibs/app/__init__.py", "applibs/ui/__init__.py",
+                 "applibs/ui/controls/__init__.py", "applibs/ui/controls/meter.py"],
+            )
+            self.assertEqual(doc["packages"]["applibs.ui"], "0.2.1")
+            marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
+            self.assertEqual(marker, "MODULES = ('applibs.ui',)\n")
+
     def test_a_listing_naming_a_module_the_library_lacks_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
