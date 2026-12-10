@@ -76,9 +76,9 @@ def _emitter_only(path):
     return "@micropython.viper" in text or "@micropython.asm_" in text
 
 
-# A package with such a file goes in without it: castdisplay's castfast is
-# viper for a board's audio feed, and castdisplay imports it only if it's
-# there. Such a package must require nothing, or its needs would be lost.
+# A package with such a file goes in without it, so it must import that file
+# only where it's there (as castdisplay, in the apps' lib/, does castfast).
+# Such a package must require nothing, or its needs would be lost.
 _tree = os.environ["OMNIPYTHON_LIBRARY"]
 for _name in sorted(_library):
     _root = os.path.join(_tree, _name)
