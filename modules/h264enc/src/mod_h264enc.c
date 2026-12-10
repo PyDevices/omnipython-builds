@@ -72,8 +72,9 @@ typedef struct {
 extern ppa_mod_client_t *ppa_mod_open(int hw) __attribute__((weak));
 extern void ppa_mod_close(ppa_mod_client_t *c) __attribute__((weak));
 extern const char *ppa_mod_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) __attribute__((weak));
-#define H264ENC_PPA_RGB565 0
-#define H264ENC_PPA_YUV420 6
+// pixelops' format numbers (ppa_mod.h): framebuf.RGB565, and its YUV420.
+#define H264ENC_PPA_RGB565 1
+#define H264ENC_PPA_YUV420 21
 
 // The output buffer, when out_size doesn't say: room for a keyframe of the
 // whole canvas at its raw size. A busy picture (a camera's, with its sensor

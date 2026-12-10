@@ -28,13 +28,13 @@ HARDWARE: bool
 
 RGB565: int
 """Pixel format: 16 bits, in the chip's native byte order, which is what
-display framebuffers hold."""
-RGB888: int
-"""Pixel format: three bytes, B, G, R."""
-ARGB8888: int
-"""Pixel format: four bytes, B, G, R, A."""
-GRAY8: int
-"""Pixel format: one byte of BT.601 luma."""
+display framebuffers hold. Equal to `framebuf.RGB565`."""
+GS8: int
+"""Pixel format: one byte of BT.601 luma. Equal to `framebuf.GS8`."""
+BGR888: int
+"""Pixel format: three bytes, B, G, R (what IDF and LVGL call RGB888)."""
+BGRA8888: int
+"""Pixel format: four bytes, B, G, R, A (what IDF and LVGL call ARGB8888)."""
 YUY2: int
 """Pixel format: 4:2:2, two bytes a pixel in the order Y0 U Y1 V, what webcams
 and USB video send."""
@@ -153,12 +153,12 @@ def fill(
         dst: The picture to fill, in `fmt`.
         dst_w: Its width in pixels.
         dst_h: Its height in pixels.
-        color: `0xRRGGBB`, or `0xAARRGGBB` for ARGB8888.
+        color: `0xRRGGBB`, or `0xAARRGGBB` for BGRA8888.
         x: Left edge of the block.
         y: Top edge of the block.
         w: Width of the block, 0 for the whole picture.
         h: Height of the block, 0 for the whole picture.
-        fmt: `RGB565`, `RGB888` or `ARGB8888`.
+        fmt: `RGB565`, `BGR888` or `BGRA8888`.
     """
 def blend(
     bg: bytes | bytearray | memoryview,

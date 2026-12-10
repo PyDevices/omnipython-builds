@@ -40,6 +40,14 @@
 #endif
 #endif
 
+// PixelFormat's values: framebuf's numbers for RGB565 and grey, so a take()
+// buffer's format can go straight to framebuf, and JPEG's from the shared list
+// in omnipython-builds' docs/reference/pixel-formats.md.
+#define CAMERAIO_PF_RGB565 1
+#define CAMERAIO_PF_GRAYSCALE 6
+#define CAMERAIO_PF_JPEG 22
+#define CAMERAIO_PF_NONE 0xff  // an rgb888 or raw camera: take() is frame()
+
 #if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
 
 #include <math.h>
@@ -84,8 +92,8 @@ extern void displayif_unregister_soft_reset(void (*fn)(void)) __attribute__((wea
 // jpegio does the JPEG encoding (on the P4's hardware engine), from its C API
 // (jpegio.h in omnipython-builds' modules/jpegio). Weak for the same
 // reason: a firmware without jpegio still links, and capture_jpeg() says what
-// is missing. Its arguments: pixels, len, width, height, stride, format (0 =
-// RGB565), swap, quality, subsample (4:2:0), hardware (-1 = when there is
+// is missing. Its arguments: pixels, len, width, height, stride, format (1 =
+// RGB565, framebuf's number), swap, quality, subsample (4:2:0), hardware (-1 = when there is
 // one), exact, used_hw.
 // The PPA's scaling and colour conversion are ppa's (omnipython-builds'
 // modules/pixelops/src/ppa_mod.h), the same way: weak, so a firmware without ppa
@@ -112,10 +120,13 @@ extern ppa_mod_client_t *ppa_mod_open(int hw) __attribute__((weak));
 extern void ppa_mod_close(ppa_mod_client_t *c) __attribute__((weak));
 extern const char *ppa_mod_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) __attribute__((weak));
 extern bool ppa_mod_used_hw(ppa_mod_client_t *c) __attribute__((weak));
-#define CAMERAIO_PPA_RGB565 0
-#define CAMERAIO_PPA_GRAY8 3
-#define CAMERAIO_PPA_YUY2 4
-#define CAMERAIO_PPA_YUV420 6
+// pixelops' format numbers (ppa_mod.h), framebuf's where framebuf has one.
+#define CAMERAIO_PPA_RGB565 1
+#define CAMERAIO_PPA_GS8 6
+#define CAMERAIO_PPA_YUY2 19
+#define CAMERAIO_PPA_YUV420 21
+// jpegio_encode's format for RGB565 (jpegio.h): framebuf.RGB565.
+#define CAMERAIO_JPEGIO_RGB565 1
 
 extern mp_obj_t jpegio_encode(const void *pixels, size_t len, int width, int height, size_t stride,
     int format, bool swap, int quality, bool subsample, int hardware, bool exact, bool *used_hw) __attribute__((weak));
@@ -309,10 +320,6 @@ _Static_assert(MP_ARRAY_SIZE(cameraio_ctls) <= 24, "ctl_last holds one value per
 // espcamera's PixelFormat and FrameSize. take() hands back RGB565, grey or a
 // JPEG, at the sensor's own size or scaled to a FrameSize; the ISP always
 // makes RGB565, and the PPA and the JPEG engine make the rest.
-#define CAMERAIO_PF_RGB565 0
-#define CAMERAIO_PF_GRAYSCALE 1
-#define CAMERAIO_PF_JPEG 2
-#define CAMERAIO_PF_NONE 0xff  // an rgb888 or raw camera: take() is frame()
 
 typedef struct {
     uint16_t name;
@@ -2157,7 +2164,7 @@ static mp_obj_t cameraio_capture_jpeg(size_t n_args, const mp_obj_t *args) {
         return mp_const_none;
     }
     return jpegio_encode(c->frame, c->frame_bytes, c->width, c->height,
-        (size_t)c->width * 2, 0, false, (int)quality, true, -1, false, NULL);
+        (size_t)c->width * 2, CAMERAIO_JPEGIO_RGB565, false, (int)quality, true, -1, false, NULL);
 }
 static mp_obj_t cameraio_capture_jpeg_kw(size_t n_args, const mp_obj_t *args, mp_map_t *kw) {
     static const qstr names[] = { MP_QSTR_quality, MP_QSTR_timeout };
@@ -2910,7 +2917,7 @@ static mp_obj_t cameraio_wrap(uint8_t *buf, uint32_t w, uint32_t h, int bits) {
 // A JPEG of an RGB565 picture, as a memoryview: espcamera's take() returns
 // one for JPEG, and code written for it tells JPEG from pixels that way.
 static mp_obj_t cameraio_jpeg_view(cameraio_obj_t *c, const uint8_t *buf, uint32_t w, uint32_t h) {
-    mp_obj_t jpeg = jpegio_encode(buf, (size_t)w * h * 2, w, h, (size_t)w * 2, 0, false,
+    mp_obj_t jpeg = jpegio_encode(buf, (size_t)w * h * 2, w, h, (size_t)w * 2, CAMERAIO_JPEGIO_RGB565, false,
         c->quality, true, -1, false, NULL);
     return mp_call_function_1(MP_OBJ_FROM_PTR(&mp_type_memoryview), jpeg);
 }
@@ -3020,7 +3027,7 @@ static mp_obj_t cameraio_take(size_t n_args, const mp_obj_t *args) {
         .src = c->frame, .src_w = W, .src_h = H, .src_fmt = CAMERAIO_PPA_RGB565,
         .sx = sx, .sy = sy, .sw = sw, .sh = sh,
         .dst = c->take_buf, .dst_len = c->take_len, .dst_w = w, .dst_h = h,
-        .dst_fmt = grey ? CAMERAIO_PPA_GRAY8 : CAMERAIO_PPA_RGB565,
+        .dst_fmt = grey ? CAMERAIO_PPA_GS8 : CAMERAIO_PPA_RGB565,
     };
     const char *why = ppa_mod_srm(pc, &op);
     if (why != NULL) {
@@ -3422,9 +3429,9 @@ static const MP_DEFINE_STR_OBJ(cameraio_revision_obj, CAMERAIO_REVISION);
 // espcamera's enums, as classes of small ints. FrameSize is the index into
 // cameraio_sizes, in the same order; PixelFormat matches CAMERAIO_PF_*.
 static const mp_rom_map_elem_t cameraio_pixel_format_table[] = {
-    { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(0) },
-    { MP_ROM_QSTR(MP_QSTR_GRAYSCALE), MP_ROM_INT(1) },
-    { MP_ROM_QSTR(MP_QSTR_JPEG), MP_ROM_INT(2) },
+    { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(CAMERAIO_PF_RGB565) },
+    { MP_ROM_QSTR(MP_QSTR_GRAYSCALE), MP_ROM_INT(CAMERAIO_PF_GRAYSCALE) },
+    { MP_ROM_QSTR(MP_QSTR_JPEG), MP_ROM_INT(CAMERAIO_PF_JPEG) },
 };
 static MP_DEFINE_CONST_DICT(cameraio_pixel_format_dict, cameraio_pixel_format_table);
 static MP_DEFINE_CONST_OBJ_TYPE(cameraio_pixel_format_type, MP_QSTR_PixelFormat, MP_TYPE_FLAG_NONE,

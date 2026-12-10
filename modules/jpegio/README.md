@@ -167,7 +167,7 @@ stream; it's what cameraio's `capture_jpeg()` uses.
 `buffer` holds `height` rows of `width` pixels, each row starting `stride`
 bytes after the last (default: rows are tight). `format` is `jpegio.RGB565`
 (native byte order, what `decode()` writes; `swap=True` for the byte-swapped
-order many SPI displays keep) or `jpegio.GRAY` (one byte per pixel). Returns a
+order many SPI displays keep) or `jpegio.GS8` (one byte per pixel). Returns a
 baseline JFIF JPEG that any decoder reads, Pillow and browsers included.
 After a call, the encoder's `hardware` attribute says whether the engine did it.
 

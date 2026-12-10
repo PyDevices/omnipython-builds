@@ -17,15 +17,34 @@
 
 // Pixel formats, as the P4 lays them out in memory. RGB565 widens to 8 bits
 // by zero-filling (31 -> 248), as the PPA does it; the software path matches.
+// The numbers are framebuf's where framebuf has the format, and the shared
+// list's (docs/reference/pixel-formats.md in omnipython-builds) where it hasn't, so
+// pixelops.RGB565 == framebuf.RGB565 and the same name means the same bytes
+// in every module. IDF calls BGR888 and BGRA8888 RGB888 and ARGB8888, naming
+// a little-endian word; these name the bytes, as framebuf and pngio do.
 enum {
-    PPA_MOD_RGB565 = 0,     // 16-bit, native (little-endian); swap for big-endian input
-    PPA_MOD_RGB888 = 1,     // B, G, R bytes
-    PPA_MOD_ARGB8888 = 2,   // B, G, R, A bytes
-    PPA_MOD_GRAY8 = 3,      // one byte
-    PPA_MOD_YUY2 = 4,       // Y0 U Y1 V per pixel pair (YUYV)
-    PPA_MOD_UYVY = 5,       // U Y0 V Y1 per pixel pair
-    PPA_MOD_YUV420 = 6,     // the P4's packed 4:2:0: U Y Y on the first line of each pair, V Y Y on the second
+    PPA_MOD_RGB565 = 1,     // 16-bit, native (little-endian); swap for big-endian input
+    PPA_MOD_GS8 = 6,        // one byte
+    PPA_MOD_BGR888 = 17,    // B, G, R bytes
+    PPA_MOD_BGRA8888 = 18,  // B, G, R, A bytes
+    PPA_MOD_YUY2 = 19,      // Y0 U Y1 V per pixel pair (YUYV)
+    PPA_MOD_UYVY = 20,      // U Y0 V Y1 per pixel pair
+    PPA_MOD_YUV420 = 21,    // the P4's packed 4:2:0: U Y Y on the first line of each pair, V Y Y on the second
 };
+
+// Whether fmt is one of the formats above, and whether it is a YUV one.
+static inline int ppa_mod_fmt_known(int fmt) {
+    switch (fmt) {
+        case PPA_MOD_RGB565: case PPA_MOD_GS8: case PPA_MOD_BGR888: case PPA_MOD_BGRA8888:
+        case PPA_MOD_YUY2: case PPA_MOD_UYVY: case PPA_MOD_YUV420:
+            return 1;
+        default:
+            return 0;
+    }
+}
+static inline int ppa_mod_fmt_yuv(int fmt) {
+    return fmt == PPA_MOD_YUY2 || fmt == PPA_MOD_UYVY || fmt == PPA_MOD_YUV420;
+}
 
 // Bytes for a w x h picture in a format (YUV420: 12 bits a pixel).
 size_t ppa_mod_size(int fmt, uint32_t w, uint32_t h);

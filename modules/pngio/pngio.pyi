@@ -18,15 +18,17 @@ tag, or the nearest one and the commit. "unknown" when the build had no git."""
 
 RGB565: int
 """`PngEncoder.encode` format: two bytes per pixel, in the chip's native byte
-order. What `PngDecoder.decode` writes."""
+order. What `PngDecoder.decode` writes. Equal to `framebuf.RGB565`."""
 GS8: int
-"""`PngEncoder.encode` format: one byte of grey per pixel."""
+"""`PngEncoder.encode` format: one byte of grey per pixel. Equal to
+`framebuf.GS8`."""
 RGB888: int
 """`PngEncoder.encode` format: three bytes per pixel, red, green, blue."""
 MONO_HLSB: int
 """`PngEncoder.encode` format: one bit per pixel, the leftmost in a byte's top
 bit, each row starting on a new byte, as a MONO_HLSB framebuffer holds them. It
-makes a one-bit greyscale PNG, so a set bit is white."""
+makes a one-bit greyscale PNG, so a set bit is white. Equal to
+`framebuf.MONO_HLSB`."""
 
 class PngEncoder:
     """Compresses images to PNG.

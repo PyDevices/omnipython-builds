@@ -14,9 +14,10 @@
 
 #include "py/obj.h"
 
-// encode()'s format= values, also jpegio.RGB565 and jpegio.GRAY.
-#define JPEGIO_FORMAT_RGB565 0
-#define JPEGIO_FORMAT_GRAY 1
+// encode()'s format= values, also jpegio.RGB565 and jpegio.GS8: framebuf's
+// numbers, so framebuf.RGB565 and framebuf.GS8 mean the same here.
+#define JPEGIO_FORMAT_RGB565 1
+#define JPEGIO_FORMAT_GS8 6
 
 // Encodes width x height pixels, rows `stride` bytes apart, to a JPEG bytes
 // object. RGB565 is native byte order unless swap. quality is 1..100;

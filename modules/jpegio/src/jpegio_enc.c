@@ -2,7 +2,7 @@
 //
 //   enc = jpegio.JpegEncoder(quality=80, subsampling=420)
 //   data = enc.encode(buf, width, height)                 # bytes
-//   data = enc.encode(buf, w, h, format=jpegio.GRAY, stride=row_bytes, swap=False)
+//   data = enc.encode(buf, w, h, format=jpegio.GS8, stride=row_bytes, swap=False)
 //   fast = jpegio.JpegEncoder(70, exact=False)   # the P4 engine's own RGB565 read
 //
 // Every port encodes in software (jpegenc/, stb_image_write's writer). On the
@@ -45,7 +45,7 @@ typedef struct {
 static void jpegio_fetch(const void *src_in, int row, int col, float *r, float *g, float *b) {
     const jpegio_src_t *src = src_in;
     const uint8_t *p = src->pixels + (size_t)row * src->stride;
-    if (src->format == JPEGIO_FORMAT_GRAY) {
+    if (src->format == JPEGIO_FORMAT_GS8) {
         *r = *g = *b = p[col];
         return;
     }
@@ -82,7 +82,7 @@ static void jpegio_check(const void *pixels, size_t len, int width, int height, 
     if (width < 1 || height < 1 || width > 65535 || height > 65535) {
         mp_raise_ValueError(MP_ERROR_TEXT("width and height must be 1..65535"));
     }
-    size_t row = (size_t)width * (format == JPEGIO_FORMAT_GRAY ? 1 : 2);
+    size_t row = (size_t)width * (format == JPEGIO_FORMAT_GS8 ? 1 : 2);
     if (stride < row) {
         mp_raise_ValueError(MP_ERROR_TEXT("stride is shorter than a row"));
     }
@@ -171,13 +171,13 @@ static mp_obj_t jpegio_jpegencoder_encode(size_t n_args, const mp_obj_t *pos_arg
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed_args), allowed_args, args);
     int format = args[ARG_format].u_int;
-    if (format != JPEGIO_FORMAT_RGB565 && format != JPEGIO_FORMAT_GRAY) {
-        mp_raise_ValueError(MP_ERROR_TEXT("format must be RGB565 or GRAY"));
+    if (format != JPEGIO_FORMAT_RGB565 && format != JPEGIO_FORMAT_GS8) {
+        mp_raise_ValueError(MP_ERROR_TEXT("format must be RGB565 or GS8"));
     }
     mp_buffer_info_t buf;
     mp_get_buffer_raise(args[ARG_buffer].u_obj, &buf, MP_BUFFER_READ);
     mp_int_t w = args[ARG_width].u_int, h = args[ARG_height].u_int;
-    size_t stride = (size_t)(w > 0 ? w : 0) * (format == JPEGIO_FORMAT_GRAY ? 1 : 2);
+    size_t stride = (size_t)(w > 0 ? w : 0) * (format == JPEGIO_FORMAT_GS8 ? 1 : 2);
     if (args[ARG_stride].u_obj != mp_const_none) {
         mp_int_t s = mp_obj_get_int(args[ARG_stride].u_obj);
         if (s < 1) {

@@ -25,9 +25,10 @@ tag, or the nearest one and the commit. "unknown" when the build had no git."""
 
 RGB565: int
 """`JpegEncoder.encode` format: two bytes per pixel, in the chip's native byte
-order. What `JpegDecoder.decode` writes."""
-GRAY: int
-"""`JpegEncoder.encode` format: one byte per pixel."""
+order. What `JpegDecoder.decode` writes. Equal to `framebuf.RGB565`."""
+GS8: int
+"""`JpegEncoder.encode` format: one byte of grey per pixel. Equal to
+`framebuf.GS8`."""
 
 class JpegDecoder:
     """Decodes baseline JPEGs.
@@ -173,7 +174,7 @@ class JpegEncoder:
             buffer: `height` rows of `width` pixels.
             width: Pixels per row.
             height: Number of rows.
-            format: `RGB565` or `GRAY`.
+            format: `RGB565` or `GS8`.
             stride: Bytes from the start of one row to the next. None means
                 the rows follow each other with nothing between.
             swap: For RGB565, True when the bytes are in the swapped order
