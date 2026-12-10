@@ -6,31 +6,44 @@
 # (modules/library_modules.py): what Home and Bluetooth Receiver import, with
 # the board's own runtime, and nothing else of those packages. Every import
 # their code can reach is here, including the ones made only on a path such
-# as a call or a cover picture, and the board's run of both apps imported
-# nothing outside the list.
+# as a call or a cover picture: the list is every module of these packages
+# that an import statement in either app, or in a module they reach, names.
 #
 # An app that needs another module of these packages won't run on this
 # firmware until the module is added here.
 appkit
+appkit.assistants
+appkit.backlight
 appkit.bar
+appkit.btfiles
+appkit.btsend
+appkit.btspeaker
+appkit.chimes
 appkit.connections
 appkit.data
+appkit.fileactions
 appkit.foreground
 appkit.glass
-appkit.hostkeys
 appkit.hover
 appkit.keys
 appkit.launcher
 appkit.net
 appkit.picker
+appkit.places
 appkit.scope
+appkit.services
 appkit.shell
+appkit.split
+appkit.storage
+appkit.userfolders
 appkit.worker
 controlkit
 controlkit._draw
+controlkit._focus
 controlkit._safe
 controlkit.bars
 controlkit.envelope_view
+controlkit.fonts
 controlkit.glyphs
 controlkit.lamp_button
 controlkit.meter
@@ -61,6 +74,9 @@ spectrum.fake_music
 spectrum.pump_levels
 spectrum.spectrum_view
 touchkit
+touchkit.cam
+touchkit.clock
+touchkit.improv
 touchkit.net
 touchkit.settings
 touchkit.shell
