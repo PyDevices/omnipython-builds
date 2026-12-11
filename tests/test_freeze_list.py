@@ -102,6 +102,7 @@ class Evaluate(unittest.TestCase):
         # modules/omnipython with leave_out: the rest of the package, bledev once
         # (its require("omnipython") would freeze the whole package again), and
         # _omip_left_out naming what was left out.
+        # A board also leaves bledev's cpble and fake out, so bledev is partial.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lib = root / "omnipython-lib" / "library"
@@ -109,7 +110,7 @@ class Evaluate(unittest.TestCase):
                 ("omnipython", 'package("kept", opt=options.opt)\nmodule("gone.py", opt=options.opt)\n',
                  {"kept/__init__.py": "x = 1\n", "gone.py": "x = 2\n"}),
                 ("bledev", 'require("omnipython", library="omnipython-lib", opt=options.opt)\n'
-                 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 3\n"}),
+                 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 3\n", "bledev/cpble.py": "x = 11\n", "bledev/fake.py": "x = 12\n"}),
                 ("endpointkit", 'package("endpointkit")\n', {"endpointkit/__init__.py": "x = 4\n"}),
             ):
                 (lib / name).mkdir(parents=True)
@@ -127,7 +128,7 @@ class Evaluate(unittest.TestCase):
                 sorted(doc["files"]), ["_omip_left_out.py", "bledev/__init__.py", "endpointkit/__init__.py", "kept/__init__.py"]
             )
             marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
-            self.assertEqual(marker, "MODULES = ('gone',)\n")
+            self.assertEqual(marker, "MODULES = ('bledev', 'gone')\n")
 
 
     def test_leaving_out_a_module_inside_a_package_freezes_the_rest_of_it(self):
@@ -141,7 +142,7 @@ class Evaluate(unittest.TestCase):
                 ("omnipython", 'package("omnipython", opt=options.opt)\n',
                  {"omnipython/__init__.py": "x = 1\n", "omnipython/events.py": "x = 2\n",
                   "omnipython/mp4mux/__init__.py": "x = 3\n", "omnipython/mp4mux/box.py": "x = 4\n"}),
-                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 5\n"}),
+                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 5\n", "bledev/cpble.py": "x = 11\n", "bledev/fake.py": "x = 12\n"}),
                 ("endpointkit", 'package("endpointkit", files=("__init__.py",))\n'
                  'package("endpointkit", files=("providers/__init__.py", "providers/wifi.py", "providers/lora.py"))\n',
                  {"endpointkit/__init__.py": "x = 6\n", "endpointkit/providers/__init__.py": "x = 7\n",
@@ -166,7 +167,7 @@ class Evaluate(unittest.TestCase):
                  "omnipython/__init__.py", "omnipython/events.py"],
             )
             marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
-            self.assertEqual(marker, "MODULES = ('endpointkit', 'omnipython')\n")
+            self.assertEqual(marker, "MODULES = ('bledev', 'endpointkit', 'omnipython')\n")
 
     def test_a_listing_freezes_only_its_modules_and_names_the_partial_packages(self):
         # modules/library_modules.py: the listed modules and their parents'
@@ -178,7 +179,7 @@ class Evaluate(unittest.TestCase):
             for name, manifest, files in (
                 ("omnipython", 'package("kept", opt=options.opt)\nmodule("gone.py", opt=options.opt)\n',
                  {"kept/__init__.py": "x = 1\n", "gone.py": "x = 2\n"}),
-                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 3\n"}),
+                ("bledev", 'package("bledev", opt=options.opt)\n', {"bledev/__init__.py": "x = 3\n", "bledev/cpble.py": "x = 11\n", "bledev/fake.py": "x = 12\n"}),
                 ("endpointkit", 'package("endpointkit")\n', {"endpointkit/__init__.py": "x = 4\n"}),
                 ("kit", 'metadata(version="0.4.0")\nrequire("bledev")\npackage("kit", opt=options.opt)\n',
                  {"kit/__init__.py": "x = 5\n", "kit/used.py": "x = 6\n", "kit/unused.py": "x = 7\n",
@@ -205,7 +206,7 @@ class Evaluate(unittest.TestCase):
             self.assertEqual((doc["packages"]["kit"], doc["packages"]["whole"]), ("0.4.0", "1.0"))
             self.assertEqual(doc["files"]["kit/used.py"]["opt"], 3)
             marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
-            self.assertEqual(marker, "MODULES = ('gone', 'kit')\n")
+            self.assertEqual(marker, "MODULES = ('bledev', 'gone', 'kit')\n")
 
     def test_a_listing_freezes_a_namespace_members_modules_as_that_member(self):
         # A bundle's members sit at library/<member>/<its path>, as libbuild
