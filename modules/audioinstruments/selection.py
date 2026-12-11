@@ -31,9 +31,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOURCE = os.path.join(HERE, "..", "..", "deps", "omnipython-lib", "library", "audioinstruments", "audioinstruments")
 PACKAGE = "audioinstruments"
 
-# Modules every selection carries: the package, the panel and its view, and
+# Modules every selection carries: the package, the panel adapter, and
 # the MIDI helpers a host reaches for. The rack's own imports follow from these.
-ALWAYS = ("__init__", "_names", "panel", "panel_view", "midi_cc", "midi_dispatch")
+ALWAYS = ("__init__", "_names", "panel", "midi_cc", "midi_dispatch")
 
 
 def _module_file(root: str, dotted: str) -> str | None:
