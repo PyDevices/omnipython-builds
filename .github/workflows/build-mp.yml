@@ -84,6 +84,20 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      # test_freeze_list evaluates manifests with MicroPython's own
+      # tools/manifestfile.py, and skips that class without it.
+      - name: Read the pinned upstream from DEPENDENCIES.lock
+        id: pin
+        run: echo "ref=$(python3 scripts/pins.py micropython)" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned upstream's manifest tools
+        uses: actions/checkout@v7
+        with:
+          repository: micropython/micropython
+          ref: ${{ steps.pin.outputs.ref }}
+          path: micropython
+          fetch-depth: 1
+          sparse-checkout: tools/manifestfile.py
+          sparse-checkout-cone-mode: false
       - name: Unit tests
         run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_effects_selection test_icons_compress test_pixel_formats -v
       - name: provenance.json is current
