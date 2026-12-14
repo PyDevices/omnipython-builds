@@ -229,6 +229,10 @@ port or other USB connection running on a shared port, such as the native
 USB connector on the ESP32-P4-WIFI6-Touch-LCD-4B. The query leaves the port
 as it is. It returns False with a separate device controller, before the
 computer configures the device, and on older firmware without the query.
+It can stay True after the computer's cable is pulled, because the firmware
+doesn't watch the connector's power and a pulled cable looks like a sleeping
+computer. A program that waits for False may then wait until the board
+restarts.
 An explicit `usb.core.start()` still follows the usual rules for starting
 the host.
 

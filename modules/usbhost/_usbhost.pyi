@@ -55,7 +55,10 @@ class Ring:
         """(size, waiting, overflows, underflows)."""
 
 def computer_attached() -> bool:
-    """Whether a computer has configured the device stack on the USB host controller."""
+    """Whether a computer has configured the device stack on the USB host controller.
+
+    It can stay True after the computer's cable is pulled, until the board restarts.
+    """
 
 def host_start(classes: Iterable[str], *, full_speed: bool = False) -> set[str]:
     """Start the USB host, or leave a running one running.
