@@ -61,7 +61,11 @@ port that is still missing something stops and says so.
 
 The first run of each port fetches what it needs. Where the repositories are
 already checked out side by side, `build.py` links those sibling checkouts
-instead of fetching. The library's packages from other repositories
+instead of fetching. A linked Git worktree gets a private MicroPython clone.
+Use [`--sources`](../reference/build-command.md#local-checkouts) there to
+build pinned copies of the modules and library too.
+
+The library's packages from other repositories
 (`audioinstruments`, `audioeffects`, `pygraphics`) are the exception: a build
 freezes them at the tags `DEPENDENCIES.lock` leads to, so it matches what
 others build. To freeze your sibling checkouts of them instead, whatever commit

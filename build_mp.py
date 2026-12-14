@@ -206,6 +206,10 @@ def check_windows_tools():
 
 # ---- the workspace and what fills micropython/, modules/ and deps/ ---------
 
+def linked_worktree():
+    return (REPO / ".git").is_file() and git_out(REPO, "rev-parse", "--absolute-git-dir") != str(git_dir(REPO))
+
+
 def workspace():
     """The directory our sibling checkouts live in, or None outside one.
 
@@ -215,6 +219,13 @@ def workspace():
     main = Path(common).parent if common else REPO
     ws = main.parent
     return ws if (ws / "micropython" / ".git").exists() else None
+
+
+def sibling_trees(ws):
+    """The workspace, where its checkouts are to be built as they stand; None in
+    a linked worktree given --sources, which builds its own clones at the pins.
+    Toolchains and --library-siblings take the workspace itself."""
+    return None if LOCAL_SOURCES and linked_worktree() else ws
 
 
 def lock():
@@ -397,24 +408,21 @@ def use_local_submodules(checkout, source):
 
 
 def ensure_micropython(ws):
+    source = local_source("micropython")
+    # Preparing a linked worktree must never patch the main checkout's sibling.
+    if ws and linked_worktree():
+        source = source or ws / "micropython"
+        ws = None
     if MP.exists():
-        if LOCAL_SOURCES and MP.is_dir() and not MP.is_symlink():
-            src = local_source("micropython")
-            if src:
-                use_local_submodules(MP, src)
-        return
-    if MP == MP_S31:
-        # Its own clone, in a workspace too: the sibling checkout is every
-        # other build's, and preparing this one rewrites the tree.
-        mp = pin(pins.MICROPYTHON)
-        clone_at(mp.url, mp.ref, MP, source=local_source("micropython"))
-        fetch_history(MP)
-    elif ws:
+        if source and MP.is_dir() and not MP.is_symlink():
+            use_local_submodules(MP, source)
+    elif ws and MP != MP_S31:
         link(MP, ws / "micropython")
     else:
         mp = pin(pins.MICROPYTHON)
-        clone_at(mp.url, mp.ref, MP, source=local_source("micropython"))
+        clone_at(mp.url, mp.ref, MP, source=source)
         fetch_history(MP)
+    say(f"MicroPython checkout: {MP.resolve()}")
 
 
 def fetch_history(mp):
@@ -556,6 +564,7 @@ def move_to_pin(name, url, commit, dest):
 
 
 def ensure_modules(ws):
+    ws = sibling_trees(ws)
     for name, url, commit, _ in (p for p in lock().values() if p.group == "modules"):
         dest = MODULES_DIR / name
         if dest.is_symlink():
@@ -615,6 +624,7 @@ def lvgl_checkout(ws):
             return dest.resolve()
         say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
         shutil.rmtree(dest)
+    ws = sibling_trees(ws)
     sibling = ws / LVGL_REPO if ws else None
     if sibling and (sibling / "lv_conf.h").is_file():
         if not (sibling / "lvgl" / "lvgl.h").is_file():
@@ -625,14 +635,19 @@ def lvgl_checkout(ws):
     part = dest.with_name(dest.name + ".partial")
     shutil.rmtree(part, ignore_errors=True)
 
-    def sparse(repo, origin, sha, paths):
+    source = local_source(LVGL_REPO, url) if linked_worktree() else None
+
+    def sparse(repo, origin, sha, paths, local):
+        remote = "origin"
+        if local and (local / ".git").exists() and complete_at(git_dir(local), sha):
+            remote = str(local)
         repo.mkdir(parents=True)
         for cmd in (["init", "-q"], ["config", "core.autocrlf", "false"], ["remote", "add", "origin", origin],
                     # init --cone, not set's default: git before 2.37 defaults to
                     # patterns that leave out the root's files (.gitmodules, lv_conf.h).
                     ["config", "extensions.partialClone", "origin"], ["sparse-checkout", "init", "--cone"],
                     ["sparse-checkout", "set", *paths],
-                    ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha],
+                    ["fetch", "-q", "--depth", "1", "--filter=blob:none", remote, sha],
                     ["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"]):
             r = subprocess.run(["git", "-C", str(repo), *cmd], text=True, capture_output=True, check=False)
             if r.returncode:
@@ -640,7 +655,7 @@ def lvgl_checkout(ws):
                 die(f"could not fetch {origin} at {sha} (git {cmd[0]}: {r.stderr.strip() or r.returncode});"
                     f" is {pins.LOCK}'s {LVGL_REPO} commit on GitHub?")
 
-    sparse(part, url, commit, ["generated", "lvgl", "ports", "python"])
+    sparse(part, url, commit, ["generated", "lvgl", "ports", "python"], source)
     lvgl_sha = git_out(part, "ls-tree", "HEAD", "lvgl").split()[2:3]
     lvgl_url = git_out(part, "config", "-f", ".gitmodules", "submodule.lvgl.url")
     if not lvgl_sha or not lvgl_url:
@@ -648,7 +663,7 @@ def lvgl_checkout(ws):
         die(f"{LVGL_REPO} {commit[:12]} records no lvgl submodule")
     shutil.rmtree(part / "lvgl")
     # LVGL 9.6 keeps its public headers in include/, beside src/.
-    sparse(part / "lvgl", lvgl_url, lvgl_sha[0], ["include", "src"])
+    sparse(part / "lvgl", lvgl_url, lvgl_sha[0], ["include", "src"], source / "lvgl" if source else None)
     part.rename(dest)
     patch_module(LVGL_REPO, dest, commit)
     return dest.resolve()
@@ -690,6 +705,7 @@ def library_checkout(ws):
         say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
         shutil.rmtree(dest)
     # A checkout folder may carry the library's name or the repository's.
+    ws = sibling_trees(ws)
     for sibling in ((ws / LIBRARY, ws / "omnipython", ws / "pydevices") if ws else ()):
         if (sibling / "tools" / "libbuild.py").is_file():
             link(dest, sibling)
@@ -812,10 +828,11 @@ def ensure_dep(name, ws):
     dest = DEPS / name
     linked = None
     if not (dest.exists() or dest.is_symlink()):
-        if ws and (ws / name).is_dir():
+        given = local_source(name, git=False)
+        if ws and (ws / name).is_dir() and not (given and linked_worktree()):
             link(dest, ws / name)
-        elif local_source(name, git=False):
-            linked = local_source(name, git=False)
+        elif given:
+            linked = given
             link(dest, linked)
         elif name in ESP_IDFS:
             clone_at(url, version, dest, recursive=True, commit=p.ref)
@@ -2842,8 +2859,10 @@ def main():
                     "from this checkout instead of its lib-lock.json tag; repeat for more")
     ap.add_argument("--sources", action="append", default=[], metavar="DIR",
                     help="a directory of checkouts named as DEPENDENCIES.lock names them (micropython, emsdk, esp-idf...): "
-                    "MicroPython, CircuitPython, the modules and their submodules are cloned from their objects, and only "
-                    "what they lack is fetched; toolchains at the locked version are linked; repeat for more "
+                    "seed pinned clones from local objects and fetch missing objects upstream. A linked Git worktree "
+                    "always clones MicroPython and with this option also clones modules, LVGL and the library. "
+                    "The main checkout keeps using siblings. Existing links take precedence. "
+                    "Toolchains at the locked version are linked. Repeat for more "
                     "(default: SOURCES_DIR, a list like PATH)")
     ap.add_argument("--venv-cache", metavar="DIR",
                     help="keep CircuitPython's build venvs here, shared by every tree that needs the same requirements, "

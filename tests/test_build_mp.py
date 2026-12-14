@@ -2079,6 +2079,136 @@ class LocalSources(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             return fn(*args, **kw), out.getvalue()
 
+    def _workspace(self, linked=True, sources=True):
+        ws = self.root / "siblings"
+        main = ws / "build"
+        self.repo(main)
+        tree = main
+        if linked:
+            tree = self.root / "linked"
+            self.git(main, "worktree", "add", "-q", "--detach", str(tree))
+        build_mp.REPO = tree
+        if not sources:
+            build_mp.LOCAL_SOURCES.clear()
+        for key, path in (("MP", tree / "micropython"), ("MODULES_DIR", tree / "modules")):
+            patch = mock.patch.object(build_mp, key, path)
+            patch.start()
+            self.addCleanup(patch.stop)
+        lines = []
+        for name in ("micropython", "mod", "omnipython-lib"):
+            sibling = ws / name
+            head = self.repo(sibling)
+            self.git(sibling, "tag", "v1.0")
+            if sources:
+                self.git(ws, "clone", "-q", str(sibling), str(self.root / "src" / name))
+            self.git(sibling, "commit", "-q", "--allow-empty", "-m", "ahead")
+            lines.append(f"{name} {self.root.as_uri()}/absent/{name} {head}\n")
+        (ws / "omnipython-lib/tools").mkdir()
+        (ws / "omnipython-lib/tools/libbuild.py").touch()
+        (tree / "DEPENDENCIES.lock").write_text("".join(lines))
+        return ws
+
+    def _check_build(self, siblings, linked_names):
+        ws = build_mp.workspace()
+        self.quiet(build_mp.ensure_micropython, ws)
+        self.quiet(build_mp.ensure_modules, ws)
+        lib, _ = self.quiet(build_mp.library_checkout, ws)
+        for name, dest in (("micropython", build_mp.MP), ("mod", build_mp.MODULES_DIR / "mod"),
+                           ("omnipython-lib", lib)):
+            with self.subTest(name=name):
+                if name in linked_names:
+                    self.assertEqual(dest.resolve(), siblings / name)
+                else:
+                    self.assertFalse(dest.is_symlink())
+                    self.assertEqual(self.git(dest, "rev-parse", "HEAD"), build_mp.pin(name).ref)
+
+    def test_main_keeps_sibling_links_with_sources(self):
+        self._check_build(self._workspace(linked=False), {"micropython", "mod", "omnipython-lib"})
+
+    def test_main_keeps_sibling_links_without_sources(self):
+        self._check_build(self._workspace(linked=False, sources=False), {"micropython", "mod", "omnipython-lib"})
+
+    def test_worktree_clones_only_micropython_without_sources(self):
+        self._check_build(self._workspace(sources=False), {"mod", "omnipython-lib"})
+
+    def test_worktree_clones_every_pin_with_sources(self):
+        self._check_build(self._workspace(), set())
+
+    def test_worktree_with_sources_keeps_library_siblings(self):
+        ws = self._workspace()
+        (ws / "instruments/lib/audioinstruments").mkdir(parents=True)
+        for siblings, want in ((True, [("audioinstruments", ws / "instruments")]), (False, [])):
+            library = build_mp.Library(build_mp.workspace(), siblings)
+            library.source = self.root
+            (self.root / "lib-lock.json").write_text(
+                '{"pinned": {"audioinstruments": {"repository": "PyDevices/instruments"}}}')
+            self.assertEqual(library.sibling_sources(), want)
+
+    def test_worktree_with_sources_links_a_toolchain(self):
+        ws = self._workspace()
+        deps = mock.patch.object(build_mp, "DEPS", build_mp.REPO / "deps")
+        version = mock.patch.object(build_mp, "dep_version", return_value="5.0")
+        with deps, version, (build_mp.REPO / "DEPENDENCIES.lock").open("a") as lock:
+            lock.write(f"emsdk {self.root.as_uri()}/absent/emsdk {A}  # tag 5.0\n")
+            lock.flush()
+            (ws / "emsdk").mkdir()
+            found, _ = self.quiet(build_mp.ensure_dep, "emsdk", build_mp.workspace())
+            self.assertEqual(found, ws / "emsdk")
+            # One in --sources is what the caller asked for.
+            (build_mp.DEPS / "emsdk").unlink()
+            (self.root / "src/emsdk").mkdir()
+            found, _ = self.quiet(build_mp.ensure_dep, "emsdk", build_mp.workspace())
+            self.assertEqual(found, self.root / "src/emsdk")
+
+    def test_worktree_keeps_explicit_links(self):
+        ws = self._workspace()
+        build_mp.MP.symlink_to(ws / "micropython")
+        build_mp.MODULES_DIR.mkdir()
+        (build_mp.MODULES_DIR / "mod").symlink_to(ws / "mod")
+        edited = self.root / "edited"
+        GitRepo.git_repo(edited, "lv_conf.h")
+        (build_mp.MODULES_DIR / ".omnipython-lvgl").symlink_to(edited)
+        with (build_mp.REPO / "DEPENDENCIES.lock").open("a") as lock:
+            lock.write(f"omnipython-lvgl {self.root.as_uri()}/absent/lvgl {A}\n")
+        self.assertEqual(build_mp.lvgl_checkout(build_mp.workspace()), edited)
+        self._check_build(ws, {"micropython", "mod"})
+
+    def test_worktree_seeds_lvgl_and_its_shallow_submodule(self):
+        ws = self._workspace()
+        sub = self.root / "lvgl"
+        GitRepo.git_repo(sub, "lvgl.h")
+        top = ws / "omnipython-lvgl"
+        GitRepo.git_repo(top, "lv_conf.h")
+        self.git(top, "submodule", "add", "-q", sub.as_uri(), "lvgl")
+        self.git(top, "commit", "-qm", "lvgl")
+        sha = self.git(top, "rev-parse", "HEAD")
+        src = self.root / "src" / top.name
+        self.git(ws, "clone", "-q", "--recurse-submodules", "--shallow-submodules", str(top), str(src))
+        sub.rename(self.root / "offline")
+        with (build_mp.REPO / "DEPENDENCIES.lock").open("a") as lock:
+            lock.write(f"{top.name} {self.root.as_uri()}/absent/{top.name} {sha}\n")
+        dest, _ = self.quiet(build_mp.lvgl_checkout, build_mp.workspace())
+        self.assertEqual(dest, build_mp.MODULES_DIR / ".omnipython-lvgl")
+        self.assertEqual(self.git(dest, "rev-parse", "HEAD"), sha)
+        self.assertTrue((dest / "lvgl/lvgl.h").is_file())
+
+    def test_shallow_source_populates_a_private_submodule(self):
+        sub = self.root / "sub"
+        sha = self.repo(sub, commits=2)
+        top = self.root / "top"
+        self.repo(top)
+        self.git(top, "submodule", "add", "-q", sub.as_uri(), "lib/sub")
+        self.git(top, "commit", "-qm", "sub")
+        src = self.root / "src" / "top"
+        self.git(self.root, "clone", "-q", "--depth=1", "--recurse-submodules", "--shallow-submodules",
+                 top.as_uri(), str(src))
+        self.assertEqual(self.git(src / "lib/sub", "rev-parse", "--is-shallow-repository"), "true")
+        sub.rename(self.root / "offline")
+        private = self.root / "private"
+        self.quiet(build_mp.clone_at, top.as_uri(), self.git(top, "rev-parse", "HEAD"), private, source=src)
+        self.git(private, "submodule", "update", "--init")
+        self.assertEqual(self.git(private / "lib/sub", "rev-parse", "HEAD"), sha)
+
     def test_a_commit_the_source_has_needs_no_network(self):
         head = self.repo(self.root / "src" / "micropython")
         dest = self.root / "micropython"
