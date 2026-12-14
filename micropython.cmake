@@ -51,5 +51,13 @@ foreach(_omnipython_module IN LISTS _omnipython_selected)
     if(_omnipython_module STREQUAL "btclassic" AND ESP_PLATFORM AND NOT CONFIG_BT_BLUEDROID_ENABLED)
         message(FATAL_ERROR "btclassic requires the Bluedroid backend patches and board sdkconfig from modules/btclassic.")
     endif()
+    if(_omnipython_module STREQUAL "btclassic" AND _omnipython_port STREQUAL "rp2")
+        # A port without the config patch ignores the configuration with Classic enabled.
+        file(STRINGS "${MICROPY_PORT_DIR}/CMakeLists.txt" _omnipython_btstack
+            REGEX "NOT MICROPY_BLUETOOTH_BTSTACK_CONFIG_FILE")
+        if(NOT _omnipython_btstack)
+            message(FATAL_ERROR "btclassic requires the BTstack patches that docs/guides/use-the-c-modules-in-your-own-build.md lists.")
+        endif()
+    endif()
     include("${_omnipython_file}")
 endforeach()
