@@ -158,12 +158,19 @@ mp_obj_t displayif_machine_softspi(mp_obj_t kwargs) {
     return displayif_call_pos_kwdict(softspi_type, 0, NULL, kwargs);
 }
 
+// mp_load_method, not mp_load_attr: it makes no bound-method object, so these
+// work from a finaliser, where nothing can be allocated.
 mp_obj_t displayif_obj_call_method0(mp_obj_t obj, qstr method) {
-    return mp_call_function_n_kw(mp_load_attr(obj, method), 0, 0, NULL);
+    mp_obj_t dest[2];
+    mp_load_method(obj, method, dest);
+    return mp_call_method_n_kw(0, 0, dest);
 }
 
 mp_obj_t displayif_obj_call_method1(mp_obj_t obj, qstr method, mp_obj_t arg) {
-    return mp_call_function_n_kw(mp_load_attr(obj, method), 1, 0, &arg);
+    mp_obj_t dest[3];
+    mp_load_method(obj, method, dest);
+    dest[2] = arg;
+    return mp_call_method_n_kw(1, 0, dest);
 }
 
 mp_obj_t displayif_obj_call_method_kw(mp_obj_t obj, qstr method, mp_obj_t kwargs) {

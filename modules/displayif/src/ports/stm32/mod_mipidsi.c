@@ -12,8 +12,8 @@
 // firmware set it (P and Q also clock SPI1/2/3), and only the R divider is
 // changed while the display runs; it is put back on deinit and soft reset.
 //
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown
-// (see src/include/displayif/soft_reset.h).
+// The Bus in use is held by a root pointer; it and its Display are torn down by
+// their finalisers (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 
@@ -21,12 +21,11 @@
 #include "py/mphal.h"
 #include "displayif/build.h"
 #include "displayif/fb_fill.h"
-#include "displayif/soft_reset.h"
+#include "displayif/mp_helpers.h"
 
 // The driver needs the HAL's DSI and LTDC drivers, which a board turns on in
 // its stm32h7xx_hal_conf.h and HAL_SRC_C (the GIGA's DISPLAY_SHIELD variant
-// does). A board without them gets the stub, as other chips do, so displayif
-// still builds there for its other displays.
+// does). A board without them has no mipidsi module.
 #if defined(DSI) && defined(LTDC) && defined(HAL_DSI_MODULE_ENABLED)
 
 #include "stm32h7xx_hal_dsi.h"
@@ -34,15 +33,19 @@
 
 #define MIPIDSI_INIT_DELAY_FLAG 0x80
 
+typedef struct _mipidsi_display_obj_t mipidsi_display_obj_t;
+
 typedef struct _mipidsi_bus_obj_t {
     mp_obj_base_t base;
+    mipidsi_display_obj_t *display; /* the Display scanning out on this bus */
     uint32_t lane_bit_rate_hz;
     uint8_t num_lanes;
     bool deinited;
 } mipidsi_bus_obj_t;
 
-typedef struct _mipidsi_display_obj_t {
+struct _mipidsi_display_obj_t {
     mp_obj_base_t base;
+    mipidsi_bus_obj_t *bus;
     uint8_t *buf;
     size_t buf_len;
     uint32_t pixel_clock_hz;
@@ -50,13 +53,17 @@ typedef struct _mipidsi_display_obj_t {
     uint16_t height;
     uint16_t row_stride;
     bool deinited;
-} mipidsi_display_obj_t;
+};
+
+/* The one Bus that holds the DSI host. It stays reachable until deinit(), a new
+ * Bus or the sweep at soft reset, and keeps its Display reachable, so neither is
+ * collected while the panel scans out. */
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_mipidsi_live);
 
 static DSI_HandleTypeDef s_dsi;
 static LTDC_HandleTypeDef s_ltdc;
 static uint32_t s_pll3_divr_saved; /* 0 = PLL3 R divider untouched */
 static bool s_dsi_on;
-static bool s_soft_reset_registered;
 
 static const mp_obj_type_t mipidsi_bus_type;
 static const mp_obj_type_t mipidsi_display_type;
@@ -113,10 +120,33 @@ static void mipidsi_host_teardown(void) {
     }
 }
 
-static void mipidsi_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(mipidsi_host_teardown);
-        s_soft_reset_registered = true;
+/* Both of these run from deinit(), the constructors and the finalisers, so they
+ * must not allocate and a second call must do nothing. The sweep at soft reset
+ * runs every finaliser before it frees anything, in heap order: whichever of the
+ * two runs first, the other object is still intact. */
+static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
+    if (self->deinited) {
+        return;
+    }
+    self->deinited = true;
+    mipidsi_display_teardown();
+    if (self->bus->display == self) {
+        self->bus->display = NULL;
+    }
+}
+
+static void mipidsi_bus_deinit_internal(mipidsi_bus_obj_t *self) {
+    if (self->deinited) {
+        return;
+    }
+    self->deinited = true;
+    /* The display first: it scans out through the bus. */
+    if (self->display != NULL) {
+        mipidsi_display_deinit_internal(self->display);
+    }
+    mipidsi_host_teardown();
+    if (MP_STATE_VM(displayif_mipidsi_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_NULL;
     }
 }
 
@@ -164,8 +194,18 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
         ndiv++;
     }
 
-    mipidsi_host_teardown();
-    mipidsi_ensure_soft_reset_registered();
+    /* A new Bus replaces the one in use. */
+    if (MP_STATE_VM(displayif_mipidsi_live) != MP_OBJ_NULL) {
+        mipidsi_bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_mipidsi_live)));
+    }
+
+    /* Live before it touches the host, so a constructor that raises part way
+     * leaves nothing the next one can't release. */
+    mipidsi_bus_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_bus_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    self->lane_bit_rate_hz = (uint32_t)((uint64_t)in * ndiv >> odf);
+    self->num_lanes = (uint8_t)lanes;
+    MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_FROM_PTR(self);
 
     __HAL_RCC_LTDC_CLK_ENABLE();
     __HAL_RCC_LTDC_FORCE_RESET();
@@ -185,19 +225,12 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
     s_dsi_on = true;
     mipidsi_check(HAL_DSI_Init(&s_dsi, &pll), "DSI init");
 
-    mipidsi_bus_obj_t *self = mp_obj_malloc(mipidsi_bus_obj_t, type);
-    self->lane_bit_rate_hz = (uint32_t)((uint64_t)in * ndiv >> odf);
-    self->num_lanes = (uint8_t)lanes;
-    self->deinited = false;
     return MP_OBJ_FROM_PTR(self);
 }
 
 static mp_obj_t mipidsi_bus_deinit(mp_obj_t self_in) {
     mipidsi_bus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (!self->deinited) {
-        mipidsi_host_teardown();
-        self->deinited = true;
-    }
+    mipidsi_bus_deinit_internal(self);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_bus_deinit_obj, mipidsi_bus_deinit);
@@ -287,10 +320,14 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     mp_get_buffer_raise(v[ARG_init_sequence].u_obj, &init_info, MP_BUFFER_READ);
 
     /* Replace any previous Display on this host without dropping the Bus. */
-    mipidsi_display_teardown();
+    if (bus->display != NULL) {
+        mipidsi_display_deinit_internal(bus->display);
+    }
 
     mipidsi_display_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_display_obj_t, type);
-    self->deinited = true;
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    self->bus = bus;
+    bus->display = self;
     self->width = w;
     self->height = h;
     self->row_stride = w * 2;
@@ -385,7 +422,6 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
 
     mipidsi_check(HAL_DSI_Start(&s_dsi), "DSI start");
     mipidsi_send_init_sequence(init_info.buf, init_info.len);
-    self->deinited = false;
     return MP_OBJ_FROM_PTR(self);
 }
 
@@ -452,10 +488,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mipidsi_display_fill_rect_obj, 6, 6, 
 
 static mp_obj_t mipidsi_display_deinit(mp_obj_t self_in) {
     mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (!self->deinited) {
-        mipidsi_display_teardown();
-        self->deinited = true;
-    }
+    mipidsi_display_deinit_internal(self);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_display_deinit_obj, mipidsi_display_deinit);
@@ -503,6 +536,7 @@ static void mipidsi_bus_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
 
 static const mp_rom_map_elem_t mipidsi_bus_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&mipidsi_bus_deinit_obj) },
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&mipidsi_bus_deinit_obj) },
 };
 static MP_DEFINE_CONST_DICT(mipidsi_bus_locals_dict, mipidsi_bus_locals_dict_table);
 
@@ -548,12 +582,5 @@ const mp_obj_module_t mipidsi_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_mipidsi, mipidsi_user_cmodule);
-
-#else
-
-#if defined(DSI) && !defined(DISPLAYIF_STUB_MIPIDSI_MSG)
-#define DISPLAYIF_STUB_MIPIDSI_MSG "mipidsi needs a firmware built with the HAL's DSI driver, such as the ARDUINO_GIGA DISPLAY_SHIELD variant"
-#endif
-#include "../common/notimpl/mod_mipidsi.c"
 
 #endif /* DSI && LTDC && HAL_DSI_MODULE_ENABLED */

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Intel 8080 parallel display bus for SAMD51 (GPIO bit-bang via common backend).
-// Lifecycle: idempotent deinit/__del__ (thin GPIO backend; no host teardown on soft reset).
+// It drives plain GPIO pins and holds no peripheral, so soft reset leaves
+// nothing to tear down.
 
 #include <string.h>
 
@@ -104,11 +105,11 @@ static void samd_i80bus_pin_output(int pin_id) {
 
 #else /* !DISPLAYIF_I80BUS_SAMD51 */
 
-// Nothing here needs a SAMD51 header. The build systems pick
-// src/ports/common/notimpl/mod_i80bus.c for a SAMD21, so this path is normally
-// dead -- it exists so that a stray compile of this file on another MCU says
-// what is wrong instead of failing on PORT->Group, and so that the names below
-// are compiled either way.
+// Nothing here needs a SAMD51 header. The build systems leave this file out for
+// a SAMD21, which has no i80bus module, so this path is normally dead -- it
+// exists so that a stray compile of this file on another MCU says what is wrong
+// instead of failing on PORT->Group, and so that the names below are compiled
+// either way.
 static void i80bus_not_samd51(void) {
     mp_raise_msg(&mp_type_NotImplementedError,
         MP_ERROR_TEXT("i80bus.I80Bus is the SAMD51 GPIO bit-bang bus; this build is for another MCU"));

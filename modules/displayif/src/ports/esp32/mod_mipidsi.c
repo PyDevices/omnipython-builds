@@ -2,13 +2,12 @@
 // MIPI DSI host for ESP32-P4 (ESP-IDF esp_lcd DSI + DPI; displaydev.FBDisplay).
 //
 // Bus + Display with SPIRAM framebuffer, native blit (Python row slices WDT),
-// buffer typecode 'B', custom attr for methods. Soft-reset must del DSI bus /
-// DPI panel / LDO or second board_config import fails with ESP_ERR_NOT_FOUND.
+// buffer typecode 'B', custom attr for methods. Soft reset must delete the DPI
+// panel, DSI bus and LDO, or the next Bus() fails with ESP_ERR_NOT_FOUND.
 // Reference board: ESP32-P4-WIFI6-Touch-LCD-4B + LVGL.
 //
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown
-// (see src/include/displayif/soft_reset.h, docs/idempotent-lifecycle.md,
-// docs/soft-reset-and-bring-up.md).
+// The bus in use is held by a root pointer, the display by its bus, and both are
+// torn down by their finalisers (docs/idempotent-lifecycle.md).
 
 #include <math.h>
 #include <string.h>
@@ -21,9 +20,9 @@
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
-#include "displayif/soft_reset.h"
 
 #include "sdkconfig.h"
+#include "soc/soc_caps.h"
 
 #if SOC_MIPI_DSI_SUPPORTED
 
@@ -81,8 +80,11 @@ typedef struct {
 #define MIPIDSI_PHY_STEP_MBPS 10
 #define MIPIDSI_PHY_ATTEMPTS 8
 
+typedef struct _mipidsi_display_obj_t mipidsi_display_obj_t;
+
 typedef struct _mipidsi_bus_obj_t {
     mp_obj_base_t base;
+    mipidsi_display_obj_t *display; /* the Display scanning out on this bus */
     esp_lcd_dsi_bus_handle_t dsi_bus;
     esp_ldo_channel_handle_t ldo_phy;
     uint8_t num_lanes;
@@ -91,7 +93,7 @@ typedef struct _mipidsi_bus_obj_t {
     bool deinited;
 } mipidsi_bus_obj_t;
 
-typedef struct _mipidsi_display_obj_t {
+struct _mipidsi_display_obj_t {
     mp_obj_base_t base;
     mipidsi_bus_obj_t *bus;
     esp_lcd_panel_io_handle_t io;
@@ -105,19 +107,12 @@ typedef struct _mipidsi_display_obj_t {
     size_t buf_len;
     uint8_t virtual_channel;
     bool deinited;
-} mipidsi_display_obj_t;
+};
 
-/* Host handles mirrored in BSS so soft reset can free ESP-IDF resources. */
-typedef struct {
-    esp_lcd_dsi_bus_handle_t dsi_bus;
-    esp_ldo_channel_handle_t ldo_phy;
-    esp_lcd_panel_io_handle_t io;
-    esp_lcd_panel_handle_t panel;
-    uint8_t *buf; /* SPIRAM / heap_caps — not GC; must free on soft reset */
-} mipidsi_host_t;
-
-static mipidsi_host_t s_host;
-static bool s_soft_reset_registered;
+/* The one Bus that holds the DSI host. It stays reachable until deinit(), a new
+ * Bus or the sweep at soft reset, and keeps its Display reachable, so neither is
+ * collected while the panel scans out. */
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_mipidsi_live);
 
 static const mp_obj_type_t mipidsi_bus_type;
 static const mp_obj_type_t mipidsi_display_type;
@@ -146,41 +141,6 @@ static uint8_t *mipidsi_alloc_framebuffer(size_t nbytes) {
     return ptr;
 }
 
-static void mipidsi_free_framebuffer(uint8_t *ptr) {
-    if (ptr != NULL) {
-        heap_caps_free(ptr);
-    }
-}
-
-/* Complete host teardown. Safe if already clean. Does not touch Python objects. */
-static void mipidsi_host_teardown(void) {
-    if (s_host.panel != NULL) {
-        esp_lcd_panel_del(s_host.panel);
-        s_host.panel = NULL;
-    }
-    if (s_host.io != NULL) {
-        esp_lcd_panel_io_del(s_host.io);
-        s_host.io = NULL;
-    }
-    mipidsi_free_framebuffer(s_host.buf);
-    s_host.buf = NULL;
-    if (s_host.dsi_bus != NULL) {
-        esp_lcd_del_dsi_bus(s_host.dsi_bus);
-        s_host.dsi_bus = NULL;
-    }
-    if (s_host.ldo_phy != NULL) {
-        esp_ldo_release_channel(s_host.ldo_phy);
-        s_host.ldo_phy = NULL;
-    }
-}
-
-static void mipidsi_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(mipidsi_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
 static void mipidsi_enable_phy_power(mipidsi_bus_obj_t *bus, int ldo_chan, int ldo_voltage_mv) {
     if (bus->ldo_phy != NULL) {
         return;
@@ -190,7 +150,6 @@ static void mipidsi_enable_phy_power(mipidsi_bus_obj_t *bus, int ldo_chan, int l
         .voltage_mv = ldo_voltage_mv,
     };
     mipidsi_raise_esp_err(esp_ldo_acquire_channel(&ldo_config, &bus->ldo_phy));
-    s_host.ldo_phy = bus->ldo_phy;
 }
 
 static void mipidsi_send_init_sequence(esp_lcd_panel_io_handle_t io, const uint8_t *init_sequence, size_t init_len) {
@@ -228,38 +187,52 @@ static void mipidsi_send_init_sequence(esp_lcd_panel_io_handle_t io, const uint8
     }
 }
 
-static void mipidsi_bus_deinit_internal(mipidsi_bus_obj_t *self) {
-    /* Bus deinit tears down the whole host unit (panel depends on bus). */
-    mipidsi_host_teardown();
-    if (self != NULL) {
-        self->dsi_bus = NULL;
-        self->ldo_phy = NULL;
-        self->frequency = 0;
-        self->num_lanes = 0;
-        self->deinited = true;
+/* Both teardowns run from deinit(), the constructors and the finalisers, so they
+ * must not allocate and a second call must do nothing. The sweep at soft reset
+ * runs every finaliser before it frees anything, in heap order: whichever of the
+ * two runs first, the other object is still intact. */
+static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
+    if (self->deinited) {
+        return;
+    }
+    self->deinited = true;
+    if (self->panel != NULL) {
+        esp_lcd_panel_del(self->panel);
+        self->panel = NULL;
+    }
+    if (self->io != NULL) {
+        esp_lcd_panel_io_del(self->io);
+        self->io = NULL;
+    }
+    /* After the panel: its DMA reads the framebuffer until it is deleted. */
+    heap_caps_free(self->buf);
+    self->buf = NULL;
+    if (self->bus->display == self) {
+        self->bus->display = NULL;
     }
 }
 
-static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
-    if (self != NULL && self->deinited) {
+static void mipidsi_bus_deinit_internal(mipidsi_bus_obj_t *self) {
+    if (self->deinited) {
         return;
     }
-    /* Tear down display-owned host pieces; leave bus alive if still referenced. */
-    if (s_host.panel != NULL) {
-        esp_lcd_panel_del(s_host.panel);
-        s_host.panel = NULL;
+    self->deinited = true;
+    /* The display first: its panel depends on the bus. */
+    if (self->display != NULL) {
+        mipidsi_display_deinit_internal(self->display);
     }
-    if (s_host.io != NULL) {
-        esp_lcd_panel_io_del(s_host.io);
-        s_host.io = NULL;
+    if (self->dsi_bus != NULL) {
+        esp_lcd_del_dsi_bus(self->dsi_bus);
+        self->dsi_bus = NULL;
     }
-    mipidsi_free_framebuffer(s_host.buf);
-    s_host.buf = NULL;
-    if (self != NULL) {
-        self->panel = NULL;
-        self->io = NULL;
-        self->buf = NULL;
-        self->deinited = true;
+    if (self->ldo_phy != NULL) {
+        esp_ldo_release_channel(self->ldo_phy);
+        self->ldo_phy = NULL;
+    }
+    self->frequency = 0;
+    self->num_lanes = 0;
+    if (MP_STATE_VM(displayif_mipidsi_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_NULL;
     }
 }
 
@@ -289,15 +262,21 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
         mp_raise_ValueError(MP_ERROR_TEXT("num_lanes out of range"));
     }
 
-    /* Tear down + recreate: safe after soft reset / second board_config import. */
-    mipidsi_host_teardown();
-    mipidsi_ensure_soft_reset_registered();
+    /* A new Bus replaces the one in use. */
+    if (MP_STATE_VM(displayif_mipidsi_live) != MP_OBJ_NULL) {
+        mipidsi_bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_mipidsi_live)));
+    }
 
-    mipidsi_bus_obj_t *self = mp_obj_malloc(mipidsi_bus_obj_t, type);
+    /* Live before it touches the host, so a constructor that raises part way
+     * leaves nothing the next one can't release. */
+    mipidsi_bus_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_bus_obj_t, type);
+    self->display = NULL;
     self->dsi_bus = NULL;
     self->ldo_phy = NULL;
     self->num_lanes = vals[ARG_num_lanes].u_int;
+    self->frequency = 0;
     self->deinited = false;
+    MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_FROM_PTR(self);
 
     mipidsi_enable_phy_power(self, vals[ARG_ldo_chan].u_int, vals[ARG_ldo_voltage_mv].u_int);
 
@@ -317,7 +296,6 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
             .lane_bit_rate_mbps = requested_mbps,
         };
         mipidsi_raise_esp_err(esp_lcd_new_dsi_bus(&bus_config, &self->dsi_bus));
-        s_host.dsi_bus = self->dsi_bus;
         self->lane_bit_rate_mbps = requested_mbps;
         self->frequency = requested_mbps * 1000000u;
         #if MIPIDSI_VIDEO_MODE_CTRL
@@ -330,23 +308,17 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
         /* The PLL rounded down: try again one step above what it made. */
         esp_lcd_del_dsi_bus(self->dsi_bus);
         self->dsi_bus = NULL;
-        s_host.dsi_bus = NULL;
         requested_mbps = (uint32_t)(self->frequency / 1000000u) + MIPIDSI_PHY_STEP_MBPS;
         if (requested_mbps > MIPI_DSI_LL_MAX_PHY_MBPS) {
             break;
         }
     }
-    mipidsi_host_teardown();
-    self->ldo_phy = NULL;
-    self->deinited = true;
+    mipidsi_bus_deinit_internal(self);
     mp_raise_ValueError(MP_ERROR_TEXT("minimum_frequency is not reachable by the PHY"));
 }
 
 static mp_obj_t mipidsi_bus_deinit(mp_obj_t self_in) {
     mipidsi_bus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->deinited) {
-        return mp_const_none;
-    }
     mipidsi_bus_deinit_internal(self);
     return mp_const_none;
 }
@@ -399,7 +371,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     if (!mp_obj_is_type(bus_obj, &mipidsi_bus_type)) {
         mp_raise_TypeError(MP_ERROR_TEXT("bus must be mipidsi.Bus"));
     }
-    if (bus->deinited || bus->dsi_bus == NULL || s_host.dsi_bus == NULL) {
+    if (bus->deinited || bus->dsi_bus == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("MIPI DSI bus is not initialized"));
     }
     /* color_depth is the framebuffer's, as in CircuitPython: RGB565 or RGB888.
@@ -450,19 +422,34 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
 
     uint8_t virtual_channel = (uint8_t)vals[ARG_virtual_channel].u_int;
 
-    /* Replace any previous Display on this host without dropping the Bus. */
-    mipidsi_display_deinit_internal(NULL);
+    /* Replace any previous Display on this bus without dropping the bus. */
+    if (bus->display != NULL) {
+        mipidsi_display_deinit_internal(bus->display);
+    }
+
+    mipidsi_display_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_display_obj_t, type);
+    self->bus = bus;
+    self->io = NULL;
+    self->panel = NULL;
+    self->buf = NULL;
+    self->width = vals[ARG_width].u_int;
+    self->height = vals[ARG_height].u_int;
+    self->bytes_per_pixel = color_depth / 8;
+    self->row_stride = self->width * self->bytes_per_pixel;
+    self->buf_len = (size_t)self->row_stride * self->height;
+    self->virtual_channel = virtual_channel;
+    self->pixel_clock_frequency = (uint32_t)vals[ARG_pixel_clock_frequency].u_int;
+    self->deinited = false;
+    bus->display = self;
 
     esp_lcd_dbi_io_config_t dbi_config = {
         .virtual_channel = virtual_channel,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
     };
-    esp_lcd_panel_io_handle_t io = NULL;
-    mipidsi_raise_esp_err(esp_lcd_new_panel_io_dbi(bus->dsi_bus, &dbi_config, &io));
-    s_host.io = io;
+    mipidsi_raise_esp_err(esp_lcd_new_panel_io_dbi(bus->dsi_bus, &dbi_config, &self->io));
 
-    mipidsi_send_init_sequence(io, init_bufinfo.buf, init_bufinfo.len);
+    mipidsi_send_init_sequence(self->io, init_bufinfo.buf, init_bufinfo.len);
 
     /* ESP-IDF takes the clock in MHz as a float, so a rate such as HDMI's
      * 74.25 MHz reaches it whole. */
@@ -487,20 +474,17 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         },
     };
 
-    esp_lcd_panel_handle_t panel = NULL;
-    mipidsi_raise_esp_err(esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &panel));
-    s_host.panel = panel;
-    uint32_t pixel_clock_frequency = (uint32_t)vals[ARG_pixel_clock_frequency].u_int;
+    mipidsi_raise_esp_err(esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &self->panel));
     #if MIPIDSI_VIDEO_MODE_CTRL
     mipi_dsi_hal_context_t *hal = &((mipidsi_idf_dsi_bus_t *)bus->dsi_bus)->hal;
     /* The DPI divider is an integer: this is the clock it really gave. */
-    pixel_clock_frequency = (uint32_t)lroundf(hal->real_dpi_clock_freq_mhz * 1000000.0f);
+    self->pixel_clock_frequency = (uint32_t)lroundf(hal->real_dpi_clock_freq_mhz * 1000000.0f);
     if (vals[ARG_non_burst].u_bool) {
         /* Before panel init, which turns video mode on. */
         mipi_dsi_host_ll_dpi_set_video_burst_type(hal->host, MIPI_DSI_LL_VIDEO_NON_BURST_WITH_SYNC_PULSES);
     }
     #endif
-    mipidsi_raise_esp_err(esp_lcd_panel_init(panel));
+    mipidsi_raise_esp_err(esp_lcd_panel_init(self->panel));
     #if MIPIDSI_VIDEO_MODE_CTRL
     if (vals[ARG_continuous_clock].u_bool) {
         /* After panel init: the bus left the clock lane on AUTO. */
@@ -508,29 +492,16 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     }
     #endif
 
-    mipidsi_display_obj_t *self = mp_obj_malloc(mipidsi_display_obj_t, type);
-    self->bus = bus;
-    self->io = io;
-    self->panel = panel;
-    self->width = vals[ARG_width].u_int;
-    self->height = vals[ARG_height].u_int;
-    self->bytes_per_pixel = color_depth / 8;
-    self->pixel_clock_frequency = pixel_clock_frequency;
-    self->row_stride = self->width * self->bytes_per_pixel;
-    self->buf_len = (size_t)self->row_stride * self->height;
     self->buf = mipidsi_alloc_framebuffer(self->buf_len);
     if (self->buf == NULL) {
-        mipidsi_display_deinit_internal(NULL);
+        mipidsi_display_deinit_internal(self);
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("MIPI DSI framebuffer allocation failed"));
     }
     memset(self->buf, 0, self->buf_len);
-    s_host.buf = self->buf;
-    self->virtual_channel = virtual_channel;
-    self->deinited = false;
     /* Point DPI engine at the FB once; later updates are CPU write + msync. */
     mipidsi_raise_esp_err(esp_cache_msync(
         self->buf, mipidsi_align_up(self->buf_len), ESP_CACHE_MSYNC_FLAG_DIR_C2M));
-    mipidsi_raise_esp_err(esp_lcd_panel_draw_bitmap(panel, 0, 0, self->width, self->height, self->buf));
+    mipidsi_raise_esp_err(esp_lcd_panel_draw_bitmap(self->panel, 0, 0, self->width, self->height, self->buf));
 
     return MP_OBJ_FROM_PTR(self);
 }
@@ -726,6 +697,9 @@ static void mipidsi_bus_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
             dest[0] = mp_obj_new_int_from_uint(self->frequency);
         } else if (attr == MP_QSTR_num_lanes) {
             dest[0] = mp_obj_new_int(self->num_lanes);
+        } else {
+            /* deinit and __del__ are in locals_dict. */
+            dest[1] = MP_OBJ_SENTINEL;
         }
     }
 }
@@ -768,46 +742,6 @@ static MP_DEFINE_CONST_OBJ_TYPE(
 static const mp_rom_map_elem_t mipidsi_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_mipidsi) },
     DISPLAYIF_REVISION_ENTRY,
-    { MP_ROM_QSTR(MP_QSTR_Bus), MP_ROM_PTR(&mipidsi_bus_type) },
-    { MP_ROM_QSTR(MP_QSTR_Display), MP_ROM_PTR(&mipidsi_display_type) },
-};
-static MP_DEFINE_CONST_DICT(mipidsi_module_globals, mipidsi_module_globals_table);
-
-const mp_obj_module_t mipidsi_user_cmodule = {
-    .base = { &mp_type_module },
-    .globals = (mp_obj_dict_t *)&mipidsi_module_globals,
-};
-
-MP_REGISTER_MODULE(MP_QSTR_mipidsi, mipidsi_user_cmodule);
-
-#else /* SOC_MIPI_DSI_SUPPORTED */
-
-#include "py/runtime.h"
-
-static mp_obj_t mipidsi_unsupported_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
-    (void)type;
-    (void)n_args;
-    (void)n_kw;
-    (void)args;
-    mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("MIPI DSI not supported on this SoC"));
-}
-
-static MP_DEFINE_CONST_OBJ_TYPE(
-    mipidsi_bus_type,
-    MP_QSTR_Bus,
-    MP_TYPE_FLAG_NONE,
-    make_new, mipidsi_unsupported_make
-);
-
-static MP_DEFINE_CONST_OBJ_TYPE(
-    mipidsi_display_type,
-    MP_QSTR_Display,
-    MP_TYPE_FLAG_NONE,
-    make_new, mipidsi_unsupported_make
-);
-
-static const mp_rom_map_elem_t mipidsi_module_globals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_mipidsi) },
     { MP_ROM_QSTR(MP_QSTR_Bus), MP_ROM_PTR(&mipidsi_bus_type) },
     { MP_ROM_QSTR(MP_QSTR_Display), MP_ROM_PTR(&mipidsi_display_type) },
 };

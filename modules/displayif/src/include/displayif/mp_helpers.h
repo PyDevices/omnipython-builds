@@ -6,6 +6,11 @@
 #include "py/runtime.h"
 #include "py/obj.h"
 
+// The drivers release their hardware from finalisers, at soft reset too.
+#if !MICROPY_ENABLE_FINALISER
+#error "displayif needs MICROPY_ENABLE_FINALISER"
+#endif
+
 #define DISPLAYIF_EMPTY_DICT MP_OBJ_FROM_PTR(&mp_const_empty_dict_obj)
 
 void displayif_pin_set(mp_obj_t pin, int value);
@@ -22,8 +27,6 @@ mp_obj_t displayif_machine_pin(mp_int_t pin_id, mp_int_t mode, mp_int_t value);
 mp_obj_t displayif_machine_pin_cfg(mp_obj_t pin_spec, mp_int_t mode, mp_int_t value);
 mp_obj_t displayif_machine_spi(mp_obj_t kwargs);
 // SoftSPI(baudrate=..., polarity=..., phase=..., sck=..., mosi=..., miso=...).
-mp_obj_t displayif_machine_softspi(mp_obj_t kwargs);
-// machine.SoftSPI(**kwargs) — keyword-only (no bus id).
 mp_obj_t displayif_machine_softspi(mp_obj_t kwargs);
 mp_obj_t displayif_obj_call_method0(mp_obj_t obj, qstr method);
 mp_obj_t displayif_obj_call_method1(mp_obj_t obj, qstr method, mp_obj_t arg);

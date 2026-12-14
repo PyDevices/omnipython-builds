@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Intel 8080 parallel display bus for ESP32-S3 (OmniPython i80bus contract).
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 
@@ -10,7 +11,6 @@
 #include "py/binary.h"
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
-#include "displayif/soft_reset.h"
 #include "displayif_esp32_pins.h"
 
 #include "soc/soc_caps.h"
@@ -39,13 +39,6 @@ typedef struct _i80bus_obj_t {
     mp_obj_t buf1;
 } i80bus_obj_t;
 
-typedef struct {
-    esp_lcd_i80_bus_handle_t bus;
-    esp_lcd_panel_io_handle_t io;
-} i80bus_host_t;
-
-static i80bus_host_t s_host;
-
 // esp_lcd queues a color transfer and returns before the DMA has read the
 // buffer. The caller owns that buffer and reuses it at once (LVGL's draw
 // buffers, displaydev's fill strip, the window parameters), and transfers
@@ -60,37 +53,30 @@ static bool i80bus_color_done_isr(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io
     xSemaphoreGiveFromISR((SemaphoreHandle_t)user_ctx, &woken);
     return woken == pdTRUE;
 }
-static bool s_soft_reset_registered;
 
 static const mp_obj_type_t i80bus_type;
 
-static void i80bus_host_teardown(void) {
-    if (s_host.io != NULL) {
-        esp_lcd_panel_io_del(s_host.io);
-        s_host.io = NULL;
-    }
-    if (s_host.bus != NULL) {
-        esp_lcd_del_i80_bus(s_host.bus);
-        s_host.bus = NULL;
-    }
-}
+// The one bus that holds the peripheral. It stays reachable until deinit(), a
+// new bus or the sweep at soft reset, so it is never collected while it runs.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_i80bus_live);
 
-static void i80bus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(i80bus_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void i80bus_deinit_internal(i80bus_obj_t *self) {
-    if (self != NULL && self->deinited) {
+    if (self->deinited) {
         return;
     }
-    i80bus_host_teardown();
-    if (self != NULL) {
-        self->bus = NULL;
+    self->deinited = true;
+    if (self->io != NULL) {
+        esp_lcd_panel_io_del(self->io);
         self->io = NULL;
-        self->deinited = true;
+    }
+    if (self->bus != NULL) {
+        esp_lcd_del_i80_bus(self->bus);
+        self->bus = NULL;
+    }
+    if (MP_STATE_VM(displayif_i80bus_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_NULL;
     }
 }
 
@@ -181,16 +167,19 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         gpio_set_level(reset_gpio, 1);
     }
 
-    i80bus_host_teardown();
-    i80bus_ensure_soft_reset_registered();
+    if (MP_STATE_VM(displayif_i80bus_live) != MP_OBJ_NULL) {
+        i80bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_i80bus_live)));
+    }
 
-    i80bus_obj_t *self = mp_obj_malloc(i80bus_obj_t, type);
+    i80bus_obj_t *self = mp_obj_malloc_with_finaliser(i80bus_obj_t, type);
     self->bus = NULL;
     self->io = NULL;
     self->has_cs = cs_pin >= 0;
     self->has_reset = has_reset;
     self->reset_gpio = reset_gpio;
+    self->buf1 = MP_OBJ_NULL;
     self->deinited = false;
+    MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_FROM_PTR(self);
 
     esp_lcd_i80_bus_config_t bus_config = {
         .clk_src = LCD_CLK_SRC_DEFAULT,
@@ -231,8 +220,6 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
     };
 
     i80bus_raise_esp_err(esp_lcd_new_panel_io_i80(self->bus, &io_config, &self->io));
-    s_host.bus = self->bus;
-    s_host.io = self->io;
     self->buf1 = mp_obj_new_bytearray(1, (byte[]){0});
     return MP_OBJ_FROM_PTR(self);
 }
@@ -307,38 +294,6 @@ static MP_DEFINE_CONST_OBJ_TYPE(
 static const mp_rom_map_elem_t i80bus_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_i80bus) },
     DISPLAYIF_REVISION_ENTRY,
-    { MP_ROM_QSTR(MP_QSTR_I80Bus), MP_ROM_PTR(&i80bus_type) },
-};
-static MP_DEFINE_CONST_DICT(i80bus_module_globals, i80bus_module_globals_table);
-
-const mp_obj_module_t i80bus_user_cmodule = {
-    .base = { &mp_type_module },
-    .globals = (mp_obj_dict_t *)&i80bus_module_globals,
-};
-
-MP_REGISTER_MODULE(MP_QSTR_i80bus, i80bus_user_cmodule);
-
-#else /* SOC_LCD_I80_SUPPORTED */
-
-#include "py/runtime.h"
-
-static mp_obj_t i80bus_unsupported_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
-    (void)type;
-    (void)n_args;
-    (void)n_kw;
-    (void)args;
-    mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("esp_lcd I80 bus not supported on this SoC"));
-}
-
-static MP_DEFINE_CONST_OBJ_TYPE(
-    i80bus_type,
-    MP_QSTR_I80Bus,
-    MP_TYPE_FLAG_NONE,
-    make_new, i80bus_unsupported_make
-);
-
-static const mp_rom_map_elem_t i80bus_module_globals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_i80bus) },
     { MP_ROM_QSTR(MP_QSTR_I80Bus), MP_ROM_PTR(&i80bus_type) },
 };
 static MP_DEFINE_CONST_DICT(i80bus_module_globals, i80bus_module_globals_table);

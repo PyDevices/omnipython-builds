@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // displaydev-compatible I2C display bus (SSD1306-class OLED controllers).
-// Lifecycle: idempotent deinit/__del__ (I2C bus is Python-owned).
+// The I2C bus belongs to the Python object passed in, so soft reset leaves
+// nothing to tear down here.
 
 #include <string.h>
 
