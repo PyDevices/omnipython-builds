@@ -9,13 +9,13 @@
 # and the build stays LVGL-less.
 
 JPEGIO_MOD_DIR := $(USERMOD_DIR)
+CFLAGS_USERMOD += -I$(JPEGIO_MOD_DIR)/..
 JPEGIO_DIR := $(JPEGIO_MOD_DIR)/src
 JPEGIO_THIRD_PARTY := $(JPEGIO_MOD_DIR)/third_party
 
 ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
-# CircuitPython has a jpegio module of its own (the decoder, on its own
-# TJpgDec), so there this module adds no Python module and no decoder: only
-# the encoder's C API, jpegio_encode(), which cameraio's capture_jpeg() calls.
+# CircuitPython can supply its own decoder. Add only the encoder table.
+CFLAGS_USERMOD += -DJPEGIO_ENCODER=1
 # On an ESP32-P4 it encodes on the chip's JPEG engine, as on MicroPython.
 CFLAGS_USERMOD += -I$(JPEGIO_THIRD_PARTY)/jpegenc
 SRC_USERMOD_C += $(JPEGIO_DIR)/jpegio_enc.c

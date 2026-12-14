@@ -19,6 +19,9 @@ target_sources(usermod_cameraio INTERFACE
 )
 
 target_include_directories(usermod_cameraio INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/..
+    ${CMAKE_CURRENT_LIST_DIR}/../jpegio/src
+    ${CMAKE_CURRENT_LIST_DIR}/../pixelops/src
     ${CAMERAIO_SRC_DIR}
 )
 

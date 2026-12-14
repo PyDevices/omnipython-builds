@@ -99,6 +99,8 @@ static castio_hls_obj_t *new_hls(uint32_t target_ms, int listed, const char *pat
     h->target_s = (target_ms + 999) / 1000;
     h->listed = listed;
     snprintf(h->path, sizeof(h->path), "%s", path);
+    static const tsmux_api_t mux_api = { .tables = tsmux_tables, .video = tsmux_video };
+    h->mux_api = &mux_api;
     h->mux = tsmux_new(0, hls_append, h);
     h->cl = calloc(HLS_CLIENTS, sizeof(hls_client_t));
     for (int i = 0; i < HLS_CLIENTS; i++) {

@@ -20,42 +20,29 @@
 #ifndef MODULE_API_H
 #define MODULE_API_H
 
-#include <stddef.h>
-#include <stdint.h>
-
-#define MODULE_API_MAGIC (0x4950414du) // "MAPI" in memory
-
-typedef struct {
-    uint32_t magic;
-    uint16_t version;
-    uint16_t size; // of the whole table, in bytes
-} module_api_head_t;
-
-#define MODULE_API_HEAD(table_type, api_version) \
-    { MODULE_API_MAGIC, (api_version), sizeof(table_type) }
+#include "module_api_head.h"
+#include "py/runtime.h"
+#include "py/objstr.h"
 
 // Publishes a const table from a module in firmware. Put
 //   { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&name) }
 // in the module's globals. A native module fills its table when it is
 // imported and stores mp_obj_new_bytearray_by_ref(sizeof(table), &table).
 #define MODULE_API_DEFINE_OBJ(name, table) \
-    static const mp_obj_str_t name = { \
-        { &mp_type_bytes }, 0, sizeof(table), (const byte *)&(table) }
+    static const MP_DEFINE_BYTES_OBJ(name, &(table), sizeof(table))
 
 // The table in an imported module, or NULL if it has none this caller can use.
 static inline const void *module_api_check(const mp_buffer_info_t *buf, uint16_t version, size_t size) {
     const module_api_head_t *head = (const module_api_head_t *)buf->buf;
-    if (buf->len < sizeof(*head) || head->magic != MODULE_API_MAGIC
-        || head->version != version || head->size < size || buf->len < size) {
+    if (buf->len < sizeof(*head) || (uintptr_t)head % __alignof__(void *) != 0
+        || head->magic != MODULE_API_MAGIC
+        || head->version != version || head->size < size || buf->len < head->size) {
         return NULL;
     }
     return head;
 }
 
-// Imports `module` and returns its table. Raises ImportError if the module is
-// missing or its table is too old or too new.
-static inline const void *module_api_require(qstr module, uint16_t version, size_t size) {
-    mp_obj_t mod = mp_import_name(module, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+static inline const void *module_api_lookup(mp_obj_t mod, qstr module, uint16_t version, size_t size) {
     mp_obj_t dest[2];
     mp_load_method_maybe(mod, MP_QSTR__api, dest);
     mp_buffer_info_t buf;
@@ -73,22 +60,26 @@ static inline const void *module_api_require(qstr module, uint16_t version, size
     return api;
 }
 
+static inline const void *module_api_require(qstr module, uint16_t version, size_t size) {
+    mp_obj_t mod = mp_import_name(module, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+    return module_api_lookup(mod, module, version, size);
+}
+
 #if !(defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME)
 // The same, for a module the caller can do without: NULL when it isn't
 // installed. A version mismatch still raises, so it can't pass for "absent".
 static inline const void *module_api_find(qstr module, uint16_t version, size_t size) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
-        mp_import_name(module, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+        mp_obj_t mod = mp_import_name(module, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
         nlr_pop();
-    } else {
-        if (mp_obj_is_subclass_fast(MP_OBJ_FROM_PTR(((mp_obj_base_t *)nlr.ret_val)->type),
-            MP_OBJ_FROM_PTR(&mp_type_ImportError))) {
-            return NULL;
-        }
-        nlr_jump(nlr.ret_val);
+        // Only import failure means absent. An installed provider must have a usable table.
+        return module_api_lookup(mod, module, version, size);
     }
-    return module_api_require(module, version, size);
+    if (mp_obj_exception_match(MP_OBJ_FROM_PTR(nlr.ret_val), MP_OBJ_FROM_PTR(&mp_type_ImportError))) {
+        return NULL;
+    }
+    nlr_jump(nlr.ret_val);
 }
 #endif
 

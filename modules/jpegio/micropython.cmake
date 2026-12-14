@@ -18,6 +18,7 @@ endif()
 add_library(usermod_jpegio INTERFACE)
 target_compile_definitions(usermod_jpegio INTERFACE JPEGIO_REVISION=\"${JPEGIO_REVISION}\")
 target_include_directories(usermod_jpegio INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/..
     ${JPEGIO_THIRD_PARTY}/tjpgd
     ${JPEGIO_THIRD_PARTY}/jpegenc
 )

@@ -19,6 +19,7 @@
 #include "py/objstr.h"
 
 #include "tjpgd.h"
+#include "module_api.h"
 #include "jpegio.h"
 #include "jpegio_hw.h"
 
@@ -599,6 +600,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(jpegio___init___obj, jpegio___init__);
 #endif
 
 #if JPEGIO_ENCODER
+extern const mp_obj_str_t jpegio_api_obj;
 extern const mp_obj_type_t jpegio_jpegencoder_type;     // jpegio_enc.c
 #endif
 
@@ -615,6 +617,7 @@ static const mp_rom_map_elem_t jpegio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&jpegio_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_JpegDecoder), MP_ROM_PTR(&jpegio_jpegdecoder_type) },
     #if JPEGIO_ENCODER
+    { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&jpegio_api_obj) },
     { MP_ROM_QSTR(MP_QSTR_JpegEncoder), MP_ROM_PTR(&jpegio_jpegencoder_type) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(JPEGIO_FORMAT_RGB565) },

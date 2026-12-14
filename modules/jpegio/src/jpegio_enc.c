@@ -20,6 +20,7 @@
 #include "py/objstr.h"
 #include "py/runtime.h"
 
+#include "module_api.h"
 #include "jpegio.h"
 #include "jpegio_hw.h"
 #include "jpegenc.h"
@@ -223,3 +224,31 @@ MP_DEFINE_CONST_OBJ_TYPE(
     attr, jpegio_jpegencoder_attr,
     locals_dict, &jpegio_jpegencoder_locals_dict
     );
+
+static const jpegio_api_t jpegio_api = {
+    .head = MODULE_API_HEAD(jpegio_api_t, JPEGIO_API_VERSION),
+    .encode = jpegio_encode,
+};
+const MP_DEFINE_BYTES_OBJ(jpegio_api_obj, &jpegio_api, sizeof(jpegio_api));
+
+#if defined(CIRCUITPY) && CIRCUITPY_JPEGIO
+// Add the encoder to CircuitPython's decoder without replacing its module.
+void jpegio_encoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
+    (void)self_in;
+    if (dest[0] == MP_OBJ_NULL && attr == MP_QSTR__api) {
+        dest[0] = MP_OBJ_FROM_PTR(&jpegio_api_obj);
+    }
+}
+MP_REGISTER_MODULE_DELEGATION(jpegio_module, jpegio_encoder_attr);
+#elif defined(CIRCUITPY)
+static const mp_rom_map_elem_t jpegio_enc_globals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpegio) },
+    { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&jpegio_api_obj) },
+};
+static MP_DEFINE_CONST_DICT(jpegio_enc_globals, jpegio_enc_globals_table);
+const mp_obj_module_t jpegio_enc_module = {
+    .base = { &mp_type_module },
+    .globals = (mp_obj_dict_t *)&jpegio_enc_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_jpegio, jpegio_enc_module);
+#endif

@@ -1,13 +1,9 @@
+// SPDX-License-Identifier: MIT
 // jpegio's C API, for other native modules that have pixels to encode.
-//
-// A module that may be built without jpegio declares jpegio_encode weak and
-// checks it for NULL before calling, so it still links when jpegio is absent:
-//
-//   extern mp_obj_t jpegio_encode(...) __attribute__((weak));
-//
-// cameraio's capture_jpeg() does exactly that.
 #ifndef JPEGIO_H
 #define JPEGIO_H
+
+#include "../../module_api_head.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -30,5 +26,11 @@
 // which ran. Raises ValueError on bad arguments.
 mp_obj_t jpegio_encode(const void *pixels, size_t len, int width, int height, size_t stride,
     int format, bool swap, int quality, bool subsample, int hardware, bool exact, bool *used_hw);
+
+#define JPEGIO_API_VERSION 1
+typedef struct {
+    module_api_head_t head;
+    __typeof__(&jpegio_encode) encode;
+} jpegio_api_t;
 
 #endif

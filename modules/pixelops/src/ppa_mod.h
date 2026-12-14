@@ -4,12 +4,13 @@
 // (and on request) portable C does scale, rotate, mirror and colour convert.
 //
 // The C API, for other modules (h264enc's colour conversion, cameraio's
-// capture_scaled and capture_yuy2). A module that may be built without ppa
-// declares these weak and checks ppa_mod_open for NULL. Each caller opens its
+// capture_scaled and capture_yuy2). Each caller opens its
 // own client: the PPA queues one operation per client, and h264enc's runs on
 // a core-0 task while Python's run on the interpreter's.
 #ifndef PPA_MOD_H
 #define PPA_MOD_H
+
+#include "../../module_api_head.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -84,5 +85,15 @@ const char *ppa_mod_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op);
 
 // Whether the last operation on c ran on the PPA.
 bool ppa_mod_used_hw(ppa_mod_client_t *c);
+
+#define PIXELOPS_API_VERSION 1
+typedef struct {
+    module_api_head_t head;
+    __typeof__(&ppa_mod_open) open;
+    __typeof__(&ppa_mod_close) close;
+    __typeof__(&ppa_mod_srm) srm;
+    __typeof__(&ppa_mod_used_hw) used_hw;
+    __typeof__(&ppa_mod_size) size;
+} pixelops_api_t;
 
 #endif

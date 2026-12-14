@@ -89,47 +89,44 @@
 extern void displayif_register_soft_reset(void (*fn)(void)) __attribute__((weak));
 extern void displayif_unregister_soft_reset(void (*fn)(void)) __attribute__((weak));
 
-// jpegio does the JPEG encoding (on the P4's hardware engine), from its C API
-// (jpegio.h in omnipython-builds' modules/jpegio). Weak for the same
-// reason: a firmware without jpegio still links, and capture_jpeg() says what
-// is missing. Its arguments: pixels, len, width, height, stride, format (1 =
-// RGB565, framebuf's number), swap, quality, subsample (4:2:0), hardware (-1 = when there is
-// one), exact, used_hw.
-// The PPA's scaling and colour conversion are ppa's (omnipython-builds'
-// modules/pixelops/src/ppa_mod.h), the same way: weak, so a firmware without ppa
-// still links and capture_scaled() / capture_yuy2() say what is missing.
-// Keep this struct in step with ppa_mod_srm_t there.
-typedef struct ppa_mod_client ppa_mod_client_t;
-typedef struct {
-    const void *src;
-    uint32_t src_w, src_h;
-    int src_fmt;
-    uint32_t sx, sy, sw, sh;
-    void *dst;
-    size_t dst_len;
-    uint32_t dst_w, dst_h;
-    int dst_fmt;
-    uint32_t x, y, w, h;
-    int rotate;
-    bool mirror_x, mirror_y;
-    bool swap;
-    bool yuv_limited;
-    bool approx;
-} ppa_mod_srm_t;
-extern ppa_mod_client_t *ppa_mod_open(int hw) __attribute__((weak));
-extern void ppa_mod_close(ppa_mod_client_t *c) __attribute__((weak));
-extern const char *ppa_mod_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) __attribute__((weak));
-extern bool ppa_mod_used_hw(ppa_mod_client_t *c) __attribute__((weak));
-// pixelops' format numbers (ppa_mod.h), framebuf's where framebuf has one.
-#define CAMERAIO_PPA_RGB565 1
-#define CAMERAIO_PPA_GS8 6
-#define CAMERAIO_PPA_YUY2 19
-#define CAMERAIO_PPA_YUV420 21
-// jpegio_encode's format for RGB565 (jpegio.h): framebuf.RGB565.
-#define CAMERAIO_JPEGIO_RGB565 1
+#include "module_api.h"
+#include "jpegio.h"
+#include "ppa_mod.h"
 
-extern mp_obj_t jpegio_encode(const void *pixels, size_t len, int width, int height, size_t stride,
-    int format, bool swap, int quality, bool subsample, int hardware, bool exact, bool *used_hw) __attribute__((weak));
+// The hardware singleton survives soft reset. Its imported tables must not.
+typedef struct {
+    mp_obj_base_t base;
+    const jpegio_api_t *jpeg;
+    const pixelops_api_t *pixels;
+    ppa_mod_client_t *ppa;
+} cameraio_api_obj_t;
+
+MP_REGISTER_ROOT_POINTER(mp_obj_t cameraio_live_api);
+
+static const jpegio_api_t *cameraio_jpeg(cameraio_api_obj_t *api) {
+    if (api == NULL) {
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("camera is deinited"));
+    }
+    // A decoder-only jpegio build cannot supply an encoder.
+    #if (defined(CIRCUITPY) && CIRCUITPY_JPEGIO && !defined(JPEGIO_ENCODER)) || (defined(JPEGIO_ENCODER) && !JPEGIO_ENCODER)
+    return NULL;
+    #else
+    if (api->jpeg == NULL) {
+        api->jpeg = module_api_find(MP_QSTR_jpegio, JPEGIO_API_VERSION, sizeof(jpegio_api_t));
+    }
+    return api->jpeg;
+    #endif
+}
+
+static const pixelops_api_t *cameraio_pixels(cameraio_api_obj_t *api) {
+    if (api == NULL) {
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("camera is deinited"));
+    }
+    if (api->pixels == NULL) {
+        api->pixels = module_api_find(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t));
+    }
+    return api->pixels;
+}
 
 #define CAMERAIO_OV5647_PID (0x5647)
 
@@ -156,7 +153,7 @@ typedef struct {
     isp_proc_handle_t isp;
     isp_proc_handle_t isp_bypass;  // raw=True: the ISP's input stage with its pipeline off
     uint8_t raw_bits;              // 8, 10 or 12 bits a pixel of a raw frame
-    ppa_mod_client_t *ppa;       // ppa's client: the PPA, for capture_scaled/capture_yuy2
+    cameraio_api_obj_t *api;
     uint8_t *yuy2_buf;           // where the PPA writes YUY2 before the caller's buffer
     size_t yuy2_len;
     esp_ldo_channel_handle_t ldo;
@@ -230,6 +227,26 @@ typedef struct {
 // gone. displayif's mipidsi keeps its handles the same way and for the same
 // reason.
 static cameraio_obj_t cameraio_singleton;
+
+static mp_obj_t cameraio_api_release(mp_obj_t self_in) {
+    cameraio_api_obj_t *api = MP_OBJ_TO_PTR(self_in);
+    if (api->ppa) {
+        api->pixels->close(api->ppa);
+        api->ppa = NULL;
+    }
+    if (cameraio_singleton.api == api) {
+        cameraio_singleton.api = NULL;
+        MP_STATE_VM(cameraio_live_api) = MP_OBJ_NULL;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_api_release_obj, cameraio_api_release);
+static const mp_rom_map_elem_t cameraio_api_locals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&cameraio_api_release_obj) },
+};
+static MP_DEFINE_CONST_DICT(cameraio_api_locals, cameraio_api_locals_table);
+static MP_DEFINE_CONST_OBJ_TYPE(cameraio_api_type, MP_QSTR__api, MP_TYPE_FLAG_NONE,
+    locals_dict, &cameraio_api_locals);
 
 static void cameraio_teardown(void);
 
@@ -354,18 +371,18 @@ static const cameraio_size_t cameraio_sizes[] = {
 
 // Whether take() can hand back this PixelFormat at this FrameSize (-1: the
 // sensor's own) in this firmware; raises the reason when it can't.
-static void cameraio_check_take(int fmt, int size) {
+static void cameraio_check_take(cameraio_api_obj_t *api, int fmt, int size) {
     if (fmt != CAMERAIO_PF_RGB565 && fmt != CAMERAIO_PF_GRAYSCALE && fmt != CAMERAIO_PF_JPEG) {
         mp_raise_ValueError(MP_ERROR_TEXT("pixel_format is a PixelFormat"));
     }
     if (size < -1 || size >= (int)MP_ARRAY_SIZE(cameraio_sizes)) {
         mp_raise_ValueError(MP_ERROR_TEXT("frame_size is a FrameSize"));
     }
-    if (fmt == CAMERAIO_PF_JPEG && jpegio_encode == NULL) {
+    if (fmt == CAMERAIO_PF_JPEG && cameraio_jpeg(api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("PixelFormat.JPEG needs the jpegio module in this firmware"));
     }
-    if (fmt == CAMERAIO_PF_GRAYSCALE && ppa_mod_open == NULL) {
+    if (fmt == CAMERAIO_PF_GRAYSCALE && cameraio_pixels(api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("PixelFormat.GRAYSCALE needs the ppa module in this firmware"));
     }
@@ -480,9 +497,8 @@ static void cameraio_teardown(void) {
         esp_isp_del_processor(c->isp);
         c->isp = NULL;
     }
-    if (c->ppa) {
-        ppa_mod_close(c->ppa);
-        c->ppa = NULL;
+    if (c->api) {
+        cameraio_api_release(MP_OBJ_FROM_PTR(c->api));
     }
     if (c->yuy2_buf) {
         heap_caps_free(c->yuy2_buf);
@@ -1327,7 +1343,11 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     }
     int take_size = args[ARG_frame_size].u_obj == mp_const_none ? -1
         : mp_obj_get_int(args[ARG_frame_size].u_obj);
-    cameraio_check_take(take_fmt, take_size);
+    cameraio_api_obj_t *api = mp_obj_malloc_with_finaliser(cameraio_api_obj_t, &cameraio_api_type);
+    api->jpeg = NULL;
+    api->pixels = NULL;
+    api->ppa = NULL;
+    cameraio_check_take(api, take_fmt, take_size);
     const mp_int_t quality = args[ARG_jpeg_quality].u_int;
     if (quality < 1 || quality > 100) {
         mp_raise_ValueError(MP_ERROR_TEXT("jpeg_quality is 1..100"));
@@ -1344,6 +1364,8 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     cameraio_obj_t *c = &cameraio_singleton;
     memset(c, 0, sizeof(*c));
     c->base.type = type;
+    c->api = api;
+    MP_STATE_VM(cameraio_live_api) = MP_OBJ_FROM_PTR(api);
     c->raw = args[ARG_raw].u_bool;
     c->take_fmt = take_fmt;
     c->take_size = take_size;
@@ -2047,17 +2069,17 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(cameraio_capture_obj, 1, cameraio_capture_kw);
 // The PPA client capture_scaled and capture_yuy2 share; raises when the
 // firmware has no ppa module.
 static ppa_mod_client_t *cameraio_ppa(cameraio_obj_t *c) {
-    if (ppa_mod_open == NULL) {
+    if (cameraio_pixels(c->api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("this needs the ppa module in the firmware"));
     }
-    if (c->ppa == NULL) {
-        c->ppa = ppa_mod_open(-1);      // the PPA; software only where it has no format (YUY2 before rev 3)
-        if (c->ppa == NULL) {
+    if (c->api->ppa == NULL) {
+        c->api->ppa = c->api->pixels->open(-1);      // the PPA; software only where it has no format (YUY2 before rev 3)
+        if (c->api->ppa == NULL) {
             mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no ppa client"));
         }
     }
-    return c->ppa;
+    return c->api->ppa;
 }
 
 // capture_yuy2(buf, width, height, timeout=1000)
@@ -2108,11 +2130,11 @@ static mp_obj_t cameraio_capture_yuy2(size_t n_args, const mp_obj_t *args) {
         return MP_OBJ_NEW_SMALL_INT(0);
     }
     ppa_mod_srm_t op = {
-        .src = c->frame, .src_w = c->width, .src_h = c->height, .src_fmt = CAMERAIO_PPA_RGB565,
+        .src = c->frame, .src_w = c->width, .src_h = c->height, .src_fmt = PPA_MOD_RGB565,
         .dst = c->yuy2_buf, .dst_len = c->yuy2_len, .dst_w = out_w, .dst_h = out_h,
-        .dst_fmt = CAMERAIO_PPA_YUY2,
+        .dst_fmt = PPA_MOD_YUY2,
     };
-    const char *why = ppa_mod_srm(pc, &op);
+    const char *why = c->api->pixels->srm(pc, &op);
     if (why != NULL) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("pixelops: %s"), why);
     }
@@ -2156,15 +2178,15 @@ static mp_obj_t cameraio_capture_jpeg(size_t n_args, const mp_obj_t *args) {
     if (quality < 1 || quality > 100) {
         mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("quality is 1..100"));
     }
-    if (jpegio_encode == NULL) {
+    if (cameraio_jpeg(c->api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("capture_jpeg needs the jpegio module in this firmware"));
     }
     if (!cameraio_wait_frame(c, timeout, false)) {
         return mp_const_none;
     }
-    return jpegio_encode(c->frame, c->frame_bytes, c->width, c->height,
-        (size_t)c->width * 2, CAMERAIO_JPEGIO_RGB565, false, (int)quality, true, -1, false, NULL);
+    return c->api->jpeg->encode(c->frame, c->frame_bytes, c->width, c->height,
+        (size_t)c->width * 2, JPEGIO_FORMAT_RGB565, false, (int)quality, true, -1, false, NULL);
 }
 static mp_obj_t cameraio_capture_jpeg_kw(size_t n_args, const mp_obj_t *args, mp_map_t *kw) {
     static const qstr names[] = { MP_QSTR_quality, MP_QSTR_timeout };
@@ -2534,17 +2556,17 @@ static mp_obj_t cameraio_capture_scaled(size_t n_args, const mp_obj_t *pos,
     // ppa: scale the frame (or its src_rect) to fill the block, rotated
     // counter-clockwise (the PPA's direction) after scaling, then mirrored
     ppa_mod_srm_t op = {
-        .src = c->frame, .src_w = c->width, .src_h = c->height, .src_fmt = CAMERAIO_PPA_RGB565,
+        .src = c->frame, .src_w = c->width, .src_h = c->height, .src_fmt = PPA_MOD_RGB565,
         .sx = (uint32_t)sx, .sy = (uint32_t)sy, .sw = (uint32_t)sw, .sh = (uint32_t)sh,
         .dst = dst.buf, .dst_len = dst.len, .dst_w = pic_w, .dst_h = pic_h,
-        .dst_fmt = yuv ? CAMERAIO_PPA_YUV420 : CAMERAIO_PPA_RGB565, .yuv_limited = yuv,
+        .dst_fmt = yuv ? PPA_MOD_YUV420 : PPA_MOD_RGB565, .yuv_limited = yuv,
         .x = x, .y = y, .w = w, .h = h,
         .rotate = ((rot / 90) % 4 + 4) % 4 * 90,
         .mirror_x = a[ARG_mirror].u_bool,
         .swap = a[ARG_swap].u_bool,
         .approx = true,     // the next sixteenth up, from a centred source block: a preview stays in hardware
     };
-    const char *why = ppa_mod_srm(pc, &op);
+    const char *why = c->api->pixels->srm(pc, &op);
     if (why != NULL) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("pixelops: %s"), why);
     }
@@ -2917,7 +2939,7 @@ static mp_obj_t cameraio_wrap(uint8_t *buf, uint32_t w, uint32_t h, int bits) {
 // A JPEG of an RGB565 picture, as a memoryview: espcamera's take() returns
 // one for JPEG, and code written for it tells JPEG from pixels that way.
 static mp_obj_t cameraio_jpeg_view(cameraio_obj_t *c, const uint8_t *buf, uint32_t w, uint32_t h) {
-    mp_obj_t jpeg = jpegio_encode(buf, (size_t)w * h * 2, w, h, (size_t)w * 2, CAMERAIO_JPEGIO_RGB565, false,
+    mp_obj_t jpeg = c->api->jpeg->encode(buf, (size_t)w * h * 2, w, h, (size_t)w * 2, JPEGIO_FORMAT_RGB565, false,
         c->quality, true, -1, false, NULL);
     return mp_call_function_1(MP_OBJ_FROM_PTR(&mp_type_memoryview), jpeg);
 }
@@ -3024,16 +3046,16 @@ static mp_obj_t cameraio_take(size_t n_args, const mp_obj_t *args) {
         return mp_const_none;
     }
     ppa_mod_srm_t op = {
-        .src = c->frame, .src_w = W, .src_h = H, .src_fmt = CAMERAIO_PPA_RGB565,
+        .src = c->frame, .src_w = W, .src_h = H, .src_fmt = PPA_MOD_RGB565,
         .sx = sx, .sy = sy, .sw = sw, .sh = sh,
         .dst = c->take_buf, .dst_len = c->take_len, .dst_w = w, .dst_h = h,
-        .dst_fmt = grey ? CAMERAIO_PPA_GS8 : CAMERAIO_PPA_RGB565,
+        .dst_fmt = grey ? PPA_MOD_GS8 : PPA_MOD_RGB565,
     };
-    const char *why = ppa_mod_srm(pc, &op);
+    const char *why = c->api->pixels->srm(pc, &op);
     if (why != NULL) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("pixelops: %s"), why);
     }
-    if (!grey && ppa_mod_used_hw(pc)) {
+    if (!grey && c->api->pixels->used_hw(pc)) {
         // The PPA wrote it by DMA: drop whatever the cache held.
         esp_cache_msync(c->take_buf, alloc, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
     } else {
@@ -3085,7 +3107,7 @@ static mp_obj_t cameraio_reconfigure(size_t n_args, const mp_obj_t *pos, mp_map_
     }
     int fmt = pf ? mp_obj_get_int(a[ARG_pixel_format].u_obj) : c->take_fmt;
     int size = fs ? mp_obj_get_int(a[ARG_frame_size].u_obj) : c->take_size;
-    cameraio_check_take(fmt, size);
+    cameraio_check_take(c->api, fmt, size);
     c->take_fmt = fmt;
     c->take_size = size;
     return mp_const_none;
@@ -3262,7 +3284,7 @@ static bool cameraio_prop(cameraio_obj_t *c, qstr attr, mp_obj_t val, mp_obj_t *
             *out = MP_OBJ_NEW_SMALL_INT(c->addr);
             break;
         case MP_QSTR_supports_jpeg:
-            *out = mp_obj_new_bool(jpegio_encode != NULL && c->take_fmt != CAMERAIO_PF_NONE);
+            *out = mp_obj_new_bool(c->take_fmt != CAMERAIO_PF_NONE && cameraio_jpeg(c->api) != NULL);
             break;
         case MP_QSTR_max_frame_size: {
             // The largest FrameSize the sensor's mode holds without scaling up.

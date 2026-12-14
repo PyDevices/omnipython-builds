@@ -22,6 +22,7 @@
 ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 
 CAMERAIO_MOD_DIR := $(USERMOD_DIR)
+CFLAGS_USERMOD += -I$(CAMERAIO_MOD_DIR)/.. -I$(CAMERAIO_MOD_DIR)/../jpegio/src -I$(CAMERAIO_MOD_DIR)/../pixelops/src
 
 SRC_USERMOD_C += $(CAMERAIO_MOD_DIR)/src/mod_cameraio.c
 CFLAGS_USERMOD += -I$(CAMERAIO_MOD_DIR)/src

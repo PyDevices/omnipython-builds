@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // tsmux: H.264 access units and LPCM blocks to MPEG-TS packets. Portable C
-// with no MicroPython in it: castio's cast task links it on core 0, and
+// with no MicroPython in it: castio's cast task uses it on core 0, and
 // mod_tsmux.c wraps it for Python on every port.
 //
 // The stream is the one castio has always sent, which the Windows Wireless
 // Display receiver and Roku OS accept: program 1, PMT on PID 0x1000, H.264 on
 // PID 0x100 (also the PCR PID), LPCM on PID 0x101 as HDMV stream type 0x83
 // with its registration descriptor. Every packet goes to an output callback.
-//
-// A module that may be built without tsmux declares these weak (castio does).
 #ifndef TSMUX_CORE_H
 #define TSMUX_CORE_H
+
+#include "../../module_api_head.h"
 
 #include <stdint.h>
 
@@ -37,8 +37,7 @@ typedef struct tsmux {
 // Sets up m: tables built, continuity counters at 0. lpcm adds the audio track.
 void tsmux_init(tsmux_t *m, int lpcm, tsmux_out_fn *out, void *ctx);
 
-// A heap-allocated muxer, for code that holds it by pointer without this
-// header (castio): NULL when out of memory. tsmux_free(NULL) is fine.
+// A heap-allocated muxer: NULL when out of memory. tsmux_free(NULL) is fine.
 tsmux_t *tsmux_new(int lpcm, tsmux_out_fn *out, void *ctx);
 void tsmux_free(tsmux_t *m);
 
@@ -60,5 +59,17 @@ void tsmux_lpcm(tsmux_t *m, const uint8_t *pcm, uint32_t len, uint32_t pts);
 // A PCR alone on the video PID, for a tick with no frame: the sink's clock
 // keeps running while the picture is still.
 void tsmux_pcr(tsmux_t *m, uint32_t pcr);
+
+#define TSMUX_API_VERSION 1
+typedef struct {
+    module_api_head_t head;
+    __typeof__(&tsmux_new) new;
+    __typeof__(&tsmux_free) free;
+    __typeof__(&tsmux_reset) reset;
+    __typeof__(&tsmux_tables) tables;
+    __typeof__(&tsmux_video) video;
+    __typeof__(&tsmux_lpcm) lpcm;
+    __typeof__(&tsmux_pcr) pcr;
+} tsmux_api_t;
 
 #endif
