@@ -66,6 +66,10 @@
 // one context only (its host task), keeping the ring single-producer.
 void usbhost_host_emit(const usbhost_event_t *event);
 
+#if USBHOST_ENGINE_IDF
+bool usbhost_host_computer_attached(void);
+#endif
+
 #if USBHOST_HAVE_HOST
 
 // The host: start and stop, its devices, and its counters.

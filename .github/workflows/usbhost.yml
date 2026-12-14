@@ -38,6 +38,16 @@ jobs:
         working-directory: modules/usbhost
     steps:
       - uses: actions/checkout@v7
+      - name: Computer attachment on shared and separate controllers
+        run: |
+          check() {
+            cc -std=c11 -Wall -Wextra -Werror -Isrc "$@" -o /tmp/test_device_port tests/test_device_port.c
+            /tmp/test_device_port
+          }
+          check -DEXPECT_SHARED=1 -DMICROPY_HW_ENABLE_USBDEV=1 -DCONFIG_IDF_TARGET_ESP32P4=1 -DTUD_OPT_RHPORT=1
+          check -DEXPECT_SHARED=0 -DMICROPY_HW_ENABLE_USBDEV=1 -DCONFIG_IDF_TARGET_ESP32P4=1 -DTUD_OPT_RHPORT=0
+          check -DEXPECT_SHARED=1 -DMICROPY_HW_ENABLE_USBDEV=1 -DTUD_OPT_RHPORT=0
+          check -DEXPECT_SHARED=0 -DMICROPY_HW_ENABLE_USBDEV=0 -DCONFIG_IDF_TARGET_ESP32P4=1
       - name: The SPSC ring and the byte ring
         run: |
           cc -std=c11 -Wall -Wextra -Werror -Isrc -o /tmp/test_ringbuf tests/test_ringbuf.c src/shared/usbhost_ringbuf.c

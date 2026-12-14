@@ -222,6 +222,16 @@ TinyUSB's device on the full-speed one, which the host never touches. Starting
 and stopping the host leaves the device attached, so the REPL, a MIDI port or
 a sound card stays up on the computer.
 
+Before starting the host automatically, call `usb.core.computer_attached()`.
+It returns True when a computer has configured the USB device on the
+controller the host would take over. Use it to leave the computer's serial
+port or other USB connection running on a shared port, such as the native
+USB connector on the ESP32-P4-WIFI6-Touch-LCD-4B. The query leaves the port
+as it is. It returns False with a separate device controller, before the
+computer configures the device, and on older firmware without the query.
+An explicit `usb.core.start()` still follows the usual rules for starting
+the host.
+
 On the Waveshare ESP32-P4-WIFI6-DEV-KIT, the `WIFI6_DEV_KIT_H2` variant puts
 the device on the USB-C marked "USB1.1 Type-C", which is wired to GPIO24 and
 GPIO25, and the host on the USB-A sockets. Out of reset the full-speed

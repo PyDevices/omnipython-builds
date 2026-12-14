@@ -54,6 +54,9 @@ class Ring:
     def stats(self) -> tuple[int, int, int, int]:
         """(size, waiting, overflows, underflows)."""
 
+def computer_attached() -> bool:
+    """Whether a computer has configured the device stack on the USB host controller."""
+
 def host_start(classes: Iterable[str], *, full_speed: bool = False) -> set[str]:
     """Start the USB host, or leave a running one running.
 
