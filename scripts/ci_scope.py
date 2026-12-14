@@ -69,7 +69,7 @@ UNIX_MODULES = ("displayif", "omnipython", "pdwidgets", "palettes", "pngio", "ts
 CP_JOBS = {
     # pygraphics comes from DEPENDENCIES.lock: nothing under modules/ is built with it.
     "unix": CP_COMMON,
-    "unix_modules": CP_COMMON + tuple("modules/%s/**" % m for m in UNIX_MODULES),
+    "unix_modules": CP_COMMON + ("modules/module_api*.h",) + tuple("modules/%s/**" % m for m in UNIX_MODULES),
     # The ESP32-P4 board cell with usbhost: its sources, not its tests or tools.
     "usbhost": CP_COMMON + ("modules/usbhost/**",),
 }
@@ -80,6 +80,8 @@ CP_WORKFLOW = ".github/workflows/circuitpython.yml"
 def cp_reach(path):
     if path == CP_WORKFLOW:
         return set(CP_JOBS)
+    if path.startswith("tests/module_api/"):
+        return {"unix_modules"}     # built into that job's interpreter, unlike the other tests
     if matches(path, INERT) or matches(path, CP_NOT_BUILT) or path.startswith(".github/"):
         return set()      # another workflow runs on its own events
     if path.startswith("modules/") and path.count("/") > 1:

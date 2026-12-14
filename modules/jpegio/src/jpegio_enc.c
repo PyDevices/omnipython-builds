@@ -233,6 +233,7 @@ const MP_DEFINE_BYTES_OBJ(jpegio_api_obj, &jpegio_api, sizeof(jpegio_api));
 
 #if defined(CIRCUITPY) && CIRCUITPY_JPEGIO
 // Add the encoder to CircuitPython's decoder without replacing its module.
+void jpegio_encoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest);
 void jpegio_encoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     (void)self_in;
     if (dest[0] == MP_OBJ_NULL && attr == MP_QSTR__api) {
