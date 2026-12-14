@@ -17,7 +17,8 @@ A name is one of three things:
   [Use esp-vision's modules](use-esp-vision-modules.md). On the unix and windows
   ports `all` takes `tflite` too, since flash is no concern on a computer.
   On ESP32 boards `all` leaves out `audiovorbis`, the Ogg Vorbis decoder: add it
-  with `--modules all,audiovorbis`, or run `mip.install("audiovorbis")` on the board.
+  with `--modules all,audiovorbis`, or add it to a running board with
+  `import omip as mip` and `mip.install("audiovorbis")`.
   On CircuitPython, `all` also leaves out each module that doesn't build there
   yet, and the build says which and why
   ([the table](../reference/modules.md#which-modules-build-on-circuitpython)).
