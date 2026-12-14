@@ -2,14 +2,12 @@
 // JpegDecoder(hardware=True), when micropython.cmake sees an esp32p4 target
 // (JPEGIO_HW=1). Everywhere else this file is two stubs that say no.
 //
-// The engine reads and writes through the 2D-DMA, so the pixels it reads and
-// the bytes it writes live in buffers of its own (jpeg_alloc_*_mem: aligned,
-// DMA-capable), except that a decode target which is exactly the engine's
-// output, cache-line aligned in PSRAM, takes it directly. A Python buffer is
-// copied in unless it is already plain native RGB565 or GS8 in DMA-capable
-// memory; the copy is also where stride and swap are applied. Those buffers
-// are kept between calls, so a stream of same-sized frames allocates once, and
-// are given back when a much smaller image would leave most of one idle.
+// The JPEG engine uses aligned DMA buffers. The encoder copies its input
+// when it needs to repack rows or swap bytes. The decoder gives its output
+// to the PPA for full-range conversion, directly into the target when the
+// cache alignment and row layout allow it, and converts what the PPA can't
+// read on the CPU. Scratch buffers are kept between
+// frames and shrink when a smaller image would leave most of one idle.
 
 #include <string.h>
 
@@ -27,27 +25,19 @@
 #include "driver/jpeg_encode.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
-#include "esp_attr.h"
 #include "esp_err.h"
-#include "hal/dma2d_ll.h"
-#include "esp_async_memcpy.h"
 #include "esp_idf_version.h"
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-#include "esp_cache.h"
-#if defined(CONFIG_SECURE_FLASH_ENC_ENABLED)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) && defined(CONFIG_SECURE_FLASH_ENC_ENABLED)
 #include "esp_psram.h"
 #endif
-#else
-#include "esp_dma_utils.h"
-#endif
+#ifdef JPEGIO_HW_SRM
+#include "driver/ppa.h"
+#include "esp_async_memcpy.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "sdkconfig.h"
 #endif
-
-// 1 where the link wraps the 2D-DMA colour-matrix setup (micropython.cmake):
-// without it the engine would only give studio-range RGB, so decode says no.
-#ifndef JPEGIO_HW_WRAP
-#define JPEGIO_HW_WRAP 0
 #endif
 
 #define JPEGIO_HW_TIMEOUT_MS 1000
@@ -59,8 +49,7 @@ typedef struct {
 } jpegio_hw_buf_t;
 
 static jpeg_encoder_handle_t jpegio_hw_encoder;
-static jpeg_decoder_handle_t jpegio_hw_decoder;
-static jpegio_hw_buf_t jpegio_hw_enc_in, jpegio_hw_enc_out, jpegio_hw_dec_in, jpegio_hw_dec_out;
+static jpegio_hw_buf_t jpegio_hw_enc_in, jpegio_hw_enc_out;
 bool jpegio_hw_no_room;
 
 // Makes b at least `need` bytes. Keeps it when it is big enough and not more
@@ -234,63 +223,22 @@ mp_obj_t jpegio_hw_encode(const void *pixels, int width, int height, size_t stri
 
 // --- decode ------------------------------------------------------------------
 
-// The engine's own RGB output goes through the 2D-DMA's colour matrix, and the
-// stock one is BT.601 studio range (Y 16..235): JPEG is full range (JFIF), so
-// its RGB would come back with black crushed below 16 and white clipped above
-// 235. The matrix is a 3x4 table in registers the driver loads while it sets
-// up each job, so the link wraps the driver's call to that setup
-// (micropython.cmake, -Wl,--wrap) and, while a decode of ours is running,
-// loads JFIF's full-range matrix in its place. The engine then writes RGB565
-// itself, in a few milliseconds, where converting its YUV in software took
-// ten times as long and was most of a 640x480 decode (omnipython-builds#422).
-static volatile bool jpegio_hw_full_range;
+#ifdef JPEGIO_HW_SRM
 
-#if JPEGIO_HW_WRAP
+// With flash encryption on, the PPA cannot read its input from PSRAM.
+#if defined(CONFIG_SECURE_FLASH_ENC_ENABLED)
+#define JPEGIO_HW_PPA 0
+#else
+#define JPEGIO_HW_PPA 1
+#endif
 
-// The driver's dma2d_csc_config_t (esp_private/dma2d.h, not on this module's
-// include path): the option first, then the two scramble orders.
-typedef struct {
-    int option;
-    int pre_scramble;
-    int post_scramble;
-} jpegio_hw_csc_cfg_t;
-
-esp_err_t __real_dma2d_configure_color_space_conversion(void *chan, const jpegio_hw_csc_cfg_t *cfg);
-
-// JFIF, 8 fractional bits, rows R, G, B over (Y, Cb, Cr, offset): the stock
-// table's layout (a[0][0] * Y + a[0][2] * V + d) with the 16 offset and the
-// 1.164 gain taken out.
-#define JPEGIO_HW_RGB_ROWS { \
-    { 256, 0, 359, -45952 }, \
-    { 256, -88, -183, 34688 }, \
-    { 256, 454, 0, -58112 }, \
-}
-
-esp_err_t IRAM_ATTR __wrap_dma2d_configure_color_space_conversion(void *chan, const jpegio_hw_csc_cfg_t *cfg) {
-    esp_err_t err = __real_dma2d_configure_color_space_conversion(chan, cfg);
-    // The decoder's YUV to RGB565 option, BT.601 (see jpeg_decode.c's csc setup).
-    if (err == ESP_OK && jpegio_hw_full_range && cfg->option == DMA2D_CSC_RX_YUV420_TO_RGB565_601) {
-        static const int t[3][4] = JPEGIO_HW_RGB_ROWS;
-        dma2d_dev_t *dev = DMA2D_LL_GET_HW(0);
-        typeof(dev->in_channel[0].in_color_param_group) g;
-        g.param_h.a = t[0][0]; g.param_h.b = t[0][1]; g.param_h.c = t[0][2]; g.param_h.d = t[0][3];
-        g.param_m.a = t[1][0]; g.param_m.b = t[1][1]; g.param_m.c = t[1][2]; g.param_m.d = t[1][3];
-        g.param_l.a = t[2][0]; g.param_l.b = t[2][1]; g.param_l.c = t[2][2]; g.param_l.d = t[2][3];
-        dev->in_channel[0].in_color_param_group.param_h.val[0] = g.param_h.val[0];
-        dev->in_channel[0].in_color_param_group.param_h.val[1] = g.param_h.val[1];
-        dev->in_channel[0].in_color_param_group.param_m.val[0] = g.param_m.val[0];
-        dev->in_channel[0].in_color_param_group.param_m.val[1] = g.param_m.val[1];
-        dev->in_channel[0].in_color_param_group.param_l.val[0] = g.param_l.val[0];
-        dev->in_channel[0].in_color_param_group.param_l.val[1] = g.param_l.val[1];
-    }
-    return err;
-}
-
-#endif // JPEGIO_HW_WRAP
+static jpeg_decoder_handle_t jpegio_hw_decoder;
+static ppa_client_handle_t jpegio_hw_srm;
+static jpegio_hw_buf_t jpegio_hw_dec_in, jpegio_hw_dec_yuv, jpegio_hw_dec_rgb;
 
 // A decoded frame goes on to the caller's buffer through the AXI GDMA, which
 // copies PSRAM to PSRAM in half the time the CPU's memcpy takes (5 ms for
-// 640x480 against 10). The channel is taken on the first copy and kept.
+// 640x480 against 10). The channel is taken on the first copy and kept until a soft reset.
 static async_memcpy_handle_t jpegio_hw_mcp;
 static SemaphoreHandle_t jpegio_hw_mcp_done;
 
@@ -332,51 +280,148 @@ static const char *jpegio_hw_dma_copy(void *dst, const void *src, size_t n, bool
     return NULL;
 }
 
-// jpeg_decoder_process's own test of an output buffer, which ESP-IDF 6 made
-// stricter: there the address and the size are aligned to the cache line of
-// that address and to the 2D-DMA's 16 bytes, in unencrypted PSRAM; ESP-IDF 5.5
-// asks for its DMA alignment of 4 and the cache's.
-static bool jpegio_hw_dec_writable(void *p, size_t size) {
-    if (!esp_ptr_external_ram(p)) {
-        return false;
+static mp_obj_t jpegio_hw_decode_deinit(mp_obj_t guard) {
+    (void)guard;
+    if (jpegio_hw_mcp != NULL) {
+        esp_async_memcpy_uninstall(jpegio_hw_mcp);
+        jpegio_hw_mcp = NULL;
     }
-    #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-    size_t align = esp_cache_get_line_size_by_addr(p);
-    if (align < 16) {
-        align = 16;
+    if (jpegio_hw_mcp_done != NULL) {
+        vSemaphoreDelete(jpegio_hw_mcp_done);
+        jpegio_hw_mcp_done = NULL;
     }
-    return (((uintptr_t)p | size) & (align - 1)) == 0 && jpegio_hw_unencrypted(p);
-    #else
-    esp_dma_mem_info_t info = { .dma_alignment_bytes = 4 };
-    return esp_dma_is_buffer_alignment_satisfied(p, size, info);
-    #endif
+    if (jpegio_hw_srm != NULL) {
+        ppa_unregister_client(jpegio_hw_srm);
+        jpegio_hw_srm = NULL;
+    }
+    if (jpegio_hw_decoder != NULL) {
+        jpeg_del_decoder_engine(jpegio_hw_decoder);
+        jpegio_hw_decoder = NULL;
+    }
+    heap_caps_free(jpegio_hw_dec_in.buf);
+    heap_caps_free(jpegio_hw_dec_yuv.buf);
+    heap_caps_free(jpegio_hw_dec_rgb.buf);
+    jpegio_hw_dec_in = (jpegio_hw_buf_t){0};
+    jpegio_hw_dec_yuv = (jpegio_hw_buf_t){0};
+    jpegio_hw_dec_rgb = (jpegio_hw_buf_t){0};
+    MP_STATE_VM(jpegio_hw_decode_guard) = MP_OBJ_NULL;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(jpegio_hw_decode_deinit_obj, jpegio_hw_decode_deinit);
+
+static const mp_rom_map_elem_t jpegio_hw_guard_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&jpegio_hw_decode_deinit_obj) },
+};
+static MP_DEFINE_CONST_DICT(jpegio_hw_guard_locals, jpegio_hw_guard_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    jpegio_hw_guard_type,
+    MP_QSTR_jpegio,
+    MP_TYPE_FLAG_NONE,
+    locals_dict, &jpegio_hw_guard_locals
+    );
+
+static const char *jpegio_hw_decode_init(bool use_ppa) {
+    // Keep the native buffers between frames and release them at soft reset.
+    if (MP_STATE_VM(jpegio_hw_decode_guard) == MP_OBJ_NULL) {
+        mp_obj_base_t *guard = mp_obj_malloc_with_finaliser(mp_obj_base_t, &jpegio_hw_guard_type);
+        MP_STATE_VM(jpegio_hw_decode_guard) = MP_OBJ_FROM_PTR(guard);
+    }
+    if (jpegio_hw_decoder == NULL) {
+        jpeg_decode_engine_cfg_t cfg = { .timeout_ms = JPEGIO_HW_TIMEOUT_MS };
+        if (jpeg_new_decoder_engine(&cfg, &jpegio_hw_decoder) != ESP_OK) {
+            return "no JPEG decoder engine";
+        }
+    }
+    if (use_ppa && jpegio_hw_srm == NULL) {
+        ppa_client_config_t cfg = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
+        if (ppa_register_client(&cfg, &jpegio_hw_srm) != ESP_OK) {
+            return "no PPA SRM client";
+        }
+    }
+    return NULL;
+}
+
+static inline unsigned jpegio_hw_clamp(int v) {
+    return v < 0 ? 0 : (v > 255 ? 255 : (unsigned)v);
+}
+
+// The engine's V, U, Y bytes, or its one grey byte, for each pixel to RGB565
+// with JFIF's full-range BT.601 matrix, 16 fractional bits.
+static void jpegio_hw_convert(const uint8_t *src, size_t src_w, bool grey, int width, int height,
+    uint16_t *dst, size_t stride) {
+    for (int row = 0; row < height; row++, src += src_w * (grey ? 1 : 3), dst += stride) {
+        if (grey) {
+            for (int col = 0; col < width; col++) {
+                unsigned v = src[col];
+                dst[col] = (uint16_t)(((v & 0xF8) << 8) | ((v & 0xFC) << 3) | (v >> 3));
+            }
+            continue;
+        }
+        const uint8_t *p = src;
+        for (int col = 0; col < width; col++, p += 3) {
+            int cr = p[0] - 128, cb = p[1] - 128, luma = (p[2] << 16) + 32768;
+            unsigned r = jpegio_hw_clamp((luma + 91881 * cr) >> 16);
+            unsigned g = jpegio_hw_clamp((luma - 22554 * cb - 46802 * cr) >> 16);
+            unsigned b = jpegio_hw_clamp((luma + 116130 * cb) >> 16);
+            dst[col] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+    }
 }
 
 const char *jpegio_hw_decode(const uint8_t *data, size_t len, int width, int height,
     uint16_t *pixels, size_t stride, int x, int y) {
-    if (!JPEGIO_HW_WRAP) {
-        return "this build cannot give the engine JPEG's colour matrix";
-    }
-    if (jpegio_hw_decoder == NULL) {
-        jpeg_decode_engine_cfg_t eng = { .timeout_ms = JPEGIO_HW_TIMEOUT_MS };
-        if (jpeg_new_decoder_engine(&eng, &jpegio_hw_decoder) != ESP_OK) {
-            jpegio_hw_decoder = NULL;
-            return "no JPEG decoder engine";
-        }
-    }
     jpeg_decode_picture_info_t info;
     if (jpeg_decoder_get_info(data, len, &info) != ESP_OK) {
         return "the engine cannot read this JPEG's header";
     }
-    // The engine writes whole MCUs: rows and columns padded to the MCU size.
-    int mcux = 8, mcuy = 8;
-    if (info.sample_method == JPEG_DOWN_SAMPLING_YUV420) {
-        mcux = mcuy = 16;
-    } else if (info.sample_method == JPEG_DOWN_SAMPLING_YUV422) {
-        mcux = 16;
+    // The engine's own RGB, and the PPA's 4:4:4 input, go through the 2D-DMA's
+    // limited-range matrix, which crushes a JPEG's blacks and clips its
+    // whites. The PPA converts 4:2:0 with the full range, and 4:2:2 from
+    // rev 3.0. The CPU converts the rest, from 4:4:4 or grey.
+    jpeg_dec_output_format_t jpeg_format = JPEG_DECODE_OUT_FORMAT_YUV444;
+    size_t mcux = 8, mcuy = 8, bits_per_pixel = 24;
+    bool use_ppa = false;
+    ppa_srm_color_mode_t ppa_format = PPA_SRM_COLOR_MODE_YUV420;
+    switch (info.sample_method) {
+        case JPEG_DOWN_SAMPLING_YUV420:
+            mcux = mcuy = 16;
+            #if JPEGIO_HW_PPA
+            use_ppa = true;
+            jpeg_format = JPEG_DECODE_OUT_FORMAT_YUV420;
+            bits_per_pixel = 12;
+            #endif
+            break;
+        case JPEG_DOWN_SAMPLING_YUV422:
+            mcux = 16;
+            #if JPEGIO_HW_PPA && CONFIG_ESP_REV_MIN_FULL >= 300
+            use_ppa = true;
+            ppa_format = PPA_SRM_COLOR_MODE_YUV422_UYVY;
+            jpeg_format = JPEG_DECODE_OUT_FORMAT_YUV422;
+            bits_per_pixel = 16;
+            #endif
+            break;
+        case JPEG_DOWN_SAMPLING_YUV444:
+            break;
+        case JPEG_DOWN_SAMPLING_GRAY:
+            jpeg_format = JPEG_DECODE_OUT_FORMAT_GRAY;
+            bits_per_pixel = 8;
+            break;
+        default:
+            return "the engine cannot decode this JPEG's sampling";
     }
+    const char *why = jpegio_hw_decode_init(use_ppa);
+    if (why != NULL) {
+        return why;
+    }
+
     size_t pw = ((size_t)width + mcux - 1) / mcux * mcux;
     size_t ph = ((size_t)height + mcuy - 1) / mcuy * mcuy;
+    // Both drivers put their padded picture dimensions in 14-bit descriptors.
+    if (pw >= (1U << 14) || ph >= (1U << 14)) {
+        return "this JPEG exceeds the DMA picture dimensions";
+    }
+    size_t yuv_size = pw * ph * bits_per_pixel / 8;
 
     if (!jpegio_hw_dma_readable(data)) {
         if (!jpegio_hw_reserve(&jpegio_hw_dec_in, len, false, JPEG_DEC_ALLOC_INPUT_BUFFER)) {
@@ -385,55 +430,89 @@ const char *jpegio_hw_decode(const uint8_t *data, size_t len, int width, int hei
         memcpy(jpegio_hw_dec_in.buf, data, len);
         data = jpegio_hw_dec_in.buf;
     }
-    // Straight into the caller's pixels when they are the engine's whole
-    // output, in memory it can write: no copy at all.
-    uint16_t *dst = pixels + (size_t)y * stride + x;
-    size_t out_size = pw * ph * 2;
-    bool direct = pw == (size_t)width && ph == (size_t)height && stride == (size_t)width
-        && jpegio_hw_dec_writable(dst, out_size);
-    uint8_t *out = (uint8_t *)dst;
-    if (!direct) {
-        if (!jpegio_hw_reserve(&jpegio_hw_dec_out, out_size, false, JPEG_DEC_ALLOC_OUTPUT_BUFFER)) {
-            return "no memory for the engine's output";
-        }
-        out = jpegio_hw_dec_out.buf;
+    if (!jpegio_hw_reserve(&jpegio_hw_dec_yuv, yuv_size, false, JPEG_DEC_ALLOC_OUTPUT_BUFFER)) {
+        return "no memory for the engine's output";
     }
-    jpeg_decode_cfg_t cfg = {
-        .output_format = JPEG_DECODE_OUT_FORMAT_RGB565,   // full range: see the wrap above
-        .rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_BGR,
-        .conv_std = JPEG_YUV_RGB_CONV_STD_BT601,
-    };
+    jpeg_decode_cfg_t jpeg_cfg = { .output_format = jpeg_format };
     uint32_t out_len = 0;
-    jpegio_hw_full_range = true;
-    esp_err_t err = jpeg_decoder_process(jpegio_hw_decoder, &cfg, data, len,
-        out, direct ? out_size : jpegio_hw_dec_out.size, &out_len);
-    jpegio_hw_full_range = false;
-    if (err != ESP_OK) {
+    if (jpeg_decoder_process(jpegio_hw_decoder, &jpeg_cfg, data, len,
+        jpegio_hw_dec_yuv.buf, jpegio_hw_dec_yuv.size, &out_len) != ESP_OK) {
         return "the engine refused this JPEG (baseline only)";
     }
-    if (out_len != out_size) {
+    if (out_len != yuv_size) {
         return "the engine's output is not the size its MCUs imply";
     }
-    if (direct) {
+
+    uint16_t *dst = pixels + (size_t)y * stride + x;
+    if (!use_ppa) {
+        jpegio_hw_convert(jpegio_hw_dec_yuv.buf, pw, jpeg_format == JPEG_DECODE_OUT_FORMAT_GRAY,
+            width, height, dst, stride);
         return NULL;
     }
-    // A target whose rows run on from each other takes one DMA copy; a
-    // narrower window into a wider buffer is copied a row at a time.
-    const uint8_t *src = jpegio_hw_dec_out.buf;
-    bool refused = true;
-    if (pw == (size_t)width && stride == (size_t)width) {
-        const char *why = jpegio_hw_dma_copy(dst, src, (size_t)width * height * 2, &refused);
-        if (why != NULL) {
-            return why;
-        }
+
+    // SRM invalidates the destination cache lines before writing. Only target
+    // the caller directly when it owns all those lines and needs no cropping.
+    size_t rw = ((size_t)width + 1) & ~(size_t)1, rh = (size_t)height;
+    if (ppa_format == PPA_SRM_COLOR_MODE_YUV420) {
+        rh = (rh + 1) & ~(size_t)1;
     }
-    if (refused) {
-        for (int r = 0; r < height; r++, src += pw * 2, dst += stride) {
-            memcpy(dst, src, (size_t)width * 2);
+    size_t rgb_size = rw * rh * sizeof(*dst);
+    bool direct = rw == (size_t)width && rh == (size_t)height && stride == rw
+        && jpegio_hw_dma_readable(dst)
+        && (((uintptr_t)dst | rgb_size) % CONFIG_CACHE_L2_CACHE_LINE_SIZE == 0);
+    if (!direct && !jpegio_hw_reserve(&jpegio_hw_dec_rgb, rgb_size, false, JPEG_DEC_ALLOC_OUTPUT_BUFFER)) {
+        return "no memory for the PPA's output";
+    }
+    ppa_srm_oper_config_t ppa_cfg = {
+        .in = {
+            .buffer = jpegio_hw_dec_yuv.buf,
+            .pic_w = pw, .pic_h = ph,
+            .block_w = rw, .block_h = rh,
+            .srm_cm = ppa_format,
+            .yuv_range = PPA_COLOR_RANGE_FULL,
+            .yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601,
+        },
+        .out = {
+            .buffer = direct ? (void *)dst : jpegio_hw_dec_rgb.buf,
+            .buffer_size = direct ? rgb_size : jpegio_hw_dec_rgb.size,
+            .pic_w = rw, .pic_h = rh,
+            .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
+        },
+        .scale_x = 1,
+        .scale_y = 1,
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    if (ppa_do_scale_rotate_mirror(jpegio_hw_srm, &ppa_cfg) != ESP_OK) {
+        return "the PPA refused to convert the decoded JPEG";
+    }
+    if (!direct) {
+        // A target whose rows run on from each other takes one DMA copy; a
+        // narrower window into a wider buffer is copied a row at a time.
+        const uint8_t *src = jpegio_hw_dec_rgb.buf;
+        bool refused = true;
+        if (rw == (size_t)width && stride == rw) {
+            why = jpegio_hw_dma_copy(dst, src, rw * (size_t)height * sizeof(*dst), &refused);
+            if (why != NULL) {
+                return why;
+            }
+        }
+        if (refused) {
+            for (int row = 0; row < height; row++, src += rw * sizeof(*dst), dst += stride) {
+                memcpy(dst, src, (size_t)width * sizeof(*dst));
+            }
         }
     }
     return NULL;
 }
+
+#else
+
+const char *jpegio_hw_decode(const uint8_t *data, size_t len, int width, int height,
+    uint16_t *pixels, size_t stride, int x, int y) {
+    return "no hardware JPEG decoder on this chip";
+}
+
+#endif // JPEGIO_HW_SRM
 
 #else // !JPEGIO_HW
 

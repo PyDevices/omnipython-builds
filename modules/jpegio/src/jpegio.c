@@ -153,6 +153,9 @@ static size_t jpegio_stream_input(JDEC *jd, uint8_t *dest, size_t len) {
     return n;
 }
 
+// Keep the hardware decoder's finaliser alive until the soft-reset sweep.
+MP_REGISTER_ROOT_POINTER(mp_obj_t jpegio_hw_decode_guard);
+
 // --- TJpgDec output functions -----------------------------------------------
 
 // Buffer target: copy each block's rows into place. TJpgDec hands blocks in
