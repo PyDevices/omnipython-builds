@@ -457,8 +457,10 @@ static void cameraio_set_para_fraction(uint32_t id, int percent) {
 // measured as a 97 ms wait for a sensor delivering a frame every 28 ms. It
 // looked exactly like a slow camera.
 
-// Complete host teardown. Safe if already clean. Touches no Python objects,
-// because the soft-reset hook runs when the heap is about to be wiped.
+// Complete host teardown. Safe if already clean. It reads and clears c->api, an
+// object on the Python heap, so the heap must still be live: the soft-reset
+// hook runs before the final sweep, and c->api's finaliser clears the pointer
+// if the sweep comes first. It must not allocate.
 static void cameraio_teardown(void) {
     cameraio_obj_t *c = &cameraio_singleton;
     c->open = false;
