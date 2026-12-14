@@ -19,6 +19,7 @@
 #include "module_api.h"
 #include "h264enc.h"
 #include "tsmux_core.h"
+#include "audiopump_api.h"
 
 static inline const h264enc_api_t *castio_encoder_api(void) {
     return module_api_find(MP_QSTR_h264enc, H264ENC_API_VERSION, sizeof(h264enc_api_t));
@@ -26,6 +27,16 @@ static inline const h264enc_api_t *castio_encoder_api(void) {
 
 static inline const tsmux_api_t *castio_mux_api(void) {
     return module_api_find(MP_QSTR_tsmux, TSMUX_API_VERSION, sizeof(tsmux_api_t));
+}
+
+static inline const audiopump_api_t *castio_audiopump_api(void) {
+    #if defined(CIRCUITPY)
+    // audioif is MicroPython-only, so CircuitPython's audiopump carries no
+    // table. start() can't cast there yet either.
+    return NULL;
+    #else
+    return audiopump_api_find();
+    #endif
 }
 #endif
 

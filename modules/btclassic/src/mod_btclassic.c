@@ -25,6 +25,8 @@
 #endif
 
 #include "btclassic.h"
+#include "module_api.h"
+#include "audiopump_api.h"
 
 #if BTCLASSIC_AUDIOSAMPLE
 #include "audiocore/__init__.h"
@@ -255,16 +257,23 @@ static const audiosample_p_t sink_proto = {
 // board's microphone captured since the last one and queue it for the phone.
 // The microphone and the speaker share the output's clock, so the two
 // directions keep one pace and Python never touches the audio. The capture
-// ring is audioif's (the one pcm_in opens); a test build points the hook at
-// a ring of its own.
+// ring is audioif's (the one pcm_in opens), reached through `audiopump._api`,
+// which uplink() looks up on the interpreter task. A test build points the
+// hook at a ring of its own.
 typedef uint32_t (*btc_mic_pull_t)(uint8_t *dst, uint32_t want);
-extern uint32_t audiopump_i2s_rx_pull(uint8_t *dst, uint32_t want) __attribute__((weak));
 btc_mic_pull_t btc_mic_pull_hook;
 
+// Both belong to the hands-free unit and not to a HandsFree object, because a
+// second object takes the running unit over, uplink and all. audioif is always
+// in the firmware, so its table outlives a soft reset.
 static volatile bool hf_uplink;
+static const audiopump_api_t *hf_pump_api;
 
 static btc_mic_pull_t mic_pull(void) {
-    return btc_mic_pull_hook ? btc_mic_pull_hook : audiopump_i2s_rx_pull;
+    if (btc_mic_pull_hook != NULL) {
+        return btc_mic_pull_hook;
+    }
+    return hf_pump_api != NULL ? hf_pump_api->i2s_rx_pull : NULL;
 }
 
 static void hf_send_mic(void) {
@@ -1468,6 +1477,10 @@ static mp_obj_t hf_uplink_set(mp_obj_t self_in, mp_obj_t mic) {
         hf_uplink = false;
         return mp_const_none;
     }
+    const audiopump_api_t *api = audiopump_api_find();
+    if (api != NULL) {
+        hf_pump_api = api;
+    }
     if (mic_pull() == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("btclassic: no microphone capture in this firmware"));
     }
@@ -1484,6 +1497,7 @@ static mp_obj_t hf_uplink_set(mp_obj_t self_in, mp_obj_t mic) {
             mp_raise_ValueError(MP_ERROR_TEXT("the microphone must record at the call's sample_rate"));
         }
     }
+    __sync_synchronize();
     hf_uplink = true;
     return mp_const_none;
     #else

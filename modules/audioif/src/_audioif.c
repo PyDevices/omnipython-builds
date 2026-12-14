@@ -143,10 +143,13 @@ MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
 
 #include "audiocore/__init__.h"
 #include "audiopump/audiopump.h"
+#include "audiopump/audiopump_tap.h"
 #include "shared/audiodsp_port.h"
 #include "shared/audiodsp_pump_lock.h"
 #include "shared/audiodsp_sample.h"
 
+#include "module_api.h"
+#include "audiopump_api.h"
 #include "audiopump_i2s.h"
 
 #if !AUDIOIF_DRV_NONE
@@ -3493,3 +3496,24 @@ bool audiopump_i2s_rx_held(void) {
 #endif
 
 #endif  // !AUDIOIF_DRIVER_STM32
+
+// Published on `audiopump` as `audiopump._api`, without changing audiodsp's own
+// globals table: castio reads the output tap and btclassic pulls the capture
+// ring through this table, looked up with audiopump_api_find().
+static const audiopump_api_t audiopump_api = {
+    .head = MODULE_API_HEAD(audiopump_api_t, AUDIOPUMP_API_VERSION),
+    .tap_position = audiopump_tap_position,
+    .tap_frame_bytes = audiopump_tap_frame_bytes,
+    .tap_read_since = audiopump_tap_read_since,
+    .i2s_rx_pull = audiopump_i2s_rx_pull,
+};
+MODULE_API_DEFINE_OBJ(audiopump_api_obj, audiopump_api);
+
+void audiopump_api_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest);
+void audiopump_api_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
+    (void)self_in;
+    if (dest[0] == MP_OBJ_NULL && attr == MP_QSTR__api) {
+        dest[0] = MP_OBJ_FROM_PTR(&audiopump_api_obj);
+    }
+}
+MP_REGISTER_MODULE_DELEGATION(audiopump_module, audiopump_api_attr);
