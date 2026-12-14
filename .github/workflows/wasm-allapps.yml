@@ -20,6 +20,7 @@ on:
     paths:
       - 'scripts/build_wasm_allapps.py'
       - 'variants/webassembly/allapps/**'
+      - 'modules/library_index.py'
       - 'variants/webassembly/pyodide/**'
       - 'scripts/build_pyodide_allapps.py'
       - 'variants/webassembly/tests/pyodide_home.py'
