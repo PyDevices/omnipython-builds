@@ -17,7 +17,7 @@
 # in, and says what it lacks when it starts.
 import json
 import os
-import re
+import runpy
 import sys
 
 _apps = os.environ.get("OMNIPYTHON_APPS")
@@ -34,6 +34,10 @@ module("uasyncio.py", base_path="$(MPY_DIR)/extmod/asyncio", opt=3)
 include("../../../modules/library.py")
 
 _modules = os.path.abspath("../../../modules")
+_index = runpy.run_path(os.path.join(_modules, "library_index.py"))
+_tree = os.path.abspath(os.environ["OMNIPYTHON_LIBRARY"])
+_packages = _index["library_packages"](_tree, 3)
+_imports = _index["import_paths"](_packages)
 _named = {n.strip().rstrip("/").rsplit("/", 1)[-1] for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")}
 # Frozen with the apps, or by the variant itself: the apps' shared libraries
 # (applibs is apps/lib), another app, and the Fetch-backed requests the
@@ -61,6 +65,11 @@ for _app in sorted(os.listdir(_folder)):
             if _name not in _named and "all" not in _named:
                 raise ValueError("allapps: the app %s needs the module %s: add it to --modules" % (_app, _name))
             continue
+        if _name not in _packages:
+            _owner = _index["import_owner"](_name, _imports)
+            if not _owner:
+                raise ValueError("allapps: %s needs %r, which omnipython-lib doesn't hold" % (_pkg, _name))
+            _name = _owner[0]
         _library.add(_name)
     for _dep in _body.get("upstream", ()):
         if _dep[0] not in _own:
@@ -79,25 +88,25 @@ def _emitter_only(path):
 # A package with such a file goes in without it, so it must import that file
 # only where it's there (as castdisplay, in the apps' lib/, does castfast).
 # Such a package must require nothing, or its needs would be lost.
-_tree = os.environ["OMNIPYTHON_LIBRARY"]
 for _name in sorted(_library):
-    _root = os.path.join(_tree, _name)
+    # The base variant can already have required the owner of a dotted import.
+    # Let require() deduplicate it before considering the emitter fallback.
+    if os.path.join(_tree, _name, "manifest.py") in require.__self__._visited:
+        require(_name, library="omnipython-lib", opt=3)
+        continue
+    _manifest = _packages[_name]
     _files, _left = [], []
-    for _path, _dirs, _names in os.walk(os.path.join(_root, _name)):
-        _dirs.sort()
-        for _f in sorted(_names):
-            if _f.endswith(".py"):
-                _full = os.path.join(_path, _f)
-                (_left if _emitter_only(_full) else _files).append(os.path.relpath(_full, os.path.join(_root, _name)))
+    for _path, _base in sorted(_manifest.files.items()):
+        (_left if _emitter_only(_base / _path) else _files).append(_path)
     if not _left:
         require(_name, library="omnipython-lib", opt=3)
         continue
-    with open(os.path.join(_root, "manifest.py")) as _f:
-        if "require(" in _f.read():
-            raise ValueError("allapps: %s has %s, which this port can't compile, and requires other packages" % (_name, ", ".join(_left)))
+    if _manifest.requires:
+        raise ValueError("allapps: %s has %s, which this port can't compile, and requires other packages" % (_name, ", ".join(_left)))
     # stderr: make reads the C module list from this manifest's stdout.
     sys.stderr.write("allapps: %s goes in without %s (viper or assembler)\n" % (_name, ", ".join(_left)))
-    package(_name, files=_files, base_path=_root, opt=3)
+    for _path in _files:
+        module(_path, base_path=str(_manifest.files[_path]), opt=3)
 # A page needs files a board's firmware leaves out: midiports freezes only
 # its board transports, and a browser reads MIDI through Web MIDI, other
 # tabs and Web Bluetooth, and finds it in Connections through endpoints.
@@ -109,13 +118,12 @@ _for_pages = {
 for _name in sorted(_for_pages):
     if _name not in _library:
         continue
-    # A file the package's own manifest.py names is frozen with the package
-    # already (midiports' endpoints since omnipython 0.8.3.dev4); twice
-    # would define its frozen module twice.
-    with open(os.path.join(_tree, _name, "manifest.py")) as _f:
-        _own = set(re.findall(r"[\"']([\w.]+\.py)[\"']", _f.read()))
-    _have = [f for f in _for_pages[_name] if f not in _own and os.path.isfile(os.path.join(_tree, _name, _name, f))]
-    package(_name, files=_have, base_path=os.path.join(_tree, _name), opt=3)
+    _manifest = _packages[_name]
+    _base = _manifest.files[_name + "/__init__.py"]
+    for _file in _for_pages[_name]:
+        _path = _name + "/" + _file
+        if _path not in _manifest.files and (_base / _path).is_file():
+            module(_path, base_path=str(_base), opt=3)
 for _name in sorted(_upstream):
     require(_name, opt=3)
 

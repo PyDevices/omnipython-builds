@@ -244,6 +244,44 @@ class Evaluate(unittest.TestCase):
             marker = (root / "omnipython-lib" / "left-out" / "_omip_left_out.py").read_text()
             self.assertEqual(marker, "MODULES = ('applibs.ui',)\n")
 
+    def test_a_listing_uses_manifest_paths_and_freezes_parents_from_their_own_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "library"
+            manifests = {
+                "omnipython": ('metadata(version="1.0")\npackage("omnipython", files=("__init__.py",))',
+                               ("omnipython/__init__.py",)),
+                "omnipython-web": ('metadata(version="2.0")\nmodule("omnipython/webserver.py")\n'
+                                   'module("omnipython/ssdp.py")', ("omnipython/webserver.py", "omnipython/ssdp.py")),
+                "omnipython-mp4mux": ('metadata(version="3.0")\npackage("omnipython", files=("mp4mux/__init__.py",))',
+                                      ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/unshipped.py")),
+                "palettes": ('with open("VERSION") as f:\n    metadata(version=f.read().strip())\n'
+                             'package("palettes", base_path="lib")',
+                             ("lib/palettes/__init__.py", "lib/palettes/wheel.py")),
+            }
+            for name, (body, files) in manifests.items():
+                folder = lib / name
+                folder.mkdir(parents=True)
+                (folder / "manifest.py").write_text(body + "\n")
+                for file in files:
+                    source = folder / file
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text("x = 1\n")
+            (lib / "palettes" / "VERSION").write_text("4.0\n")
+            listing = root / "list.txt"
+            listing.write_text("omnipython.webserver\nomnipython.mp4mux\npalettes.wheel\n")
+            manifest = root / "manifest.py"
+            manifest.write_text(f"include({str(HERE / 'modules' / 'library_modules.py')!r}, listing={str(listing)!r})\n")
+            env = {"OMNIPYTHON_LIBRARY": str(lib)}
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertEqual(doc["packages"], {"omnipython": "1.0", "omnipython-web": "2.0",
+                                               "omnipython-mp4mux": "3.0", "palettes": "4.0"})
+            self.assertEqual(sorted(doc["files"]), [
+                "_omip_left_out.py", "omnipython/__init__.py", "omnipython/mp4mux/__init__.py",
+                "omnipython/webserver.py", "palettes/__init__.py", "palettes/wheel.py",
+            ])
+            self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(), "MODULES = ('omnipython-web',)\n")
+
     def test_a_listing_naming_a_module_the_library_lacks_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
