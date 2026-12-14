@@ -61,7 +61,7 @@ empty set of host capabilities.
 Use a fresh build directory when you change the Unix module list. If an
 incremental build fails in `makeqstrdefs.py` with
 `'NoneType' object has no attribute 'replace'`, use a fresh directory or apply
-the [QSTR scanner patch](../../patches/micropython/0017-micropython-py-makeqstrdefs-incremental-build-header-qstr.patch).
+the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython/0017-micropython-py-makeqstrdefs-incremental-build-header-qstr.patch).
 
 | Modules | Ports | Stock MicroPython v1.29.0 |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ the [QSTR scanner patch](../../patches/micropython/0017-micropython-py-makeqstrd
 | `vision` | ESP32-S3/P4 | Yes, with the dependencies below. Imports as `image`, `espdl` and, on the P4, `h264`. |
 
 For `audioif`, check out [audiodsp](https://github.com/PyDevices/audiodsp) at
-the commit in [DEPENDENCIES.lock](../../DEPENDENCIES.lock). Add its directory
+the commit in [DEPENDENCIES.lock](https://github.com/PyDevices/omnipython-builds/blob/main/DEPENDENCIES.lock). Add its directory
 to `USER_C_MODULES` and select `AUDIODSP_MODULES=audiopump` if you only need
 the pump and its dependencies. Install the SDL2 development headers for
 `displayif` on Unix.
@@ -89,7 +89,7 @@ For `tflite` and `vision`, check out the pinned
 `$modules_repo/modules/ulab` and add its `code` directory to
 `USER_C_MODULES`. The build fetches the pinned esp-vision sources. On Unix,
 the `tflite` build also fetches TensorFlow Lite Micro. The `vision` build
-applies its [ESP-DL binding patches](../../modules/vision/esp-vision-patches)
+applies its [ESP-DL binding patches](https://github.com/PyDevices/omnipython-builds/tree/main/modules/vision/esp-vision-patches)
 to a copy in the build directory.
 
 On ESP32, use `-DEXTRA_COMPONENT_DIRS=...` to give ESP-IDF the component
@@ -106,10 +106,10 @@ as a semicolon-separated list.
 
 The component manager downloads the dependencies. The C selector leaves
 Python wrappers and drivers to your frozen manifest or filesystem. See each
-[module's README](../../modules) for the Python packages it uses.
+[module's README](https://github.com/PyDevices/omnipython-builds/tree/main/modules) for the Python packages it uses.
 
 To use one of Espressif's sensor drivers with `cameraio`, enable it in the
-board's ESP-IDF configuration. The [cameraio README](../../modules/cameraio/README.md)
+board's ESP-IDF configuration. The [cameraio README](https://github.com/PyDevices/omnipython-builds/blob/main/modules/cameraio/README.md)
 shows the settings for an OV5647.
 
 For `usbhost` on the P4, use ESP-IDF 5.5.3 or later in the 5.5 series so the
@@ -119,31 +119,31 @@ can reset an endpoint's data toggle after clearing a stall.
 ## When you need a patch
 
 On ESP32, Bluetooth Classic uses Bluedroid in place of the port's NimBLE
-host. The [Bluedroid backend patch](../../modules/btclassic/patches/0001-micropython-esp32-bluetooth-on-a-bluedroid-backend.patch)
+host. The [Bluedroid backend patch](https://github.com/PyDevices/omnipython-builds/blob/main/modules/btclassic/patches/0001-micropython-esp32-bluetooth-on-a-bluedroid-backend.patch)
 lets the port use the module's BLE backend and shut it down on soft reset.
-The [pairing patch](../../modules/btclassic/patches/0002-micropython-extmod-bluetooth-pairing-with-ring-buffer-events.patch)
-and [GATT write patch](../../modules/btclassic/patches/0003-micropython-extmod-bluetooth-a-ring-buffer-write-carries-its-bytes.patch)
+The [pairing patch](https://github.com/PyDevices/omnipython-builds/blob/main/modules/btclassic/patches/0002-micropython-extmod-bluetooth-pairing-with-ring-buffer-events.patch)
+and [GATT write patch](https://github.com/PyDevices/omnipython-builds/blob/main/modules/btclassic/patches/0003-micropython-extmod-bluetooth-a-ring-buffer-write-carries-its-bytes.patch)
 keep those operations working with that backend.
 
-On RP2, the [BTstack config patch](../../patches/micropython/0049-micropython-rp2-a-module-may-name-the-btstack-config.patch)
+On RP2, the [BTstack config patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython/0049-micropython-rp2-a-module-may-name-the-btstack-config.patch)
 lets the module select a BTstack configuration with Classic enabled. The
-[Classic link IRQ patch](../../patches/micropython/0050-micropython-extmod-btstack-ble-irq-skips-classic-links.patch)
+[Classic link IRQ patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython/0050-micropython-extmod-btstack-ble-irq-skips-classic-links.patch)
 keeps BLE events off Classic connections. The
-[BTstack phone-book patch](../../patches/lib-btstack/0007-pbap_client-paging-search-order-format-and-the-raw-listing.patch)
+[BTstack phone-book patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/lib-btstack/0007-pbap_client-paging-search-order-format-and-the-raw-listing.patch)
 supplies the paging, search and format functions that the module calls.
 
 When USB device mode shares the host controller, the
-[OTG PHY handoff patch](../../patches/micropython/0039-micropython-esp32-otg-phy-handoff-for-host-mode.patch)
+[OTG PHY handoff patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython/0039-micropython-esp32-otg-phy-handoff-for-host-mode.patch)
 provides the two functions that release and restore the device PHY. You can
 build a host-only image with stock MicroPython by adding
 `-DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0`. The
-[USBDevice ring patch](../../patches/micropython/0037-micropython-shared-tinyusb-ring-c-api.patch)
+[USBDevice ring patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython/0037-micropython-shared-tinyusb-ring-c-api.patch)
 is only needed when you share a ring with USBDevice. The module has its own
 ring for stock builds.
 
-The [ESP32-S31 support patch](../../patches/micropython-s31/0002-micropython-esp32-esp32-s31-support.patch)
+The [ESP32-S31 support patch](https://github.com/PyDevices/omnipython-builds/blob/main/patches/micropython-s31/0002-micropython-esp32-esp32-s31-support.patch)
 adds the board, build configuration and chip support that stock MicroPython
 v1.29.0 lacks. The S31 builds use ESP-IDF 6.1 and the additional patches in
 that directory. For `openthread`, include its
-[sdkconfig fragment](../../modules/openthread/sdkconfig.esp32s31) in your
+[sdkconfig fragment](https://github.com/PyDevices/omnipython-builds/blob/main/modules/openthread/sdkconfig.esp32s31) in your
 board's defaults to enable the radio and the Thread stack.
