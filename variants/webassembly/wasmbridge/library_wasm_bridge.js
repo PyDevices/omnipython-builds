@@ -439,7 +439,7 @@ mergeInto(LibraryManager.library, {
             state.feedingRepl = false;
         }
     },
-    omnipython_timer_start__deps: ['$omnipython_state', '$omnipython_drop_fired', '$omnipython_feed_repl'],
+    omnipython_timer_start__deps: ['$omnipython_state', '$omnipython_drop_fired', '$omnipython_feed_repl', 'omnipython_timer_flush_later'],
     omnipython_timer_start: (id, delay, periodic) => {
         const state = omnipython_state;
         const old = state.timers.get(id); if (old) old.periodic ? clearInterval(old.handle) : clearTimeout(old.handle);
@@ -448,7 +448,10 @@ mergeInto(LibraryManager.library, {
         const fire = () => {
             state.timerFirings.push({id, at:performance.now()});
             if (state.timerFirings.length > 512) state.timerFirings.shift();
-            if((typeof Asyncify==='undefined' || !Asyncify.currData) && Module._omnipython_timer_dispatch) {
+            // Firings already waiting go first, so a timer whose callback takes
+            // longer than its period can't keep every other timer out.
+            const idle = typeof Asyncify === 'undefined' || !Asyncify.currData;
+            if (idle && !state.firedTimers.length && Module._omnipython_timer_dispatch) {
                 Module._omnipython_timer_dispatch(id);
                 state.timerDeliveries.push({id, at:performance.now()});
                 if (state.timerDeliveries.length > 512) state.timerDeliveries.shift();
@@ -456,6 +459,7 @@ mergeInto(LibraryManager.library, {
                 // Like a board's soft timer, one that is already waiting doesn't
                 // queue a second firing.
                 state.firedTimers.push(id);
+                if (idle) _omnipython_timer_flush_later();
             }
             if (!periodic) state.timers.delete(id);
             if (!state.feedingRepl && Module._mp_js_stdin_pending && Module._mp_js_stdin_pending()) {
@@ -479,7 +483,7 @@ mergeInto(LibraryManager.library, {
     },
     omnipython_timer_queued__deps: ['$omnipython_state'],
     omnipython_timer_queued: () => omnipython_state.firedTimers.length,
-    // Firings left over when a program or an idle callback ended: the page
+    // Firings still waiting when a program or an idle callback ended: the page
     // delivers them, one for each turn of its event loop. If Python is
     // suspended by then, its next sleep or its end delivers them instead.
     omnipython_timer_flush_later__deps: ['$omnipython_state'],

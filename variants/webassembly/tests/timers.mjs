@@ -7,8 +7,10 @@ import http from "node:http";
 import path from "node:path";
 
 const server = http.createServer((req, res) => {
-    res.writeHead(200, { "Content-Type": "text/plain" });
-    res.end(`body:${req.url}`);
+    setTimeout(() => {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`body:${req.url}`);
+    }, req.url === "/slow" ? 60 : 0);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
@@ -144,6 +146,47 @@ assert 5 <= periodic_runs <= 10, f"one run for each sleep at most: {periodic_run
 assert max_active == 1 and active == 0, f"periodic sleeper overlapped itself: max_active={max_active}, active={active}"
 assert elapsed < 2000, f"a slow periodic callback starved the program: {elapsed} ms"
 `);
+
+// The same for a callback that waits in the bridge's own sleep or a fetch, in a
+// program and, after it has ended, in callbacks the page delivers.
+for (const [how, wait] of [
+    ["sleep_ms", "_wasm_bridge.sleep_ms(60)"],
+    ["http_get", `_wasm_bridge.http_get("${baseUrl}/slow")`],
+]) {
+    await mp.runPythonAsync(`
+depth = deepest = runs = others = 0
+def slow_cb():
+    global depth, deepest, runs
+    depth += 1
+    runs += 1
+    deepest = max(deepest, depth)
+    ${wait}
+    depth -= 1
+def other_cb():
+    global others
+    others += 1
+t0 = time.ticks_ms()
+_wasm_bridge.timer_start(18, 20, True, slow_cb)
+_wasm_bridge.timer_start(19, 20, True, other_cb)
+for _ in range(10):
+    time.sleep_ms(30)
+elapsed = time.ticks_diff(time.ticks_ms(), t0)
+print("slow ${how} callback:", {"runs": runs, "deepest": deepest, "others": others, "ms": elapsed})
+assert deepest == 1 and depth == 0, f"a callback ran inside itself, {deepest} deep"
+assert 5 <= runs <= 10 and others >= 5, f"runs: {runs}, the other timer: {others}"
+assert elapsed < 3000, f"a slow callback starved the program: {elapsed} ms"
+runs = others = 0
+`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await mp.runPythonAsync(`
+_wasm_bridge.timer_cancel(18)
+_wasm_bridge.timer_cancel(19)
+print("  and after the program ended:", {"runs": runs, "deepest": deepest, "others": others})
+assert deepest == 1, f"a callback ran inside itself, {deepest} deep"
+assert runs >= 2 and others >= 2, f"a timer stopped after the program ended: {runs}, {others}"
+`);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+}
 
 // One-shots that come due inside another callback as the script ends are left
 // over from its last delivery. The page still calls each of them once.

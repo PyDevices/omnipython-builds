@@ -53,7 +53,7 @@ static int timer_callback_ids[64];
 // py/scheduler.c's record that a Ctrl-C was raised in Python code.
 extern bool sched_kbd_raised;
 
-static bool hook_delivery_active = false;
+static bool timer_callback_active = false;
 static bool idle_dispatch_active = false;
 MP_REGISTER_ROOT_POINTER(mp_obj_t wasm_timer_callbacks[64]);
 
@@ -91,7 +91,7 @@ extern void external_call_depth_dec(mp_obj_t root_obj);
 
 void omnipython_bridge_deinit(void) {
     omnipython_host_reset();
-    hook_delivery_active = false;
+    timer_callback_active = false;
     idle_dispatch_active = false;
     memset(event_rings, 0, sizeof(event_rings));
     memset(event_ring_canvas_ids, 0, sizeof(event_ring_canvas_ids));
@@ -355,7 +355,9 @@ static void timer_deliver(int id) {
 EMSCRIPTEN_KEEPALIVE void omnipython_timer_dispatch(int id) {
     external_call_depth_inc();
     idle_dispatch_active = true;
+    timer_callback_active = true;
     timer_deliver(id);
+    timer_callback_active = false;
     idle_dispatch_active = false;
     if (omnipython_timer_queued() > 0) {
         omnipython_timer_flush_later();
@@ -392,7 +394,15 @@ static bool bridge_can_suspend(void) {
 // press was meant for the program the callback interrupted, so it is marked
 // pending again there, however the callback ended, as the scheduler does for
 // the callbacks it runs. The rest of the queue waits.
+//
+// A callback is never interrupted by another, or by itself, as on a board: a
+// wait inside one delivers nothing, and what comes due meanwhile stays queued.
 static bool timer_deliver_batch(void) {
+    if (timer_callback_active) {
+        return true;
+    }
+    bool completed = true;
+    timer_callback_active = true;
     for (int count = omnipython_timer_queued(); count > 0; --count) {
         int id = omnipython_timer_poll();
         if (id < 0) {
@@ -403,23 +413,22 @@ static bool timer_deliver_batch(void) {
         if (sched_kbd_raised) {
             sched_kbd_raised = false;
             mp_sched_keyboard_interrupt();
-            return false;
+            completed = false;
+            break;
         }
     }
-    return true;
+    timer_callback_active = false;
+    return completed;
 }
 
 // The MICROPY_INTERNAL_EVENT_HOOK path, which time.sleep and the end of an
-// async entry take. It refuses to re-enter, so a callback that calls
-// time.sleep does not nest itself. If the program has ended, nothing comes
-// later to deliver what is left, so the page does it.
+// async entry take. If the program has ended, nothing comes later to deliver
+// what is left, so the page does it.
 void omnipython_timer_deliver_queued(void) {
-    if (hook_delivery_active) {
+    if (timer_callback_active) {
         return;
     }
-    hook_delivery_active = true;
     timer_deliver_batch();
-    hook_delivery_active = false;
     if (omnipython_timer_queued() > 0) {
         omnipython_timer_flush_later();
     }
