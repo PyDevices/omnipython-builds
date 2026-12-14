@@ -384,7 +384,7 @@ static void cameraio_check_take(cameraio_api_obj_t *api, int fmt, int size) {
     }
     if (fmt == CAMERAIO_PF_GRAYSCALE && cameraio_pixels(api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
-            MP_ERROR_TEXT("PixelFormat.GRAYSCALE needs the ppa module in this firmware"));
+            MP_ERROR_TEXT("PixelFormat.GRAYSCALE needs the pixelops module in this firmware"));
     }
 }
 
@@ -2067,11 +2067,11 @@ static mp_obj_t cameraio_capture_kw(size_t n_args, const mp_obj_t *args, mp_map_
 static MP_DEFINE_CONST_FUN_OBJ_KW(cameraio_capture_obj, 1, cameraio_capture_kw);
 
 // The PPA client capture_scaled and capture_yuy2 share; raises when the
-// firmware has no ppa module.
+// firmware has no pixelops module.
 static ppa_mod_client_t *cameraio_ppa(cameraio_obj_t *c) {
     if (cameraio_pixels(c->api) == NULL) {
         mp_raise_msg(&mp_type_OSError,
-            MP_ERROR_TEXT("this needs the ppa module in the firmware"));
+            MP_ERROR_TEXT("this needs the pixelops module in the firmware"));
     }
     if (c->api->ppa == NULL) {
         c->api->ppa = c->api->pixels->open(-1);      // the PPA; software only where it has no format (YUY2 before rev 3)

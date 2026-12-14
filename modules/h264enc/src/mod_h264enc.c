@@ -222,7 +222,7 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     }
     const pixelops_api_t *pixels = module_api_find(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t));
     if (pixels == NULL) {
-        return "needs the ppa module in this firmware (it converts each frame for the encoder)";
+        return "needs the pixelops module in this firmware (it converts each frame for the encoder)";
     }
     h264enc_session_t *s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (s == NULL) {
