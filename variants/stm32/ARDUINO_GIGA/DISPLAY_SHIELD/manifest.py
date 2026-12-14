@@ -56,22 +56,5 @@ if any(n in ("all", "usbhost") or os.path.realpath(n) == _usbhost for n in _name
     ):
         require(_pkg, library="omnipython-lib")
 
-# Built by build_mp.py, none of it is frozen: every Python module above goes
-# to the board's ROMFS partition on its QSPI flash, and internal flash is left
-# to LVGL and the C modules. This writes the list for build_mp.py, which
-# compiles it for the board into romfs.img beside the firmware. ROMFS is
-# mounted at boot and /rom is on sys.path, so the modules import as before.
-#
-# firmware_info goes there too: it has to see everything above, so it's
-# included here rather than after this manifest, where build_mp.py's top
-# manifest would include it.
-include("../../../../modules/firmware_info.py")
-_python_to_romfs = os.environ.get("OMNIPYTHON_PYTHON_TO_ROMFS")
-_manifest = include.__self__
-# The pass that only collects C modules lists no files: leave the list alone.
-if _python_to_romfs and _manifest.files():
-    import json
-
-    with open(_python_to_romfs, "w") as _f:
-        json.dump([[_o.full_path, _o.target_path, _o.opt] for _o in _manifest.files()], _f)
-    del _manifest.files()[:]
+# Keep the GIGA's internal flash for LVGL and the C modules.
+include("../../../../modules/romfs_manifest.py")
