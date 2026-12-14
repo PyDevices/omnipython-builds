@@ -25,7 +25,6 @@ names (`mipidsi`, `i80bus`, …).
 | [`src/ports/esp32`](../src/ports/esp32) | `dotclockframebuffer` | **FBDisplay** | esp_lcd RGB scanout |
 | `src/ports/esp32` | `i80bus` | bus driver | esp_lcd I80 (S3) |
 | `src/ports/esp32` | `spibus` | **BusDisplay** | esp_lcd SPI with DMA; machine.SPI where DMA doesn't apply |
-| `src/ports/esp32` | `qspibus` | bus driver | esp_lcd SPI quad_mode (S3) |
 | `src/ports/esp32` | `mipidsi` | **FBDisplay** | ESP32-P4 MIPI DSI |
 | `src/ports/esp32` / `mimxrt` / `samd` / `rp2` | `rgbmatrix` | **FBDisplay** | Protomatter backends |
 | [`src/ports/rp2`](../src/ports/rp2) | `i80bus` | bus driver | PIO+DMA |
@@ -220,7 +219,7 @@ displayif/
 │   ├── include/displayif/
 │   └── ports/
 │       ├── common/      # spi/, i2c/, rgbmatrix/, i80bus/gpio_bitbang.c
-│       ├── esp32/       # dotclockframebuffer, i80bus, qspibus, mipidsi, rgbmatrix (S3)
+│       ├── esp32/       # dotclockframebuffer, i80bus, mipidsi, rgbmatrix (S3)
 │       ├── mimxrt/      # rgbmatrix; eLCDIF dotclockframebuffer; RT1176 mipidsi; FlexIO i80bus
 │       ├── samd/        # rgbmatrix; GPIO i80bus (SAMD51)
 │       ├── stm32/       # H747/H757 mipidsi

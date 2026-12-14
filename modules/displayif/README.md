@@ -30,7 +30,6 @@ failure modes (P4 `mipidsi`, Qualia `dotclockframebuffer.DotClockFramebuffer`):
 | `spibus` / `i2cbus` | `common`; `spibus` on `esp32` is the DMA bus below                                              | **BusDisplay**    |
 | `dotclockframebuffer` | `esp32` (RGB LCD), `mimxrt` (1062 eLCDIF)                                              | **FBDisplay**     |
 | `i80bus`            | `esp32` (not C series), `rp2` (PIO+DMA), `mimxrt` (1062 FlexIO), `samd` (SAMD51 GPIO)                     | **BusDisplay**    |
-| `qspibus`           | `esp32` (S3 esp_lcd SPI quad_mode)                                                              | **BusDisplay**    |
 | `mipidsi`           | `esp32` (P4), `mimxrt` (1176), `stm32` (H747/H757)                                              | **FBDisplay**     |
 | `rgbmatrix`         | `esp32` (S3) / `mimxrt` (1062) / `samd` (SAMD51) / `rp2`                                        | **FBDisplay**     |
 | `_sdl2`             | `desktop` (MicroPython `unix` / `windows`; CircuitPython unix as a user C module)              | **SDLDisplay**    |

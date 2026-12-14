@@ -9,7 +9,6 @@ ESP-IDF display interfaces for MicroPython `esp32` port / CircuitPython `espress
 | `mod_dotclockframebuffer.c` | `dotclockframebuffer.DotClockFramebuffer` | RGB LCD (`SOC_LCD_RGB_SUPPORTED`) | **FBDisplay** |
 | `mod_i80bus.c` | `i80bus.I80Bus` | ESP32, S2, S3, P4, S31 (`SOC_LCD_I80_SUPPORTED`) | bus driver |
 | `mod_spibus.c` | `spibus.SPIBus` | every ESP32 (`esp_lcd` SPI, DMA) | bus driver |
-| `mod_qspibus.c` | `qspibus.QSPIBus` | S3 (`esp_lcd` SPI `quad_mode`) | bus driver |
 | `mod_mipidsi.c` | `mipidsi.Bus` / `mipidsi.Display` | P4 (`SOC_MIPI_DSI_SUPPORTED`) | **FBDisplay** |
 | `rgbmatrix_pm.c` + common `rgbmatrix` | `rgbmatrix.RGBMatrix` | S3 (Protomatter + LCD_CAM) | **FBDisplay** |
 
@@ -164,20 +163,6 @@ On a 240x240 panel at 20 MHz the blocking bus holds your program for the whole
 frame, about 46 ms, so 30 ms of work drops it to about 13 fps. With DMA,
 `blit_rect` holds it only for the copy, and the frame rate stays near the wire
 limit until the work per frame passes the wire time.
-
-### `qspibus.QSPIBus` (ESP32-S3)
-
-Keyword-only constructor matches CircuitPython `qspibus.QSPIBus`:
-
-```python
-qspibus.QSPIBus(
-    *,
-    clock, data0, data1, data2, data3, cs,
-    dcx=None, reset=None, frequency=80_000_000,
-)
-```
-
-Uses ESP-IDF `spi_bus_initialize` + `esp_lcd_new_panel_io_spi` with `quad_mode`, dual DMA bounce buffers, and encoded QSPI command words (`0x02` / `0x32`). Methods: `send(command, data)`, `write_command`, `write_data`, `reset`, `deinit` / `__del__`. A soft reset tears down the panel IO, SPI host, DMA buffers and transfer semaphore.
 
 ### `dotclockframebuffer.DotClockFramebuffer` (RGB LCD / Qualia)
 
