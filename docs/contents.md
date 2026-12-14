@@ -17,6 +17,7 @@ get-started/first-program
 
 guides/build-for-a-board
 guides/choose-modules
+guides/use-the-c-modules-in-your-own-build
 guides/flash-a-board
 guides/fit-firmware-on-a-small-flash
 guides/run-packages-from-romfs

@@ -21,4 +21,7 @@ target_sources(usermod_mdns INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/src/mdns_lwip.c
 )
 target_include_directories(usermod_mdns INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src)
+if(ESP_PLATFORM)
+    target_compile_definitions(usermod_mdns INTERFACE ESP_PLATFORM=1)
+endif()
 target_link_libraries(usermod INTERFACE usermod_mdns)

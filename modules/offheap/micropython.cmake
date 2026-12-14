@@ -17,7 +17,7 @@ if(NOT OFFHEAP_REVISION)
 endif()
 
 add_library(usermod_offheap INTERFACE)
-target_compile_definitions(usermod_offheap INTERFACE OFFHEAP_REVISION=\"${OFFHEAP_REVISION}\")
+target_compile_definitions(usermod_offheap INTERFACE ESP_PLATFORM=1 OFFHEAP_REVISION=\"${OFFHEAP_REVISION}\")
 target_sources(usermod_offheap INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src/mod_offheap.c)
 target_link_libraries(usermod INTERFACE usermod_offheap)
 

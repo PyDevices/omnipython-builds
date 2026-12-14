@@ -40,14 +40,6 @@
 #include "py/objstr.h"
 #include "py/runtime.h"
 
-#include "audiocore/__init__.h"
-#include "audiopump/audiopump.h"
-#include "shared/audiodsp_port.h"
-#include "shared/audiodsp_pump_lock.h"
-#include "shared/audiodsp_sample.h"
-
-#include "audiopump_i2s.h"
-
 // AUDIOIF_DRIVER_ESP32 comes from micropython.cmake, not from the IDF: a user
 // C module is compiled without ESP_PLATFORM, and the POSIX branch below LINKS
 // on esp32 (newlib has pthread.h), so keying off the wrong macro gets you a
@@ -142,6 +134,20 @@ typedef int i2s_port_t;
 #define AUDIOIF_DRV_NONE (0)
 #define AUDIOIF_DRV_NAME "pthread"
 #endif
+
+// Give the QSTR scanner a source marker before it sees QSTRs in audiodsp's
+// inline helpers. MicroPython v1.29.0 expects a source for those strings.
+#if !AUDIOIF_DRV_NONE
+MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
+#endif
+
+#include "audiocore/__init__.h"
+#include "audiopump/audiopump.h"
+#include "shared/audiodsp_port.h"
+#include "shared/audiodsp_pump_lock.h"
+#include "shared/audiodsp_sample.h"
+
+#include "audiopump_i2s.h"
 
 #if !AUDIOIF_DRV_NONE
 
@@ -3291,8 +3297,6 @@ const mp_obj_module_t _audioif_module = {
     .base = { &mp_type_module },
     .globals = (mp_obj_dict_t *)&audioif_driver_globals,
 };
-MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
-
 #endif  // !AUDIOIF_DRV_NONE
 
 #if !defined(AUDIOIF_DRIVER_STM32)

@@ -13,6 +13,7 @@ for boards, desktops and the browser. One command, [`build.py`](https://github.c
 
 - [Build for a board](guides/build-for-a-board.md)
 - [Choose modules](guides/choose-modules.md)
+- [Use the C modules in your own MicroPython build](guides/use-the-c-modules-in-your-own-build.md)
 - [Flash a board](guides/flash-a-board.md)
 - [Fit firmware on a small flash](guides/fit-firmware-on-a-small-flash.md)
 - [Run your own packages from ROMFS](guides/run-packages-from-romfs.md)

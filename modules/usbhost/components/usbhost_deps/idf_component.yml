@@ -1,0 +1,6 @@
+dependencies:
+  espressif/usb:
+    version: "1.6.1"
+    require: public
+    rules:
+      - if: "target in [esp32p4, esp32s31]"
