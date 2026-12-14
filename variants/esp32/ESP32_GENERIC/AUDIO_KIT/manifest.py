@@ -6,7 +6,7 @@
 # (modules/manifest.py), plus the modules of omnipython-lib's app libraries
 # that Home and Bluetooth Receiver import, listed in library-modules.txt.
 # Whole, applibs, spectrum and pygraphics no longer fit beside the rest
-# with the 128 KB filesystem the board keeps.
+# with the 152 KB filesystem the board keeps.
 #
 # This is the one board that freezes app libraries. Everywhere else they
 # install with omip, so they update without new firmware. On the kit's 4 MB

@@ -171,8 +171,9 @@ CELLS = [
          interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="QTPY_PICO", flash="8MB",
          modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
     # 4 MB of flash holds only what its Bluetooth receiver needs, in the board's own partition table,
-    # with applibs and the libraries under it frozen by the variant. svgio, ttfio and icons are left out to
-    # keep the filesystem's room: applibs draws its controls with LVGL's symbols without them. The variant
+    # with applibs and the libraries under it frozen by the variant. svgio is left out to keep the
+    # filesystem's room, and ttfio and icons to save 58 KB of the app: applibs draws its controls with
+    # LVGL's symbols without them. The variant
     # also builds only the audiodsp modules the kit's code imports (AUDIODSP_MODULES).
     dict(id="mp-esp32-audiokit", label="Ai-Thinker ESP32-Audio-Kit (ESP32-A1S)", interpreter="micropython",
          port="esp32", board="ESP32_GENERIC", variant="AUDIO_KIT", flash="4MB",
