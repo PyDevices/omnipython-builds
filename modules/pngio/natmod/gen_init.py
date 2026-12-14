@@ -30,9 +30,18 @@ STR = re.compile(r"MP_DEFINE_STR_OBJ\((\w+),\s*(\w+)\)")
 
 def entries(body: str, strs: dict[str, str]) -> list[tuple[str, str, str]]:
     out = []
+    skip = False
     for line in body.splitlines():
         line = line.strip()
         if not line or line.startswith("//"):
+            continue
+        if line.startswith("#if"):
+            skip = True
+            continue
+        if line.startswith("#endif"):
+            skip = False
+            continue
+        if skip:
             continue
         m = ENTRY.fullmatch(line)
         if not m:

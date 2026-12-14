@@ -130,3 +130,25 @@ class PngDecoder:
             ValueError: The target is too small, or the data is corrupt.
             OSError: The firmware has no `deflate` module.
         """
+
+def register_lvgl_decoder() -> bool:
+    """Register pngio's LVGL image decoder when it is not already registered.
+
+    When a MicroPython firmware builds `pngio` and `lvgl` together, `lv.init()`
+    calls this automatically and LVGL's built-in LodePNG decoder is left out of
+    the firmware. Calling it again is a no-op.
+
+    Returns:
+        True when this call added the decoder, False when it was already registered.
+
+    Raises:
+        RuntimeError: LVGL is not initialised (`lv.init()` has not run), or
+            this build was compiled without `lvgl`.
+    """
+
+def lvgl_decoders() -> tuple[str, ...]:
+    """Return the names of LVGL's registered image decoders, in lookup order.
+
+    Returns `()` before `lv.init()`, after `lv.deinit()`, or on a firmware
+    built without `lvgl`.
+    """

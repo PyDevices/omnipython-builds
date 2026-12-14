@@ -59,6 +59,47 @@ Bad arguments and bad data raise `ValueError`, saying what's wrong. A corrupt
 image is caught by its checksum. On a firmware without the `deflate` module,
 `decode()` raises `OSError`, because that's the inflater it uses.
 
+## LVGL image decoder
+
+When a MicroPython firmware builds `pngio` and `lvgl` together, `pngio` becomes
+LVGL's PNG decoder and LVGL's own LodePNG copy is compiled out
+(`LV_USE_LODEPNG=0` across the whole build). `lv.init()` registers `"pngio"`
+automatically — no `import pngio` is needed, including after an
+`lv.deinit()` / `lv.init()` cycle — so `lv.image` draws PNGs from memory
+(`lv.image_dsc_t`) and from files (through a registered LVGL filesystem driver
+such as `fs_driver.py`) with one PNG decoder in the firmware:
+
+```python
+import lvgl as lv
+lv.init()                           # registers pngio's LVGL decoder automatically
+
+img = lv.image(lv.screen_active())
+img.set_src("S:icon.png")           # or an lv.image_dsc_t over PNG bytes in memory
+```
+
+Unlike `PngDecoder.decode()`, which writes straight into an RGB565 buffer, the
+LVGL decoder keeps transparency: images with alpha (grey+alpha, RGBA, or a
+`tRNS` chunk on palette, greyscale or RGB) decode to `LV_COLOR_FORMAT_ARGB8888`,
+while opaque PNGs decode to `LV_COLOR_FORMAT_RGB888`. Adam7 interlaced PNGs are
+supported through LVGL as well; 16-bit per channel PNGs are refused (matching
+LVGL 9.6's LodePNG wrapper). Whole images are decoded at `open` into LVGL's
+image-cache allocator using `lv_malloc` and MicroPython's `uzlib`, so no Python
+exception unwinds through LVGL's C draw path.
+
+Two diagnostic helpers exist on every build (for the same CMake QSTR reason as
+`jpegio`):
+
+- `pngio.register_lvgl_decoder() -> bool` — `True` when this call added the
+  decoder, `False` when it was already registered, or `RuntimeError` when LVGL
+  is not initialised or was not in the build (`PNGIO_LVGL=0`/`1` in Make or
+  `-DPNGIO_LVGL=OFF`/`ON` in CMake overrides sibling detection).
+- `pngio.lvgl_decoders() -> tuple` — LVGL's registered decoder names in lookup
+  order (`("pngio", "BIN")` after `lv.init()`), or `()` when LVGL is not
+  initialised or was not in the build.
+
+LVGL built without `pngio` keeps LodePNG, and CPython and CircuitPython builds
+are unchanged.
+
 ## How
 
 Each row takes the PNG filter (None, Sub, Up or Paeth) whose output has the
@@ -101,8 +142,13 @@ trips, the formats, a stride and a placed decode, a UI frame's size, and the
 errors. [`tests/check_pngio_pillow.py`](tests/check_pngio_pillow.py) checks both ways on the PC. Pillow
 reads every file pngio wrote, and pngio reads Pillow's files in every layout
 it supports, with Pillow's own filters and dynamic Huffman blocks.
+[`tests/test_pngio_lvgl.py`](tests/test_pngio_lvgl.py) checks LVGL registration after `lv.init()` alone,
+pixel rendering across RGB, RGBA, greyscale, greyscale+alpha, palette, `tRNS`
+and Adam7 PNGs from memory and files, corrupt-file handling, and `lv.deinit()` /
+`lv.init()` cycles.
 
 ```bash
 builds/unix/standard/micropython -X heapsize=32M modules/pngio/tests/test_pngio.py --out /tmp/png
 python modules/pngio/tests/check_pngio_pillow.py builds/unix/standard/micropython /tmp/png
+builds/unix/standard/micropython modules/pngio/tests/test_pngio_lvgl.py
 ```
