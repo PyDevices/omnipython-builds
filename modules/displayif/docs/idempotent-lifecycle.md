@@ -31,7 +31,7 @@ OSError: ESP-IDF error 261 (ESP_ERR_NOT_FOUND)
 
 **Cause:** soft reset clears the Python heap; it does **not** release ESP-IDF DSI/DPI interrupt allocations. Without host teardown, a second ctor fails.
 
-**Fix:** `src/ports/esp32/mod_mipidsi.c` mirrors bus/panel/LDO/FB handles in BSS, keeps the live bus in a root pointer, and uses the same teardown from `deinit`, the bus's finaliser and the next constructor (`esp_lcd_del_*`, LDO release, `heap_caps_free`). See [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
+**Fix:** `src/ports/esp32/mod_mipidsi.c` keeps the bus, panel, LDO and framebuffer handles in the `Bus` and `Display` objects, holds the live `Bus` in a root pointer, and uses the same teardown from `deinit`, the bus's finaliser and the next constructor (`esp_lcd_del_*`, LDO release, `heap_caps_free`). See [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
 
 The same class of bug applies to every accelerated bus that owns DMA, IRQs, PIO SMs, FlexIO, eLCDIF, RGB panel handles, etc. — including **`dotclockframebuffer.DotClockFramebuffer`** on ESP32-S3 (Qualia).
 
@@ -144,7 +144,7 @@ Pattern:
 
 Second `Bus(...)` / `Display(...)` / `dotclockframebuffer.DotClockFramebuffer(...)` on the same hardware unit must not fail with “no interrupt” / “resource busy”:
 
-1. If module-level (or singleton) handles for that unit are non-NULL → full hardware teardown.
+1. If the module's root pointer holds an object, tear that object down.
 2. Then create fresh.
 
 ### Soft reset
@@ -155,14 +155,18 @@ The object that owns the hardware must be swept at soft reset, and only then:
    after `base`. A finaliser can run on an object whose constructor raised half
    way.
 2. Store it in its `MP_REGISTER_ROOT_POINTER()` **before** touching the hardware.
-3. In the teardown, do nothing if this object isn't the one in the root pointer:
-   a newer object owns the hardware now.
-4. Clear the root pointer at the end of the teardown. A soft reset frees the heap
+3. In the teardown, return at once if the object's `deinited` flag is set, and
+   set it first otherwise. A constructor tears down the object it replaces, so
+   the old object's flag is set before a new one owns the hardware, and its
+   finaliser then does nothing.
+4. Clear the root pointer at the end of the teardown, if it still holds this
+   object. A soft reset frees the heap
    but leaves root pointers as they were, so one left set points at freed memory
    in the next session.
 
 A finaliser runs with the GC locked. The teardown can't allocate, raise for
-control flow or call back into Python; freeing is fine.
+control flow or run Python code; freeing is fine. It may call a native method
+that doesn't allocate: `spibus` calls `deinit()` on the `machine.SPI` it made.
 
 ### What “complete teardown” means
 
