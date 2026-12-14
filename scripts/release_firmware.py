@@ -1017,7 +1017,9 @@ def notes(doc, previous=None):
     if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
         lines += ["",
                   "Use the merged Audio Kit image for updates. It writes the app, partition table and matching "
-                  "ROMFS together, keeping the writable filesystem at `0x3DA000`."]
+                  "ROMFS together. A board whose filesystem is already at `0x3DA000` keeps its files. The images in "
+                  "`staged-0.8.3.dev5-20261203` and `staged-final-20261204` put it at `0x3E0000`: coming from one of "
+                  "those, or from your own build, copy your files off first, because the filesystem starts empty."]
     lines += ["",
               "Each build also ships its `.elf` and `.map`, and the ESP32 builds their `.app.bin` (the application "
               "alone) and partition table. The `.elf` that matches a "
