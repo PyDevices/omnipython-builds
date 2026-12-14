@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("firmware_info_writer", REPO / "scripts" / "firmware_info.py")
@@ -235,6 +236,33 @@ MICROPYTHON = next(
 @unittest.skipUnless(MICROPYTHON, "needs a MicroPython checkout")
 class InAManifest(unittest.TestCase):
     """modules/firmware_info.py run by MicroPython's own manifest code, as a build runs it."""
+
+    def test_a_required_bundle_has_a_version_even_without_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "library"
+            for name in ("omnipython", "unrequired"):
+                write(lib / name / "manifest.py", 'metadata(\n    version="2.0",\n)\nrequire("omnipython-core")\n')
+            write(lib / "omnipython-core" / "manifest.py", 'metadata(version="2.1")\npackage("omnipython")\n')
+            write(lib / "omnipython-core" / "omnipython" / "__init__.py", "x = 1\n")
+            top = write(
+                root / "top.py",
+                'add_library("omnipython-lib", %r)\nrequire("omnipython")\ninclude(%r)\n'
+                % (str(lib), str(REPO / "modules" / "firmware_info.py")),
+            )
+            sys.path.insert(0, str(MICROPYTHON / "tools"))
+            try:
+                import manifestfile
+            finally:
+                sys.path.pop(0)
+            out = root / "out"
+            with patch.dict(os.environ, OMNIPYTHON_LIBRARY=str(lib), OMNIPYTHON_FIRMWARE_INFO=str(out)):
+                m = manifestfile.ManifestFile(manifestfile.MODE_FREEZE, {"MPY_DIR": str(MICROPYTHON), "PORT_DIR": str(root)})
+                m.execute(str(top))
+            spec = importlib.util.spec_from_file_location("firmware_info", out / "firmware_info.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.assertEqual(module.PACKAGES, {"omnipython": "2.0", "omnipython-core": "2.1"})
 
     def test_it_freezes_firmware_info_for_what_came_before_it(self):
         with tempfile.TemporaryDirectory() as tmp:

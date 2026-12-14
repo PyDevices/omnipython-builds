@@ -2,26 +2,25 @@
 #
 # SPDX-License-Identifier: MIT
 
-# OmniPython's own Python, from omnipython-lib: what lib/ holds, which is
-# `omnipython` and `bledev` as the library splits them (`omnipython` carries
-# hmilink, medialink, mp4mux and usb_hid; usb_hid runs over the usb-device-hid
-# that modules/micropython-lib freezes). A desktop build also freezes the
+# OmniPython's own Python, from omnipython-lib: `omnipython` and its families,
+# `bledev` and `endpointkit`. A desktop build also freezes the
 # host-only parts of audiodev, bledev, displaydev and multimer that mip ships
 # in `omnipython-desktop`; a board's build leaves them out (the end of this
 # file).
 #
 # Frozen at opt=3, as before. A frozen OmniPython comes before /lib on
 # sys.path, so it shadows a copy installed with mip.
+import ast
 import os
+from pathlib import Path
 
 include("../library.py")
 
 # A board with very little flash can leave some of the library's modules out,
 # as the Audio Kit's variant does:
 #   include(".../modules/manifest.py", module_options={"omnipython": {"leave_out": ("hmilink",)}})
-# Each name is a module or package as it's imported: one at the top of the
-# omnipython package ("hmilink"), one inside it ("omnipython.mp4mux"), or one
-# inside endpointkit ("endpointkit.providers.lora"). The rest is frozen with
+# Each name is a library family or an import, such as "hmilink",
+# "omnipython.mp4mux" or "endpointkit.providers.lora". The rest is frozen with
 # the files the package's own manifest names, and a frozen _omip_left_out
 # module names the top-level packages left partial, for omip.
 options.defaults(leave_out=())
@@ -32,9 +31,10 @@ _gone = set(options.leave_out)
 # image. CircuitPython and the desktop builds keep them.
 if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
     _gone |= {"bledev.cpble", "bledev.fake"}
+_tree = os.environ["OMNIPYTHON_LIBRARY"]
+_split_library = os.path.isfile(os.path.join(_tree, "omnipython-core", "manifest.py"))
 _libraries = {}  # library package -> the names left out of it
-if _gone:
-    _tree = os.environ["OMNIPYTHON_LIBRARY"]
+if _gone and not _split_library:
     for _name in _gone:
         _parts = _name.split(".")
         for _library in ("omnipython", _parts[0]):
@@ -151,3 +151,62 @@ if os.environ.get("OMNIPYTHON_PLATFORM") != "board":
         if os.path.isdir(os.path.join(_host, _pkg)):
             _files = sorted(f for f in os.listdir(os.path.join(_host, _pkg)) if f.endswith(".py"))
             package(_pkg, files=_files, base_path=_host, opt=3)
+
+
+def _leave_out_families(tree, gone, outputs):
+    # Follow the library's require() calls to find all owners of a dotted
+    # import. Several families can ship files under the same import package.
+    pending = ["omnipython", "bledev", "endpointkit"]
+    reached = set()
+    while pending:
+        name = pending.pop()
+        manifest = tree / name / "manifest.py"
+        if name in reached or not manifest.is_file():
+            continue
+        reached.add(name)
+        for call in ast.walk(ast.parse(manifest.read_text(encoding="utf-8"))):
+            if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "require"
+                    and call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)):
+                library = next((k.value for k in call.keywords if k.arg == "library"), None)
+                if library is None or (isinstance(library, ast.Constant) and library.value in (None, "omnipython-lib")):
+                    pending.append(call.args[0].value)
+
+    whole, imports, marker = set(), set(), set()
+    for name in sorted(gone):
+        if name != "omnipython" and name in reached:
+            whole.add(name)
+            continue
+        parts = name.split(".")
+        if not all(part.isidentifier() for part in parts):
+            raise ValueError("omnipython has no member %s" % name)
+        path = Path(*parts)
+        if not any((tree / owner / path).is_dir() or (tree / owner / path.with_suffix(".py")).is_file()
+                   for owner in reached):
+            raise ValueError("omnipython has no member %s" % name)
+        imports.add(path.parts)
+        marker.add(path.parts[0])
+
+    # require() has already visited each manifest once with its own metadata.
+    # Trim the file list before compilation, including files taken by an
+    # earlier require(). A later require() sees the same visited manifests.
+    kept = []
+    for output in outputs:
+        source = Path(output.full_path)
+        owner = source.relative_to(tree).parts[0] if source.is_relative_to(tree) else None
+        target = Path(output.target_path).with_suffix("").parts
+        if owner in whole or (owner == "omnipython-desktop" and target[0] in whole):
+            marker.add(target[0])
+            continue
+        if (owner in reached or owner == "omnipython-desktop") and any(target[:len(parts)] == parts for parts in imports):
+            continue
+        kept.append(output)
+    outputs[:] = kept
+    return marker
+
+
+if _gone and _split_library:
+    _build = module.__self__
+    _marker = _leave_out_families(Path(os.path.abspath(_tree)), _gone, _build.files())
+    if _marker:
+        include("../left_out.py")
+        _build.omip_left_out(_marker)
