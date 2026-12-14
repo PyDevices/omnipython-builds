@@ -106,9 +106,11 @@ def size(n):
 
 
 def flash_files(b):
-    """The files a person writes to this board, in the order they write them (the GIGA's Wi-Fi image first)."""
+    """The files a person writes to this board, in the order they write them (the GIGA's Wi-Fi image first).
+    A merged ESP32 image already holds its ROMFS."""
     main = next(f for f in b["files"] if f["role"] in ("flash", "uf2"))
-    return [f for role in ("wifi", "romfs") for f in b["files"] if f["role"] == role] + [main]
+    return [f for role in ("wifi", "romfs") for f in b["files"]
+            if f["role"] == role and write_command(b, f)] + [main]
 
 
 def how(b):
