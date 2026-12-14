@@ -84,7 +84,6 @@ a chip with no DSI host.
 | `spibus` | `spibus` | [`src/ports/common/spi/mod_spibus.c`](../src/ports/common/spi/mod_spibus.c) | BusDisplay |
 | `i2cbus` | `i2cbus` | [`src/ports/common/i2c/mod_i2cbus.c`](../src/ports/common/i2c/mod_i2cbus.c) | BusDisplay |
 | `i80bus` | `i80bus` | [`src/ports/esp32/mod_i80bus.c`](../src/ports/esp32/mod_i80bus.c), [`src/ports/rp2/mod_i80bus.c`](../src/ports/rp2/mod_i80bus.c), [`src/ports/mimxrt/mod_i80bus.c`](../src/ports/mimxrt/mod_i80bus.c), [`src/ports/samd/mod_i80bus.c`](../src/ports/samd/mod_i80bus.c) (+ `src/ports/common/i80bus/`) | BusDisplay |
-| `qspibus` | `qspibus` | [`src/ports/esp32/mod_qspibus.c`](../src/ports/esp32/mod_qspibus.c) (S3 only) | BusDisplay |
 | `dotclockframebuffer` | `dotclockframebuffer` | [`src/ports/esp32/mod_dotclockframebuffer.c`](../src/ports/esp32/mod_dotclockframebuffer.c), [`src/ports/mimxrt/mod_dotclockframebuffer_elcdif.c`](../src/ports/mimxrt/mod_dotclockframebuffer_elcdif.c) | FBDisplay |
 | `mipidsi` | `mipidsi` | [`src/ports/esp32/mod_mipidsi.c`](../src/ports/esp32/mod_mipidsi.c), [`src/ports/mimxrt/mod_mipidsi.c`](../src/ports/mimxrt/mod_mipidsi.c) (+ `mimxrt1176_dsi_display.*`), [`src/ports/stm32/mod_mipidsi.c`](../src/ports/stm32/mod_mipidsi.c) | FBDisplay |
 | `rgbmatrix` | `rgbmatrix` | [`src/ports/common/rgbmatrix/mod_rgbmatrix.c`](../src/ports/common/rgbmatrix/mod_rgbmatrix.c) (+ per-port `rgbmatrix_pm.c`) | FBDisplay |
@@ -104,7 +103,6 @@ Verify with grep if unsure (`MP_REGISTER_ROOT_POINTER`, `mp_obj_malloc_with_fina
 | `i2cbus` (common) | yes | no | no (`machine.I2C` owns the bus) | Nothing to tear down |
 | `i80bus` esp32/rp2/mimxrt | yes | yes | yes | |
 | `i80bus` samd | yes | no | no (GPIO only) | Nothing to tear down |
-| `qspibus` esp32 (S3) | yes | yes | yes | esp_lcd SPI quad, DMA buffers, semaphore |
 | `dotclockframebuffer` esp32 | yes | yes | yes | Panel and its framebuffers |
 | `dotclockframebuffer` mimxrt eLCDIF | yes | yes | yes | Stops eLCDIF; the GC framebuffer goes with the heap |
 | `mipidsi` esp32/mimxrt/stm32 | Bus + Display | yes | yes (the Bus, which holds its Display) | The display always stops before the bus, whichever goes first |

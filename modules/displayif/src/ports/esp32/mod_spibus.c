@@ -68,7 +68,7 @@
 // throughout, as the blocking bus does. Larger data streams through the block
 // a chunk at a time. The P4 has internal RAM to spare and a 240x240 RGB565
 // frame (115,200 bytes) fits in 128 KB, so a full-frame send returns once
-// it's copied; elsewhere 32 KB, as qspibus uses. Halved in turn when internal
+// it's copied; elsewhere 32 KB. Halved in turn when internal
 // RAM is short, down to two chunks.
 #define SPIBUS_CHUNK (16U * 1024U)
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
