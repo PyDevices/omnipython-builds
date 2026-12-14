@@ -24,6 +24,7 @@
 !/modules/castio/
 !/modules/usbhost/
 !/modules/audioif/
+!/modules/audiovorbis/
 !/modules/btclassic/
 !/modules/cameraio/
 !/modules/displayif/

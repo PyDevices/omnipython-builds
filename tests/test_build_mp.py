@@ -847,6 +847,13 @@ class LibraryPackages(unittest.TestCase):
         self.assertEqual(build_mp.desktop_all("all", "webassembly"), "all")
         self.assertEqual(build_mp.desktop_all("ulab", "unix"), "ulab")
 
+    def test_vorbis_stays_out_of_an_esp32_build_that_does_not_name_it(self):
+        named = [Path("modules/audiodsp"), Path("modules/audiovorbis")]
+        self.assertEqual(build_mp.audiodsp_leave_out("esp32", named[:1]), "audiovorbis")
+        self.assertEqual(build_mp.audiodsp_leave_out("esp32", named), "")
+        for port in ("rp2", "stm32", "unix", "windows", "webassembly"):
+            self.assertEqual(build_mp.audiodsp_leave_out(port, named[:1]), "")
+
     def test_a_manifest_that_names_the_library_needs_it_assembled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
