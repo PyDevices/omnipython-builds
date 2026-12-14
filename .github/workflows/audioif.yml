@@ -9,6 +9,7 @@ on:
       - '!modules/audioif/*.md'
       - '!modules/audioif/docs/**'
       - '!modules/audioif/examples/**'
+      - 'modules/btclassic/src/mod_btclassic.c'
       - 'modules/module_api*.h'
       - 'tests/module_api/**'
       - 'build_mp.py'
@@ -22,6 +23,7 @@ on:
       - '!modules/audioif/*.md'
       - '!modules/audioif/docs/**'
       - '!modules/audioif/examples/**'
+      - 'modules/btclassic/src/mod_btclassic.c'
       - 'modules/module_api*.h'
       - 'tests/module_api/**'
       - 'build_mp.py'
@@ -55,8 +57,9 @@ jobs:
           sudo apt-get install -y libffi-dev pkg-config
       # audiodsp comes at its DEPENDENCIES.lock commit; audioif's glue finds it
       # as its sibling in modules/.
+      # btclassic is here for its half of the function table test.
       - name: Build the unix port with audiodsp and audioif
-        run: python3 build_mp.py --port unix --modules audiodsp,audioif,$PWD/tests/module_api
+        run: python3 build_mp.py --port unix --modules audiodsp,audioif,btclassic,$PWD/tests/module_api
 
       - name: The function table audiopump publishes for other C modules
         run: ./builds/unix/standard/micropython tests/module_api/test_audiopump.py

@@ -720,7 +720,7 @@ static mp_obj_t castio_set_tap(size_t n_args, const mp_obj_t *args) {
     if (self->pump_api == NULL) {
         self->pump_api = castio_audiopump_api();
     }
-    if (self->pump_api == NULL) mp_raise_ValueError(MP_ERROR_TEXT("castio: this firmware has no audiodsp tap reader"));
+    if (self->pump_api == NULL) mp_raise_ValueError(MP_ERROR_TEXT("castio: set_tap() needs audiodsp and audioif in the firmware"));
     if (args[1] == mp_const_none) {
         if (self->running) mp_raise_ValueError(MP_ERROR_TEXT("castio: stop() before removing the tap"));
         self->tap = MP_OBJ_NULL;

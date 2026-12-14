@@ -402,8 +402,9 @@ class Cast:
 
         Raises:
             ValueError: The cast was made without `audio=True`, the firmware
-                has no audiodsp tap reader, the rate or channels are not
-                supported or the tap's channel count differs.
+                lacks audiodsp or audioif, the rate or channels are not
+                supported or the tap's channel count differs. CircuitPython
+                has no audioif, so it always raises there.
         """
     def stats(self) -> dict[str, int | bool]:
         """Count what the task has done.

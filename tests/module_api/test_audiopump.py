@@ -11,8 +11,10 @@ optional) and run builds/unix/standard/micropython tests/module_api/test_audiopu
 import struct
 import sys
 
+import audiocore
 import audiopump
-from module_api_test import audiopump_probe, lookup
+from module_api_test import (
+    audiopump_found, audiopump_probe, fake_pump_api, lookup, mic_pull_count)
 
 
 def refused(fn, *args):
@@ -55,6 +57,16 @@ class BadPump:
     pass
 
 
+class BarePump:
+    """audiodsp's audiopump in a firmware without audioif: no table."""
+
+
+class FakePump:
+    """An audiopump whose microphone always has sound."""
+
+    _api = fake_pump_api
+
+
 class Format:
     rate = 16000
     channels = 1
@@ -75,7 +87,25 @@ if btclassic is not None:
     hf = btclassic.HandsFree(bt, channels=1)
     hf.uplink(Mic())
     hf.uplink(None)
-    hf.deinit()
+
+    # A second HandsFree takes the running one over, microphone included.
+    sys.modules["audiopump"] = FakePump
+    hf.uplink(Mic())
+    second = btclassic.HandsFree(bt, channels=1)
+    before = mic_pull_count()
+    audiocore.get_buffer(second)
+    assert mic_pull_count() > before, "the second HandsFree doesn't read the microphone"
+    second.uplink(None)
+    before = mic_pull_count()
+    audiocore.get_buffer(second)
+    assert mic_pull_count() == before, "uplink(None) still reads the microphone"
+    second.deinit()
+    sys.modules["audiopump"] = audiopump
+
+sys.modules["audiopump"] = BarePump
+assert not audiopump_found()
+sys.modules["audiopump"] = audiopump
+assert audiopump_found()
 
 bad = bytearray(data)
 struct.pack_into("<H", bad, 4, 2)

@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: MIT
 
+#include <string.h>
+
 #include "module_api.h"
 #include "audiopump_api.h"
 
@@ -42,10 +44,37 @@ static mp_obj_t audiopump_probe(mp_obj_t tap) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(audiopump_probe_obj, audiopump_probe);
 
+// A table whose microphone always has sound, counting how often it's read.
+static uint32_t mic_pulls;
+static uint32_t fake_rx_pull(uint8_t *dst, uint32_t want) {
+    memset(dst, 0x11, want);
+    mic_pulls++;
+    return want;
+}
+static const audiopump_api_t fake_pump = {
+    .head = MODULE_API_HEAD(audiopump_api_t, AUDIOPUMP_API_VERSION),
+    .i2s_rx_pull = fake_rx_pull,
+};
+MODULE_API_DEFINE_OBJ(fake_pump_obj, fake_pump);
+
+static mp_obj_t mic_pull_count(void) {
+    return mp_obj_new_int_from_uint(mic_pulls);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mic_pull_count_obj, mic_pull_count);
+
+// Whether audiopump_api_find() finds a table.
+static mp_obj_t audiopump_found(void) {
+    return mp_obj_new_bool(audiopump_api_find() != NULL);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_found_obj, audiopump_found);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_module_api_test) },
     { MP_ROM_QSTR(MP_QSTR_lookup), MP_ROM_PTR(&lookup_obj) },
     { MP_ROM_QSTR(MP_QSTR_audiopump_probe), MP_ROM_PTR(&audiopump_probe_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audiopump_found), MP_ROM_PTR(&audiopump_found_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_pull_count), MP_ROM_PTR(&mic_pull_count_obj) },
+    { MP_ROM_QSTR(MP_QSTR_fake_pump_api), MP_ROM_PTR(&fake_pump_obj) },
 };
 static MP_DEFINE_CONST_DICT(globals_dict, globals_table);
 
