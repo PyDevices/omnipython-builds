@@ -170,14 +170,12 @@ CELLS = [
     dict(id="mp-esp32-pico", label="ESP32-PICO-V3-02 boards (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="QTPY_PICO", flash="8MB",
          modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
-    # 4 MB of flash holds only what its Bluetooth receiver needs, in the board's own partition table,
-    # with applibs and the libraries under it frozen by the variant. svgio is left out to keep a 128 KB
-    # filesystem: applibs.ui.controls draws the player's icons from the icons font without it. The variant
-    # also builds only the audiodsp modules the kit's code imports (AUDIODSP_MODULES).
+    # The app and Python ROMFS share the space before the kit's 152 KB filesystem.
+    # The module list and AUDIODSP_MODULES carry what Bluetooth Receiver uses.
     dict(id="mp-esp32-audiokit", label="Ai-Thinker ESP32-Audio-Kit (ESP32-A1S)", interpreter="micropython",
          port="esp32", board="ESP32_GENERIC", variant="AUDIO_KIT", flash="4MB",
          modules="omnipython,lvgl,btclassic,audioif,audiodsp,jpegio,ttfio,icons",
-         chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
+         chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="152K", romfs=True),
     dict(id="cp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT", interpreter="circuitpython", port="espressif",
          board="waveshare_esp32p4_wifi6_dev_kit", variant=None, flash="16MB",
          modules="audiodsp,audioinstruments,audioeffects,pygraphics,pngio,tsmux,pixelops,jpegio,cameraio,castio,h264enc,usbhost,omnipython,palettes,ttfio,icons,svgio,offheap,lvgl",
@@ -283,6 +281,13 @@ FILES = {
 EXTENSION = {"flash": ".bin", "app": ".app.bin", "uf2": ".uf2", "elf": ".elf", "map": ".map",
              "partitions": ".partitions.bin", "wifi": ".bin", "romfs": ".img", "romfs-files": ".zip"}
 
+def cell_files(c):
+    files = FILES[(c["interpreter"], c["kind"])]
+    if c.get("romfs"):
+        files = files + [("romfs", "romfs.img", True), ("romfs-files", "romfs.zip", True)]
+    return files
+
+
 # The Wi-Fi firmware's address in the GIGA's QSPI flash, and where that flash
 # ends. The ROMFS partition is the 4 MB before the Wi-Fi firmware.
 WIFI_OFFSET = 0x90F00000
@@ -305,7 +310,9 @@ def asset_extension(c, role):
         return f".firmware1-at-{hex8(WIFI_OFFSET)}.bin"
     if c["kind"] == "stm32" and role == "romfs":
         return f".romfs-at-{hex8(ROMFS_OFFSET)}.img"
-    if c["kind"] == "stm32" and role == "romfs-files":
+    if c.get("romfs") and role == "romfs":
+        return ".romfs.img"
+    if (c["kind"] == "stm32" or c.get("romfs")) and role == "romfs-files":
         return ".romfs-files.zip"
     return EXTENSION[role]
 
@@ -462,7 +469,7 @@ def build_args(c):
         args += ["--variant", c["variant"]]
     if c["interpreter"] == "micropython" and c["port"] == "esp32":
         args += ["--flash", c["flash"]]
-    if c.get("fs"):
+    if c.get("fs") and not c.get("romfs"):
         args += ["--keep-fs", c["fs"]]
     if c.get("board_table"):
         args += ["--no-autosize"]
@@ -498,7 +505,7 @@ def build(cell_id, out):
         (src / "romfs.zip").unlink(missing_ok=True)
         shutil.make_archive(str(src / "romfs"), "zip", src / "romfs")
     files = {}
-    for role, name, required in FILES[(c["interpreter"], c["kind"])]:
+    for role, name, required in cell_files(c):
         f = src / name
         if not f.is_file():
             if required:
@@ -524,6 +531,8 @@ def build(cell_id, out):
     if c["kind"] == "stm32":
         meta["flash_offset"], meta["wifi_offset"] = hex8(c["offset"]), hex8(WIFI_OFFSET)
         meta["romfs_offset"], meta["romfs_modules"] = hex8(ROMFS_OFFSET), record.get("romfs_modules") or []
+    if c.get("romfs"):
+        meta["romfs_modules"] = record.get("romfs_modules") or []
     meta["flash_bytes"] = int(c["flash"][:-2]) * MB
     meta["kind"] = c["kind"]
     if c["interpreter"] == "circuitpython":
@@ -540,6 +549,8 @@ def build(cell_id, out):
         meta["rp2_storage_bytes"] = record["rp2_storage_bytes"]
     if c["kind"] == "esp32":
         args_json = json.loads((src / "flasher_args.json").read_text())
+        if c.get("romfs"):
+            meta["partition_offset"] = args_json["partition-table"]["offset"]
         meta["esptool"] = {"chip": args_json.get("extra_esptool_args", {}).get("chip"),
                            "flash_settings": args_json.get("flash_settings", {}),
                            "flash_files": args_json.get("flash_files", {})}
@@ -562,16 +573,22 @@ XIP_BASE = 0x10000000
 UF2_FAMILY_ABSOLUTE = 0xE48BFF57
 
 
+def esp32_partitions(table):
+    """Yield (type, subtype, label, offset, size) from a binary partition table."""
+    for at in range(0, len(table) - 31, 32):
+        if table[at:at + 2] != b"\xaa\x50":
+            break
+        label = table[at + 12:at + 28].split(b"\0", 1)[0]
+        offset, size = struct.unpack_from("<II", table, at + 4)
+        yield table[at + 2], table[at + 3], label, offset, size
+
+
 def esp32_fs(table, flash_bytes):
     """(offset, size) of the filesystem MicroPython mounts with this binary
     partition table: the data partition named vfs (or ffat), or else the flash
     after the last partition, which it makes one of at boot."""
     end, named = 0, None
-    for at in range(0, len(table) - 31, 32):
-        if table[at:at + 2] != b"\xaa\x50":
-            break
-        ptype, offset, size = table[at + 2], *struct.unpack_from("<II", table, at + 4)
-        label = table[at + 12:at + 28].split(b"\0", 1)[0]
+    for ptype, _, label, offset, size in esp32_partitions(table):
         end = max(end, offset + size)
         if ptype == 1 and label in (b"vfs", b"ffat") and named is None:
             named = (offset, size)
@@ -642,17 +659,22 @@ def check_stm32(c, data, flash_bytes, modules):
         size = data["wifi"].stat().st_size
         if WIFI_OFFSET + size > QSPI_END:
             problems.append(f"{c['id']}: {data['wifi'].name} ends at {WIFI_OFFSET + size:#x}, past the QSPI flash")
+    return problems + check_romfs(c, data, modules, WIFI_OFFSET - ROMFS_OFFSET)
+
+
+def check_romfs(c, data, modules, capacity):
+    problems = []
     if not modules:
-        problems.append(f"{c['id']}: the build moved no Python modules to ROMFS, so firmware0.bin would boot "
-                        "without asyncio, webrepl and the rest")
+        problems.append(f"{c['id']}: the build moved no Python modules to ROMFS")
+    modules = modules or []
     if "romfs" in data:
         img = data["romfs"].read_bytes()
         name = data["romfs"].name
         if img[:3] != ROMFS_HEADER:
             problems.append(f"{c['id']}: {name} does not start with a ROMFS header")
-        if ROMFS_OFFSET + len(img) > WIFI_OFFSET:
+        if len(img) > capacity:
             problems.append(f"{c['id']}: {name} is {len(img)} bytes, more than the ROMFS partition holds "
-                            f"from {hex8(ROMFS_OFFSET)} to the Wi-Fi firmware")
+                            f"({capacity} bytes)")
         # ROMFS stores each name as it is, so a module's file name is in the image.
         missing = [m for m in modules if m.rsplit("/", 1)[-1].encode() not in img]
         if missing:
@@ -662,6 +684,31 @@ def check_stm32(c, data, flash_bytes, modules):
             missing = sorted(set(modules) - set(z.namelist()))
         if missing:
             problems.append(f"{c['id']}: {data['romfs-files'].name} lacks {', '.join(missing)}")
+    return problems
+
+
+def check_esp32_romfs(c, meta, data, merged):
+    """Check that the ROMFS and table are both in the image written to the board."""
+    if "partitions" not in data:
+        return []
+    table = data["partitions"].read_bytes()
+    rom = [(at, size) for t, st, name, at, size in esp32_partitions(table)
+           if (t, st, name) == (1, 0x8F, b"romfs")]
+    if len(rom) != 1:
+        return [f"{c['id']}: the partition table must have one romfs data partition of subtype 0x8f"]
+    offset, size = rom[0]
+    meta["romfs_offset"] = hex(offset)
+    problems = check_romfs(c, data, meta.get("romfs_modules"), size)
+    if merged is not None:
+        table_offset = int(meta.get("partition_offset", "0x8000"), 0)
+        table_at = table_offset - c["offset"]
+        if table_at < 0 or merged[table_at:table_at + len(table)] != table:
+            problems.append(f"{c['id']}: the partition table is not at {table_offset:#x} in firmware.bin")
+        if "romfs" in data:
+            image = data["romfs"].read_bytes()
+            at = offset - c["offset"]
+            if at < 0 or merged[at:at + len(image)] != image:
+                problems.append(f"{c['id']}: the ROMFS image is not at {offset:#x} in firmware.bin")
     return problems
 
 
@@ -676,7 +723,7 @@ def check_cell(d, c):
         if meta.get(key) != c[key]:
             problems.append(f"{c['id']}: built as {key}={meta.get(key)!r}, the cell says {c[key]!r}")
     files = meta.get("files", {})
-    want = [(role, req) for role, _, req in FILES[(c["interpreter"], c["kind"])]]
+    want = [(role, req) for role, _, req in cell_files(c)]
     for role, required in want:
         if required and role not in files:
             problems.append(f"{c['id']}: no {role} file")
@@ -697,6 +744,7 @@ def check_cell(d, c):
         data[role] = f
 
     flash_bytes = meta.get("flash_bytes", 0)
+    img = None
     if c["kind"] == "stm32":
         problems += check_stm32(c, data, flash_bytes, meta.get("romfs_modules"))
     # A flash image: starts like one, fits the flash, carries the app image.
@@ -720,6 +768,8 @@ def check_cell(d, c):
                 meta["app_offset"] = hex(offset + at)
                 if len(app) > len(img) - at:
                     problems.append(f"{c['id']}: the app image runs past the end of {data['flash'].name}")
+    if c.get("romfs"):
+        problems += check_esp32_romfs(c, meta, data, img)
     if "uf2" in data:
         blob = data["uf2"].read_bytes()
         if len(blob) < MIN_BYTES[c["kind"]]:
@@ -941,9 +991,9 @@ def notes(doc, previous=None):
         how = ("copy it onto the board's BOOTSEL drive" if f["role"] == "uf2"
                else f"`{write_command(b, f)}`")
         names = f"`{f['name']}`"
-        before = [x for role in ("wifi", "romfs") for x in b["files"] if x["role"] == role]
-        if before:
+        if b["chip"] == "stm32h747":
             # The GIGA's images, the Wi-Fi firmware first and firmware0 last.
+            before = [x for role in ("wifi", "romfs") for x in b["files"] if x["role"] == role]
             names = ", then ".join(f"`{x['name']}`" for x in before + [f])
             how = ", then ".join(f"`{write_command(b, x)}`" for x in before + [f])
         lines.append(f"| {b['label']} | {kind_of(b)} {b['interpreter_version']} | {names} | {how} | {fs_text(b)} |")
@@ -964,9 +1014,13 @@ def notes(doc, previous=None):
                   "they boot but can't join a WPA2 network. Run `esptool chip-id` with the board plugged in. A board "
                   "with PSRAM has an `Embedded PSRAM` entry on its Features line (take the quad-PSRAM image); one "
                   "without it has none (take the no-PSRAM image)."]
+    if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
+        lines += ["",
+                  "Use the merged Audio Kit image for updates. It writes the app, partition table and matching "
+                  "ROMFS together, keeping the writable filesystem at `0x3DA000`."]
     lines += ["",
               "Each build also ships its `.elf` and `.map`, and the ESP32 builds their `.app.bin` (the application "
-              "alone, for a board that keeps its other partitions) and partition table. The `.elf` that matches a "
+              "alone) and partition table. The `.elf` that matches a "
               "flashed build is what turns a crash report or core dump into a source-level backtrace. "
               "`firmware.json` lists every file's sha256, size, flash offset and the pins the set was built from.", "",
               "Every file here is attested. Check one with:", "",

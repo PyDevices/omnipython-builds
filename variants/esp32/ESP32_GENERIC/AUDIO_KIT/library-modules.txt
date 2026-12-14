@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 #
-# The app libraries the Audio Kit freezes, module by module
+# The app libraries the Audio Kit carries, module by module
 # (modules/library_modules.py): what Home and Bluetooth Receiver import, with
 # the board's own runtime, and nothing else of those packages. Every import
 # their code can reach is here, including the ones made only on a path such
