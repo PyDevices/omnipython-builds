@@ -25,6 +25,12 @@
 #endif
 
 #include "btclassic.h"
+#include "module_api.h"
+#include "audiopump_api.h"
+
+static inline const audiopump_api_t *btc_audiopump_api(void) {
+    return module_api_find(AUDIOPUMP_API_MODULE, AUDIOPUMP_API_VERSION, sizeof(audiopump_api_t));
+}
 
 #if BTCLASSIC_AUDIOSAMPLE
 #include "audiocore/__init__.h"
@@ -159,6 +165,7 @@ static volatile uint32_t uplink_sent, uplink_lost;
 typedef struct {
     #if BTCLASSIC_AUDIOSAMPLE
     audiosample_base_t base;    // starts with the mp_obj_base_t
+    const audiopump_api_t *pump_api;
     #else
     mp_obj_base_t base;
     #endif
@@ -175,6 +182,7 @@ static btc_source_t *source_new(const mp_obj_type_t *type, uint8_t channels, uin
         self->block[i] = m_new0(int16_t, PULL_FRAMES * channels);
     }
     #if BTCLASSIC_AUDIOSAMPLE
+    self->pump_api = NULL;
     self->base.sample_rate = rate;
     self->base.max_buffer_length = PULL_FRAMES * channels * sizeof(int16_t);
     self->base.bits_per_sample = 16;
@@ -255,20 +263,23 @@ static const audiosample_p_t sink_proto = {
 // board's microphone captured since the last one and queue it for the phone.
 // The microphone and the speaker share the output's clock, so the two
 // directions keep one pace and Python never touches the audio. The capture
-// ring is audioif's (the one pcm_in opens); a test build points the hook at
-// a ring of its own.
+// ring is audioif's (the one pcm_in opens), reached through `audiopump._api`
+// and cached on the HandsFree object when uplink() runs on the interpreter
+// task; a test build points the hook at a ring of its own.
 typedef uint32_t (*btc_mic_pull_t)(uint8_t *dst, uint32_t want);
-extern uint32_t audiopump_i2s_rx_pull(uint8_t *dst, uint32_t want) __attribute__((weak));
 btc_mic_pull_t btc_mic_pull_hook;
 
 static volatile bool hf_uplink;
 
-static btc_mic_pull_t mic_pull(void) {
-    return btc_mic_pull_hook ? btc_mic_pull_hook : audiopump_i2s_rx_pull;
+static btc_mic_pull_t mic_pull(const btc_source_t *self) {
+    if (btc_mic_pull_hook != NULL) {
+        return btc_mic_pull_hook;
+    }
+    return self->pump_api != NULL ? self->pump_api->i2s_rx_pull : NULL;
 }
 
-static void hf_send_mic(void) {
-    btc_mic_pull_t pull = mic_pull();
+static void hf_send_mic(const btc_source_t *self) {
+    btc_mic_pull_t pull = mic_pull(self);
     if (!hf_uplink || pull == NULL) {
         return;
     }
@@ -299,7 +310,7 @@ static audioio_get_buffer_result_t hf_get_buffer(mp_obj_t self_in, bool single_c
     int16_t *dst = source_block(self);
     if (hf_pullable) {
         btc_hf_read(dst, PULL_FRAMES);
-        hf_send_mic();
+        hf_send_mic(self);
     } else {
         memset(dst, 0, PULL_FRAMES * self->channels * sizeof(int16_t));
     }
@@ -1464,11 +1475,15 @@ static MP_DEFINE_CONST_FUN_OBJ_2(hf_write_obj, hf_write);
 static mp_obj_t hf_uplink_set(mp_obj_t self_in, mp_obj_t mic) {
     hf_check();
     #if BTCLASSIC_AUDIOSAMPLE
+    btc_source_t *self = MP_OBJ_TO_PTR(self_in);
     if (mic == mp_const_none) {
         hf_uplink = false;
         return mp_const_none;
     }
-    if (mic_pull() == NULL) {
+    if (self->pump_api == NULL) {
+        self->pump_api = btc_audiopump_api();
+    }
+    if (mic_pull(self) == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("btclassic: no microphone capture in this firmware"));
     }
     mp_obj_t fmt[2];
@@ -1484,6 +1499,7 @@ static mp_obj_t hf_uplink_set(mp_obj_t self_in, mp_obj_t mic) {
             mp_raise_ValueError(MP_ERROR_TEXT("the microphone must record at the call's sample_rate"));
         }
     }
+    __sync_synchronize();
     hf_uplink = true;
     return mp_const_none;
     #else

@@ -26,7 +26,16 @@ def refused(name, version, size, required):
         raise AssertionError((name, version, size, required))
 
 
-for provider, slots in ((tsmux, 7), (jpegio, 1), (pixelops, 5)):
+providers = [(tsmux, 7), (jpegio, 1), (pixelops, 5)]
+try:
+    import _audioif  # noqa: F401
+    import audiopump
+except ImportError:
+    pass
+else:
+    providers.append((audiopump, 4))
+
+for provider, slots in providers:
     data = provider._api
     assert isinstance(data, bytes)
     magic, version, size = struct.unpack("<IHH", data[:8])

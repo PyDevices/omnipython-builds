@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "module_api.h"
+#include "audiopump_api.h"
 
 static mp_obj_t lookup(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
@@ -16,9 +17,35 @@ static mp_obj_t lookup(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lookup_obj, 4, 4, lookup);
 
+static mp_obj_t audiopump_probe(mp_obj_t tap) {
+    const audiopump_api_t *api = module_api_find(
+        AUDIOPUMP_API_MODULE, AUDIOPUMP_API_VERSION, sizeof(audiopump_api_t));
+    if (api == NULL) {
+        return mp_const_none;
+    }
+    uint32_t frame_bytes = api->tap_frame_bytes(tap);
+    uint32_t cursor = 0;
+    bool lapped = false;
+    uint8_t buf[64];
+    uint32_t got = api->tap_read_since(tap, &cursor, buf, sizeof(buf), &lapped);
+    uint32_t pos = api->tap_position(tap);
+    uint8_t rx_buf[16];
+    uint32_t rx = api->i2s_rx_pull(rx_buf, sizeof(rx_buf));
+    mp_obj_t items[5] = {
+        mp_obj_new_int_from_uint(frame_bytes),
+        mp_obj_new_bytes(buf, got),
+        mp_obj_new_int_from_uint(cursor),
+        mp_obj_new_int_from_uint(pos),
+        mp_obj_new_int_from_uint(rx),
+    };
+    return mp_obj_new_tuple(5, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(audiopump_probe_obj, audiopump_probe);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_module_api_test) },
     { MP_ROM_QSTR(MP_QSTR_lookup), MP_ROM_PTR(&lookup_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audiopump_probe), MP_ROM_PTR(&audiopump_probe_obj) },
 };
 static MP_DEFINE_CONST_DICT(globals_dict, globals_table);
 

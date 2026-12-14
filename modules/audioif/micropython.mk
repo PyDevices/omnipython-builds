@@ -20,7 +20,7 @@ ifeq ($(wildcard $(AUDIODSP_DIR)/src/shared/audiodsp_port.h),)
 $(error audioif: audiodsp not found (looked in USER_C_MODULES and at $(AUDIODSP_DIR)). audioif drives audiodsp's audiopump and needs its headers: add audiodsp to the build's modules, or set AUDIODSP_DIR to an audiodsp checkout)
 endif
 
-CFLAGS_USERMOD += -I$(AUDIODSP_DIR)/src
+CFLAGS_USERMOD += -I$(AUDIOPUMP_MOD_DIR)/.. -I$(AUDIOPUMP_MOD_DIR)/src -I$(AUDIODSP_DIR)/src
 
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/_audioif.c
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/audiobusio.c

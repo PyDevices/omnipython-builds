@@ -9,6 +9,8 @@ on:
       - '!modules/audioif/*.md'
       - '!modules/audioif/docs/**'
       - '!modules/audioif/examples/**'
+      - 'modules/module_api*.h'
+      - 'tests/module_api/**'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -20,6 +22,8 @@ on:
       - '!modules/audioif/*.md'
       - '!modules/audioif/docs/**'
       - '!modules/audioif/examples/**'
+      - 'modules/module_api*.h'
+      - 'tests/module_api/**'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -52,7 +56,10 @@ jobs:
       # audiodsp comes at its DEPENDENCIES.lock commit; audioif's glue finds it
       # as its sibling in modules/.
       - name: Build the unix port with audiodsp and audioif
-        run: python3 build_mp.py --port unix --modules audiodsp,audioif
+        run: python3 build_mp.py --port unix --modules audiodsp,audioif,$PWD/tests/module_api
+
+      - name: The function table audiopump publishes for other C modules
+        run: ./builds/unix/standard/micropython tests/module_api/test_audiopump.py
 
       - name: The driver bound, and it has a thread
         run: |

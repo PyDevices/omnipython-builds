@@ -34,7 +34,8 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost"})
 
     def test_the_function_table_headers_and_their_test_reach_the_module_build(self):
-        for path in ("modules/module_api.h", "modules/module_api_head.h", "tests/module_api/test_lookup.py"):
+        for path in ("modules/module_api.h", "modules/module_api_head.h",
+                     "modules/audioif/src/audiopump_api.h", "tests/module_api/test_lookup.py"):
             self.assertEqual(self.reach(path), {"unix_modules"}, path)
 
     def test_a_module_the_jobs_do_not_name_reaches_none(self):

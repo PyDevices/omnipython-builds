@@ -75,6 +75,8 @@ target_link_options(usermod_audiopump INTERFACE "-Wl,--wrap=esp_cache_msync")
 # only audioif_i2s_peek.c includes: the underrun count needs to know where the
 # driver's writer is (see that file).
 target_include_directories(usermod_audiopump INTERFACE
+    ${AUDIOPUMP_MOD_DIR}/..
+    ${AUDIOPUMP_MOD_DIR}/src
     ${AUDIOPUMP_AUDIODSP_DIR}/src
     ${IDF_PATH}/components/esp_driver_i2s
 )
