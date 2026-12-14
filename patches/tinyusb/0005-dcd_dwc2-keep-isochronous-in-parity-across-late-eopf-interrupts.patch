@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:36:38 -0600
+Subject: [PATCH] dcd_dwc2: keep isochronous IN parity across late EOPF
+ interrupts.
+
+DWC2 raises the shared GINTSTS.IISOIXFR flag at EOPF (80% of a 125 us
+microframe), 25 us before SOF advances DSTS.SOFFN. When an RTOS tick or
+critical section delays ISR entry past that 25 us window into microframe
+m+1, two failure sequences follow:
+
+1. An endpoint armed for microframe m still has DIEPCTL.EO_FrNum == m&1,
+   which no longer equals SOFFN[0] ((m+1)&1). handle_incomplete_iso_in()
+   skips it, leaving the wrong parity armed through microframe m+1. With
+   bInterval 4 (8 microframes, fixed host poll parity), stepping odd/even
+   every microframe already spent 7 of the 8 retries on microframes 1..7;
+   missing microframe 7's 25 us EOPF window misses poll microframe 8 and
+   exhausts iso_retry at microframe 10, aborting with XFER_RESULT_FAILED
+   six microframes before the next poll at 16.
+2. With two isochronous IN endpoints active (such as UAC2 feedback at
+   bInterval 4 alongside a microphone at bInterval 1), feedback's late
+   IISOIXFR from microframe m runs early in m+1 and sees the microphone
+   armed with EO_FrNum == (m+1)&1 == SOFFN[0]. It flips the microphone to
+   (m+2)&1 before m+1's IN token arrives and spends its single retry; the
+   same happens when IEPINT or RXFLVL crosses SOF before IISOIXFR runs at
+   the bottom of dcd_int_handler().
+
+Track each isochronous IN endpoint's expected EOPF frame (masked to 14
+bits at high speed, 11 at full speed), service IISOIXFR before IEPINT and
+RXFLVL, and when an endpoint's EOPF is already in the past leave any
+endpoint armed for the current frame untouched. For even intervals > 1,
+record the host's poll parity on XFRC and keep EO_FrNum on that parity
+across the interval instead of toggling through the non-polled parity.
+Give iso_retry a budget of max(4, 2 * interval) capped at 255, keep
+packet_count = 1 when retrying a zero-length packet, and rewind DIEPDMA
+in DMA mode.
+---
+ src/portable/synopsys/dwc2/dcd_dwc2.c | 174 ++++++++++++++++++++------
+ 1 file changed, 138 insertions(+), 36 deletions(-)
+
+diff --git a/src/portable/synopsys/dwc2/dcd_dwc2.c b/src/portable/synopsys/dwc2/dcd_dwc2.c
+index 056c7fe..294a573 100644
+--- a/src/portable/synopsys/dwc2/dcd_dwc2.c
++++ b/src/portable/synopsys/dwc2/dcd_dwc2.c
+@@ -51,8 +51,12 @@ typedef struct {
+   tu_fifo_t* ff;
+   uint16_t total_len;
+   uint16_t max_size;
++  uint16_t iso_eopf_frame; // SOFFN whose EOPF flags this ISO IN transfer incomplete
+   uint8_t interval;
+-  uint8_t iso_retry; // ISO retry counter
++  uint8_t iso_retry;       // ISO retry counter
++  uint8_t iso_armed_odd;   // Even/Odd parity armed for the active ISO IN transfer
++  uint8_t iso_poll_odd;    // Host poll parity learned on XFRC for even intervals
++  uint8_t iso_poll_known;
+ } xfer_ctl_t;
+ 
+ // This variable is modified from ISR context, so it must be protected by critical section
+@@ -160,6 +164,32 @@ TU_ATTR_ALWAYS_INLINE static inline bool edpt_is_enabled(dwc2_dep_t* dep) {
+   return (dep->ctl & EPCTL_EPENA) != 0;
+ }
+ 
++TU_ATTR_ALWAYS_INLINE static inline uint16_t iso_frame_mask(dwc2_dsts_t dsts) {
++  return (dsts.enum_speed == DCFG_SPEED_HIGH) ? 0x3FFFu : 0x07FFu;
++}
++
++TU_ATTR_ALWAYS_INLINE static inline uint8_t iso_retry_budget(uint8_t interval) {
++  if (interval == 0) {
++    return 0;
++  }
++  const uint16_t doubled = (uint16_t) interval * 2u;
++  if (doubled > 255u) {
++    return 255u;
++  }
++  return (doubled < 4u) ? 4u : (uint8_t) doubled;
++}
++
++TU_ATTR_ALWAYS_INLINE static inline void iso_in_record_xfrc(const dwc2_regs_t* dwc2, uint8_t epnum) {
++  const dwc2_depctl_t depctl = {.value = dwc2->epin[epnum].diepctl};
++  if (depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS) {
++    xfer_ctl_t* xfer = XFER_CTL_BASE(epnum, TUSB_DIR_IN);
++    if (xfer->interval > 1u && (xfer->interval & 1u) == 0u) {
++      xfer->iso_poll_odd = xfer->iso_armed_odd;
++      xfer->iso_poll_known = 1u;
++    }
++  }
++}
++
+   #if CFG_TUD_DWC2_SLAVE_ENABLE
+ static uint16_t epin_write_tx_fifo(dwc2_regs_t *dwc2, uint8_t epnum);
+   #endif
+@@ -342,6 +372,10 @@ static void edpt_activate(uint8_t rhport, const tusb_desc_endpoint_t* p_endpoint
+   } else {
+     xfer->interval =  p_endpoint_desc->bInterval;
+   }
++  xfer->iso_eopf_frame = 0;
++  xfer->iso_armed_odd = 0;
++  xfer->iso_poll_odd = 0;
++  xfer->iso_poll_known = 0;
+ 
+   // Endpoint control
+   dwc2_depctl_t depctl = {.value = 0};
+@@ -485,8 +519,20 @@ static void edpt_schedule_packets(uint8_t rhport, const uint8_t epnum, const uin
+   depctl.enable = 1;
+   if (depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS) {
+     const dwc2_dsts_t dsts = {.value = dwc2->dsts};
+-    const uint32_t odd_now = dsts.frame_number & 1u;
+-    if (odd_now != 0) {
++    const uint16_t mask = iso_frame_mask(dsts);
++    const uint16_t now = (uint16_t) (dsts.frame_number & mask);
++    const uint32_t odd_now = now & 1u;
++    uint8_t target_odd = (uint8_t) (odd_now ^ 1u);
++    if (dir == TUSB_DIR_IN) {
++      if (xfer->iso_poll_known) {
++        target_odd = xfer->iso_poll_odd;
++        xfer->iso_eopf_frame = (odd_now == target_odd) ? now : (uint16_t) ((now + 1u) & mask);
++      } else {
++        xfer->iso_eopf_frame = (uint16_t) ((now + 1u) & mask);
++      }
++      xfer->iso_armed_odd = target_odd;
++    }
++    if (target_odd == 0) {
+       depctl.set_data0_iso_even = 1;
+     } else {
+       depctl.set_data1_iso_odd = 1;
+@@ -745,7 +791,7 @@ bool dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t to
+     xfer->buffer = buffer;
+     xfer->ff = NULL;
+     xfer->total_len = total_bytes;
+-    xfer->iso_retry = xfer->interval; // Reset ISO retry counter to interval value
++    xfer->iso_retry = iso_retry_budget(xfer->interval);
+ 
+     // EP0 can only handle one packet
+     if (epnum == 0) {
+@@ -781,7 +827,7 @@ bool dcd_edpt_xfer_fifo(uint8_t rhport, uint8_t ep_addr, tu_fifo_t* ff, uint16_t
+     xfer->buffer = NULL;
+     xfer->ff = ff;
+     xfer->total_len = total_bytes;
+-    xfer->iso_retry = xfer->interval; // Reset ISO retry counter to interval value
++    xfer->iso_retry = iso_retry_budget(xfer->interval);
+ 
+     // Schedule packets to be sent within interrupt
+     // TODO xfer fifo may only available for slave mode
+@@ -1102,6 +1148,7 @@ static void handle_epin_slave(uint8_t rhport, uint8_t epnum, dwc2_diepint_t diep
+       // EP0 can only handle one packet. Schedule another packet to be transmitted.
+       edpt_schedule_packets(rhport, epnum, TUSB_DIR_IN);
+     } else {
++      iso_in_record_xfrc(dwc2, epnum);
+       dcd_event_xfer_complete(rhport, epnum | TUSB_DIR_IN_MASK, xfer->total_len, XFER_RESULT_SUCCESS, true);
+     }
+   }
+@@ -1191,6 +1238,7 @@ static void handle_epout_dma(uint8_t rhport, uint8_t epnum, dwc2_doepint_t doepi
+ }
+ 
+ static void handle_epin_dma(uint8_t rhport, uint8_t epnum, dwc2_diepint_t diepint_bm) {
++  dwc2_regs_t* dwc2 = DWC2_REG(rhport);
+   xfer_ctl_t* xfer = XFER_CTL_BASE(epnum, TUSB_DIR_IN);
+ 
+   if (diepint_bm.xfer_complete) {
+@@ -1199,6 +1247,7 @@ static void handle_epin_dma(uint8_t rhport, uint8_t epnum, dwc2_diepint_t diepin
+       xfer->buffer += _dcd_data.ep0_xact_bytes[TUSB_DIR_IN];
+       edpt_schedule_packets(rhport, epnum, TUSB_DIR_IN);
+     } else {
++      iso_in_record_xfrc(dwc2, epnum);
+       dcd_event_xfer_complete(rhport, epnum | TUSB_DIR_IN_MASK, xfer->total_len, XFER_RESULT_SUCCESS, true);
+     }
+   }
+@@ -1252,39 +1301,91 @@ static void handle_ep_irq(uint8_t rhport, uint8_t dir) {
+ }
+ 
+ static void handle_incomplete_iso_in(uint8_t rhport) {
+-  dwc2_regs_t      *dwc2    = DWC2_REG(rhport);
+-  const dwc2_dsts_t dsts    = {.value = dwc2->dsts};
+-  const uint32_t    odd_now = dsts.frame_number & 1u;
++  dwc2_regs_t      *dwc2     = DWC2_REG(rhport);
++  const dwc2_dsts_t dsts     = {.value = dwc2->dsts};
++  const uint16_t    mask     = iso_frame_mask(dsts);
++  const uint16_t    half     = (uint16_t) ((mask + 1u) >> 1);
++  const uint16_t    now      = (uint16_t) (dsts.frame_number & mask);
++  const uint32_t    odd_now  = now & 1u;
++  const uint8_t     ep_count = dwc2_ep_count(dwc2);
++
++  // GINTSTS.IISOIXFR is raised at EOPF (80% of a 125 us microframe), 25 us before SOF advances DSTS.SOFFN. When
++  // interrupt entry takes longer than 25 us, now has already moved to the next microframe: an endpoint that missed the
++  // previous microframe has iso_eopf_frame < now (delta > 0), while another endpoint already armed for now has
++  // iso_eopf_frame == now (delta == 0) and must not be flipped before now's IN token arrives.
++  bool any_past = false;
++  for (uint8_t epnum = 0; epnum < ep_count; epnum++) {
++    const dwc2_depctl_t depctl = {.value = dwc2->epin[epnum].diepctl};
++    if (depctl.enable && depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS) {
++      const xfer_ctl_t *xfer  = XFER_CTL_BASE(epnum, TUSB_DIR_IN);
++      const uint16_t    delta = (uint16_t) ((now - xfer->iso_eopf_frame) & mask);
++      if (delta > 0 && delta < half) {
++        any_past = true;
++        break;
++      }
++    }
++  }
+ 
+-  // Loop over all IN endpoints
+-  const uint8_t ep_count = dwc2_ep_count(dwc2);
+   for (uint8_t epnum = 0; epnum < ep_count; epnum++) {
+     dwc2_dep_t   *epin   = &dwc2->epin[epnum];
+     dwc2_depctl_t depctl = {.value = epin->diepctl};
+-    // Read DSTS and DIEPCTLn for all isochronous endpoints. If the current EP is enabled and the read value of
+-    // DSTS.SOFFN is the targeted uframe number for this EP, then this EP has an incomplete transfer.
+-    if (depctl.enable && depctl.type == DEPCTL_EPTYPE_ISOCHRONOUS && depctl.dpid_iso_odd == odd_now) {
+-      xfer_ctl_t *xfer = XFER_CTL_BASE(epnum, TUSB_DIR_IN);
+-      if (xfer->iso_retry > 0) {
+-        xfer->iso_retry--;
+-        // Restart ISO transfe: re-write TSIZ and CTL
+-        dwc2_ep_tsize_t deptsiz = {.value = 0};
+-        deptsiz.xfer_size       = xfer->total_len;
+-        deptsiz.packet_count    = tu_div_ceil(xfer->total_len, xfer->max_size);
+-        epin->tsiz              = deptsiz.value;
+-
+-        if (odd_now) {
+-          depctl.set_data0_iso_even = 1;
++    if (!depctl.enable || depctl.type != DEPCTL_EPTYPE_ISOCHRONOUS) {
++      continue;
++    }
++
++    xfer_ctl_t    *xfer  = XFER_CTL_BASE(epnum, TUSB_DIR_IN);
++    const uint16_t delta = (uint16_t) ((now - xfer->iso_eopf_frame) & mask);
++    if (delta >= half || (any_past && delta == 0)) {
++      continue;
++    }
++
++    if (xfer->iso_retry > 0) {
++      xfer->iso_retry--;
++      // Restart ISO transfer: re-write TSIZ and CTL
++      dwc2_ep_tsize_t deptsiz = {.value = 0};
++      deptsiz.xfer_size       = xfer->total_len;
++      deptsiz.packet_count    = xfer->total_len ? tu_div_ceil(xfer->total_len, xfer->max_size) : 1;
++      epin->tsiz              = deptsiz.value;
++
++      #if CFG_TUD_DWC2_DMA_ENABLE
++      if (dma_device_enabled(dwc2)) {
++        epin->diepdma = (uintptr_t) xfer->buffer;
++      }
++      #endif
++
++      uint8_t  target_odd;
++      uint16_t next_eopf;
++      if (xfer->iso_poll_known) {
++        target_odd = xfer->iso_poll_odd;
++        if (odd_now != target_odd) {
++          next_eopf = (uint16_t) ((now + 1u) & mask);
++        } else if (delta == 0) {
++          next_eopf = (uint16_t) ((now + 2u) & mask);
+         } else {
+-          depctl.set_data1_iso_odd = 1;
++          next_eopf = now;
+         }
+-        epin->diepctl = depctl.value;
++      } else if (delta == 0) {
++        target_odd = (uint8_t) (odd_now ^ 1u);
++        next_eopf  = (uint16_t) ((now + 1u) & mask);
+       } else {
+-        // too many retries, give up, but keep endpoint activated
+-        edpt_disable(rhport, epnum | TUSB_DIR_IN_MASK, false);
+-        epin->diepctl |= DIEPCTL_USBAEP;
+-        dcd_event_xfer_complete(rhport, epnum | TUSB_DIR_IN_MASK, 0, XFER_RESULT_FAILED, true);
++        target_odd = (uint8_t) odd_now;
++        next_eopf  = now;
+       }
++
++      xfer->iso_armed_odd  = target_odd;
++      xfer->iso_eopf_frame = next_eopf;
++      if (target_odd == 0) {
++        depctl.set_data0_iso_even = 1;
++      } else {
++        depctl.set_data1_iso_odd = 1;
++      }
++      epin->diepctl = depctl.value;
++    } else {
++      // too many retries, give up, but keep endpoint activated
++      xfer->iso_poll_known = 0;
++      edpt_disable(rhport, epnum | TUSB_DIR_IN_MASK, false);
++      epin->diepctl |= DIEPCTL_USBAEP;
++      dcd_event_xfer_complete(rhport, epnum | TUSB_DIR_IN_MASK, 0, XFER_RESULT_FAILED, true);
+     }
+   }
+ }
+@@ -1371,6 +1472,13 @@ void dcd_int_handler(uint8_t rhport) {
+     dcd_event_sof(rhport, frame, true);
+   }
+ 
++  // Incomplete isochronous IN transfer interrupt handling runs before endpoint completions so a stale EOPF flag
++  // latched before this ISR cannot touch a packet newly re-armed by XFRC later in the same pass.
++  if (gintsts & GINTSTS_IISOIXFR) {
++    dwc2->gintsts = GINTSTS_IISOIXFR;
++    handle_incomplete_iso_in(rhport);
++  }
++
+   // IN endpoint interrupt handling.
+   if (gintsts & GINTSTS_IEPINT) {
+     // IEPINT bit read-only, clear using DIEPINTn
+@@ -1399,12 +1507,6 @@ void dcd_int_handler(uint8_t rhport) {
+   }
+ #endif
+ 
+-  // Incomplete isochronous IN transfer interrupt handling.
+-  if (gintsts & GINTSTS_IISOIXFR) {
+-    dwc2->gintsts = GINTSTS_IISOIXFR;
+-    handle_incomplete_iso_in(rhport);
+-  }
+-
+   #if TUP_DCD_ISR_IN_IRAM && CFG_TUD_DWC2_SLAVE_ENABLE
+   // While anything waits, interrupt on every SOF too, so it goes on within a
+   // (micro)frame of the cache coming back even if the bus is otherwise quiet.

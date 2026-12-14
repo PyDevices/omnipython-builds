@@ -19,7 +19,7 @@ whose header describes it in full.
 |---|---|---|
 | `machine.I2S.PDM_RX`, and `ws=` optional in that mode | esp32 | 0028 |
 | `machine.USBDevice.speed()`, `USBDevice.SPEED_FULL`, `USBDevice.SPEED_HIGH` | esp32 | 0031 |
-| `machine.USBDevice.stream()`, `USBDevice.feedback()`, `USBDevice.stream_stats` | esp32 | 0033 |
+| `machine.USBDevice.stream()`, `USBDevice.feedback()`, `USBDevice.stream_stats` | esp32 | 0033, 0106 |
 | `machine.USBDevice.Ring`, with `any()`, `readinto()`, `write()` and `stats()` | esp32 | 0033 |
 | `USBDevice.stream(..., frame)` for video frames, fixed or variable size | esp32 | 0034, 0036 |
 | `machine.USBDevice.EP_IN_MAX` | esp32, rp2 | 0059, 0060 |
