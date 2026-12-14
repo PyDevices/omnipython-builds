@@ -668,7 +668,7 @@ static int tune_wait(uint32_t *value) {
 static mp_obj_t bluetooth_tune(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     enum { ARG_addr, ARG_poll_ms, ARG_packet_types };
     static const mp_arg_t allowed_args[] = {
-        { MP_QSTR_addr, MP_ARG_REQUIRED | MP_ARG_OBJ },
+        { MP_QSTR_addr, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_poll_ms, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
         { MP_QSTR_packet_types, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
     };

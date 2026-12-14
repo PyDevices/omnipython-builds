@@ -60,9 +60,14 @@ answering `False`; MicroPython's Make ports such as unix have no build glue
 for it at all. It also builds into CircuitPython-compatible firmware for an
 ESP32-P4 (see [On CircuitPython](#on-circuitpython) below).
 
-The esp32 port needs two small patches first: the sensor-driver component and
-its sdkconfig (see [patches/](patches/); both apply cleanly to MicroPython
-v1.29.0). Point the script at your own MicroPython tree:
+For a stock MicroPython v1.29.0 build, add `cameraio` with `USER_C_MODULES`
+and pass this module's `components` directory in `EXTRA_COMPONENT_DIRS`.
+Follow the [C module build guide](../../docs/guides/use-the-c-modules-in-your-own-build.md)
+for the flags.
+
+The manifest-based setup below uses the [patches](patches/) to add the
+sensor component and its sdkconfig. To use this setup with your own
+MicroPython tree, run:
 
 ```bash
 /path/to/cameraio/apply_patches.sh --apply /path/to/micropython

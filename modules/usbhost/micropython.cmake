@@ -10,12 +10,11 @@ set(USBHOST_MOD_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(USBHOST_SRC_DIR ${USBHOST_MOD_DIR}/src)
 
 # On the ESP32 this host is ESP-IDF's usb_host library, which needs a USB OTG
-# controller (SOC_USB_OTG_SUPPORTED): ESP32-S2, S3, P4 and S31. From ESP-IDF 6
-# the library is the component registry's espressif/usb, which the port's
-# component manifest names. (The Arduino GIGA R1's TinyUSB host is wired
-# up by micropython.mk.) The device-side streaming hooks below sit on TinyUSB,
-# which is present on the same parts. That is the line MicroPython draws with
-# MICROPY_PY_TINYUSB (ports/esp32/esp32_common.cmake).
+# controller (SOC_USB_OTG_SUPPORTED): ESP32-S2, S3, P4 and S31. The P4 and
+# S31 use the registry's espressif/usb for endpoint data-toggle reset.
+# The Arduino GIGA R1 uses micropython.mk for TinyUSB host. The device-side
+# streaming hooks below use TinyUSB, which MicroPython builds on the same
+# ESP32 parts (MICROPY_PY_TINYUSB in ports/esp32/esp32_common.cmake).
 #
 # Other ESP32 parts (C6, C3, C61, H2, classic) have USB Serial/JTAG at most, so
 # the TinyUSB component is absent from their build. rp2 fails differently and
@@ -52,6 +51,15 @@ target_include_directories(usermod_usbhost INTERFACE
 )
 
 if(ESP_PLATFORM)
+    if(IDF_TARGET MATCHES "^(esp32p4|esp32s31)$")
+        idf_build_get_property(_usbhost_components BUILD_COMPONENTS)
+        if(NOT "espressif__usb" IN_LIST _usbhost_components)
+            message(FATAL_ERROR
+                "usbhost: add ${USBHOST_MOD_DIR}/components to EXTRA_COMPONENT_DIRS "
+                "to get the USB host library with endpoint data-toggle reset support.")
+        endif()
+        target_link_libraries(usermod_usbhost INTERFACE idf::espressif__usb)
+    endif()
     idf_component_get_property(usbhost_tusb_lib espressif__tinyusb COMPONENT_LIB)
     if(usbhost_tusb_lib)
         # TinyUSB's device-side interrupt path in IRAM (src/usbhost_isr_iram.lf),

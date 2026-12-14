@@ -25,21 +25,28 @@ target_include_directories(usermod_cameraio INTERFACE
     ${CAMERAIO_SRC_DIR}
 )
 
-# The IDF components this module drives. Declared rather than assumed: a
-# usermod is an INTERFACE library added to `main`, so it only sees what main
-# already required -- esp_driver_cam and esp_driver_jpeg are not in that set,
-# and without these the headers are simply not on the include path.
-#
-# Only on ESP-IDF, though. The header comment above promises this module builds
-# on rp2 and unix with mod_cameraio.c's bodies guarded, but linking idf::
-# targets unconditionally broke that promise: on an rp2 build CMake fails
-# outright because those targets do not exist, taking the whole firmware with
-# it. Found building for a Pico.
-if(ESP_PLATFORM)
+# The camera and ISP drivers are on the ESP32-P4. The ESP-IDF component
+# manager fetches the matching sensor and SCCB drivers before usermod runs.
+if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
+    idf_build_get_property(_cameraio_components BUILD_COMPONENTS)
+    if(NOT "espressif__esp_cam_sensor" IN_LIST _cameraio_components)
+        message(FATAL_ERROR "cameraio: add ${CAMERAIO_MOD_DIR}/components to EXTRA_COMPONENT_DIRS.")
+    endif()
+    # MicroPython scans for QSTRs before the managed targets supply their
+    # include directories.
+    idf_component_get_property(_cameraio_sensor espressif__esp_cam_sensor COMPONENT_DIR)
+    idf_component_get_property(_cameraio_sccb espressif__esp_sccb_intf COMPONENT_DIR)
+    target_include_directories(usermod_cameraio INTERFACE
+        ${_cameraio_sensor}/include
+        ${_cameraio_sccb}/include
+        ${_cameraio_sccb}/sccb_i2c/include
+    )
     target_link_libraries(usermod_cameraio INTERFACE
         idf::esp_driver_cam
         idf::esp_driver_isp
         idf::esp_driver_jpeg
+        idf::espressif__esp_cam_sensor
+        idf::espressif__esp_sccb_intf
     )
 endif()
 
