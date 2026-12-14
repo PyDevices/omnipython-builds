@@ -6,7 +6,7 @@
 The live version of ``tflite_wakeword.py``: it runs one of ESPHome's
 microWakeWord models, such as "Hey Jarvis", on what the board's microphone
 hears, and prints each detection as it happens. The microphone's samples go
-to audiofeatures, which turns them into 10 ms feature slices, and the model
+to `audioanalysis.Frontend`, which turns them into 10 ms feature slices, and the model
 turns every few slices into a probability. The detector follows ESPHome's
 micro_wake_word: the mean of the last few probabilities must pass the
 model's cutoff, nothing fires in the first second, and after a detection the
@@ -34,7 +34,7 @@ microphones.
 import json
 import time
 
-import audiofeatures
+import audioanalysis
 import board_peripherals
 import tflite
 
@@ -52,7 +52,7 @@ model = tflite.Model(folder + manifest["model"])
 cutoff = int(micro["probability_cutoff"] * 255)
 window = micro["sliding_window_size"]
 stride = model.input_shape[0][1]
-size = audiofeatures.FEATURE_SIZE
+size = audioanalysis.FEATURE_SIZE
 
 # Slices go straight into the model's int8 input tensor.
 group = bytearray(stride * size)
@@ -62,11 +62,11 @@ def fill(buffer, shape, dtype):
     buffer[:] = group
 
 
-# Open the microphone. audiofeatures resamples whatever rate it gives.
+# Open the microphone. `audioanalysis.Frontend` resamples whatever rate it gives.
 microphone = board_peripherals.pcm_in()
 microphone.open()
 rate = microphone.format.rate
-frontend = audiofeatures.Frontend()
+frontend = audioanalysis.Frontend()
 block = bytearray(rate // 50 * 2)  # 20 ms of mono 16-bit samples
 features = bytearray(size * 10)
 probabilities = [0] * window

@@ -1,6 +1,6 @@
 // The all-apps page runs Wake word's model: tflite imports, the page's
 // /models folder holds "Hey Jarvis", and medialink's MicroWakeWord, on
-// audiodsp's audiofeatures, stays quiet through silence and fires on a
+// audiodsp's audioanalysis, stays quiet through silence and fires on a
 // spoken "Hey Jarvis" (hey_jarvis.wav beside this file, 16 kHz mono 16-bit,
 // made with Pico TTS: pico2wave -l en-US "Hey Jarvis.", padded with silence).
 //

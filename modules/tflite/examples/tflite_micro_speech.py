@@ -4,10 +4,10 @@
 """Hear "yes" and "no" in a WAV file.
 
 Runs TensorFlow Lite Micro's micro_speech model, which sorts one second of
-speech into silence, unknown, yes or no. audiofeatures makes the model's
+speech into silence, unknown, yes or no. `audioanalysis.Frontend` makes the model's
 input: it is the same audio frontend that micro_speech's own int8 audio
 preprocessor model is built from, with a 30 ms window and 40 channels. The
-model wants a slice every 20 ms and audiofeatures makes one every 10 ms, so
+model wants a slice every 20 ms and `audioanalysis.Frontend` makes one every 10 ms, so
 the program keeps every second slice. It slides a one-second window over the
 recording in steps of 200 ms and prints each window's answer, then the most
 confident word heard.
@@ -32,7 +32,7 @@ Tested on: an ESP32-P4 board on MicroPython v1.30.0-preview.160.gb70ae1aca6
 import struct
 import time
 
-import audiofeatures
+import audioanalysis
 import tflite
 
 # Change these to match your setup.
@@ -44,12 +44,12 @@ LABELS = ("silence", "unknown", "yes", "no")
 # Load the model. Its input is 49 slices of 40 values, one second.
 model = tflite.Model(MODEL)
 print("model:", model.len, "bytes, arena", model.ram, "bytes")
-size = audiofeatures.FEATURE_SIZE
+size = audioanalysis.FEATURE_SIZE
 count = model.input_shape[0][1] // size
 out_scale, out_zero = model.output_scale[0], model.output_zero_point[0]
 
 # Turn the whole recording into feature slices, keeping every second one.
-frontend = audiofeatures.Frontend(slices=1000)
+frontend = audioanalysis.Frontend(slices=1000)
 kept = bytearray()
 with open(FILENAME, "rb") as f:
     # Walk the WAV's chunks to its format and the start of its samples.

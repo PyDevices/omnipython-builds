@@ -83,7 +83,7 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **YAMNet's full 521-class int8 model.** The published yamnet-mel-int8-tflm
   conversion scores every class near 0.5; a fresh int8 conversion would run.
 - **micro_speech's own int8 audio preprocessor.** It needs TFLM's Signal
-  ops, which tflite doesn't register; until then `audiofeatures` makes the
+  ops, which tflite doesn't register; until then `audioanalysis.Frontend` makes the
   same features.
 - **tflite on the RP2350.** Small int8 models, such as the microWakeWord wake
   words and micro_speech, on a Pico 2 or Pico Plus 2 W, beside the ESP32-P4, S3

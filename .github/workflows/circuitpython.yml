@@ -174,7 +174,7 @@ jobs:
           import sys
           assert sys.implementation.name == "circuitpython"
           import pygraphics, _sdl2, pngio, svgio, offheap, tsmux, pixelops, cameraio, mdns, _usbhost
-          import jpegio, audiodynamics, audiograph
+          import jpegio, audiotone, audiograph
           # audiopump.Ring is the stream sample: Python-made audio CircuitPython's mixer can play.
           from audiopump import Ring
           # jpegio is CircuitPython's own decoder there: ours adds only the encoder's table.
@@ -192,7 +192,7 @@ jobs:
                   pass
               else:
                   raise AssertionError(name + " should exist only on the ESP32-P4")
-          print("imported: pygraphics _sdl2 pngio svgio offheap tsmux pixelops cameraio mdns _usbhost jpegio audiodynamics audiograph audiopump.Ring")
+          print("imported: pygraphics _sdl2 pngio svgio offheap tsmux pixelops cameraio mdns _usbhost jpegio audiotone audiograph audiopump.Ring")
           PY
           ./builds/circuitpython/unix/coverage/micropython imports.py
 
