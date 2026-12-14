@@ -71,10 +71,12 @@ jobs:
               __import__(name)
               print("imports", name)
           EOF
-          node $b/micropython.mjs /tmp/check.py
+          node --no-concurrent-recompilation $b/micropython.mjs /tmp/check.py
 
+      # Without --no-concurrent-recompilation, Node can hang as it exits: V8's
+      # compiler thread waits for a collection on a main thread that is joining it.
       - name: Its clock
-        run: node variants/webassembly/tests/clock.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/clock.mjs builds/webassembly/omnipython
 
       - name: Stamp its provenance
         run: |
@@ -82,19 +84,19 @@ jobs:
             --built-by "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - name: Its timers
-        run: node variants/webassembly/tests/timers.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/timers.mjs builds/webassembly/omnipython
 
       - name: Its Ctrl-C interrupt and event-loop yield
-        run: node variants/webassembly/tests/interrupt.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/interrupt.mjs builds/webassembly/omnipython
 
       - name: Its os.dupterm
-        run: node variants/webassembly/tests/dupterm.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/dupterm.mjs builds/webassembly/omnipython
 
       - name: Its speaker and microphone routing
-        run: node variants/webassembly/tests/audio_route.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/audio_route.mjs builds/webassembly/omnipython
 
       - name: Its camera
-        run: node variants/webassembly/tests/camera_frames.mjs builds/webassembly/omnipython
+        run: node --no-concurrent-recompilation variants/webassembly/tests/camera_frames.mjs builds/webassembly/omnipython
 
       - uses: actions/upload-artifact@v7
         with:
