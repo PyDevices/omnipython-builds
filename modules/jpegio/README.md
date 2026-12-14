@@ -211,32 +211,38 @@ firmware without jpegio.
 
 ### Hardware decode (ESP32-P4)
 
-`JpegDecoder(hardware=True)` decodes on the P4's JPEG engine when it can, up
-to seventeen times faster than TJpgDec (320x240: 5–6 ms against 30–60 ms;
-640x480: 9 ms against 155 ms): a whole baseline image into a buffer at `scale=0`, with
-`x`, `y` and `stride` as usual. Everything else (a callable target, a nonzero
-scale, a JPEG the engine refuses) quietly goes to TJpgDec as before. After a
-call, the decoder's `hardware` attribute says which one ran. A path or stream
-source is read whole at `open()`, because the engine wants the entire JPEG in
-one go.
+`JpegDecoder(hardware=True)` uses the P4's JPEG engine to decode a whole
+baseline image into an RGB565 buffer at `scale=0`. Use `x`, `y` and `stride`
+as usual. A path or stream is read whole at `open()` because the engine needs
+the full JPEG.
 
-It is not the default because its pixels are the engine's, not TJpgDec's: 40
-to 44 dB from each other on the corpus, not bit-identical, and the TJpgDec
-output is what the golden corpus pins. On any other chip `hardware=True` raises
+TJpgDec still handles callable targets, nonzero scales and JPEGs the engine
+refuses, such as one whose width times height isn't a multiple of 8. The
+decoder's `hardware` attribute reports which path ran. Software decode is the
+default for pixel-exact TJpgDec output. On other chips, `hardware=True` raises
 `OSError`.
 
-(The engine's own RGB output uses the studio-range BT.601 matrix, which crushes
-JPEG's blacks and clips its whites. The engine's 2D-DMA takes its colour matrix
-from registers, so jpegio loads JPEG's full-range one while a decode runs
-(the link wraps the driver's setup call for that) and the engine writes
-RGB565 itself, to within one level of TJpgDec's. A 640x480 frame takes about
-9 ms: 4 ms in the engine and 5 ms for a DMA copy into your buffer. When your
-buffer is exactly the image (no `x`, `y` or `stride`), sits in PSRAM and starts
-on a 64-byte boundary, the engine writes into it directly and the frame takes
-4 ms; `memoryview(buf)[off:off + w * h * 2]` with `off = -uctypes.addressof(buf)
-% 64` over a `bytearray(w * h * 2 + 64)` gives you one. A window into a wider
-buffer is still copied a row at a time, 15 ms in all. Converting the engine's
-YUV in software, as this did before, took 45 ms.)
+The chip's Pixel Processing Accelerator (PPA) turns the engine's output into
+RGB565 with JPEG's full colour range. It takes 4:2:0 JPEGs on every P4, and
+4:2:2 from chip revision 3.0. The CPU does that step for 4:4:4, for greyscale,
+and for 4:2:2 on earlier chips, so those take longer.
+
+The PPA can write straight into a tight DMA-capable buffer when the dimensions
+fit its pixel format and the address and size are cache-line aligned.
+You can align a 640×480 target for either P4 cache-line size with
+`memoryview(buf)[off:off + w * h * 2]`, where `buf` is
+`bytearray(w * h * 2 + 127)` and `off = -uctypes.addressof(buf) % 128`.
+Any other tight buffer gets a DMA copy, and a window into a wider one is copied
+a row at a time.
+
+| 640×480, ESP32-P4 rev 3.1 | engine, aligned buffer | engine, any tight buffer | software |
+|---|---|---|---|
+| 4:2:0 | 8 ms | 13 ms | 75 ms |
+| 4:2:2 | 9 ms | 14 ms | 79 ms |
+| 4:4:4 | 51 ms | 51 ms | 85 ms |
+
+Run [`tests/board_hw_colour.py`](tests/board_hw_colour.py) on a P4 to compare
+colours with the software decoder and time 640×480 frames.
 
 ## Errors
 
