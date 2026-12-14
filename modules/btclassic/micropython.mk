@@ -8,7 +8,7 @@ BTCLASSIC_MOD_DIR := $(USERMOD_DIR)
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/src/mod_btclassic.c
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/ring.c
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/host/btclassic_host.c
-CFLAGS_USERMOD += -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/include -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic -DBTC_HOST=1
+CFLAGS_USERMOD += -I$(BTCLASSIC_MOD_DIR)/.. -I$(BTCLASSIC_MOD_DIR)/../audioif/src -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/include -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic -DBTC_HOST=1
 
 # Which btclassic this firmware was built from: btclassic.__revision__.
 BTCLASSIC_REVISION := $(shell git -C $(BTCLASSIC_MOD_DIR) describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)

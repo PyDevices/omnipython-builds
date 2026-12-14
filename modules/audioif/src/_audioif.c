@@ -40,14 +40,6 @@
 #include "py/objstr.h"
 #include "py/runtime.h"
 
-#include "audiocore/__init__.h"
-#include "audiopump/audiopump.h"
-#include "shared/audiodsp_port.h"
-#include "shared/audiodsp_pump_lock.h"
-#include "shared/audiodsp_sample.h"
-
-#include "audiopump_i2s.h"
-
 // AUDIOIF_DRIVER_ESP32 comes from micropython.cmake, not from the IDF: a user
 // C module is compiled without ESP_PLATFORM, and the POSIX branch below LINKS
 // on esp32 (newlib has pthread.h), so keying off the wrong macro gets you a
@@ -142,6 +134,23 @@ typedef int i2s_port_t;
 #define AUDIOIF_DRV_NONE (0)
 #define AUDIOIF_DRV_NAME "pthread"
 #endif
+
+// Give the QSTR scanner a source marker before it sees QSTRs in audiodsp's
+// inline helpers. MicroPython v1.29.0 expects a source for those strings.
+#if !AUDIOIF_DRV_NONE
+MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
+#endif
+
+#include "audiocore/__init__.h"
+#include "audiopump/audiopump.h"
+#include "audiopump/audiopump_tap.h"
+#include "shared/audiodsp_port.h"
+#include "shared/audiodsp_pump_lock.h"
+#include "shared/audiodsp_sample.h"
+
+#include "module_api.h"
+#include "audiopump_api.h"
+#include "audiopump_i2s.h"
 
 #if !AUDIOIF_DRV_NONE
 
@@ -3291,8 +3300,6 @@ const mp_obj_module_t _audioif_module = {
     .base = { &mp_type_module },
     .globals = (mp_obj_dict_t *)&audioif_driver_globals,
 };
-MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
-
 #endif  // !AUDIOIF_DRV_NONE
 
 #if !defined(AUDIOIF_DRIVER_STM32)
@@ -3489,3 +3496,24 @@ bool audiopump_i2s_rx_held(void) {
 #endif
 
 #endif  // !AUDIOIF_DRIVER_STM32
+
+// Published on `audiopump` as `audiopump._api`, without changing audiodsp's own
+// globals table: castio reads the output tap and btclassic pulls the capture
+// ring through this table, looked up with audiopump_api_find().
+static const audiopump_api_t audiopump_api = {
+    .head = MODULE_API_HEAD(audiopump_api_t, AUDIOPUMP_API_VERSION),
+    .tap_position = audiopump_tap_position,
+    .tap_frame_bytes = audiopump_tap_frame_bytes,
+    .tap_read_since = audiopump_tap_read_since,
+    .i2s_rx_pull = audiopump_i2s_rx_pull,
+};
+MODULE_API_DEFINE_OBJ(audiopump_api_obj, audiopump_api);
+
+void audiopump_api_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest);
+void audiopump_api_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
+    (void)self_in;
+    if (dest[0] == MP_OBJ_NULL && attr == MP_QSTR__api) {
+        dest[0] = MP_OBJ_FROM_PTR(&audiopump_api_obj);
+    }
+}
+MP_REGISTER_MODULE_DELEGATION(audiopump_module, audiopump_api_attr);

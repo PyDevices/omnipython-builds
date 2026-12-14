@@ -48,14 +48,6 @@ static void *castio_spiram(size_t n) {
 #define TAP_CHUNK 4096            // bytes read from the pump's tap per call (85 ms of 24 kHz mono)
 #define REJOIN    9000            // a gap past 100 ms re-anchors the track rather than padding it
 
-// audiodsp's audiopump.Tap, read as a stream from this task (set_tap): its C
-// entry points (audiopump_tap.h, audiodsp 0.6.2 and later). Weak, so a
-// firmware without audiodsp still links; set_tap then says so.
-extern uint32_t audiopump_tap_position(mp_obj_t tap) __attribute__((weak));
-extern uint32_t audiopump_tap_frame_bytes(mp_obj_t tap) __attribute__((weak));
-extern uint32_t audiopump_tap_read_since(mp_obj_t tap, uint32_t *cursor,
-    uint8_t *dst, uint32_t max, bool *lapped) __attribute__((weak));
-
 typedef struct _castio_obj_t {
     mp_obj_base_t base;
     // the encoder session (h264enc: PPA + esp_h264)
@@ -109,6 +101,7 @@ typedef struct _castio_obj_t {
     // the pump's output tap, read here in C (set_tap): no interpreter in the
     // audio path, so a garbage collection that holds Python for seconds
     // cannot starve the cast (it did, every ~3 minutes, 2026-09-27)
+    const audiopump_api_t *pump_api;
     volatile mp_obj_t tap;
     uint32_t tap_rate, tap_ch, tap_frame, tap_cursor;
     int32_t tap_prev_l, tap_prev_r;
@@ -309,14 +302,14 @@ static void tap_poll(castio_obj_t *c, int64_t now) {
     if (tap == MP_OBJ_NULL) return;
     for (int round = 0; round < 8; round++) {
         bool lapped = false;
-        uint32_t n = audiopump_tap_read_since(tap, &c->tap_cursor, c->tap_in, TAP_CHUNK, &lapped);
+        uint32_t n = c->pump_api->tap_read_since(tap, &c->tap_cursor, c->tap_in, TAP_CHUNK, &lapped);
         if (lapped) c->tap_lapped++;
         if (n == 0) return;
         c->tap_bytes += n;
         uint32_t frames = n / c->tap_frame;
         rs_update(c, frames, now);
         const int16_t *src = (const int16_t *)(const void *)c->tap_in;   // heap-allocated, so aligned
-        int64_t behind = (int64_t)(audiopump_tap_position(tap) - c->tap_cursor) / c->tap_frame;
+        int64_t behind = (int64_t)(c->pump_api->tap_position(tap) - c->tap_cursor) / c->tap_frame;
         for (uint32_t k = 0; k < frames; k++) {
             int32_t l, r;
             if (c->tap_ch == 1) { l = r = src[k]; } else { l = src[2 * k]; r = src[2 * k + 1]; }
@@ -606,7 +599,7 @@ static mp_obj_t castio_start(size_t n_args, const mp_obj_t *pos_args, mp_map_t *
     self->tap_bytes = self->tap_lapped = self->tap_full = 0;
     self->acc_n = 0; self->tap_prev_l = self->tap_prev_r = 0;
     self->rs_phase = 0; self->rs_t0 = 0; self->rs_step = self->rs_nominal; self->rs_i = 0;
-    if (self->tap != MP_OBJ_NULL) self->tap_cursor = audiopump_tap_position(self->tap);
+    if (self->tap != MP_OBJ_NULL) self->tap_cursor = self->pump_api->tap_position(self->tap);
     // pin the framebuffer object so the GC does not move/free it while the task reads it
     // (a bytearray/Display buffer is long-lived; we also keep fb_obj referenced).
     // 16 KB: the tap reader (64-bit rate maths) on top of lwip's sendto and the
@@ -724,7 +717,10 @@ static MP_DEFINE_CONST_FUN_OBJ_2(castio_set_sync_obj, castio_set_sync);
 static mp_obj_t castio_set_tap(size_t n_args, const mp_obj_t *args) {
     castio_obj_t *self = MP_OBJ_TO_PTR(args[0]);
     if (!self->audio_on) mp_raise_ValueError(MP_ERROR_TEXT("castio: made without audio=True"));
-    if (!audiopump_tap_read_since) mp_raise_ValueError(MP_ERROR_TEXT("castio: this firmware has no audiodsp tap reader"));
+    if (self->pump_api == NULL) {
+        self->pump_api = castio_audiopump_api();
+    }
+    if (self->pump_api == NULL) mp_raise_ValueError(MP_ERROR_TEXT("castio: set_tap() needs audiodsp and audioif in the firmware"));
     if (args[1] == mp_const_none) {
         if (self->running) mp_raise_ValueError(MP_ERROR_TEXT("castio: stop() before removing the tap"));
         self->tap = MP_OBJ_NULL;
@@ -735,7 +731,7 @@ static mp_obj_t castio_set_tap(size_t n_args, const mp_obj_t *args) {
     if ((rate != 24000 && rate != 48000) || (ch != 1 && ch != 2)) {
         mp_raise_ValueError(MP_ERROR_TEXT("castio: tap must be 24 or 48 kHz, mono or stereo"));
     }
-    if (audiopump_tap_frame_bytes(args[1]) != ch * 2) {
+    if (self->pump_api->tap_frame_bytes(args[1]) != ch * 2) {
         mp_raise_ValueError(MP_ERROR_TEXT("castio: tap channel_count differs"));
     }
     if (!self->tap_in) {
@@ -748,7 +744,7 @@ static mp_obj_t castio_set_tap(size_t n_args, const mp_obj_t *args) {
     self->rs_nominal = self->rs_step = (uint32_t)(((uint64_t)rate << 24) / 48000);
     self->rs_phase = 0; self->rs_t0 = 0; self->rs_i = 0;
     self->acc_n = 0; self->tap_prev_l = self->tap_prev_r = 0;
-    self->tap_cursor = audiopump_tap_position(args[1]);
+    self->tap_cursor = self->pump_api->tap_position(args[1]);
     __sync_synchronize();
     self->tap = args[1];
     return mp_const_none;

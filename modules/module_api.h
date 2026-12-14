@@ -68,20 +68,26 @@ static inline const void *module_api_require(qstr module, uint16_t version, size
 }
 
 #if !(defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME)
-// The same, for a module the caller can do without: NULL when it isn't
-// installed. A version mismatch still raises, so it can't pass for "absent".
-static inline const void *module_api_find(qstr module, uint16_t version, size_t size) {
+// The module, or MP_OBJ_NULL when it isn't installed.
+static inline mp_obj_t module_api_import(qstr module) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         mp_obj_t mod = mp_import_name(module, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
         nlr_pop();
-        // Only import failure means absent. An installed provider must have a usable table.
-        return module_api_lookup(mod, module, version, size);
+        return mod;
     }
     if (mp_obj_exception_match(MP_OBJ_FROM_PTR(nlr.ret_val), MP_OBJ_FROM_PTR(&mp_type_ImportError))) {
-        return NULL;
+        return MP_OBJ_NULL;
     }
     nlr_jump(nlr.ret_val);
+}
+
+// The same, for a module the caller can do without: NULL when it isn't
+// installed. A version mismatch still raises, so it can't pass for "absent".
+static inline const void *module_api_find(qstr module, uint16_t version, size_t size) {
+    mp_obj_t mod = module_api_import(module);
+    // Only import failure means absent. An installed provider must have a usable table.
+    return mod == MP_OBJ_NULL ? NULL : module_api_lookup(mod, module, version, size);
 }
 #endif
 

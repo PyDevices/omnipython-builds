@@ -96,6 +96,15 @@ class TheFile(unittest.TestCase):
         self.assertTrue(got, "the port's manifest patch names no espressif/usb version")
         self.assertEqual(got.group(1), self.lock["usb"].ref)
 
+    def test_a_module_asks_for_the_components_this_file_pins(self):
+        # A stock MicroPython build fetches these through the module's own
+        # manifest; our builds read that manifest beside the pinned copy.
+        for manifest, names in (("usbhost/components/usbhost_deps", {"usb"}),
+                                ("cameraio/components/cameraio_deps", {"esp_cam_sensor", "esp_sccb_intf", "cmake_utilities"})):
+            text = (HERE / "modules" / manifest / "idf_component.yml").read_text()
+            got = dict(re.findall(r'^  espressif/(\w+):\n    version: "([^"]+)"', text, re.M))
+            self.assertEqual(got, {name: self.lock[name].ref for name in names}, manifest)
+
     def test_the_command_line(self):
         def run(*a):
             return subprocess.run([sys.executable, str(HERE / "scripts" / "pins.py"), *a],

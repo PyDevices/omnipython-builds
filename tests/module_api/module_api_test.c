@@ -2,7 +2,10 @@
 //
 // SPDX-License-Identifier: MIT
 
+#include <string.h>
+
 #include "module_api.h"
+#include "audiopump_api.h"
 
 static mp_obj_t lookup(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
@@ -16,9 +19,62 @@ static mp_obj_t lookup(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lookup_obj, 4, 4, lookup);
 
+static mp_obj_t audiopump_probe(mp_obj_t tap) {
+    const audiopump_api_t *api = module_api_find(
+        AUDIOPUMP_API_MODULE, AUDIOPUMP_API_VERSION, sizeof(audiopump_api_t));
+    if (api == NULL) {
+        return mp_const_none;
+    }
+    uint32_t frame_bytes = api->tap_frame_bytes(tap);
+    uint32_t cursor = 0;
+    bool lapped = false;
+    uint8_t buf[64];
+    uint32_t got = api->tap_read_since(tap, &cursor, buf, sizeof(buf), &lapped);
+    uint32_t pos = api->tap_position(tap);
+    uint8_t rx_buf[16];
+    uint32_t rx = api->i2s_rx_pull(rx_buf, sizeof(rx_buf));
+    mp_obj_t items[5] = {
+        mp_obj_new_int_from_uint(frame_bytes),
+        mp_obj_new_bytes(buf, got),
+        mp_obj_new_int_from_uint(cursor),
+        mp_obj_new_int_from_uint(pos),
+        mp_obj_new_int_from_uint(rx),
+    };
+    return mp_obj_new_tuple(5, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(audiopump_probe_obj, audiopump_probe);
+
+// A table whose microphone always has sound, counting how often it's read.
+static uint32_t mic_pulls;
+static uint32_t fake_rx_pull(uint8_t *dst, uint32_t want) {
+    memset(dst, 0x11, want);
+    mic_pulls++;
+    return want;
+}
+static const audiopump_api_t fake_pump = {
+    .head = MODULE_API_HEAD(audiopump_api_t, AUDIOPUMP_API_VERSION),
+    .i2s_rx_pull = fake_rx_pull,
+};
+MODULE_API_DEFINE_OBJ(fake_pump_obj, fake_pump);
+
+static mp_obj_t mic_pull_count(void) {
+    return mp_obj_new_int_from_uint(mic_pulls);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mic_pull_count_obj, mic_pull_count);
+
+// Whether audiopump_api_find() finds a table.
+static mp_obj_t audiopump_found(void) {
+    return mp_obj_new_bool(audiopump_api_find() != NULL);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_found_obj, audiopump_found);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_module_api_test) },
     { MP_ROM_QSTR(MP_QSTR_lookup), MP_ROM_PTR(&lookup_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audiopump_probe), MP_ROM_PTR(&audiopump_probe_obj) },
+    { MP_ROM_QSTR(MP_QSTR_audiopump_found), MP_ROM_PTR(&audiopump_found_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_pull_count), MP_ROM_PTR(&mic_pull_count_obj) },
+    { MP_ROM_QSTR(MP_QSTR_fake_pump_api), MP_ROM_PTR(&fake_pump_obj) },
 };
 static MP_DEFINE_CONST_DICT(globals_dict, globals_table);
 

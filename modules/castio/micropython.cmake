@@ -27,6 +27,7 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
         ${CMAKE_CURRENT_LIST_DIR}/..
         ${CMAKE_CURRENT_LIST_DIR}/../tsmux/src
         ${CMAKE_CURRENT_LIST_DIR}/../h264enc/src
+        ${CMAKE_CURRENT_LIST_DIR}/../audioif/src
         ${CMAKE_CURRENT_LIST_DIR}/src
     )
     target_link_libraries(usermod_castio INTERFACE idf::freertos idf::esp_timer idf::esp_hw_support idf::lwip)

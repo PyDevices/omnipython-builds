@@ -36,9 +36,6 @@ or missing for you, open an
 - **More modules as native `.mpy` files.** tsmux, jpegio's decoder, ttfio and
   svgio install with mip, by architecture, on stock MicroPython, all built
   from one shared native-module kit.
-- **Our C modules in your own MicroPython.** A top-level `micropython.cmake`, a
-  guide for `USER_C_MODULES`, and CI that builds each module against an
-  unpatched tagged MicroPython.
 
 ## Watching a board
 

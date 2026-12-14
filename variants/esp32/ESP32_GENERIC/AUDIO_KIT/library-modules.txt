@@ -68,6 +68,7 @@ applibs.ui.look
 applibs.ui.picker
 applibs.ui.quick
 applibs.ui.split
+applibs.ui.symbols
 applibs.ui.theme
 pygraphics
 pygraphics._area

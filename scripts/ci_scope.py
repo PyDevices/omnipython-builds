@@ -69,7 +69,7 @@ UNIX_MODULES = ("displayif", "omnipython", "pdwidgets", "palettes", "pngio", "ts
 CP_JOBS = {
     # pygraphics comes from DEPENDENCIES.lock: nothing under modules/ is built with it.
     "unix": CP_COMMON,
-    "unix_modules": CP_COMMON + ("modules/module_api*.h",) + tuple("modules/%s/**" % m for m in UNIX_MODULES),
+    "unix_modules": CP_COMMON + ("modules/module_api*.h", "modules/audioif/src/audiopump_api.h") + tuple("modules/%s/**" % m for m in UNIX_MODULES),
     # The ESP32-P4 board cell with usbhost: its sources, not its tests or tools.
     "usbhost": CP_COMMON + ("modules/usbhost/**",),
 }

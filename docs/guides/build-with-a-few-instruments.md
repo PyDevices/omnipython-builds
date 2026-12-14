@@ -60,7 +60,7 @@ the package's `__init__` and the base they share, and any effect they build
 on:
 
 ```bash
-AUDIOEFFECTS=chorus,reverb ./build.py --port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB --modules omnipython,displayif,lvgl,btclassic,audioif,audiodsp,audioeffects,ttfio,icons
+AUDIOEFFECTS=chorus,reverb ./build.py --port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB --modules omnipython,displayif,lvgl,btclassic,audioif,audiodsp,audioeffects
 ```
 
 On the board, `audioeffects.ALL` lists `Chorus` and `Reverb`, and
@@ -74,11 +74,13 @@ frozen in part, which it does from 0.5.2.dev0. With an older one, the build
 stops and says so, rather than freezing a package that fails to import.
 
 Compiled, the whole package is 49 files and 278 KB. Chorus and reverb are 4
-files and 23 KB. On an ESP32 Audio Kit, with the modules above, `soundfont`
-from `audioinstruments` and a General MIDI sound module's libraries, the
+files and 23 KB. On an ESP32 Audio Kit, with the modules above, `ttfio`,
+`icons`, `soundfont` from `audioinstruments` and a General MIDI sound module's
+libraries, the
 whole package makes a 4,095 KB image, which no partition table on a 4 MB flash
 can hold. With the two effects it's 3,843 KB, 252 KB less, and fits the kit's
-3,904 KB app partition beside a 128 KB filesystem.
+3,904 KB app partition beside a 128 KB filesystem. Leaving out `ttfio` and
+`icons` saves about 58 KB in each: the whole package still doesn't fit.
 
 `modules/audioeffects/selection.py` writes the same selection as files, with
 the same `--out` and `--mpy-cross` options as the instruments' script, for a

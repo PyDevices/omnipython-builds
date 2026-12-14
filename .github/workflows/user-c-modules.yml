@@ -1,0 +1,174 @@
+name: Stock MicroPython C modules
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'micropython.cmake'
+      - 'micropython.mk'
+      - 'modules/**'
+      - '!modules/**/*.md'
+      - 'DEPENDENCIES.lock'
+      - 'scripts/pins.py'
+      - '.github/workflows/user-c-modules.yml'
+  pull_request:
+    paths:
+      - 'micropython.cmake'
+      - 'micropython.mk'
+      - 'modules/**'
+      - '!modules/**/*.md'
+      - 'DEPENDENCIES.lock'
+      - 'scripts/pins.py'
+      - '.github/workflows/user-c-modules.yml'
+  schedule:
+    - cron: '35 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  MPY_TAG: v1.29.0
+  IDF_TAG: v5.5.6
+  CCACHE_DIR: /home/runner/.cache/ccache
+
+jobs:
+  unix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache libffi-dev libsdl2-dev pkg-config
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-stock-unix-${{ env.MPY_TAG }}-${{ github.run_id }}
+          restore-keys: ccache-stock-unix-${{ env.MPY_TAG }}-
+      - name: Clone tagged MicroPython and module dependencies
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          git clone "$(python3 scripts/pins.py audiodsp url)" deps/audiodsp
+          git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
+          git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
+          git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
+          make -C mpy/ports/unix submodules
+      - name: Build and import the modules
+        run: |
+          make -C mpy/mpy-cross -j4 CC="ccache gcc"
+          make -C mpy/ports/unix -j4 CC="ccache gcc" CXX="ccache g++" \
+            USER_C_MODULES="$PWD $PWD/deps/audiodsp $PWD/modules/ulab/code" \
+            AUDIODSP_MODULES=audiopump \
+            OMNIPYTHON_MODULES="audioif btclassic displayif jpegio mdns offheap picotts pixelops pngio svgio tflite tsmux ttfio usbhost"
+          mpy/ports/unix/build-standard/micropython -c '
+          for name in ("_audioif", "btclassic", "_sdl2", "jpegio", "mdns", "offheap", "_picotts", "pixelops", "pngio", "svgio", "tflite", "tsmux", "ttfio", "_usbhost"):
+              revision = __import__(name).__revision__
+              assert revision and revision != "unknown", name
+              print(name, revision)
+          '
+
+  esp32p4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IDF_CCACHE_ENABLE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ESP-IDF build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache cmake ninja-build python3-venv
+      - uses: actions/cache@v6
+        with:
+          path: ~/.espressif
+          key: esp-idf-tools-stock-p4-${{ runner.os }}-${{ env.IDF_TAG }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-stock-p4-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-${{ github.run_id }}
+          restore-keys: ccache-stock-p4-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-
+      - name: Clone tagged MicroPython, ESP-IDF and module dependencies
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          git clone --depth 1 --recursive --shallow-submodules --branch "$IDF_TAG" https://github.com/espressif/esp-idf.git idf
+          idf/install.sh esp32p4
+          git clone "$(python3 scripts/pins.py audiodsp url)" deps/audiodsp
+          git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
+          git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
+          git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
+          git -C mpy submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
+          make -C mpy/mpy-cross -j4 CC="ccache gcc"
+      - name: Build the firmware and check module registration
+        run: |
+          source idf/export.sh
+          repo="$PWD"
+          cd mpy/ports/esp32
+          # Give the grouped build 8 MiB of this board's 16 MiB flash.
+          mkdir -p build-usermods
+          sed 's/0x1F0000/0x800000/' partitions-4MiBplus.csv > build-usermods/partitions.csv
+          printf 'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="%s"\n' "$PWD/build-usermods/partitions.csv" > build-usermods/sdkconfig
+          idf.py -B build-usermods -DMICROPY_BOARD=ESP32_GENERIC_P4 \
+            -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
+            -DUSER_C_MODULES="$repo;$repo/deps/audiodsp;$repo/modules/ulab/code" \
+            -DAUDIODSP_MODULES=audiopump \
+            -DOMNIPYTHON_MODULES="audioif;cameraio;castio;displayif;h264enc;jpegio;mdns;offheap;picotts;pixelops;pngio;svgio;tflite;tsmux;ttfio;usbhost;vision" \
+            -DEXTRA_COMPONENT_DIRS="$repo/modules/cameraio/components;$repo/modules/h264enc/components;$repo/modules/tflite/components;$repo/modules/usbhost/components;$repo/modules/vision/components" \
+            build
+          test -s build-usermods/micropython.elf
+          for module in _audioif cameraio castio espdl h264 h264enc image jpegio mdns mipidsi offheap _picotts pixelops pngio spibus svgio tflite tsmux ttfio _usbhost; do
+            grep -w "MP_QSTR_$module" build-usermods/genhdr/moduledefs.h
+          done
+
+  rp2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache cmake ninja-build
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/arm-gnu/14.2.rel1
+          key: arm-gnu-toolchain-${{ runner.os }}-${{ runner.arch }}-14.2.rel1
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-stock-rp2-${{ env.MPY_TAG }}-14.2.rel1-${{ github.run_id }}
+          restore-keys: ccache-stock-rp2-${{ env.MPY_TAG }}-14.2.rel1-
+      - name: Install Arm GNU toolchain 14.2
+        run: |
+          name=arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
+          archive="$HOME/.cache/arm-gnu/14.2.rel1/$name.tar.xz"
+          if [ ! -f "$archive" ]; then
+            mkdir -p "$(dirname "$archive")"
+            curl -fsSL --retry 3 -o "$archive" \
+              "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/$name.tar.xz"
+          fi
+          echo "62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823  $archive" | sha256sum -c -
+          tar -xf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - name: Build Pico 2 W firmware and check module registration
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          git -C mpy submodule update --init --depth 1 \
+            lib/{btstack,cyw43-driver,lwip,mbedtls,micropython-lib,pico-sdk,tinyusb}
+          make -C mpy/mpy-cross -j4 CC="ccache gcc"
+          repo="$PWD"
+          cd mpy/ports/rp2
+          cmake -S . -B build-usermods -G Ninja -DMICROPY_BOARD=RPI_PICO2_W \
+            -DPICO_NO_PICOTOOL=1 -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DUSER_C_MODULES="$repo" \
+            -DOMNIPYTHON_MODULES="displayif;jpegio;mdns;picotts;pixelops;pngio;svgio;tsmux;ttfio"
+          cmake --build build-usermods -j4
+          test -s build-usermods/firmware.elf
+          for module in _picotts jpegio mdns pixelops pngio spibus svgio tsmux ttfio; do
+            grep -w "MP_QSTR_$module" build-usermods/genhdr/moduledefs.h
+          done

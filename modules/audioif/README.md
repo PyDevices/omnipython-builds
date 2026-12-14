@@ -324,7 +324,12 @@ receive (the C3, C6) raises `NotImplementedError`.
 Private by convention, the way `usbhost` ships a C `_usbhost` under a Python
 package; `audiodev` is the public face. It carries the hardware and nothing
 else. The engine's counters — `lock_stats`, `lock_reset`, `fault` — stayed on
-`audiopump`, because they are the engine's.
+`audiopump`, because they are the engine's. Other C modules reach the output tap
+and the capture ring through `audiopump._api`, the `audiopump_api_t` in
+[`src/audiopump_api.h`](src/audiopump_api.h): castio's `set_tap()` and
+btclassic's `HandsFree.uplink()` look it up with `audiopump_api_find()`
+from the same header, which gives `NULL` in a firmware without audioif, whether
+or not it has `audiopump`.
 
 ```python
 import audiopump, _audioif

@@ -6,7 +6,7 @@
 # (modules/manifest.py), plus the modules of omnipython-lib's app libraries
 # that Home and Bluetooth Receiver import, listed in library-modules.txt.
 # Whole, applibs, spectrum and pygraphics no longer fit beside the rest
-# with the 128 KB filesystem the board keeps.
+# with the 152 KB filesystem the board keeps.
 #
 # This is the one board that freezes app libraries. Everywhere else they
 # install with omip, so they update without new firmware. On the kit's 4 MB
@@ -15,8 +15,9 @@
 # itself still installs with omip (`app-btreceiver`), and so does the board
 # config.
 #
-# applibs.app draws with icons, so the build needs ttfio and icons named too. The
-# icons font is frozen deflated here, 45 KB in place of 90, and inflated
+# Neither ttfio nor icons is needed: without them applibs draws with LVGL's
+# built-in symbols. Name both in --modules to have Material Symbols instead.
+# The icons font is then frozen deflated, 45 KB in place of 90, and inflated
 # into PSRAM at import. The libraries are frozen at opt=3 like the library's
 # other packages.
 #
@@ -26,13 +27,6 @@
 # and thread providers, whose radios the kit doesn't have. mpconfigvariant.cmake also leaves LVGL's largest fonts
 # out, and every audiodsp module the kit's code doesn't import.
 import os
-
-_named = {n.strip() for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")}
-_missing = [n for n in ("ttfio", "icons") if n not in _named and "all" not in _named]
-if _missing:
-    raise ValueError(
-        "AUDIO_KIT freezes applibs.app, which draws with icons: add %s to --modules" % ",".join(_missing)
-    )
 
 include(
     "../../../../modules/manifest.py",
