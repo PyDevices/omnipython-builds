@@ -6,10 +6,15 @@ and Viper functions in a ROMFS module load their machine code into RAM.
 
 The ESP32 Audio Kit (`ESP32_GENERIC` `AUDIO_KIT`) ships its Python libraries
 in ROMFS. Flash the merged `firmware.bin` at `0x1000` to update the app,
-partition table and matching ROMFS together. The writable filesystem stays
-at `0x3DA000` and keeps its files. An app-only update or an ESP-IDF
+partition table and matching ROMFS together. An app-only update or an ESP-IDF
 `idf.py flash` from the build directory can leave the board with no ROMFS
 or an older set of libraries.
+
+The kit's writable filesystem is 152 KB at `0x3DA000`, and a board that
+already has it there keeps its files. The images in `staged-0.8.3.dev5-20261203`
+and `staged-final-20261204` put it at `0x3E0000` instead, and so can an image
+you built yourself. Coming from one of those, the filesystem starts empty, so
+copy your files off the board first.
 
 The Arduino GIGA R1 also ships its Python libraries in ROMFS. It writes the
 ROMFS separately when you [flash the board](flash-a-board.md#stm32-arduino-giga-r1-wifi).

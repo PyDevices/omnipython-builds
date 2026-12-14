@@ -12,6 +12,7 @@ on:
       - 'tests/test_build_mp.py'
       - 'tests/test_pins.py'
       - 'tests/test_freeze_list.py'
+      - 'tests/test_romfs_manifest.py'
       - 'tests/test_effects_selection.py'
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
@@ -28,6 +29,7 @@ on:
       - 'modules/library_modules.py'
       - 'modules/library_index.py'
       - 'modules/left_out.py'
+      - 'modules/romfs_manifest.py'
       - 'modules/omnipython/manifest.py'
       - 'DEPENDENCIES.lock'
       - 'patches/micropython/**'
@@ -47,6 +49,7 @@ on:
       - 'tests/test_build_mp.py'
       - 'tests/test_pins.py'
       - 'tests/test_freeze_list.py'
+      - 'tests/test_romfs_manifest.py'
       - 'tests/test_effects_selection.py'
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
@@ -63,6 +66,7 @@ on:
       - 'modules/library_modules.py'
       - 'modules/library_index.py'
       - 'modules/left_out.py'
+      - 'modules/romfs_manifest.py'
       - 'modules/omnipython/manifest.py'
       - 'DEPENDENCIES.lock'
       - 'patches/micropython/**'
@@ -86,8 +90,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      # test_freeze_list evaluates manifests with MicroPython's own
-      # tools/manifestfile.py, and skips that class without it.
+      # test_freeze_list and test_romfs_manifest evaluate manifests with
+      # MicroPython's own tools/manifestfile.py, and skip without it.
       - name: Read the pinned upstream from DEPENDENCIES.lock
         id: pin
         run: echo "ref=$(python3 scripts/pins.py micropython)" >> "$GITHUB_OUTPUT"
@@ -101,7 +105,7 @@ jobs:
           sparse-checkout: tools/manifestfile.py
           sparse-checkout-cone-mode: false
       - name: Unit tests
-        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_effects_selection test_icons_compress test_pixel_formats -v
+        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats -v
       - name: provenance.json is current
         run: PYTHONPATH=tests python3 -m unittest test_provenance -v
 

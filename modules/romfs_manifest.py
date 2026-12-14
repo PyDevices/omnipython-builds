@@ -17,8 +17,12 @@ options.defaults(keep=())
 include("firmware_info.py")
 _listing = os.environ.get("OMNIPYTHON_PYTHON_TO_ROMFS")
 _files = include.__self__.files()
-_moved = [f for f in _files if f.target_path not in options.keep]
 # The C module pass lists no Python files.
+if _files:
+    _missing = sorted(set(options.keep) - {f.target_path for f in _files})
+    if _missing:
+        raise ValueError("romfs_manifest.py: keep names files the manifest doesn't freeze: " + ", ".join(_missing))
+_moved = [f for f in _files if f.target_path not in options.keep]
 if _listing and _moved:
     if not os.path.isfile(_listing):
         # makemanifest checks file dates, so it can miss a shrinking frozen set.
