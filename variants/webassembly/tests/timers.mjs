@@ -3,8 +3,18 @@
 // anyone polls afterwards.
 //
 //   node variants/webassembly/tests/timers.mjs builds/webassembly/omnipython
+import http from "node:http";
 import path from "node:path";
 
+const server = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/plain" });
+    res.end(`body:${req.url}`);
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const { port } = server.address();
+const baseUrl = `http://127.0.0.1:${port}`;
+
+try {
 const dir = path.resolve(process.argv[2]);
 const { loadMicroPython } = await import(path.join(dir, "micropython.mjs"));
 const mp = await loadMicroPython({ stdout: (l) => console.log(l), stderr: (l) => console.error(l) });
@@ -52,5 +62,112 @@ await new Promise((resolve) => setTimeout(resolve, 200));
 await mp.runPythonAsync(`
 print("one-shots after the script ended:", late)
 assert late == {4: 1, 5: 1, 6: 1}, "a firing during the sleep was not delivered"
+`);
+
+// A timer callback queued during _wasm_bridge.sleep_ms runs inside the async
+// entry at call depth 1 and can suspend in _wasm_bridge.http_get.
+await mp.runPythonAsync(`
+fetched_bridge = []
+def fetch_from_bridge_sleep():
+    status, body, _ = _wasm_bridge.http_get("${baseUrl}/from-bridge-sleep")
+    fetched_bridge.append((status, body))
+_wasm_bridge.timer_start(10, 10, False, fetch_from_bridge_sleep)
+_wasm_bridge.sleep_ms(60)
+print("queued http_get under _wasm_bridge.sleep_ms:", fetched_bridge)
+assert fetched_bridge == [(200, b"body:/from-bridge-sleep")], f"unexpected fetch result: {fetched_bridge}"
+`);
+
+// A timer that comes due inside one time.sleep_ms runs when that sleep ends,
+// before the next statement, once, and not again after the script ends.
+await mp.runPythonAsync(`
+order = []
+stamps = {}
+t_start = time.ticks_ms()
+def on_due():
+    order.append("timer")
+    stamps["timer"] = time.ticks_diff(time.ticks_ms(), t_start)
+_wasm_bridge.timer_start(7, 25, False, on_due)
+order.append("before_sleep")
+time.sleep_ms(90)
+stamps["after_sleep"] = time.ticks_diff(time.ticks_ms(), t_start)
+order.append("after_sleep")
+print("time.sleep_ms order:", order, "stamps:", stamps)
+assert order == ["before_sleep", "timer", "after_sleep"], f"timer did not run before the next statement: {order}"
+assert stamps["timer"] <= stamps["after_sleep"], f"timer timestamp after next statement: {stamps}"
+`);
+await new Promise((resolve) => setTimeout(resolve, 150));
+await mp.runPythonAsync(`
+assert order == ["before_sleep", "timer", "after_sleep"], f"timer ran again after the script ended: {order}"
+`);
+
+// A timer callback queued during time.sleep_ms can also suspend in http_get,
+// and an exception raised by one queued callback does not stick the delivery
+// guard for subsequent callbacks.
+await mp.runPythonAsync(`
+fetched_time = []
+def raising_cb():
+    raise ValueError("expected timer failure")
+def fetch_from_time_sleep():
+    status, body, _ = _wasm_bridge.http_get("${baseUrl}/from-time-sleep")
+    fetched_time.append((status, body))
+_wasm_bridge.timer_start(11, 10, False, raising_cb)
+time.sleep_ms(40)
+_wasm_bridge.timer_start(12, 10, False, fetch_from_time_sleep)
+time.sleep_ms(60)
+print("queued http_get under time.sleep_ms:", fetched_time)
+assert fetched_time == [(200, b"body:/from-time-sleep")], f"unexpected fetch result: {fetched_time}"
+`);
+
+// A 10 ms periodic timer whose callback sleeps with time.sleep_ms(25) never
+// overlaps itself, and the main program still finishes and cancels it.
+await mp.runPythonAsync(`
+active = 0
+max_active = 0
+periodic_runs = 0
+def periodic_sleeper():
+    global active, max_active, periodic_runs
+    active += 1
+    if active > max_active:
+        max_active = active
+    periodic_runs += 1
+    time.sleep_ms(25)
+    active -= 1
+
+_wasm_bridge.timer_start(13, 10, True, periodic_sleeper)
+time.sleep_ms(60)
+_wasm_bridge.timer_cancel(13)
+print("periodic 10ms with 25ms sleep:", {"runs": periodic_runs, "max_active": max_active, "active": active})
+assert periodic_runs >= 2, f"periodic sleeper did not run repeatedly: {periodic_runs}"
+assert max_active == 1 and active == 0, f"periodic sleeper overlapped itself: max_active={max_active}, active={active}"
+`);
+
+// A timer that fires after the script has ended, as an app that lives on its
+// timers does, can still fetch and sleep, and the page keeps running.
+await mp.runPythonAsync(`
+idle = []
+def fetch_when_idle():
+    status, body, _ = _wasm_bridge.http_get("${baseUrl}/idle")
+    idle.append((status, body))
+    _wasm_bridge.sleep_ms(200)
+    idle.append("slept")
+_wasm_bridge.timer_start(14, 10, False, fetch_when_idle)
+`);
+let longest = 0;
+let last = performance.now();
+const ticker = setInterval(() => {
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+}, 5);
+await new Promise((resolve) => setTimeout(resolve, 600));
+clearInterval(ticker);
+console.log("idle callback: longest page stall", Math.round(longest), "ms");
+if (longest > 150) throw new Error(`an idle callback's sleep held the page for ${longest} ms`);
+await mp.runPythonAsync(`
+print("idle callback:", idle)
+assert idle == [(200, b"body:/idle"), "slept"], f"an idle callback could not fetch and sleep: {idle}"
 print("timers: ok")
 `);
+} finally {
+    server.close();
+}

@@ -2,7 +2,7 @@
 # upstream checkout and is selected with VARIANT_DIR by build_mp.py, which
 # lets this variant's manifest.py be the build's FROZEN_MANIFEST.
 JSFLAGS += -s ASYNCIFY
-JSFLAGS += -sASYNCIFY_IMPORTS=omnipython_http_get,omnipython_sleep_ms
+JSFLAGS += -sASYNCIFY_IMPORTS=mp_js_delay_ms,mp_js_yield,omnipython_http_get,omnipython_sleep_ms
 JSFLAGS += -sASYNCIFY_STACK_SIZE=131072
 JSFLAGS += -s ALLOW_MEMORY_GROWTH
 

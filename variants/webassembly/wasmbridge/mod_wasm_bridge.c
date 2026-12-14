@@ -6,11 +6,13 @@
 #include <emscripten/emscripten.h>
 
 #include "py/mperrno.h"
+#include "py/mphal.h"
 #include "py/mpprint.h"
 #include "py/nlr.h"
 #include "py/runtime.h"
 #include "py/objstr.h"
 #include "py/objlist.h"
+#include "proxy_c.h"
 
 typedef struct {
     int32_t type;
@@ -48,6 +50,8 @@ typedef struct {
 static omnipython_event_ring_t event_rings[OMNIPYTHON_MAX_DISPLAYS];
 static char event_ring_canvas_ids[OMNIPYTHON_MAX_DISPLAYS][64];
 static int timer_callback_ids[64];
+static bool hook_delivery_active = false;
+static bool idle_dispatch_active = false;
 MP_REGISTER_ROOT_POINTER(mp_obj_t wasm_timer_callbacks[64]);
 
 extern int omnipython_display_register(uintptr_t, size_t, int, int, const char *);
@@ -58,13 +62,14 @@ extern void omnipython_event_clear(const char *);
 extern void omnipython_timer_start(int, int, int);
 extern void omnipython_timer_cancel(int);
 extern int omnipython_timer_poll(void);
+extern int omnipython_timer_queued(void);
 extern int omnipython_audio_state(int);
 extern int omnipython_audio_write(uintptr_t, size_t, int, int, int, int, int);
 extern int omnipython_audio_read(uintptr_t, size_t, int, int, int, int, int);
 extern void omnipython_audio_clear(int);
 extern int omnipython_audio_queued(int);
 extern uintptr_t omnipython_http_get(const char *, int *, size_t *, uintptr_t *);
-extern void omnipython_sleep_ms(int);
+extern int omnipython_sleep_ms(int);
 extern void omnipython_camera_open(void);
 extern int omnipython_camera_state(void);
 extern int omnipython_camera_size(void);
@@ -82,6 +87,8 @@ extern void external_call_depth_dec(mp_obj_t root_obj);
 
 void omnipython_bridge_deinit(void) {
     omnipython_host_reset();
+    hook_delivery_active = false;
+    idle_dispatch_active = false;
     memset(event_rings, 0, sizeof(event_rings));
     memset(event_ring_canvas_ids, 0, sizeof(event_ring_canvas_ids));
     memset(timer_callback_ids, 0, sizeof(timer_callback_ids));
@@ -329,7 +336,11 @@ static void timer_deliver(int id) {
                 mp_call_function_0(callback);
                 nlr_pop();
             } else {
-                mp_obj_print_exception(&mp_plat_print, MP_OBJ_FROM_PTR(nlr.ret_val));
+                nlr_buf_t print_nlr;
+                if (nlr_push(&print_nlr) == 0) {
+                    mp_obj_print_exception(&mp_plat_print, MP_OBJ_FROM_PTR(nlr.ret_val));
+                    nlr_pop();
+                }
             }
             return;
         }
@@ -339,14 +350,60 @@ static void timer_deliver(int id) {
 // The page calls this when a timer fires while the VM is idle.
 EMSCRIPTEN_KEEPALIVE void omnipython_timer_dispatch(int id) {
     external_call_depth_inc();
+    idle_dispatch_active = true;
     timer_deliver(id);
+    idle_dispatch_active = false;
     external_call_depth_dec(mp_const_none);
 }
 
-// A timer that fires while Python is inside an Asyncify call (sleep_ms,
-// http_get) can't be called then, so the page queues the firing. Each of
-// those calls delivers the queue on its way back to Python, every timer to
-// its own callback, so no firing waits for someone to poll.
+#if MICROPY_CAN_SUSPEND
+// Whether sleep_ms and http_get may suspend here: in an async entry, or in a
+// callback the page delivered while the VM was idle, whose call is the
+// outermost one and returns nothing to the page. Only these two suspend in
+// such a callback. It never yields by itself in the middle of a loop, since a
+// program started from the prompt then would be nested and couldn't suspend.
+static bool bridge_can_suspend(void) {
+    if (!idle_dispatch_active) {
+        return mp_js_can_suspend();
+    }
+    bool prev = mp_js_allow_suspend_begin();
+    bool can_suspend = mp_js_can_suspend();
+    mp_js_allow_suspend_end(prev);
+    return can_suspend;
+}
+#endif
+
+// A timer that fires while Python is suspended in Asyncify (time.sleep,
+// sleep_ms, http_get, or a VM-hook yield) can't be called then, so the page
+// queues the firing. Sleeps, http_get and the end of an async entry deliver
+// the queue inside the async entry on the one stack, leaving call depth
+// unchanged so a queued callback may still suspend (sleep_ms, http_get,
+// time.sleep). The MICROPY_INTERNAL_EVENT_HOOK path refuses to re-enter while
+// a hook delivery is already running so a callback that calls time.sleep does
+// not nest itself; firings queued during its sleep are drained by the outer
+// loop, bounded across waves so a periodic timer faster than its callback's
+// sleep cannot starve the caller.
+void omnipython_timer_deliver_queued(void) {
+    if (hook_delivery_active) {
+        return;
+    }
+    hook_delivery_active = true;
+    for (int wave = 0; wave < 4; ++wave) {
+        int count = omnipython_timer_queued();
+        if (count <= 0) {
+            break;
+        }
+        while (count-- > 0) {
+            int id = omnipython_timer_poll();
+            if (id < 0) {
+                break;
+            }
+            timer_deliver(id);
+        }
+    }
+    hook_delivery_active = false;
+}
+
 static void timer_deliver_queued(void) {
     int id;
     while ((id = omnipython_timer_poll()) >= 0) {
@@ -420,11 +477,29 @@ static mp_obj_t bridge_audio_queued(mp_obj_t input) {
 static MP_DEFINE_CONST_FUN_OBJ_1(bridge_audio_queued_obj, bridge_audio_queued);
 
 static mp_obj_t bridge_http_get(mp_obj_t url_obj) {
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    #if MICROPY_CAN_SUSPEND
+    if (!bridge_can_suspend()) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("http_get: cannot suspend in this context"));
+    }
+    #endif
     const char *url = mp_obj_str_get_str(url_obj);
     int status = 0;
     size_t len = 0;
     uintptr_t final_url_ptr = 0;
+    #if MICROPY_CAN_SUSPEND
+    mp_js_suspension_begin();
+    #endif
     uintptr_t data_ptr = omnipython_http_get(url, &status, &len, &final_url_ptr);
+    #if MICROPY_CAN_SUSPEND
+    mp_js_suspension_end();
+    #endif
+    if (status < 0) {
+        free((void *)data_ptr);
+        free((void *)final_url_ptr);
+        mp_sched_keyboard_interrupt();
+        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    }
     timer_deliver_queued();
     if (!data_ptr && status == 0) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("Fetch failed: %s"), url);
@@ -440,16 +515,39 @@ static mp_obj_t bridge_http_get(mp_obj_t url_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(bridge_http_get_obj, bridge_http_get);
 
-// sleep_ms(ms, deliver=True): give the page ms milliseconds, then deliver
-// the timer firings that came meanwhile. With deliver False they stay queued
-// for the next sleep or poll, so the wait runs no Python, as a board's
-// blocking call doesn't: the page's espdl waits on its model this way, and a
-// frame it hands back is drawn on before the screen refreshes.
+// sleep_ms(ms, deliver=True): give the page ms milliseconds when the
+// suspension gate allows it, waking at once on Ctrl-C, then deliver the timer
+// firings that came meanwhile. With deliver False they stay queued for the
+// next sleep or poll, so the wait runs no Python, as a board's blocking call
+// doesn't: the page's espdl waits on its model this way, and a frame it hands
+// back is drawn on before the screen refreshes. When the gate forbids
+// suspending (runPython, a JS event handler), fall back to a synchronous
+// delay that still checks pending exceptions.
 static mp_obj_t bridge_sleep_ms(size_t n_args, const mp_obj_t *args) {
-    omnipython_sleep_ms(mp_obj_get_int(args[0]));
-    if (n_args < 2 || mp_obj_is_true(args[1])) {
+    mp_int_t ms = mp_obj_get_int(args[0]);
+    bool deliver = n_args < 2 || mp_obj_is_true(args[1]);
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    #if MICROPY_CAN_SUSPEND
+    if (!bridge_can_suspend()) {
+        if (ms > 0) {
+            mp_hal_delay_ms((mp_uint_t)ms);
+        }
+        return mp_const_none;
+    }
+    mp_js_suspension_begin();
+    #endif
+    int interrupted = omnipython_sleep_ms(ms > 0 ? (int)ms : 0);
+    #if MICROPY_CAN_SUSPEND
+    mp_js_suspension_end();
+    #endif
+    if (interrupted) {
+        mp_sched_keyboard_interrupt();
+        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    }
+    if (deliver) {
         timer_deliver_queued();
     }
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(bridge_sleep_ms_obj, 1, 2, bridge_sleep_ms);

@@ -432,7 +432,7 @@ mergeInto(LibraryManager.library, {
             if (!Module._mp_js_repl_started()) Module.ccall('mp_js_repl_init', 'null', [], []);
             let c;
             while ((c = Module._mp_js_stdin_rx_chr()) >= 0) {
-                await Module.ccall('mp_js_repl_process_char', 'number', ['number'], [c], {async: true});
+                await Module.ccall('mp_js_repl_process_char_async', 'number', ['number'], [c], {async: true});
             }
         } finally {
             state.feedingRepl = false;
@@ -474,6 +474,8 @@ mergeInto(LibraryManager.library, {
         if (state.timerDeliveries.length > 512) state.timerDeliveries.shift();
         return id;
     },
+    omnipython_timer_queued__deps: ['$omnipython_state'],
+    omnipython_timer_queued: () => omnipython_state.firedTimers.length,
 
     // Plays the page's sound on the chosen speaker, where the browser can.
     $omnipython_route_out__deps: ['$omnipython_state'],
@@ -819,17 +821,69 @@ mergeInto(LibraryManager.library, {
     omnipython_camera_close__deps: ['$omnipython_camera_stop'],
     omnipython_camera_close: () => omnipython_camera_stop(),
 
-    omnipython_http_get__deps: ['$Asyncify'],
-    omnipython_http_get: (urlPtr, statusPtr, lenPtr, finalUrlPtr) => Asyncify.handleSleep(async (wakeUp) => {
-        try {
-            const response=await fetch(UTF8ToString(urlPtr)); const bytes=new Uint8Array(await response.arrayBuffer());
-            const ptr=_malloc(bytes.length || 1); HEAPU8.set(bytes,ptr);
-            const urlLen=lengthBytesUTF8(response.url), outUrl=_malloc(urlLen+1); stringToUTF8(response.url,outUrl,urlLen+1);
-            HEAP32[statusPtr>>2]=response.status; HEAPU32[lenPtr>>2]=bytes.length; HEAPU32[finalUrlPtr>>2]=outUrl; wakeUp(ptr);
-        } catch(error) {
-            console.error('OmniPython fetch failed',error); HEAP32[statusPtr>>2]=0; HEAPU32[lenPtr>>2]=0; HEAPU32[finalUrlPtr>>2]=0; wakeUp(0);
-        }
+    omnipython_http_get__deps: ['$Asyncify', '$mp_js_schedule_yield'],
+    omnipython_http_get: (urlPtr, statusPtr, lenPtr, finalUrlPtr) => Asyncify.handleSleep((wakeUp) => {
+        const url = UTF8ToString(urlPtr);
+        const controller = new AbortController();
+        let settled = false;
+        let interrupted = false;
+        const finish = (ptr, status, len, outUrl) => {
+            if (settled) {
+                if (ptr) _free(ptr);
+                if (outUrl) _free(outUrl);
+                return;
+            }
+            settled = true;
+            Module.jspiInterrupt = null;
+            HEAP32[statusPtr >> 2] = status;
+            HEAPU32[lenPtr >> 2] = len;
+            HEAPU32[finalUrlPtr >> 2] = outUrl;
+            wakeUp(ptr);
+        };
+        Module.jspiInterrupt = {
+            resolve: () => {
+                if (settled || interrupted) return;
+                interrupted = true;
+                controller.abort();
+                mp_js_schedule_yield(() => finish(0, -1, 0, 0));
+            },
+        };
+        (async () => {
+            let ptr = 0;
+            let outUrl = 0;
+            try {
+                const response = await fetch(url, { signal: controller.signal });
+                if (settled || interrupted) return;
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                if (settled || interrupted) return;
+                ptr = _malloc(bytes.length || 1);
+                HEAPU8.set(bytes, ptr);
+                const urlLen = lengthBytesUTF8(response.url);
+                outUrl = _malloc(urlLen + 1);
+                stringToUTF8(response.url, outUrl, urlLen + 1);
+                if (interrupted) {
+                    finish(0, -1, 0, 0);
+                    _free(ptr);
+                    _free(outUrl);
+                    return;
+                }
+                finish(ptr, response.status, bytes.length, outUrl);
+                ptr = 0;
+                outUrl = 0;
+            } catch (error) {
+                if (ptr) _free(ptr);
+                if (outUrl) _free(outUrl);
+                if (interrupted) {
+                    finish(0, -1, 0, 0);
+                    return;
+                }
+                if (!settled) {
+                    console.error('OmniPython fetch failed', error);
+                    finish(0, 0, 0, 0);
+                }
+            }
+        })();
     }),
-    omnipython_sleep_ms__deps: ['$Asyncify'],
-    omnipython_sleep_ms: (ms) => Asyncify.handleSleep((wakeUp) => setTimeout(wakeUp, Math.max(0, ms))),
+    omnipython_sleep_ms__deps: ['mp_js_delay_ms'],
+    omnipython_sleep_ms: (ms) => _mp_js_delay_ms(ms),
 });

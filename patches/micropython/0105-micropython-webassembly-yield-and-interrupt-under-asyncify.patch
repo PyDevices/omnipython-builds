@@ -1,0 +1,512 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 05:20:30 -0600
+Subject: [PATCH] webassembly: yield to the event loop and wake on Ctrl-C under
+ Asyncify.
+
+mp_hal_delay_ms() was a busy loop that never returned to the browser and
+never checked for pending exceptions, and in a browser mp_js_hook() did
+nothing. Any program that slept with time.sleep() or ran a tight loop
+froze the page and could not be interrupted with Ctrl-C.
+
+Share the JSPI stack-suspension gate under MICROPY_CAN_SUSPEND so
+variants built with MICROPY_ASYNCIFY allow suspending only from the
+outermost async entry points (runPythonAsync, replProcessCharWithAsyncify
+and PyProxyThenable._resume) with no suspension already active.
+
+When the gate allows it, mp_hal_delay_ms() suspends through Asyncify via
+mp_js_delay_ms(), and mp_js_vm_hook() yields briefly every 50 ms via
+mp_js_yield() (using MessageChannel in browsers and setImmediate in Node
+to avoid nested setTimeout clamping). Both arm Module.jspiInterrupt while
+suspended so replProcessCharWithAsyncify() wakes the wait at once on
+Ctrl-C and C schedules KeyboardInterrupt on resume. When the gate does
+not allow suspending (runPython, callbacks entered from JS), delays stay
+synchronous and poll mp_handle_pending().
+
+mp_hal_delay_ms() runs mp_event_handle_nowait() on normal completion, and
+the async entry points run MICROPY_INTERNAL_EVENT_HOOK while the
+suspension gate is still open before returning to JS, so host events
+queued during a sleep or a VM-hook yield are delivered without running
+callbacks mid-bytecode and can still suspend if needed.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/webassembly/library.h      |   2 +
+ ports/webassembly/library.js     |  75 +++++++++++++++++++++
+ ports/webassembly/main.c         | 111 +++++++++++++++++++++++--------
+ ports/webassembly/mpconfigport.h |  17 ++++-
+ ports/webassembly/mphalport.c    |  20 ++++++
+ ports/webassembly/objpyproxy.js  |   1 +
+ ports/webassembly/proxy_c.c      |  18 +++--
+ ports/webassembly/proxy_c.h      |   4 +-
+ 8 files changed, 212 insertions(+), 36 deletions(-)
+
+diff --git a/ports/webassembly/library.h b/ports/webassembly/library.h
+index 13f3d11..80d9bf8 100644
+--- a/ports/webassembly/library.h
++++ b/ports/webassembly/library.h
+@@ -30,5 +30,7 @@ extern void mp_js_write(const char *str, mp_uint_t len);
+ extern int mp_js_ticks_ms(void);
+ extern int mp_js_ticks_us(void);
+ extern void mp_js_hook(void);
++extern int mp_js_delay_ms(mp_uint_t ms);
++extern int mp_js_yield(void);
+ extern double mp_js_time_ms(void);
+ extern uint32_t mp_js_random_u32(void);
+diff --git a/ports/webassembly/library.js b/ports/webassembly/library.js
+index ebac047..f800faf 100644
+--- a/ports/webassembly/library.js
++++ b/ports/webassembly/library.js
+@@ -73,6 +73,81 @@ mergeInto(LibraryManager.library, {
+ 
+     mp_js_time_ms: () => Date.now(),
+ 
++    $mp_js_yield_channel: { port: null },
++
++    $mp_js_schedule_yield__deps: ["$mp_js_yield_channel"],
++    $mp_js_schedule_yield: (cb) => {
++        if (typeof setImmediate === "function") {
++            const handle = setImmediate(cb);
++            return () => clearImmediate(handle);
++        }
++        if (typeof MessageChannel !== "undefined") {
++            if (!mp_js_yield_channel.port) {
++                mp_js_yield_channel.port = new MessageChannel();
++            }
++            const ch = mp_js_yield_channel.port;
++            let active = true;
++            ch.port1.onmessage = () => {
++                ch.port1.onmessage = null;
++                if (active) {
++                    cb();
++                }
++            };
++            ch.port2.postMessage(0);
++            return () => {
++                active = false;
++                ch.port1.onmessage = null;
++            };
++        }
++        const handle = setTimeout(cb, 0);
++        return () => clearTimeout(handle);
++    },
++
++    $mp_js_suspend__deps: ["$Asyncify", "$mp_js_schedule_yield"],
++    $mp_js_suspend: (arm) =>
++        Asyncify.handleSleep((wakeUp) => {
++            let settled = false;
++            let cancel = null;
++            let interruptQueued = false;
++            const finish = (interrupted) => {
++                if (settled) {
++                    return;
++                }
++                settled = true;
++                if (cancel) {
++                    cancel();
++                    cancel = null;
++                }
++                Module.jspiInterrupt = null;
++                wakeUp(interrupted || (interruptQueued ? 1 : 0));
++            };
++            Module.jspiInterrupt = {
++                resolve: () => {
++                    if (settled || interruptQueued) {
++                        return;
++                    }
++                    interruptQueued = true;
++                    if (cancel) {
++                        cancel();
++                        cancel = null;
++                    }
++                    mp_js_schedule_yield(() => finish(1));
++                },
++            };
++            cancel = arm(() => finish(0));
++        }),
++
++    mp_js_delay_ms__deps: ["$mp_js_suspend"],
++    mp_js_delay_ms: (ms) =>
++        mp_js_suspend((done) => {
++            const handle = setTimeout(done, Math.max(0, ms));
++            return () => clearTimeout(handle);
++        }),
++
++    mp_js_yield__deps: ["$mp_js_suspend", "$mp_js_schedule_yield"],
++    mp_js_yield: () =>
++        mp_js_suspend((done) => mp_js_schedule_yield(done)),
++
+     // Node prior to v19 did not expose "crypto" as a global, so make sure it exists.
+     mp_js_random_u32__postset:
+         "if (globalThis.crypto === undefined) { globalThis.crypto = require('crypto'); }",
+diff --git a/ports/webassembly/main.c b/ports/webassembly/main.c
+index 3af9712..5dfe726 100644
+--- a/ports/webassembly/main.c
++++ b/ports/webassembly/main.c
+@@ -49,7 +49,7 @@
+ // This counter tracks the current depth of calls into C code that originated
+ // externally, ie from JavaScript.  When the counter is 0 that corresponds to
+ // the top-level call into C.
+-#if MICROPY_GC_SPLIT_HEAP_AUTO
++#if MICROPY_GC_SPLIT_HEAP_AUTO || MICROPY_CAN_SUSPEND
+ static size_t external_call_depth = 0;
+ #endif
+ 
+@@ -67,35 +67,38 @@ static void gc_collect_top_level(mp_obj_t root_obj);
+ #endif
+ 
+ void external_call_depth_inc(void) {
+-    #if MICROPY_GC_SPLIT_HEAP_AUTO
++    #if MICROPY_GC_SPLIT_HEAP_AUTO || MICROPY_CAN_SUSPEND
+     ++external_call_depth;
+     #endif
+ }
+ 
+ void external_call_depth_dec(mp_obj_t root_obj) {
+-    #if MICROPY_GC_SPLIT_HEAP_AUTO
++    #if MICROPY_GC_SPLIT_HEAP_AUTO || MICROPY_CAN_SUSPEND
+     --external_call_depth;
++    #if MICROPY_GC_SPLIT_HEAP_AUTO
+     if (external_call_depth == 0) {
+         gc_collect_top_level(root_obj);
+     }
+     #endif
++    #endif
+ }
+ 
+-#if MICROPY_JSPI
+-
+-// Whether jsffi.run_sync() may suspend.  Two conditions apply.  First,
+-// the call from JS that is running must be one of those listed in
+-// JSPI_EXPORTS, since only those are wrapped in WebAssembly.promising
+-// and so can hand a promise back to JS when they suspend.  Such a call
+-// sets is_outer_call_promising for as long as it runs.  Second, that
+-// call must be the outermost call from JS (external_call_depth is 1).
+-// A nested call shares the linear stack, the exception handler chain
+-// and the pystack with the call outside it; if the inner call were to
+-// suspend, the outer call would return and unwind past the suspended
+-// frames, which would then resume into a corrupted state.
++#if MICROPY_CAN_SUSPEND
++
++// Whether Python execution may suspend the WebAssembly stack (via JSPI in
++// jsffi.run_sync(), or via Asyncify in mp_hal_delay_ms() and the VM hook).
++// Two conditions apply.  First, the call from JS that is running must be
++// an async entry point (one listed in JSPI_EXPORTS, or invoked via ccall
++// with { async: true } under Asyncify), which sets is_outer_call_promising
++// for as long as it runs.  Second, that call must be the outermost call
++// from JS (external_call_depth is 1).  A nested call shares the linear
++// stack, the exception handler chain and the pystack with the call outside
++// it; if the inner call were to suspend, the outer call would return and
++// unwind past the suspended frames, which would then resume into a
++// corrupted state.
+ //
+ // suspension_active records that a frame is currently suspended, so
+-// that a second promising call cannot suspend as well; two suspended
++// that a second async call cannot suspend as well; two suspended
+ // frames on the shared linear stack would corrupt each other when
+ // resumed out of order.  With MICROPY_GC_SPLIT_HEAP_AUTO, garbage
+ // collection only runs when external_call_depth returns to zero, so no
+@@ -103,6 +106,15 @@ void external_call_depth_dec(mp_obj_t root_obj) {
+ static bool is_outer_call_promising = false;
+ static bool suspension_active = false;
+ 
++#if MICROPY_ASYNCIFY
++#define MP_JS_YIELD_INTERVAL_MS (50)
++static uint32_t mp_js_last_yield_ms = 0;
++
++static void mp_js_note_yield(void) {
++    mp_js_last_yield_ms = mp_hal_ticks_ms();
++}
++#endif
++
+ bool mp_js_can_suspend(void) {
+     return is_outer_call_promising && external_call_depth == 1 && !suspension_active;
+ }
+@@ -117,15 +129,22 @@ void mp_js_suspension_begin(void) {
+ 
+ void mp_js_suspension_end(void) {
+     suspension_active = false;
++    #if MICROPY_ASYNCIFY
++    mp_js_note_yield();
++    #endif
+ }
+ 
+-// Let jsffi.run_sync() suspend from the Python code about to run.  Only
+-// call this from a function listed in JSPI_EXPORTS, and pass the
+-// returned value to mp_js_allow_suspend_end() when that function
+-// returns.
++// Allow stack suspension from the Python code about to run.  Only call
++// this from an async entry point, and pass the returned value to
++// mp_js_allow_suspend_end() when that function returns.
+ bool mp_js_allow_suspend_begin(void) {
+     bool prev = is_outer_call_promising;
+     is_outer_call_promising = true;
++    #if MICROPY_ASYNCIFY
++    if (!prev && external_call_depth <= 1 && !suspension_active) {
++        mp_js_note_yield();
++    }
++    #endif
+     return prev;
+ }
+ 
+@@ -133,7 +152,26 @@ void mp_js_allow_suspend_end(bool prev) {
+     is_outer_call_promising = prev;
+ }
+ 
+-#endif // MICROPY_JSPI
++#endif // MICROPY_CAN_SUSPEND
++
++#if MICROPY_VARIANT_ENABLE_JS_HOOK
++void mp_js_vm_hook(void) {
++    mp_js_hook();
++    #if MICROPY_ASYNCIFY
++    if (mp_js_can_suspend()) {
++        uint32_t now = mp_hal_ticks_ms();
++        if (now - mp_js_last_yield_ms >= MP_JS_YIELD_INTERVAL_MS) {
++            mp_js_suspension_begin();
++            int interrupted = mp_js_yield();
++            mp_js_suspension_end();
++            if (interrupted) {
++                mp_sched_keyboard_interrupt();
++            }
++        }
++    }
++    #endif
++}
++#endif
+ 
+ void mp_js_init(int pystack_size, int heap_size) {
+     mp_cstack_init_with_sp_here(CSTACK_SIZE);
+@@ -158,6 +196,10 @@ void mp_js_init(int pystack_size, int heap_size) {
+ 
+     mp_init();
+     repl_started = false;
++    #if MICROPY_CAN_SUSPEND
++    is_outer_call_promising = false;
++    suspension_active = false;
++    #endif
+     #if MICROPY_PY_OS_DUPTERM
+     for (size_t i = 0; i < MICROPY_PY_OS_DUPTERM; ++i) {
+         MP_STATE_VM(dupterm_objs[i]) = MP_OBJ_NULL;
+@@ -242,10 +284,20 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
+         mp_obj_t module_fun = mp_compile(&parse_tree, source_name, false);
+         mp_obj_t ret = mp_call_function_0(module_fun);
+         nlr_pop();
++        #if MICROPY_CAN_SUSPEND
++        if (is_outer_call_promising && external_call_depth == 1) {
++            MICROPY_INTERNAL_EVENT_HOOK;
++        }
++        #endif
+         proxy_convert_mp_to_js_obj_cside(ret, out);
+         external_call_depth_dec(ret);
+     } else {
+         // uncaught exception
++        #if MICROPY_CAN_SUSPEND
++        if (is_outer_call_promising && external_call_depth == 1) {
++            MICROPY_INTERNAL_EVENT_HOOK;
++        }
++        #endif
+         proxy_convert_mp_to_js_exc_cside(nlr.ret_val, out);
+         external_call_depth_dec(nlr.ret_val);
+     }
+@@ -253,14 +305,14 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
+ 
+ void mp_js_do_exec_async(const char *src, size_t len, uint32_t *out) {
+     mp_compile_allow_top_level_await = true;
+-    #if MICROPY_JSPI
+-    // This function is listed in JSPI_EXPORTS, so the code it runs may
+-    // call jsffi.run_sync().  mp_js_do_exec() never raises out of this
+-    // frame, so plain save/restore suffices.
++    #if MICROPY_CAN_SUSPEND
++    // This entry runs under JSPI_EXPORTS or Asyncify { async: true }, so
++    // the code it runs may suspend.  mp_js_do_exec() never raises out of
++    // this frame, so plain save/restore suffices.
+     bool prev = mp_js_allow_suspend_begin();
+     #endif
+     mp_js_do_exec(src, len, out);
+-    #if MICROPY_JSPI
++    #if MICROPY_CAN_SUSPEND
+     mp_js_allow_suspend_end(prev);
+     #endif
+     mp_compile_allow_top_level_await = false;
+@@ -322,11 +374,14 @@ int mp_js_repl_process_char(int c) {
+ // jsffi.run_sync().  Its ccall then returns a promise.
+ int mp_js_repl_process_char_async(int c) {
+     external_call_depth_inc();
+-    #if MICROPY_JSPI
++    #if MICROPY_CAN_SUSPEND
+     bool prev = mp_js_allow_suspend_begin();
+     #endif
+     int ret = pyexec_event_repl_process_char(c);
+-    #if MICROPY_JSPI
++    #if MICROPY_CAN_SUSPEND
++    if (!prev && external_call_depth == 1 && !(ret & PYEXEC_FORCED_EXIT)) {
++        MICROPY_INTERNAL_EVENT_HOOK;
++    }
+     mp_js_allow_suspend_end(prev);
+     #endif
+     external_call_depth_dec(MP_OBJ_NULL);
+diff --git a/ports/webassembly/mpconfigport.h b/ports/webassembly/mpconfigport.h
+index 5bb5d6a..11b5f72 100644
+--- a/ports/webassembly/mpconfigport.h
++++ b/ports/webassembly/mpconfigport.h
+@@ -40,6 +40,14 @@
+ #define MICROPY_JSPI (0)
+ #endif
+ 
++// Whether the build links with Emscripten Asyncify imports for sleeping and
++// yielding, enabling mp_hal_delay_ms() and the VM hook to suspend.
++#ifndef MICROPY_ASYNCIFY
++#define MICROPY_ASYNCIFY (0)
++#endif
++
++#define MICROPY_CAN_SUSPEND (MICROPY_JSPI || MICROPY_ASYNCIFY)
++
+ #ifndef MICROPY_CONFIG_ROM_LEVEL
+ #define MICROPY_CONFIG_ROM_LEVEL (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
+ #endif
+@@ -87,12 +95,17 @@
+ #endif
+ 
+ #if MICROPY_VARIANT_ENABLE_JS_HOOK
++// An Asyncify build also reads the clock in its hook, so it calls it less often.
++#if MICROPY_ASYNCIFY
++#define MICROPY_VM_HOOK_COUNT (160)
++#else
+ #define MICROPY_VM_HOOK_COUNT (10)
++#endif
+ #define MICROPY_VM_HOOK_INIT static uint vm_hook_divisor = MICROPY_VM_HOOK_COUNT;
+ #define MICROPY_VM_HOOK_POLL if (--vm_hook_divisor == 0) { \
+         vm_hook_divisor = MICROPY_VM_HOOK_COUNT; \
+-        extern void mp_js_hook(void); \
+-        mp_js_hook(); \
++        extern void mp_js_vm_hook(void); \
++        mp_js_vm_hook(); \
+ }
+ #define MICROPY_VM_HOOK_LOOP MICROPY_VM_HOOK_POLL
+ #define MICROPY_VM_HOOK_RETURN MICROPY_VM_HOOK_POLL
+diff --git a/ports/webassembly/mphalport.c b/ports/webassembly/mphalport.c
+index 43ac41d..1011d60 100644
+--- a/ports/webassembly/mphalport.c
++++ b/ports/webassembly/mphalport.c
+@@ -26,7 +26,9 @@
+ 
+ #include <unistd.h>
+ #include "py/mphal.h"
++#include "py/runtime.h"
+ #include "library.h"
++#include "proxy_c.h"
+ #include "extmod/misc.h"
+ 
+ #if MICROPY_PY_OS_DUPTERM_NOTIFY
+@@ -49,14 +51,32 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
+ }
+ 
+ void mp_hal_delay_ms(mp_uint_t ms) {
++    #if MICROPY_ASYNCIFY
++    if (mp_js_can_suspend()) {
++        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
++        mp_js_suspension_begin();
++        int interrupted = mp_js_delay_ms(ms);
++        mp_js_suspension_end();
++        if (interrupted) {
++            mp_sched_keyboard_interrupt();
++            mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
++        }
++        mp_event_handle_nowait();
++        return;
++    }
++    #endif
+     uint32_t start = mp_hal_ticks_ms();
++    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+     while (mp_hal_ticks_ms() - start < ms) {
++        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+     }
+ }
+ 
+ void mp_hal_delay_us(mp_uint_t us) {
+     uint32_t start = mp_hal_ticks_us();
++    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+     while (mp_hal_ticks_us() - start < us) {
++        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+     }
+ }
+ 
+diff --git a/ports/webassembly/objpyproxy.js b/ports/webassembly/objpyproxy.js
+index 56ae858..db98ab6 100644
+--- a/ports/webassembly/objpyproxy.js
++++ b/ports/webassembly/objpyproxy.js
+@@ -255,6 +255,7 @@ class PyProxyThenable {
+                 "null",
+                 ["number", "pointer"],
+                 [this._ref, values],
++                { async: true },
+             );
+             return proxy_convert_mp_to_js_obj_jsside_with_free(values);
+         } catch (error) {
+diff --git a/ports/webassembly/proxy_c.c b/ports/webassembly/proxy_c.c
+index eaf30cb..e0908c0 100644
+--- a/ports/webassembly/proxy_c.c
++++ b/ports/webassembly/proxy_c.c
+@@ -29,6 +29,7 @@
+ 
+ #include "emscripten.h"
+ #include "py/builtin.h"
++#include "py/mphal.h"
+ #include "py/runtime.h"
+ #include "proxy_c.h"
+ 
+@@ -610,7 +611,7 @@ static mp_obj_t proxy_resume_execute(mp_obj_t self_in, mp_obj_t send_value, mp_o
+ // JSPI_EXPORTS, so Python code run here may call jsffi.run_sync().
+ void proxy_c_to_js_resume(uint32_t c_ref, uint32_t *args) {
+     external_call_depth_inc();
+-    #if MICROPY_JSPI
++    #if MICROPY_CAN_SUSPEND
+     bool prev = mp_js_allow_suspend_begin();
+     #endif
+     nlr_buf_t nlr;
+@@ -622,14 +623,23 @@ void proxy_c_to_js_resume(uint32_t c_ref, uint32_t *args) {
+         mp_obj_t throw_value = proxy_convert_js_to_mp_obj_cside(args + 4 * PVN);
+         mp_obj_t ret = proxy_resume_execute(obj, send_value, throw_value, resolve, reject);
+         nlr_pop();
++        #if MICROPY_CAN_SUSPEND
++        if (!prev && mp_js_can_suspend()) {
++            MICROPY_INTERNAL_EVENT_HOOK;
++        }
++        mp_js_allow_suspend_end(prev);
++        #endif
+         proxy_convert_mp_to_js_obj_cside(ret, args);
+         external_call_depth_dec(ret);
+     } else {
+         // uncaught exception
++        #if MICROPY_CAN_SUSPEND
++        if (!prev && mp_js_can_suspend()) {
++            MICROPY_INTERNAL_EVENT_HOOK;
++        }
++        mp_js_allow_suspend_end(prev);
++        #endif
+         proxy_convert_mp_to_js_exc_cside(nlr.ret_val, args);
+         external_call_depth_dec(nlr.ret_val);
+     }
+-    #if MICROPY_JSPI
+-    mp_js_allow_suspend_end(prev);
+-    #endif
+ }
+diff --git a/ports/webassembly/proxy_c.h b/ports/webassembly/proxy_c.h
+index a477e5f..798f277 100644
+--- a/ports/webassembly/proxy_c.h
++++ b/ports/webassembly/proxy_c.h
+@@ -47,8 +47,8 @@ extern const mp_obj_type_t mp_type_JsException;
+ void external_call_depth_inc(void);
+ void external_call_depth_dec(mp_obj_t root_obj);
+ 
+-#if MICROPY_JSPI
+-// JSPI suspension gate, maintained in main.c; see the comment there.
++#if MICROPY_CAN_SUSPEND
++// Stack-suspension gate, maintained in main.c; see the comment there.
+ bool mp_js_can_suspend(void);
+ bool mp_js_suspension_active(void);
+ void mp_js_suspension_begin(void);
+-- 
+2.43.0
+

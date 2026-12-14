@@ -84,6 +84,9 @@ jobs:
       - name: Its timers
         run: node variants/webassembly/tests/timers.mjs builds/webassembly/omnipython
 
+      - name: Its Ctrl-C interrupt and event-loop yield
+        run: node variants/webassembly/tests/interrupt.mjs builds/webassembly/omnipython
+
       - name: Its os.dupterm
         run: node variants/webassembly/tests/dupterm.mjs builds/webassembly/omnipython
 
