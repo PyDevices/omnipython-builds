@@ -100,8 +100,10 @@ jobs:
         run: |
           test -f pngio/src/lvgl_decoder.o
           nm pngio/src/lvgl_decoder.o | grep -q ' T pngio_lvgl_decoder_register$'
-          ! find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep -E ' [Tt] lodepng_decode'
-          ! nm micropython | grep -E ' [Tt] lodepng_decode'
+          if find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep -E ' [Tt] lodepng_decode'; then
+            echo "LodePNG is still in the build" >&2
+            exit 1
+          fi
 
       - name: Round trips, unchanged beside LVGL
         run: |

@@ -587,8 +587,9 @@ def main():
         order = (
             "rgb8", "rgba8", "gray8", "gray1", "gray2", "gray4", "gray4_trns",
             "gray_alpha8", "palette1", "palette2", "palette4", "palette8",
-            "palette_trns", "rgb_trns", "adam7_rgba",
+            "palette_trns", "rgb_trns", "late_trns", "adam7_rgba",
         )
+        assert sorted(order) == sorted(corpus), "a kind is missing from the comparison"
         for name in order:
             cw, ch, png_bytes, grid = corpus[name]
             dsc = image_dsc(png_bytes, 1, 1)

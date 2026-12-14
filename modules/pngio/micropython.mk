@@ -16,8 +16,10 @@ SRC_USERMOD_LIB_C += $(PNGIO_DIR)/pngio_core.c
 # LVGL is in this build if USER_C_MODULES names omnipython-lvgl's
 # ports/micropython: a module directory whose repository root, two levels up,
 # holds the generated binding. Override with PNGIO_LVGL=0/1 on the make
-# command line.
+# command line. CircuitPython's LVGL keeps LodePNG.
+ifeq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 PNGIO_LVMP_DIR := $(firstword $(foreach d,$(USER_C_MODULES:/=),$(if $(wildcard $(d)/../../generated/lvgl_micropython.c),$(d))))
+endif
 PNGIO_LVGL ?= $(if $(PNGIO_LVMP_DIR),1,0)
 
 ifeq ($(PNGIO_LVGL),1)
