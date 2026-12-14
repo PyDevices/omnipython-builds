@@ -1,13 +1,13 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 103 patches in
+`DEPENDENCIES.lock` pins, plus the 104 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (70).** A fix or build change any MicroPython user could hit,
+- **Upstream (71).** A fix or build change any MicroPython user could hit,
   with no new names. All but one (0089) apply cleanly to upstream's
   `master`, and each would leave our series if upstream took it.
 - **Here (32).** New names, new behaviour or build plumbing for our own
@@ -153,3 +153,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0102 | esp32 | `BLE().active(True)` raises `ENOMEM` rather than let the controller run short | fix | upstream |
 | 0103 | py | A heap added for one large allocation is big enough to hold it | fix | gone at the next pin |
 | 0104 | extmod/btstack | `BLE().active()` raises `EBUSY` rather than hang with the scheduler locked | fix | upstream |
+| 0105 | webassembly | `time.sleep` and tight loops yield to the event loop and wake on Ctrl-C under Asyncify | fix | upstream |
