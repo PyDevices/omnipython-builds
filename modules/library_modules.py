@@ -25,104 +25,56 @@
 #
 # listing= must be an absolute path: this file runs from its own folder.
 import os
+import runpy
 
 options.defaults(listing=None, opt=3)
 
 if not options.listing or not os.path.isabs(options.listing):
     raise ValueError("library_modules: listing=%r must be an absolute path" % (options.listing,))
 
-_tree = os.environ["OMNIPYTHON_LIBRARY"]
-
-
-def _unit(name):
-    # The library package that holds module *name*: the longest dotted prefix
-    # with a folder of its own. That's the first part for most packages, and
-    # the member, such as applibs.ui, for a namespace bundle's modules.
-    parts = name.split(".")
-    for i in range(len(parts), 0, -1):
-        unit = ".".join(parts[:i])
-        if os.path.isfile(os.path.join(_tree, unit, "manifest.py")):
-            return unit
-    raise ValueError("library_modules: %s names %s, which omnipython-lib doesn't hold" % (options.listing, name))
-
-
-def _source(unit, name):
-    # (file under the package's library folder, whether it's a package), None
-    # for a namespace parent above the package, or a ValueError.
-    base = os.path.join(_tree, unit, *name.split("."))
-    if os.path.isfile(base + ".py"):
-        return base + ".py", False
-    if os.path.isfile(os.path.join(base, "__init__.py")):
-        return os.path.join(base, "__init__.py"), True
-    if len(name) < len(unit) and os.path.isdir(base):
-        return None
-    raise ValueError("library_modules: %s names %s, which omnipython-lib doesn't hold" % (options.listing, name))
-
-
-def _metadata(package):
-    # The metadata() of a package's own library manifest, with everything else in it skipped.
-    found = {}
-
-    class _Options:
-        opt = None
-
-        def defaults(self, **kwargs):
-            pass
-
-    def _skip(*args, **kwargs):
-        pass
-
-    with open(os.path.join(_tree, package, "manifest.py")) as f:
-        exec(
-            f.read(),
-            {
-                "metadata": lambda **kwargs: found.update(kwargs),
-                "package": _skip,
-                "module": _skip,
-                "require": _skip,
-                "include": _skip,
-                "options": _Options(),
-            },
-        )
-    return found
-
-
+_tree = os.path.abspath(os.environ["OMNIPYTHON_LIBRARY"])
+_index = runpy.run_path("library_index.py")
+_packages = _index["library_packages"](_tree, options.opt)
+_paths = _index["import_paths"](_packages)
 _wanted = {}
+
+
+def _select(name):
+    found = _index["import_owner"](name, _paths)
+    if not found:
+        raise ValueError("library_modules: %s names %s, which omnipython-lib doesn't hold" % (options.listing, name))
+    owner, path = found
+    _wanted.setdefault(owner, set()).add(path)
+    parts = name.split(".")
+    for i in range(1, len(parts)):
+        parent = ".".join(parts[:i])
+        found = _index["import_owner"](parent, _paths)
+        if found and found[1].endswith("/__init__.py"):
+            owner, path = found
+            _wanted.setdefault(owner, set()).add(path)
+
+
 with open(options.listing) as f:
     for _line in f:
         _name = _line.split("#")[0].strip()
         if _name:
-            _wanted.setdefault(_unit(_name), set()).add(_name)
+            _select(_name)
 
 _partial = []
 _out = os.path.join(os.path.dirname(_tree), "library-modules")
-os.makedirs(_out, exist_ok=True)
-for _package, _names in sorted(_wanted.items()):
-    _root = os.path.join(_tree, _package)
-    _path = _package.replace(".", "/")  # applibs/ui for the namespace member applibs.ui
-    _top = os.path.join(_root, _path)
-    _files = set()
-    for _name in _names:
-        _parts = _name.split(".")
-        for _i in range(1, len(_parts) + 1):
-            _found = _source(_package, ".".join(_parts[:_i]))
-            if _found:
-                _files.add(os.path.relpath(_found[0], _top))
-    _all = set()
-    for _dir, _dirs, _names_here in os.walk(_top):
-        _all |= {os.path.relpath(os.path.join(_dir, n), _top) for n in _names_here if n.endswith(".py")}
-    if _files != _all:
-        _partial.append(_package)
-    # One manifest per package, so each carries its own metadata and version.
-    _meta = _metadata(_package)
-    # Named for the package, as the library's own manifest is, since the
-    # folder a manifest is in names its package in firmware_info.
-    os.makedirs(os.path.join(_out, _package), exist_ok=True)
-    _manifest = os.path.join(_out, _package, "manifest.py")
+for _name, _files in sorted(_wanted.items()):
+    _package = _packages[_name]
+    if _files != _package.files.keys():
+        _partial.append(_name)
+    # The manifest's folder names the package in firmware_info.
+    _folder = os.path.join(_out, _name)
+    os.makedirs(_folder, exist_ok=True)
+    _manifest = os.path.join(_folder, "manifest.py")
     with open(_manifest, "w") as f:
-        f.write("metadata(**%r)\n" % ({k: v for k, v in _meta.items() if k in ("description", "version", "license")},))
-        f.write("package(%r, files=%r, base_path=%r, opt=%r)\n" % (_path, sorted(_files), _root, options.opt))
-    include(_manifest, is_require=True)  # its own metadata, as a require() has
+        f.write("metadata(**%r)\n" % ({k: v for k, v in _package.metadata.items() if k in ("description", "version", "license")},))
+        for _path in sorted(_files):
+            f.write("module(%r, base_path=%r, opt=%r)\n" % (_path, str(_package.files[_path]), options.opt))
+    include(_manifest, is_require=True)
 
 if _partial:
     include("left_out.py")
