@@ -2,9 +2,9 @@
 
 Native display **interface** modules for OmniPython `displaydev`. Portable code in `src/ports/common/`; SoC-specific code under `src/ports/<mp-port>/` (names from `micropython/ports/`).
 
-**Start here:** [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md) (soft-reset wraps, symptom table, bring-up methods).
+**Start here:** [idempotent-lifecycle.md](idempotent-lifecycle.md) → [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md) (soft reset, symptom table, bring-up methods).
 
-Several `omnipython` MicroPython `board_config.py` files raise `NotImplementedError` until the matching displayif module exists — **that is what this repo builds**.
+A module is in the firmware only where its hardware is. On any other board `import mipidsi` fails, as it does for MicroPython's own modules, and an `omnipython` `board_config.py` that needs it says which build has it.
 
 **Workspace:** clone as a sibling of `micropython/`.
 
@@ -25,7 +25,6 @@ names (`mipidsi`, `i80bus`, …).
 | [`src/ports/esp32`](../src/ports/esp32) | `dotclockframebuffer` | **FBDisplay** | esp_lcd RGB scanout |
 | `src/ports/esp32` | `i80bus` | bus driver | esp_lcd I80 (S3) |
 | `src/ports/esp32` | `spibus` | **BusDisplay** | esp_lcd SPI with DMA; machine.SPI where DMA doesn't apply |
-| `src/ports/esp32` | `qspibus` | bus driver | esp_lcd SPI quad_mode (S3) |
 | `src/ports/esp32` | `mipidsi` | **FBDisplay** | ESP32-P4 MIPI DSI |
 | `src/ports/esp32` / `mimxrt` / `samd` / `rp2` | `rgbmatrix` | **FBDisplay** | Protomatter backends |
 | [`src/ports/rp2`](../src/ports/rp2) | `i80bus` | bus driver | PIO+DMA |
@@ -33,7 +32,6 @@ names (`mipidsi`, `i80bus`, …).
 | `src/ports/mimxrt` | `mipidsi` | **FBDisplay** | MIPI DSI on MIMXRT1176 |
 | `src/ports/mimxrt` | `i80bus` | bus driver | FlexIO MCULCD 8080 on MIMXRT1062 |
 | [`src/ports/samd`](../src/ports/samd) | `i80bus` | bus driver | GPIO bit-bang (SAMD51) via `common/i80bus` |
-| `src/ports/samd` | stubs | `dotclockframebuffer`, `mipidsi` | import ok; ctor raises |
 | [`src/ports/stm32`](../src/ports/stm32) | `mipidsi` | **FBDisplay** | MIPI DSI on STM32H747/H757 (DSI host + LTDC) |
 
 All parallel dot-clock RGB panels use **`dotclockframebuffer.DotClockFramebuffer`** + **`FBDisplay`**.
@@ -64,7 +62,7 @@ no-ops on this port (both are wired on esp32's esp_lcd RGB path).
 supplied via the omnipython board config `init_sequence` bytes. `Display` optional kwargs match
 esp32 displayif: `virtual_channel=0` (must be `0` — NXP path does not multiplex VC yet) and
 `color_depth=16`. Panel **reset** and **backlight** GPIO are owned by board_config, not `Display`.
-Lifecycle: wires `displayif_mimxrt1176_dsi_*_deinit/stop` into the shared soft-reset registry.
+Lifecycle: the bus's finaliser stops the display, then the DSI host.
 ESP32-P4 `mipidsi` is the soft-reset + blit reference — see
 [soft-reset-and-bring-up.md](soft-reset-and-bring-up.md).
 
@@ -80,8 +78,7 @@ wired here (as on esp32/rp2 — ignored on samd). Bulk transfers (≥64 bytes) u
 `FLEXIO_MCULCD_TransferBlocking` with `dataOnly=true`. Example omnipython config:
 `busdisplay/i80/teensy41_flexio_ili9341`.
 
-Non-1062 mimxrt boards get a stub `dotclockframebuffer`; non-1176 boards get a stub `mipidsi`.
-Stub modules import but raise `NotImplementedError` from the constructor.
+`dotclockframebuffer` and `i80bus` are in MIMXRT1062 builds only, and `mipidsi` in MIMXRT1176 builds only.
 
 **Build** (make port, `USER_C_MODULES` = workspace parent):
 
@@ -106,9 +103,8 @@ unused (write-only path); **mimxrt** wires `read` into FlexIO `RDPinIndex`.
 
 `rgbmatrix` uses the **Protomatter** backend (PWM slice 7 wrap IRQ + GPIO set/clr).
 
-Stub modules (`dotclockframebuffer`, `mipidsi`) import on all boards but raise
-`NotImplementedError` from the constructor — **RP2350 has no MIPI DSI host** (see
-[RP2350 / MIPI DSI](#rp2350--mipi-dsi) above); use SPI/I80 buses instead.
+There is no `dotclockframebuffer` or `mipidsi` on this port: **RP2350 has no MIPI DSI host** (see
+[RP2350 / MIPI DSI](#rp2350--mipi-dsi) below). Use the SPI or I80 bus instead.
 
 **Build** (CMake port, `USER_C_MODULES` points at this repo):
 
@@ -130,7 +126,7 @@ Supports 8 data pins via `data0` (eight consecutive) or `data_pins` (sequential 
 No dedicated 8080 peripheral — throughput is lower than esp32-S3, rp2 PIO, or mimxrt FlexIO.
 `frequency` is accepted for CP signature parity but unused (timing is not cycle-counted yet);
 esp32/rp2/mimxrt wire `frequency` into the host. `read` is likewise accepted but unused
-(write-only path) — same as esp32/rp2. SAMD21 builds keep the import-only stub.
+(write-only path) — same as esp32/rp2. SAMD21 builds don't have the module.
 
 `rgbmatrix` (SAMD51) uses the **Protomatter** backend (TC3 overflow ISR + PORT OUTSET/OUTCLR);
 [`samd_irq_hook.c`](../src/ports/samd/samd_irq_hook.c) patches the TC3 vector before scanout starts.
@@ -156,7 +152,7 @@ leaving PLL3's other outputs (SPI1/2/3) alone. While a display is up, the ADC's 
 also PLL3 R, runs at the pixel clock; deinit and soft reset put the divider back. Init commands
 go out as DCS writes over the DSI host's command interface. Panel power and backlight GPIO are
 owned by board_config, not `Display`. Other stm32 chips, and an H747 board that leaves the
-HAL's DSI driver off, get the stub.
+HAL's DSI driver off, don't have the module.
 
 The DSI host counts each line in lane byte clocks (the lane bit rate / 8, 62.5 MHz at
 500 Mbit/s), so pick horizontal timings whose total, at your pixel clock, is a whole number of
@@ -223,10 +219,10 @@ displayif/
 │   ├── include/displayif/
 │   └── ports/
 │       ├── common/      # spi/, i2c/, rgbmatrix/, i80bus/gpio_bitbang.c
-│       ├── esp32/       # dotclockframebuffer, i80bus, qspibus, mipidsi, rgbmatrix (S3)
+│       ├── esp32/       # dotclockframebuffer, i80bus, mipidsi, rgbmatrix (S3)
 │       ├── mimxrt/      # rgbmatrix; eLCDIF dotclockframebuffer; RT1176 mipidsi; FlexIO i80bus
-│       ├── samd/        # rgbmatrix; GPIO i80bus (SAMD51); stubs
-│       ├── stm32/       # H747/H757 mipidsi; stubs
+│       ├── samd/        # rgbmatrix; GPIO i80bus (SAMD51)
+│       ├── stm32/       # H747/H757 mipidsi
 │       └── rp2/         # rgbmatrix; i80bus PIO+DMA
 ├── docs/                # markdown (port notes under docs/ports/)
 ├── tests/               # unit tests only

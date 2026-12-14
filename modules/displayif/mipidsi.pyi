@@ -4,11 +4,11 @@
 
 """Drive a MIPI DSI panel from a framebuffer, with CircuitPython's ``mipidsi`` names.
 
-Built on the ESP32-P4, the MIMXRT1176 and the STM32H747/H757; elsewhere the
-module imports and its constructors raise `NotImplementedError`. A
-`Display` is a buffer of RGB565 pixels (RGB888 on the ESP32-P4 with
-``color_depth=24``) that displaydev's ``FBDisplay`` draws into. A Python class
-can subclass it, as CircuitPython's drivers for DSI bridges do.
+Built on the ESP32-P4, the MIMXRT1176 and the STM32H747/H757; elsewhere
+``import mipidsi`` fails. A `Display` is a buffer of RGB565 pixels (RGB888 on
+the ESP32-P4 with ``color_depth=24``) that displaydev's ``FBDisplay`` draws
+into. A Python class can subclass it, as CircuitPython's drivers for DSI
+bridges do.
 """
 
 from typing import Any

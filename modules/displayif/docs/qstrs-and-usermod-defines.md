@@ -3,7 +3,9 @@
 **The rule: never put an `MP_QSTR_` name behind a define this usermod supplies
 itself.** The feature flag decides what a function *does*, never whether the
 name exists. If a module exposes `I80Bus`, then `MP_QSTR_I80Bus` is compiled on
-every build of that file, and the unsupported build raises instead.
+every build of that file, and the unsupported build raises instead. The same goes
+for `MP_REGISTER_ROOT_POINTER`, which the same pass collects: keep it outside the
+guard.
 
 Check it with:
 
@@ -62,8 +64,7 @@ A guarded name is only safe if something else collects it:
    pass collects them from there.
 
 Same **file**, not same repo — that distinction is the whole check. Every name
-in [`src/ports/samd/mod_i80bus.c`](../src/ports/samd/mod_i80bus.c) is also referenced by the esp32 backend and by
-[`src/ports/common/notimpl/mod_i80bus.c`](../src/ports/common/notimpl/mod_i80bus.c), and neither of those is compiled into a
+in [`src/ports/samd/mod_i80bus.c`](../src/ports/samd/mod_i80bus.c) is also referenced by the esp32 and rp2 backends, and neither of those is compiled into a
 SAMD51 build. A repo-wide "is it referenced anywhere?" test passes the bug
 this page is about.
 

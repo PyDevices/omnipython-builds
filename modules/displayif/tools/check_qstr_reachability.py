@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Refuse an MP_QSTR_ name that only exists when a usermod's INTERFACE define is set.
+"""Refuse an MP_QSTR_ name, or a root pointer, that only exists when a usermod's INTERFACE define is set.
 
 The rule this enforces, and why, is docs/qstrs-and-usermod-defines.md. In one
 line: MicroPython's CMake QSTR pass builds its preprocessor flags from the
@@ -14,12 +14,16 @@ therefore never collected, and the port fails with::
 
     error: 'MP_QSTR_register_lvgl_decoder' undeclared
 
+or, for an ``MP_REGISTER_ROOT_POINTER`` the pass never sees::
+
+    error: 'mp_state_vm_t' has no member named 'displayif_rgbmatrix_live'
+
 while the same source builds on unix, where the Makefile ports fold
 ``CFLAGS_USERMOD`` into ``CFLAGS`` and the QSTR pass reads ``CFLAGS``.
 
 What this script does: reads every ``micropython.cmake`` here for the macros
 this repo hands out as INTERFACE defines, then walks ``src/`` tracking the
-preprocessor conditional stack, and reports an ``MP_QSTR_*`` that appears only
+preprocessor conditional stack, and reports an ``MP_QSTR_*`` or a root pointer that appears only
 inside a branch taken when one of those macros is set.
 
 A name is not reported when it *also* appears unguarded **in the same file** --
@@ -27,9 +31,8 @@ the QSTR pass collects it from there and the guarded reference rides along -- or
 when it is in `CORE_POOL` below.
 
 Same file, not same repo, and the difference is the whole check. Every name in
-``src/ports/samd/mod_i80bus.c`` is also referenced by the esp32 backend and by
-``src/ports/common/notimpl/mod_i80bus.c``, and none of those is compiled into a
-SAMD51 build -- so a repo-wide "is it referenced anywhere" test passes the bug
+``src/ports/samd/mod_i80bus.c`` is also referenced by the esp32 and rp2 backends,
+and neither is compiled into a SAMD51 build -- so a repo-wide "is it referenced anywhere" test passes the bug
 this script exists to catch. It was written that way first, and it did.
 
 Limits worth knowing. It reads text, not semantics: it does not evaluate
@@ -56,7 +59,9 @@ REPO = Path(__file__).resolve().parents[1]
 #: Empty since jpegio (which needed ``__init__``) moved to omnipython-builds.
 CORE_POOL = frozenset()
 
-QSTR = re.compile(r"MP_QSTR_(\w+)")
+#: A qstr, or a root pointer's registration: the same pass collects both, and a
+#: missed one fails as "'mp_state_vm_t' has no member named ...".
+NAME = re.compile(r"(MP_QSTR_\w+|MP_REGISTER_ROOT_POINTER\([^;]*?\w+\))")
 IFACE_BLOCK = re.compile(
     r"target_compile_definitions\s*\([^)]*?\bINTERFACE\b(?P<body>[^)]*)\)",
     re.IGNORECASE | re.DOTALL,
@@ -70,7 +75,7 @@ def interface_macros(root: Path) -> set[str]:
     for cmake in sorted(root.rglob("micropython.cmake")):
         text = cmake.read_text(errors="replace")
         for block in IFACE_BLOCK.finditer(text):
-            # Drop quoted values first: a stub message is a sentence, and every
+            # Drop quoted values first: a message is a sentence, and every
             # word in it would otherwise read as a macro name.
             body = re.sub(r'"[^"]*"', "", block.group("body"))
             for line in body.splitlines():
@@ -148,14 +153,14 @@ def scan(root: Path, macros: set[str]) -> tuple[dict[str, list[str]], int]:
                         stack.pop()
                     continue
             at_risk = any(stack)
-            for name in QSTR.findall(line):
+            for name in NAME.findall(line):
                 if at_risk:
                     guarded.setdefault(name, []).append(f"{_where(path)}:{lineno}")
                 else:
                     unguarded.add(name)
         seen += len(guarded)
         for name, places in guarded.items():
-            if name not in unguarded and name not in CORE_POOL:
+            if name not in unguarded and name.removeprefix("MP_QSTR_") not in CORE_POOL:
                 unreachable.setdefault(name, []).extend(places)
     return unreachable, seen
 
@@ -178,16 +183,17 @@ def main() -> int:
 
     bad, seen = scan(Path(args.root), macros)
     if not bad:
-        print(f"qstr reachability: OK ({len(macros)} INTERFACE defines, "
+        print(f"qstr and root pointer reachability: OK ({len(macros)} INTERFACE defines, "
               f"{seen} guarded references, all reachable)")
         return 0
 
-    print("A qstr is referenced only where an INTERFACE define is set, so the "
-          "CMake QSTR pass will not collect it and the port build will fail "
-          "with 'MP_QSTR_<name>' undeclared.")
+    print("A qstr or a root pointer is named only where an INTERFACE define is "
+          "set, so the CMake QSTR pass will not collect it and the port build "
+          "will fail with 'MP_QSTR_<name>' undeclared, or 'mp_state_vm_t' has "
+          "no member named '<root pointer>'.")
     print("See docs/qstrs-and-usermod-defines.md.\n")
     for name, places in sorted(bad.items()):
-        print(f"  MP_QSTR_{name}")
+        print(f"  {name}")
         for place in places:
             print(f"      {place}")
     return 1

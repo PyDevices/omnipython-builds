@@ -27,9 +27,9 @@ panel bus, framebuffer, DSI, RGB matrix, or SDL2 window
 ```
 
 Python does not import a wrapper package from this repository. Native modules
-register directly in firmware, so a board config that raises
-`NotImplementedError` normally indicates firmware missing its required
-displayif backend.
+register directly in firmware, and only on a chip that has the hardware. A
+board config that raises `NotImplementedError` is telling you its module isn't
+in this firmware.
 
 ## Choose the supported path
 

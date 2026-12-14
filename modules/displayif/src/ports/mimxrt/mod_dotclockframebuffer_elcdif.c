@@ -5,7 +5,8 @@
 // Constructor pin arguments are validated against the EVK LCDIF pad routing
 // (BOARD_InitLCDPins / RK043 shield). IOMUX is applied from mimxrt1060_lcd_pins.c
 // and is not configurable for arbitrary pins.
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The framebuffer in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 #include <stdlib.h>
@@ -18,7 +19,6 @@
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
-#include "displayif/soft_reset.h"
 #include "displayif_mimxrt.h"
 #include "pin.h"
 
@@ -50,37 +50,33 @@ typedef struct _dotclockframebuffer_obj_t {
     bool deinited;
 } dotclockframebuffer_obj_t;
 
-static bool s_elcdif_live;
-static bool s_soft_reset_registered;
+// The one framebuffer the eLCDIF scans out. It stays reachable until deinit(), a
+// new framebuffer or the sweep at soft reset, so it is never collected while the
+// controller reads it.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_dotclockframebuffer_live);
 
 static const mp_obj_type_t dotclockframebuffer_type;
 
-static void dcfb_host_teardown(void) {
-    if (s_elcdif_live) {
-        ELCDIF_RgbModeStop(LCDIF);
-        ELCDIF_Deinit(LCDIF);
-        s_elcdif_live = false;
-    }
-}
-
-static void dcfb_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(dcfb_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void dotclockframebuffer_deinit_internal(dotclockframebuffer_obj_t *self) {
     if (self->deinited) {
         return;
     }
-    dcfb_host_teardown();
+    self->deinited = true;
+    if (self->elcdif_ready) {
+        ELCDIF_RgbModeStop(LCDIF);
+        ELCDIF_Deinit(LCDIF);
+        self->elcdif_ready = false;
+    }
+    // After the controller stops reading it.
     if (self->buf != NULL) {
         m_free(self->buf);
         self->buf = NULL;
     }
-    self->elcdif_ready = false;
-    self->deinited = true;
+    if (MP_STATE_VM(displayif_dotclockframebuffer_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_dotclockframebuffer_live) = MP_OBJ_NULL;
+    }
 }
 
 static uint32_t dotclockframebuffer_build_polarity(bool hsync_idle_low, bool vsync_idle_low,
@@ -229,7 +225,6 @@ static void dotclockframebuffer_init_elcdif(dotclockframebuffer_obj_t *self) {
     ELCDIF_RgbModeInit(LCDIF, &config);
     ELCDIF_RgbModeStart(LCDIF);
     self->elcdif_ready = true;
-    s_elcdif_live = true;
 }
 
 static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
@@ -297,10 +292,14 @@ static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_arg
     (void)vals[ARG_overscan_left];
     (void)vals[ARG_pclk_idle_high];
 
-    dcfb_host_teardown();
-    dcfb_ensure_soft_reset_registered();
+    // A new framebuffer replaces the one in use.
+    if (MP_STATE_VM(displayif_dotclockframebuffer_live) != MP_OBJ_NULL) {
+        dotclockframebuffer_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_dotclockframebuffer_live)));
+    }
 
-    dotclockframebuffer_obj_t *self = mp_obj_malloc(dotclockframebuffer_obj_t, type);
+    dotclockframebuffer_obj_t *self = mp_obj_malloc_with_finaliser(dotclockframebuffer_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    MP_STATE_VM(displayif_dotclockframebuffer_live) = MP_OBJ_FROM_PTR(self);
     self->width = vals[ARG_width].u_int;
     self->height = vals[ARG_height].u_int;
     self->row_stride = self->width * sizeof(uint16_t);
@@ -323,8 +322,6 @@ static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_arg
         vals[ARG_vsync_idle_low].u_bool,
         vals[ARG_de_idle_high].u_bool,
         vals[ARG_pclk_active_high].u_bool);
-    self->elcdif_ready = false;
-    self->deinited = false;
 
     dotclockframebuffer_init_elcdif(self);
     return MP_OBJ_FROM_PTR(self);
