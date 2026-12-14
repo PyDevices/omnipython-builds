@@ -19,6 +19,13 @@
 
 #include "pngio_core.h"
 
+#ifndef PNGIO_LVGL_DECODER
+#define PNGIO_LVGL_DECODER 0
+#endif
+#if PNGIO_LVGL_DECODER
+#include "lvgl_decoder.h"
+#endif
+
 #if MICROPY_PY_DEFLATE
 #include "lib/uzlib/uzlib.h"
 #ifdef TINF_DATA_ERROR
@@ -381,6 +388,55 @@ MP_DEFINE_CONST_OBJ_TYPE(
     );
 #endif
 
+// --- LVGL image decoder ------------------------------------------------------
+//
+// register_lvgl_decoder() and lvgl_decoders() are module attributes on EVERY
+// build; only the decoder itself (lvgl_decoder.c) is conditional. See jpegio's
+// README.md: the API stays uniform, and CMake ports collect QSTRs without
+// usermod INTERFACE defines.
+
+static mp_obj_t pngio_register_lvgl_decoder(void) {
+    #if PNGIO_LVGL_DECODER
+    if (pngio_lvgl_decoder_registered()) {
+        return mp_const_false;
+    }
+    if (!pngio_lvgl_decoder_register()) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("register_lvgl_decoder() needs an initialised LVGL: lv.init() first"));
+    }
+    return mp_const_true;
+    #else
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("pngio was built without its LVGL decoder: lvgl was not in the build (name both modules, or rebuild with PNGIO_LVGL=1)"));
+    return mp_const_none;   // a native module's raise isn't marked noreturn
+    #endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(pngio_register_lvgl_decoder_obj, pngio_register_lvgl_decoder);
+
+static mp_obj_t pngio_lvgl_decoders(void) {
+    #if PNGIO_LVGL_DECODER
+    size_t n = 0;
+    while (pngio_lvgl_decoder_name_at(n) != NULL) {
+        n++;
+    }
+    mp_obj_tuple_t *names = MP_OBJ_TO_PTR(mp_obj_new_tuple(n, NULL));
+    for (size_t i = 0; i < n; i++) {
+        const char *name = pngio_lvgl_decoder_name_at(i);
+        names->items[i] = mp_obj_new_str(name, strlen(name));
+    }
+    return MP_OBJ_FROM_PTR(names);
+    #else
+    return mp_obj_new_tuple(0, NULL);
+    #endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(pngio_lvgl_decoders_obj, pngio_lvgl_decoders);
+
+#if PNGIO_LVGL_DECODER
+static mp_obj_t pngio___init__(void) {
+    pngio_lvgl_decoder_register();      // no-op (false) until lv.init() has run
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(pngio___init___obj, pngio___init__);
+#endif
+
 // pngio.__revision__: which pngio this firmware was built from. The build
 // passes PNGIO_REVISION (git describe) as a compile definition; a build with no
 // git says "unknown" rather than guessing.
@@ -399,6 +455,11 @@ static const mp_rom_map_elem_t pngio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_GS8), MP_ROM_INT(PNGIO_GS8) },
     { MP_ROM_QSTR(MP_QSTR_RGB888), MP_ROM_INT(PNGIO_RGB888) },
     { MP_ROM_QSTR(MP_QSTR_MONO_HLSB), MP_ROM_INT(PNGIO_MONO_HLSB) },
+    #if PNGIO_LVGL_DECODER
+    { MP_ROM_QSTR(MP_QSTR___init__), MP_ROM_PTR(&pngio___init___obj) },
+    #endif
+    { MP_ROM_QSTR(MP_QSTR_register_lvgl_decoder), MP_ROM_PTR(&pngio_register_lvgl_decoder_obj) },
+    { MP_ROM_QSTR(MP_QSTR_lvgl_decoders), MP_ROM_PTR(&pngio_lvgl_decoders_obj) },
 };
 static MP_DEFINE_CONST_DICT(pngio_module_globals, pngio_module_globals_table);
 

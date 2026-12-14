@@ -53,8 +53,10 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
 typedef struct {
     uint32_t width, height;
     uint8_t depth, ctype, interlace;
-    uint16_t npalette;
+    uint16_t npalette, ntrans;
     uint8_t palette[256 * 3];
+    uint8_t trans[256];     // palette alpha (ctype 3), or 2/6-byte colour key (ctype 0/2)
+    bool has_alpha;         // ctype 4/6, or a valid tRNS chunk before IDAT
     int bpp;                // bytes per complete pixel, at least 1 (for the filters)
     size_t rowbytes;        // bytes of one scanline, without its filter byte
 } pngio_info_t;
@@ -63,6 +65,15 @@ typedef struct {
 // (8-bit gray, RGB, palette, gray+alpha, RGBA; 1/2/4-bit gray and palette;
 // not interlaced), else why not.
 const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info);
+
+// The same for the LVGL decoder, which also takes Adam7 interlace and tRNS, and
+// refuses a bad chunk CRC. It reads up to the first IDAT, so `png` can be the
+// start of a file: it returns pngio_truncated itself when it needs more.
+extern const char pngio_truncated[];
+const char *pngio_parse_lvgl(const uint8_t *png, size_t len, pngio_info_t *info);
+
+// Whether a chunk's CRC matches, given its body and length.
+bool pngio_chunk_crc_ok(const uint8_t *body, size_t len);
 
 // Walk the IDAT chunks: *pos starts at 0; true with the next chunk's payload,
 // false after the last.
@@ -74,5 +85,9 @@ const char *pngio_unfilter(uint8_t ftype, uint8_t *row, const uint8_t *prev, siz
 
 // One unfiltered row to native-order RGB565 (alpha is dropped).
 void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *dst, uint32_t w);
+
+// One unfiltered row to LVGL's B, G, R (3 bytes/px) or B, G, R, A (4 bytes/px).
+void pngio_row_to_bgr888(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w);
+void pngio_row_to_bgra8888(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w);
 
 #endif

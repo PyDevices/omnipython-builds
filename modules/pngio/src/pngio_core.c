@@ -397,7 +397,17 @@ const char *pngio_encode(const uint8_t *src, uint32_t w, uint32_t h, uint32_t st
 
 // --- PNG decode --------------------------------------------------------------
 
-const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info) {
+bool pngio_chunk_crc_ok(const uint8_t *body, size_t len) {
+    return crc32_update(0, body - 4, len + 4) == get_be32(body + len);
+}
+
+const char pngio_truncated[] = "PNG is truncated";
+
+// `lvgl` accepts what LVGL's decoder handles and PngDecoder doesn't (Adam7,
+// transparency), and checks what LodePNG checked: chunk CRCs, tRNS and unknown
+// critical chunks. It stops at the IDAT header, so a file's first few bytes
+// are enough for it.
+static const char *parse_png_header(const uint8_t *png, size_t len, pngio_info_t *info, bool lvgl) {
     static const uint8_t sig[8] = { 137, 'P', 'N', 'G', 13, 10, 26, 10 };
     memset(info, 0, sizeof(*info));
     if (len < 8 + 25 || memcmp(png, sig, 8) != 0) {
@@ -418,8 +428,8 @@ const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info) {
     if (h[10] != 0 || h[11] != 0) {
         return "PNG uses an unknown compression or filter method";
     }
-    if (info->interlace) {
-        return "interlaced PNG isn't supported";
+    if (info->interlace > (lvgl ? 1u : 0u)) {
+        return info->interlace == 1 ? "interlaced PNG isn't supported" : "PNG uses an unknown interlace method";
     }
     int channels;
     switch (info->ctype) {
@@ -437,29 +447,72 @@ const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info) {
     }
     info->bpp = info->depth == 8 ? channels : 1;
     info->rowbytes = ((size_t)info->width * channels * info->depth + 7) / 8;
-    // PLTE, if any, before the first IDAT
+    info->has_alpha = (info->ctype == 4 || info->ctype == 6);
+    if (lvgl) {
+        crc_init();
+    }
+    // PLTE and tRNS, if any, before the first IDAT
     size_t pos = 8;
+    bool at_data = false;
     while (pos + 12 <= len) {
         const uint32_t clen = get_be32(png + pos);
         const uint8_t *type = png + pos + 4;
-        if (pos + 12 + clen > len) {
-            return "PNG is truncated";
+        at_data = memcmp(type, "IDAT", 4) == 0 || memcmp(type, "IEND", 4) == 0;
+        if (lvgl && at_data) {
+            break;
         }
-        if (memcmp(type, "PLTE", 4) == 0) {
+        if (clen > 0x7FFFFFFFu || pos + 12 + clen > len) {
+            return pngio_truncated;
+        }
+        if (at_data) {
+            break;
+        }
+        const uint8_t *body = png + pos + 8;
+        const bool is_ihdr = memcmp(type, "IHDR", 4) == 0;
+        const bool is_plte = memcmp(type, "PLTE", 4) == 0;
+        const bool is_trns = memcmp(type, "tRNS", 4) == 0;
+        if (lvgl) {
+            if ((is_ihdr || is_plte || is_trns) && !pngio_chunk_crc_ok(body, clen)) {
+                return "PNG chunk CRC mismatch";
+            }
+            if ((type[0] & 0x20) == 0 && !is_ihdr && !is_plte) {
+                return "PNG has an unknown critical chunk";
+            }
+        }
+        if (is_plte) {
             if (clen % 3 || clen > 768) {
                 return "PNG has a bad palette";
             }
             info->npalette = (uint16_t)(clen / 3);
-            memcpy(info->palette, png + pos + 8, clen);
-        } else if (memcmp(type, "IDAT", 4) == 0 || memcmp(type, "IEND", 4) == 0) {
-            break;
+            memcpy(info->palette, body, clen);
+        } else if (is_trns && lvgl) {
+            const bool ok = info->ctype == 3 ? info->npalette != 0 && clen <= info->npalette
+                : info->ctype == 0 ? clen == 2
+                : info->ctype == 2 && clen == 6;
+            if (!ok) {
+                return "PNG has a bad tRNS chunk";
+            }
+            info->ntrans = (uint16_t)clen;
+            memcpy(info->trans, body, clen);
+            info->has_alpha = true;
         }
         pos += 12 + clen;
+    }
+    if (lvgl && !at_data) {
+        return pngio_truncated;
     }
     if (info->ctype == 3 && info->npalette == 0) {
         return "palette PNG has no PLTE";
     }
     return NULL;
+}
+
+const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info) {
+    return parse_png_header(png, len, info, false);
+}
+
+const char *pngio_parse_lvgl(const uint8_t *png, size_t len, pngio_info_t *info) {
+    return parse_png_header(png, len, info, true);
 }
 
 bool pngio_next_idat(const uint8_t *png, size_t len, size_t *pos, const uint8_t **data, size_t *dlen) {
@@ -521,6 +574,57 @@ static uint16_t to565(unsigned r, unsigned g, unsigned b) {
     return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
+static unsigned sample_low(const uint8_t *row, uint32_t x, int d) {
+    const unsigned per = 8 / d, shift = 8 - d - (x % per) * d;
+    return (row[x / per] >> shift) & ((1u << d) - 1);
+}
+
+static void pixel_rgba(const pngio_info_t *info, const uint8_t *row, uint32_t x,
+    unsigned *r, unsigned *g, unsigned *b, unsigned *a) {
+    const int d = info->depth;
+    *a = 255;
+    switch (info->ctype) {
+        case 2:
+            *r = row[3 * x], *g = row[3 * x + 1], *b = row[3 * x + 2];
+            if (info->ntrans == 6) {
+                const unsigned kr = ((unsigned)info->trans[0] << 8) | info->trans[1];
+                const unsigned kg = ((unsigned)info->trans[2] << 8) | info->trans[3];
+                const unsigned kb = ((unsigned)info->trans[4] << 8) | info->trans[5];
+                if (*r == kr && *g == kg && *b == kb) {
+                    *a = 0;
+                }
+            }
+            break;
+        case 6:
+            *r = row[4 * x], *g = row[4 * x + 1], *b = row[4 * x + 2], *a = row[4 * x + 3];
+            break;
+        case 4:
+            *r = *g = *b = row[2 * x];
+            *a = row[2 * x + 1];
+            break;
+        default: {      // grey or palette, at 1, 2, 4 or 8 bits
+            const unsigned v = d == 8 ? row[x] : sample_low(row, x, d);
+            if (info->ctype == 3) {
+                if (v < info->npalette) {
+                    *r = info->palette[3 * v], *g = info->palette[3 * v + 1], *b = info->palette[3 * v + 2];
+                    if (v < info->ntrans) {
+                        *a = info->trans[v];
+                    }
+                } else {
+                    *r = *g = *b = 0;
+                }
+            } else {
+                if (info->ntrans == 2 && v == (((unsigned)info->trans[0] << 8) | info->trans[1])) {
+                    *a = 0;
+                }
+                const unsigned g8 = d == 8 ? v : d == 4 ? v * 17 : d == 2 ? v * 85 : v * 255;
+                *r = *g = *b = g8;
+            }
+            break;
+        }
+    }
+}
+
 void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *dst, uint32_t w) {
     const int d = info->depth;
     for (uint32_t x = 0; x < w; x++) {
@@ -557,5 +661,26 @@ void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *ds
             }
         }
         dst[x] = to565(r, g, b);
+    }
+}
+
+void pngio_row_to_bgr888(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w) {
+    for (uint32_t x = 0; x < w; x++, dst += 3) {
+        unsigned r, g, b, a;
+        pixel_rgba(info, row, x, &r, &g, &b, &a);
+        dst[0] = (uint8_t)b;
+        dst[1] = (uint8_t)g;
+        dst[2] = (uint8_t)r;
+    }
+}
+
+void pngio_row_to_bgra8888(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w) {
+    for (uint32_t x = 0; x < w; x++, dst += 4) {
+        unsigned r, g, b, a;
+        pixel_rgba(info, row, x, &r, &g, &b, &a);
+        dst[0] = (uint8_t)b;
+        dst[1] = (uint8_t)g;
+        dst[2] = (uint8_t)r;
+        dst[3] = (uint8_t)a;
     }
 }
