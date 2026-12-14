@@ -312,7 +312,7 @@
    "sha256": "8beec39abc646491f07b52aa3b6d41f59b5c2b73bc478c2b74f13b12339ecffd"
   },
   "0105-micropython-webassembly-yield-and-interrupt-under-asyncify.patch": {
-   "sha256": "190fd785470de0d96ba96f198164b7a1dcb2eeb5ce6ae492cda2049c241f7fb6"
+   "sha256": "93bf5b7bd2d7acbda6acaf4f2b233d55943a2ef1930756c3dffa91520c0e36f7"
   }
  },
  "tinyusb_patches": {

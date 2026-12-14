@@ -11,6 +11,7 @@ mergeInto(LibraryManager.library, {
         animation: 0,
         timers: new Map(),
         firedTimers: [],
+        flushingTimers: false,
         timerFirings: [],
         timerDeliveries: [],
         audioContext: null,
@@ -451,7 +452,9 @@ mergeInto(LibraryManager.library, {
                 Module._omnipython_timer_dispatch(id);
                 state.timerDeliveries.push({id, at:performance.now()});
                 if (state.timerDeliveries.length > 512) state.timerDeliveries.shift();
-            } else if (state.firedTimers.length < 256) {
+            } else if (!state.firedTimers.includes(id)) {
+                // Like a board's soft timer, one that is already waiting doesn't
+                // queue a second firing.
                 state.firedTimers.push(id);
             }
             if (!periodic) state.timers.delete(id);
@@ -476,6 +479,23 @@ mergeInto(LibraryManager.library, {
     },
     omnipython_timer_queued__deps: ['$omnipython_state'],
     omnipython_timer_queued: () => omnipython_state.firedTimers.length,
+    // Firings left over when a program or an idle callback ended: the page
+    // delivers them, one for each turn of its event loop. If Python is
+    // suspended by then, its next sleep or its end delivers them instead.
+    omnipython_timer_flush_later__deps: ['$omnipython_state'],
+    omnipython_timer_flush_later: () => {
+        const state = omnipython_state;
+        if (state.flushingTimers) return;
+        state.flushingTimers = true;
+        setTimeout(() => {
+            state.flushingTimers = false;
+            if (!state.firedTimers.length || Asyncify.currData) return;
+            const id = state.firedTimers.shift();
+            Module._omnipython_timer_dispatch(id);
+            state.timerDeliveries.push({id, at:performance.now()});
+            if (state.timerDeliveries.length > 512) state.timerDeliveries.shift();
+        }, 0);
+    },
 
     // Plays the page's sound on the chosen speaker, where the browser can.
     $omnipython_route_out__deps: ['$omnipython_state'],

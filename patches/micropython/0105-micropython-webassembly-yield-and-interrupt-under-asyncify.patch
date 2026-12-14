@@ -29,20 +29,27 @@ suspension gate is still open before returning to JS, so host events
 queued during a sleep or a VM-hook yield are delivered without running
 callbacks mid-bytecode and can still suspend if needed.
 
+A Ctrl-C raised in a host-event callback is marked pending again for the
+program it interrupted, as the scheduler does for its own callbacks, so
+sched_kbd_raised is shared with the port.  An async entry point that is
+about to return drops one its last callbacks leave, since the program it
+was meant for has ended.
+
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
  ports/webassembly/library.h      |   2 +
- ports/webassembly/library.js     |  75 +++++++++++++++++++++
- ports/webassembly/main.c         | 111 +++++++++++++++++++++++--------
- ports/webassembly/mpconfigport.h |  17 ++++-
- ports/webassembly/mphalport.c    |  20 ++++++
+ ports/webassembly/library.js     |  75 ++++++++++++++++++++++++
+ ports/webassembly/main.c         | 121 ++++++++++++++++++++++++++++++---------
+ ports/webassembly/mpconfigport.h |  17 +++++-
+ ports/webassembly/mphalport.c    |  20 +++++++
  ports/webassembly/objpyproxy.js  |   1 +
- ports/webassembly/proxy_c.c      |  18 +++--
- ports/webassembly/proxy_c.h      |   4 +-
- 8 files changed, 212 insertions(+), 36 deletions(-)
+ ports/webassembly/proxy_c.c      |  18 ++++--
+ ports/webassembly/proxy_c.h      |   5 +-
+ py/scheduler.c                   |   5 +-
+ 9 files changed, 226 insertions(+), 38 deletions(-)
 
 diff --git a/ports/webassembly/library.h b/ports/webassembly/library.h
-index 13f3d11..80d9bf8 100644
+index 13f3d11f4..80d9bf8a9 100644
 --- a/ports/webassembly/library.h
 +++ b/ports/webassembly/library.h
 @@ -30,5 +30,7 @@ extern void mp_js_write(const char *str, mp_uint_t len);
@@ -54,7 +61,7 @@ index 13f3d11..80d9bf8 100644
  extern double mp_js_time_ms(void);
  extern uint32_t mp_js_random_u32(void);
 diff --git a/ports/webassembly/library.js b/ports/webassembly/library.js
-index ebac047..f800faf 100644
+index ebac04714..f800fafe7 100644
 --- a/ports/webassembly/library.js
 +++ b/ports/webassembly/library.js
 @@ -73,6 +73,81 @@ mergeInto(LibraryManager.library, {
@@ -140,7 +147,7 @@ index ebac047..f800faf 100644
      mp_js_random_u32__postset:
          "if (globalThis.crypto === undefined) { globalThis.crypto = require('crypto'); }",
 diff --git a/ports/webassembly/main.c b/ports/webassembly/main.c
-index 3af9712..5dfe726 100644
+index 3af97125d..9e82ecf9b 100644
 --- a/ports/webassembly/main.c
 +++ b/ports/webassembly/main.c
 @@ -49,7 +49,7 @@
@@ -249,11 +256,21 @@ index 3af9712..5dfe726 100644
      return prev;
  }
  
-@@ -133,7 +152,26 @@ void mp_js_allow_suspend_end(bool prev) {
+@@ -133,7 +152,36 @@ void mp_js_allow_suspend_end(bool prev) {
      is_outer_call_promising = prev;
  }
  
 -#endif // MICROPY_JSPI
++// Run the host events still waiting when an async entry point is about to
++// return.  The program has ended, so a Ctrl-C that stops one of their
++// callbacks has nothing more to stop and must not reach the next program.
++void mp_js_exit_events(void) {
++    MICROPY_INTERNAL_EVENT_HOOK;
++    if (MP_STATE_THREAD(mp_pending_exception) == MP_OBJ_FROM_PTR(&MP_STATE_VM(mp_kbd_exception))) {
++        MP_STATE_THREAD(mp_pending_exception) = MP_OBJ_NULL;
++    }
++}
++
 +#endif // MICROPY_CAN_SUSPEND
 +
 +#if MICROPY_VARIANT_ENABLE_JS_HOOK
@@ -277,7 +294,7 @@ index 3af9712..5dfe726 100644
  
  void mp_js_init(int pystack_size, int heap_size) {
      mp_cstack_init_with_sp_here(CSTACK_SIZE);
-@@ -158,6 +196,10 @@ void mp_js_init(int pystack_size, int heap_size) {
+@@ -158,6 +206,10 @@ void mp_js_init(int pystack_size, int heap_size) {
  
      mp_init();
      repl_started = false;
@@ -288,13 +305,13 @@ index 3af9712..5dfe726 100644
      #if MICROPY_PY_OS_DUPTERM
      for (size_t i = 0; i < MICROPY_PY_OS_DUPTERM; ++i) {
          MP_STATE_VM(dupterm_objs[i]) = MP_OBJ_NULL;
-@@ -242,10 +284,20 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
+@@ -242,10 +294,20 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
          mp_obj_t module_fun = mp_compile(&parse_tree, source_name, false);
          mp_obj_t ret = mp_call_function_0(module_fun);
          nlr_pop();
 +        #if MICROPY_CAN_SUSPEND
 +        if (is_outer_call_promising && external_call_depth == 1) {
-+            MICROPY_INTERNAL_EVENT_HOOK;
++            mp_js_exit_events();
 +        }
 +        #endif
          proxy_convert_mp_to_js_obj_cside(ret, out);
@@ -303,13 +320,13 @@ index 3af9712..5dfe726 100644
          // uncaught exception
 +        #if MICROPY_CAN_SUSPEND
 +        if (is_outer_call_promising && external_call_depth == 1) {
-+            MICROPY_INTERNAL_EVENT_HOOK;
++            mp_js_exit_events();
 +        }
 +        #endif
          proxy_convert_mp_to_js_exc_cside(nlr.ret_val, out);
          external_call_depth_dec(nlr.ret_val);
      }
-@@ -253,14 +305,14 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
+@@ -253,14 +315,14 @@ void mp_js_do_exec(const char *src, size_t len, uint32_t *out) {
  
  void mp_js_do_exec_async(const char *src, size_t len, uint32_t *out) {
      mp_compile_allow_top_level_await = true;
@@ -329,7 +346,7 @@ index 3af9712..5dfe726 100644
      mp_js_allow_suspend_end(prev);
      #endif
      mp_compile_allow_top_level_await = false;
-@@ -322,11 +374,14 @@ int mp_js_repl_process_char(int c) {
+@@ -322,11 +384,14 @@ int mp_js_repl_process_char(int c) {
  // jsffi.run_sync().  Its ccall then returns a promise.
  int mp_js_repl_process_char_async(int c) {
      external_call_depth_inc();
@@ -341,13 +358,13 @@ index 3af9712..5dfe726 100644
 -    #if MICROPY_JSPI
 +    #if MICROPY_CAN_SUSPEND
 +    if (!prev && external_call_depth == 1 && !(ret & PYEXEC_FORCED_EXIT)) {
-+        MICROPY_INTERNAL_EVENT_HOOK;
++        mp_js_exit_events();
 +    }
      mp_js_allow_suspend_end(prev);
      #endif
      external_call_depth_dec(MP_OBJ_NULL);
 diff --git a/ports/webassembly/mpconfigport.h b/ports/webassembly/mpconfigport.h
-index 5bb5d6a..11b5f72 100644
+index 5bb5d6a61..11b5f729a 100644
 --- a/ports/webassembly/mpconfigport.h
 +++ b/ports/webassembly/mpconfigport.h
 @@ -40,6 +40,14 @@
@@ -386,7 +403,7 @@ index 5bb5d6a..11b5f72 100644
  #define MICROPY_VM_HOOK_LOOP MICROPY_VM_HOOK_POLL
  #define MICROPY_VM_HOOK_RETURN MICROPY_VM_HOOK_POLL
 diff --git a/ports/webassembly/mphalport.c b/ports/webassembly/mphalport.c
-index 43ac41d..1011d60 100644
+index 43ac41d84..1011d6088 100644
 --- a/ports/webassembly/mphalport.c
 +++ b/ports/webassembly/mphalport.c
 @@ -26,7 +26,9 @@
@@ -433,7 +450,7 @@ index 43ac41d..1011d60 100644
  }
  
 diff --git a/ports/webassembly/objpyproxy.js b/ports/webassembly/objpyproxy.js
-index 56ae858..db98ab6 100644
+index 56ae85857..db98ab692 100644
 --- a/ports/webassembly/objpyproxy.js
 +++ b/ports/webassembly/objpyproxy.js
 @@ -255,6 +255,7 @@ class PyProxyThenable {
@@ -445,7 +462,7 @@ index 56ae858..db98ab6 100644
              return proxy_convert_mp_to_js_obj_jsside_with_free(values);
          } catch (error) {
 diff --git a/ports/webassembly/proxy_c.c b/ports/webassembly/proxy_c.c
-index eaf30cb..e0908c0 100644
+index eaf30cb2c..01d2fd69f 100644
 --- a/ports/webassembly/proxy_c.c
 +++ b/ports/webassembly/proxy_c.c
 @@ -29,6 +29,7 @@
@@ -471,7 +488,7 @@ index eaf30cb..e0908c0 100644
          nlr_pop();
 +        #if MICROPY_CAN_SUSPEND
 +        if (!prev && mp_js_can_suspend()) {
-+            MICROPY_INTERNAL_EVENT_HOOK;
++            mp_js_exit_events();
 +        }
 +        mp_js_allow_suspend_end(prev);
 +        #endif
@@ -481,7 +498,7 @@ index eaf30cb..e0908c0 100644
          // uncaught exception
 +        #if MICROPY_CAN_SUSPEND
 +        if (!prev && mp_js_can_suspend()) {
-+            MICROPY_INTERNAL_EVENT_HOOK;
++            mp_js_exit_events();
 +        }
 +        mp_js_allow_suspend_end(prev);
 +        #endif
@@ -493,10 +510,10 @@ index eaf30cb..e0908c0 100644
 -    #endif
  }
 diff --git a/ports/webassembly/proxy_c.h b/ports/webassembly/proxy_c.h
-index a477e5f..798f277 100644
+index a477e5ff4..0db78ecb3 100644
 --- a/ports/webassembly/proxy_c.h
 +++ b/ports/webassembly/proxy_c.h
-@@ -47,8 +47,8 @@ extern const mp_obj_type_t mp_type_JsException;
+@@ -47,14 +47,15 @@ extern const mp_obj_type_t mp_type_JsException;
  void external_call_depth_inc(void);
  void external_call_depth_dec(mp_obj_t root_obj);
  
@@ -507,6 +524,29 @@ index a477e5f..798f277 100644
  bool mp_js_can_suspend(void);
  bool mp_js_suspension_active(void);
  void mp_js_suspension_begin(void);
+ void mp_js_suspension_end(void);
+ bool mp_js_allow_suspend_begin(void);
+ void mp_js_allow_suspend_end(bool prev);
++void mp_js_exit_events(void);
+ #endif
+ 
+ // Wrap a JsProxy of a JS Error into a raisable JsException instance.
+diff --git a/py/scheduler.c b/py/scheduler.c
+index 36cd6e5e8..b91e68440 100644
+--- a/py/scheduler.c
++++ b/py/scheduler.c
+@@ -46,8 +46,9 @@ void MICROPY_WRAP_MP_SCHED_EXCEPTION(mp_sched_exception)(mp_obj_t exc) {
+ 
+ #if MICROPY_KBD_EXCEPTION && MICROPY_ENABLE_SCHEDULER
+ // Set when mp_handle_pending() raises the Ctrl-C exception, so the scheduler can
+-// tell that one landed inside the Python callback it ran.
+-static bool sched_kbd_raised;
++// tell that one landed inside the Python callback it ran.  A port that calls
++// Python callbacks of its own between a program's statements uses it as well.
++bool sched_kbd_raised;
+ #endif
+ 
+ #if MICROPY_KBD_EXCEPTION
 -- 
 2.43.0
 

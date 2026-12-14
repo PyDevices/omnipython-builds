@@ -50,6 +50,9 @@ typedef struct {
 static omnipython_event_ring_t event_rings[OMNIPYTHON_MAX_DISPLAYS];
 static char event_ring_canvas_ids[OMNIPYTHON_MAX_DISPLAYS][64];
 static int timer_callback_ids[64];
+// py/scheduler.c's record that a Ctrl-C was raised in Python code.
+extern bool sched_kbd_raised;
+
 static bool hook_delivery_active = false;
 static bool idle_dispatch_active = false;
 MP_REGISTER_ROOT_POINTER(mp_obj_t wasm_timer_callbacks[64]);
@@ -63,6 +66,7 @@ extern void omnipython_timer_start(int, int, int);
 extern void omnipython_timer_cancel(int);
 extern int omnipython_timer_poll(void);
 extern int omnipython_timer_queued(void);
+extern void omnipython_timer_flush_later(void);
 extern int omnipython_audio_state(int);
 extern int omnipython_audio_write(uintptr_t, size_t, int, int, int, int, int);
 extern int omnipython_audio_read(uintptr_t, size_t, int, int, int, int, int);
@@ -353,6 +357,9 @@ EMSCRIPTEN_KEEPALIVE void omnipython_timer_dispatch(int id) {
     idle_dispatch_active = true;
     timer_deliver(id);
     idle_dispatch_active = false;
+    if (omnipython_timer_queued() > 0) {
+        omnipython_timer_flush_later();
+    }
     external_call_depth_dec(mp_const_none);
 }
 
@@ -375,39 +382,46 @@ static bool bridge_can_suspend(void) {
 
 // A timer that fires while Python is suspended in Asyncify (time.sleep,
 // sleep_ms, http_get, or a VM-hook yield) can't be called then, so the page
-// queues the firing. Sleeps, http_get and the end of an async entry deliver
-// the queue inside the async entry on the one stack, leaving call depth
-// unchanged so a queued callback may still suspend (sleep_ms, http_get,
-// time.sleep). The MICROPY_INTERNAL_EVENT_HOOK path refuses to re-enter while
-// a hook delivery is already running so a callback that calls time.sleep does
-// not nest itself; firings queued during its sleep are drained by the outer
-// loop, bounded across waves so a periodic timer faster than its callback's
-// sleep cannot starve the caller.
+// queues the firing, at most one for each timer. Sleeps, http_get and the end
+// of an async entry deliver the queue inside the async entry on the one stack,
+// leaving call depth unchanged so a queued callback may still suspend.
+//
+// One delivery calls each queued timer once. What its callbacks' own sleeps
+// queue waits for the next, so a periodic timer faster than its callback
+// can't starve the program. Returns false if a Ctrl-C stopped a callback. The
+// press was meant for the program the callback interrupted, so it is marked
+// pending again there, however the callback ended, as the scheduler does for
+// the callbacks it runs. The rest of the queue waits.
+static bool timer_deliver_batch(void) {
+    for (int count = omnipython_timer_queued(); count > 0; --count) {
+        int id = omnipython_timer_poll();
+        if (id < 0) {
+            break;
+        }
+        sched_kbd_raised = false;
+        timer_deliver(id);
+        if (sched_kbd_raised) {
+            sched_kbd_raised = false;
+            mp_sched_keyboard_interrupt();
+            return false;
+        }
+    }
+    return true;
+}
+
+// The MICROPY_INTERNAL_EVENT_HOOK path, which time.sleep and the end of an
+// async entry take. It refuses to re-enter, so a callback that calls
+// time.sleep does not nest itself. If the program has ended, nothing comes
+// later to deliver what is left, so the page does it.
 void omnipython_timer_deliver_queued(void) {
     if (hook_delivery_active) {
         return;
     }
     hook_delivery_active = true;
-    for (int wave = 0; wave < 4; ++wave) {
-        int count = omnipython_timer_queued();
-        if (count <= 0) {
-            break;
-        }
-        while (count-- > 0) {
-            int id = omnipython_timer_poll();
-            if (id < 0) {
-                break;
-            }
-            timer_deliver(id);
-        }
-    }
+    timer_deliver_batch();
     hook_delivery_active = false;
-}
-
-static void timer_deliver_queued(void) {
-    int id;
-    while ((id = omnipython_timer_poll()) >= 0) {
-        timer_deliver(id);
+    if (omnipython_timer_queued() > 0) {
+        omnipython_timer_flush_later();
     }
 }
 
@@ -429,7 +443,8 @@ static MP_DEFINE_CONST_FUN_OBJ_1(bridge_timer_cancel_obj, bridge_timer_cancel);
 // until None still works, and one that kept only its own id no longer loses
 // everyone else's firings.
 static mp_obj_t bridge_timer_poll(void) {
-    timer_deliver_queued();
+    timer_deliver_batch();
+    mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(bridge_timer_poll_obj, bridge_timer_poll);
@@ -500,7 +515,11 @@ static mp_obj_t bridge_http_get(mp_obj_t url_obj) {
         mp_sched_keyboard_interrupt();
         mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     }
-    timer_deliver_queued();
+    if (!timer_deliver_batch()) {
+        free((void *)data_ptr);
+        free((void *)final_url_ptr);
+        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+    }
     if (!data_ptr && status == 0) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("Fetch failed: %s"), url);
     }
@@ -545,7 +564,7 @@ static mp_obj_t bridge_sleep_ms(size_t n_args, const mp_obj_t *args) {
         mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     }
     if (deliver) {
-        timer_deliver_queued();
+        timer_deliver_batch();
     }
     mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
     return mp_const_none;

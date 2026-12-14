@@ -133,12 +133,34 @@ def periodic_sleeper():
     time.sleep_ms(25)
     active -= 1
 
+t0 = time.ticks_ms()
 _wasm_bridge.timer_start(13, 10, True, periodic_sleeper)
-time.sleep_ms(60)
+for _ in range(10):
+    time.sleep_ms(50)
 _wasm_bridge.timer_cancel(13)
-print("periodic 10ms with 25ms sleep:", {"runs": periodic_runs, "max_active": max_active, "active": active})
-assert periodic_runs >= 2, f"periodic sleeper did not run repeatedly: {periodic_runs}"
+elapsed = time.ticks_diff(time.ticks_ms(), t0)
+print("periodic 10ms with 25ms sleep:", {"runs": periodic_runs, "max_active": max_active, "active": active, "ms": elapsed})
+assert 5 <= periodic_runs <= 10, f"one run for each sleep at most: {periodic_runs}"
 assert max_active == 1 and active == 0, f"periodic sleeper overlapped itself: max_active={max_active}, active={active}"
+assert elapsed < 2000, f"a slow periodic callback starved the program: {elapsed} ms"
+`);
+
+// One-shots that come due inside another callback as the script ends are left
+// over from its last delivery. The page still calls each of them once.
+await mp.runPythonAsync(`
+left = []
+def starts_two():
+    _wasm_bridge.timer_start(16, 5, False, lambda: left.append(16))
+    _wasm_bridge.timer_start(17, 5, False, lambda: left.append(17))
+    time.sleep_ms(40)
+    left.append("slept")
+_wasm_bridge.timer_start(15, 5, False, starts_two)
+time.sleep_ms(20)
+`);
+await new Promise((resolve) => setTimeout(resolve, 150));
+await mp.runPythonAsync(`
+print("left over at the end:", left)
+assert left == ["slept", 16, 17], f"a left-over firing was lost or ran twice: {left}"
 `);
 
 // A timer that fires after the script has ended, as an app that lives on its

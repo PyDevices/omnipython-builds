@@ -349,6 +349,79 @@ print(fetch_exc, status, body)
         check("http_get saw KeyboardInterrupt (not OSError) and subsequent http_get succeeds",
             afterFetch.stdout.trim() === "KeyboardInterrupt 200 b'ok:/after-abort'" && afterFetch.stderr === "",
             `stdout=${afterFetch.stdout} stderr=${afterFetch.stderr}`);
+
+        // One press that lands while a timer's callback waits, inside the
+        // program's own sleep, stops the program and not just the callback,
+        // and nothing of it is left for the next program.
+        for (const [how, start, stop] of [
+            ["bridge timer", "_wasm_bridge.timer_start(32, 20, True, cb)", "_wasm_bridge.timer_cancel(32)"],
+            ["multimer", "tm = multimer.every(20, cb)", "tm.deinit()"],
+        ]) {
+            for (const [what, body] of [
+                ["sleeps", "time.sleep_ms(400)"],
+                ["fetches", `_wasm_bridge.http_get("${baseUrl}/slow")`],
+            ]) {
+                const pressed = startRaw(`
+import _wasm_bridge, multimer, time
+in_cb = False
+ran_on = False
+def cb(*a):
+    global in_cb
+    in_cb = True
+    print("IN-CALLBACK")
+    ${body}
+${start}
+try:
+    for _ in range(10):
+        time.sleep_ms(50)
+    ran_on = True
+finally:
+    ${stop}
+`);
+                while (!pressed.chunk().includes("IN-CALLBACK")) {
+                    await wait(5);
+                }
+                await wait(60);
+                const at = performance.now();
+                await mp.replProcessCharWithAsyncify(0x03);
+                await pressed.done;
+                const took = performance.now() - at;
+                const ended = parseRawResponse(pressed.chunk());
+                check(`one Ctrl-C while a ${how} callback ${what} stops the program`,
+                    ended !== null && ended.stderr.includes("KeyboardInterrupt") && took < 300,
+                    `took=${took.toFixed(1)}ms ${pressed.chunk()}`);
+                const next = await execRaw(`
+for _ in range(5):
+    time.sleep_ms(10)
+print(in_cb, ran_on)
+`);
+                check("the next program isn't stopped by that press",
+                    next.stdout.trim() === "True False" && next.stderr === "",
+                    `stdout=${next.stdout} stderr=${next.stderr}`);
+            }
+        }
+
+        // A press that stops a callback after the program has ended has no
+        // program to stop, so the next one runs.
+        await execRaw(`
+idle_ended = False
+def idle_cb():
+    global idle_ended
+    _wasm_bridge.sleep_ms(400)
+    idle_ended = True
+_wasm_bridge.timer_start(33, 20, False, idle_cb)
+`);
+        await wait(80);
+        await mp.replProcessCharWithAsyncify(0x03);
+        await wait(30);
+        const idle = await execRaw(`
+for _ in range(5):
+    time.sleep_ms(10)
+print(idle_ended)
+`);
+        check("Ctrl-C in an idle callback ends it and leaves the next program alone",
+            idle.stdout.trim() === "False" && idle.stderr === "",
+            `stdout=${idle.stdout} stderr=${idle.stderr}`);
     } finally {
         for (const t of slowTimers) {
             clearTimeout(t);
