@@ -2134,6 +2134,32 @@ class LocalSources(unittest.TestCase):
     def test_worktree_clones_every_pin_with_sources(self):
         self._check_build(self._workspace(), set())
 
+    def test_worktree_with_sources_keeps_library_siblings(self):
+        ws = self._workspace()
+        (ws / "instruments/lib/audioinstruments").mkdir(parents=True)
+        for siblings, want in ((True, [("audioinstruments", ws / "instruments")]), (False, [])):
+            library = build_mp.Library(build_mp.workspace(), siblings)
+            library.source = self.root
+            (self.root / "lib-lock.json").write_text(
+                '{"pinned": {"audioinstruments": {"repository": "PyDevices/instruments"}}}')
+            self.assertEqual(library.sibling_sources(), want)
+
+    def test_worktree_with_sources_links_a_toolchain(self):
+        ws = self._workspace()
+        deps = mock.patch.object(build_mp, "DEPS", build_mp.REPO / "deps")
+        version = mock.patch.object(build_mp, "dep_version", return_value="5.0")
+        with deps, version, (build_mp.REPO / "DEPENDENCIES.lock").open("a") as lock:
+            lock.write(f"emsdk {self.root.as_uri()}/absent/emsdk {A}  # tag 5.0\n")
+            lock.flush()
+            (ws / "emsdk").mkdir()
+            found, _ = self.quiet(build_mp.ensure_dep, "emsdk", build_mp.workspace())
+            self.assertEqual(found, ws / "emsdk")
+            # One in --sources is what the caller asked for.
+            (build_mp.DEPS / "emsdk").unlink()
+            (self.root / "src/emsdk").mkdir()
+            found, _ = self.quiet(build_mp.ensure_dep, "emsdk", build_mp.workspace())
+            self.assertEqual(found, self.root / "src/emsdk")
+
     def test_worktree_keeps_explicit_links(self):
         ws = self._workspace()
         build_mp.MP.symlink_to(ws / "micropython")

@@ -215,12 +215,17 @@ def workspace():
 
     From a worktree (.worktrees/NAME) the siblings hang off the main checkout,
     not the worktree's parent."""
-    if LOCAL_SOURCES and linked_worktree():
-        return None
     common = git_out(REPO, "rev-parse", "--path-format=absolute", "--git-common-dir")
     main = Path(common).parent if common else REPO
     ws = main.parent
     return ws if (ws / "micropython" / ".git").exists() else None
+
+
+def sibling_trees(ws):
+    """The workspace, where its checkouts are to be built as they stand; None in
+    a linked worktree given --sources, which builds its own clones at the pins.
+    Toolchains and --library-siblings take the workspace itself."""
+    return None if LOCAL_SOURCES and linked_worktree() else ws
 
 
 def lock():
@@ -406,7 +411,7 @@ def ensure_micropython(ws):
     source = local_source("micropython")
     # Preparing a linked worktree must never patch the main checkout's sibling.
     if ws and linked_worktree():
-        source = ws / "micropython"
+        source = source or ws / "micropython"
         ws = None
     if MP.exists():
         if source and MP.is_dir() and not MP.is_symlink():
@@ -559,6 +564,7 @@ def move_to_pin(name, url, commit, dest):
 
 
 def ensure_modules(ws):
+    ws = sibling_trees(ws)
     for name, url, commit, _ in (p for p in lock().values() if p.group == "modules"):
         dest = MODULES_DIR / name
         if dest.is_symlink():
@@ -618,6 +624,7 @@ def lvgl_checkout(ws):
             return dest.resolve()
         say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
         shutil.rmtree(dest)
+    ws = sibling_trees(ws)
     sibling = ws / LVGL_REPO if ws else None
     if sibling and (sibling / "lv_conf.h").is_file():
         if not (sibling / "lvgl" / "lvgl.h").is_file():
@@ -698,6 +705,7 @@ def library_checkout(ws):
         say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
         shutil.rmtree(dest)
     # A checkout folder may carry the library's name or the repository's.
+    ws = sibling_trees(ws)
     for sibling in ((ws / LIBRARY, ws / "omnipython", ws / "pydevices") if ws else ()):
         if (sibling / "tools" / "libbuild.py").is_file():
             link(dest, sibling)
@@ -820,10 +828,11 @@ def ensure_dep(name, ws):
     dest = DEPS / name
     linked = None
     if not (dest.exists() or dest.is_symlink()):
-        if ws and (ws / name).is_dir():
+        given = local_source(name, git=False)
+        if ws and (ws / name).is_dir() and not (given and linked_worktree()):
             link(dest, ws / name)
-        elif local_source(name, git=False):
-            linked = local_source(name, git=False)
+        elif given:
+            linked = given
             link(dest, linked)
         elif name in ESP_IDFS:
             clone_at(url, version, dest, recursive=True, commit=p.ref)

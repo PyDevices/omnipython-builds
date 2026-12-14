@@ -44,12 +44,16 @@ as usual.
 
 With `--sources` or `SOURCES_DIR`, a linked worktree also clones the modules,
 LVGL and the library at their `DEPENDENCIES.lock` commits. The build populates
-the submodules it needs. In the main checkout, sibling links still take
+the submodules it needs. A toolchain comes from `--sources` if it's there, and
+otherwise from beside the main checkout. `--library-siblings` still takes the
+library's packages from the sibling checkouts. In the main checkout, sibling links still take
 precedence with or without `--sources`.
 
 Existing links in `micropython`, `modules/<name>` and
 `modules/.omnipython-lvgl` take precedence in either checkout. If you link
-`micropython`, the build applies patches to the link target. To build an
+`micropython`, the build applies patches to the link target. Earlier versions
+of the build made that link in a worktree themselves: if `micropython` is a
+link there and you didn't make it, delete it and build again. To build an
 edited module, you can also pass its full path in `--modules`.
 
 ## Environment
