@@ -1263,6 +1263,28 @@ class Rp2KeepFs(unittest.TestCase):
             self.assertIsNone(build_mp.fs_size(text), text)
 
 
+class Rp2Romfs(unittest.TestCase):
+    def test_only_the_pico_plus2_w_ships_python_in_romfs(self):
+        from release_firmware import CELLS
+
+        cells = [c["id"] for c in CELLS if c["port"] == "rp2" and c.get("romfs")]
+        self.assertEqual(cells, ["mp-pico-plus2-w"])
+
+    def test_romfs_keeps_the_rp2_boot_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = build_mp.top_manifest(Path(tmp), "manifest.py", romfs_port="rp2").read_text()
+        include = mock.Mock()
+        exec(manifest, {"include": include})
+        self.assertEqual(include.call_args.kwargs,
+                         {"keep": ("_boot.py",), "keep_if_frozen": ("_omip_left_out.py", "_boot_fat.py")})
+
+    def test_romfs_slot_reserves_headroom_without_crowding_the_app(self):
+        self.assertEqual(build_mp.rp2_romfs_size(0x100001, 0x200000, 0x4B0000), 0x111000)
+        self.assertEqual(build_mp.rp2_romfs_size(0x100001, 0x38F100, 0x4B0000), 0x110000)
+        with self.assertRaisesRegex(SystemExit, "without moving the filesystem"):
+            build_mp.rp2_romfs_size(0x100001, 0x3B0000, 0x4B0000)
+
+
 class Rp2Speed(unittest.TestCase):
     """Every rp2 build runs its CPU at its chip's rated clock, and one that
     runs below it says so after it."""
@@ -1454,7 +1476,7 @@ class Esp32ReleaseRomfs(unittest.TestCase):
     def test_the_board_without_psram_keeps_its_python_frozen(self):
         c = rf.cell("mp-s3-8mb")
         self.assertFalse(c.get("romfs"))
-        self.assertIsNone(build_mp.esp32_release_fs(c["board"], c["variant"], c["flash"]))
+        self.assertIsNone(build_mp.release_romfs_fs("esp32", c["board"], c["variant"], c["flash"]))
 
     def test_each_release_keeps_its_filesystem_and_coredump(self):
         mp = Path(os.environ["MPY_DIR"]) if "MPY_DIR" in os.environ else build_mp.MP
@@ -1464,7 +1486,7 @@ class Esp32ReleaseRomfs(unittest.TestCase):
                 flash = int(c["flash"][:-2]) * rf.MB
                 self.assertEqual(rf.size_bytes(c.get("fs")), fs_size)
                 self.assertTrue(c.get("romfs"))
-                self.assertEqual(build_mp.esp32_release_fs(c["board"], c["variant"], c["flash"]), fs_size)
+                self.assertEqual(build_mp.release_romfs_fs("esp32", c["board"], c["variant"], c["flash"]), fs_size)
                 src = build_mp.esp32_table(c["chip"], c["board"], c["variant"])
                 if src is None:
                     # The S31 uses the same layout with a bigger factory slot.
@@ -1492,8 +1514,8 @@ class Esp32ReleaseRomfs(unittest.TestCase):
                 self.assertEqual(rows.get("vfs", (end, flash - end)), (fs_start, fs_size))
 
     def test_small_flash_and_other_variants_keep_freezing(self):
-        self.assertIsNone(build_mp.esp32_release_fs("ESP32_GENERIC_S3", None, "4MB"))
-        self.assertIsNone(build_mp.esp32_release_fs("ESP32_GENERIC", "OTA", "8MB"))
+        self.assertIsNone(build_mp.release_romfs_fs("esp32", "ESP32_GENERIC_S3", None, "4MB"))
+        self.assertIsNone(build_mp.release_romfs_fs("esp32", "ESP32_GENERIC", "OTA", "8MB"))
 
 
 class Stm32M4Slot(unittest.TestCase):

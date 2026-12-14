@@ -101,8 +101,24 @@ def fake_cell(root, c, version="v1.30.0-preview"):
     else:
         block = b"UF2\n" + b"WQ]\x9e" + b"\x00" * 500 + b"\x30\x6f\xb1\x0a"
         files["uf2"] = put(d, "firmware.uf2", block * 2000)   # 1 MB
+    if c["kind"] == "rp2" and c.get("romfs"):
+        from rp2_uf2 import merge
+
+        start, end = rf.XIP_BASE + 0x490000, rf.XIP_BASE + 0x4B0000
+        files.update(romfs_files(d))
+        blocks = []
+        for i in range(1024):
+            block = Assemble.uf2_block(rf.XIP_BASE + i * 256)
+            blocks.append(block[:20] + struct.pack("<II", i, 1024) + block[28:])
+        merged = merge(b"".join(blocks), (d / "romfs.img").read_bytes(), start, end)
+        files["uf2"] = put(d, "firmware.uf2", merged)
     files["elf"] = put(d, "firmware.elf", b"\x7fELF" + b"\x00" * 4096)
-    files["map"] = put(d, "firmware.map", b"m" * 4096)
+    link_map = b"m" * 4096
+    if c["kind"] == "rp2" and c.get("romfs"):
+        link_map = (b"FLASH 0x10000000 0x490000 xr\n"
+                    b"FLASH_ROMFS 0x10490000 0x20000 xr\n"
+                    b"FLASH_FS 0x104b0000 0xb50000 xr\n") + link_map
+    files["map"] = put(d, "firmware.map", link_map)
     meta = {k: c[k] for k in ("id", "label", "interpreter", "port", "board", "variant", "chip", "flash", "modules")}
     if c["kind"] == "stm32":
         meta["wifi_offset"] = rf.hex8(rf.WIFI_OFFSET)
@@ -123,6 +139,43 @@ def fake_cell(root, c, version="v1.30.0-preview"):
 def fake_set(root, pico2=False):
     for c in rf.wanted(pico2):
         fake_cell(root, c)
+
+
+class Rp2Romfs(unittest.TestCase):
+    def test_merge_keeps_the_absolute_block_and_extends_the_flash_family(self):
+        from rp2_uf2 import merge, check_romfs
+
+        absolute = struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0xA000, 0x10FFFF00, 256, 0, 2,
+                               rf.UF2_FAMILY_ABSOLUTE)
+        absolute += b"\xef" * 256 + struct.pack("<I", 0x9957E304) + bytes(216) + rf.UF2_MAGICS[2]
+        app = Assemble.uf2_block(rf.XIP_BASE)
+        image = b"ROMFS" * 100
+        start, end = rf.XIP_BASE + 0x490000, rf.XIP_BASE + 0x4B0000
+        merged = merge(absolute + app, image, start, end)
+        self.assertEqual(merged[:512], absolute)
+        self.assertEqual(len(merged), 4 * 512)
+        for i in range(3):
+            self.assertEqual(struct.unpack_from("<III", merged, (i + 1) * 512 + 20),
+                             (i, 3, 0xE48BFF59))
+        check_romfs(merged, image, start, end, "rp2350")
+        with self.assertRaisesRegex(ValueError, "absolute UF2 block"):
+            check_romfs(merged[:288] + bytes(4) + merged[292:], image, start, end, "rp2350")
+        with self.assertRaisesRegex(ValueError, "ROMFS"):
+            check_romfs(merged, image, start + 4096, end, "rp2350")
+        with self.assertRaisesRegex(ValueError, "filesystem"):
+            check_romfs(merged, image, start, start + 256, "rp2350")
+        with self.assertRaisesRegex(ValueError, "block number"):
+            check_romfs(merged[:532] + app[20:28] + merged[540:], image, start, end, "rp2350")
+
+    def test_merge_supports_rp2040_without_an_absolute_block(self):
+        from rp2_uf2 import merge, check_romfs
+
+        app = Assemble.uf2_block(rf.XIP_BASE, 0xE48BFF56)
+        start, end = rf.XIP_BASE + 0x100000, rf.XIP_BASE + 0x110000
+        merged = merge(app, b"ROMFS", start, end)
+        check_romfs(merged, b"ROMFS", start, end, "rp2040")
+        with self.assertRaisesRegex(ValueError, "family"):
+            check_romfs(merged, b"ROMFS", start, end, "rp2350")
 
 
 class Esp32Romfs(unittest.TestCase):
@@ -163,9 +216,9 @@ class Esp32Romfs(unittest.TestCase):
         self.rewrite("flash", "flash.bin", (self.dir / "flash.bin").read_bytes()[:-len(self.img)])
         self.assertIn("ROMFS image is not at", "\n".join(self.check()[0]))
 
-    def test_each_romfs_cell_rejects_a_filesystem_moved_by_one_sector(self):
+    def test_each_esp32_romfs_cell_rejects_a_filesystem_moved_by_one_sector(self):
         for c in rf.CELLS:
-            if not c.get("romfs"):
+            if c["kind"] != "esp32" or not c.get("romfs"):
                 continue
             with self.subTest(cell=c["id"]):
                 flash = int(c["flash"][:-2]) * rf.MB
@@ -681,6 +734,12 @@ class Assemble(unittest.TestCase):
         (d / "cell.json").write_text(json.dumps(meta))
         with self.assertRaisesRegex(rf.Failed, "mp-pico2: the build recorded no filesystem size"):
             self.run_assemble(pico2=True)
+
+    def test_rp2_romfs_must_match_the_link_map(self):
+        link_map = (self.indir / "mp-pico-plus2-w" / "firmware.map").read_bytes()
+        self.rewrite("mp-pico-plus2-w", "map", link_map.replace(
+            b"0x490000", b"0x48f000").replace(b"0x10490000 0x20000", b"0x1048f000 0x21000"))
+        self.fails_with("mp-pico-plus2-w: UF2 ROMFS is not contiguous at 0x1048f000")
 
     def test_a_uf2_that_writes_into_the_filesystem_is_caught(self):
         self.pico2_set()

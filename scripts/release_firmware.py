@@ -64,6 +64,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import pins as pinfile  # noqa: E402
+import rp2_uf2  # noqa: E402
 
 MB = 1024 * 1024
 
@@ -240,7 +241,7 @@ CELLS = [
     # 16 MB of flash and 8 MB of PSRAM: "all" and the opt-in modules that run on rp2.
     dict(id="mp-pico-plus2-w", label="Pimoroni Pico Plus 2 W", interpreter="micropython", port="rp2",
          board="RPI_PICO2_W", variant="PIMORONI_PICO_PLUS2_W", flash="16MB", modules="all,btclassic,picotts,pdwidgets",
-         chip="rp2350", offset=None, kind="rp2", deps="none", fs="11584K"),
+         chip="rp2350", offset=None, kind="rp2", deps="none", fs="11584K", romfs=True),
     # The RP2040s have 264 KB of RAM and no PSRAM: enough for LVGL and a display, not for the apps.
     dict(id="mp-feather-rp2040", label="Adafruit Feather RP2040", interpreter="micropython", port="rp2",
          board="ADAFRUIT_FEATHER_RP2040", variant=None, flash="8MB", modules="all",
@@ -288,6 +289,8 @@ EXTENSION = {"flash": ".bin", "app": ".app.bin", "uf2": ".uf2", "elf": ".elf", "
 def cell_files(c):
     files = FILES[(c["interpreter"], c["kind"])]
     if c.get("romfs"):
+        if c["kind"] == "rp2":
+            files = [("uf2", "firmware-romfs.uf2", True), *files[1:]]
         files = files + [("romfs", "romfs.img", True), ("romfs-files", "romfs.zip", True)]
     return files
 
@@ -369,6 +372,22 @@ def board_pystack(c):
         return None
     m = re.search(r"^CFLAGS\s*\+=.*-DCIRCUITPY_PYSTACK_SIZE=(\d+)", mk.read_text(), re.M)
     return int(m.group(1)) if m else None
+
+
+def check_rp2_romfs(c, meta, data):
+    if not {"map", "uf2", "romfs"} <= data.keys():
+        return []
+    try:
+        start, size, end = rp2_uf2.flash_layout(data["map"].read_text())
+        fs_start = XIP_BASE + meta["flash_bytes"] - size_bytes(c["fs"])
+        if end != fs_start:
+            raise ValueError(f"the link map places the filesystem at {end:#x}, expected {fs_start:#x}")
+        image = data["romfs"].read_bytes()
+        rp2_uf2.check_romfs(data["uf2"].read_bytes(), image, start, end, c["chip"])
+    except ValueError as exc:
+        return [f"{c['id']}: {exc}"]
+    meta["romfs_offset"] = hex(start - XIP_BASE)
+    return check_romfs(c, data, meta.get("romfs_modules"), size)
 
 
 def check_cells():
@@ -568,13 +587,9 @@ def build(cell_id, out):
 
 ESP_IMAGE_MAGIC = 0xE9
 BOOTLOADER = {"esp32": 0x1000, "esp32s3": 0x0, "esp32c5": 0x2000, "esp32p4": 0x2000, "esp32s31": 0x2000}
-UF2_MAGICS = (b"UF2\n", b"WQ]\x9e", b"\x30\x6f\xb1\x0a")  # start magic 0, 1 and the end magic
-# Smallest sizes a firmware that carries this interpreter and its modules can have.
+UF2_MAGICS = rp2_uf2.UF2_MAGICS
 MIN_BYTES = {"esp32": 1 * MB, "espressif": 1 * MB, "rp2": 512 * 1024, "stm32": 1 * MB}
-# Where an RP2040's or RP2350's flash appears, and the UF2 family of a block
-# written at an absolute address (the RP2350's errata block past the image).
-XIP_BASE = 0x10000000
-UF2_FAMILY_ABSOLUTE = 0xE48BFF57
+XIP_BASE, UF2_FAMILY_ABSOLUTE = rp2_uf2.XIP_BASE, rp2_uf2.UF2_FAMILY_ABSOLUTE
 
 
 def esp32_partitions(table):
@@ -773,7 +788,10 @@ def check_cell(d, c):
                 if len(app) > len(img) - at:
                     problems.append(f"{c['id']}: the app image runs past the end of {data['flash'].name}")
     if c.get("romfs"):
-        problems += check_esp32_romfs(c, meta, data, img)
+        if c["kind"] == "rp2":
+            problems += check_rp2_romfs(c, meta, data)
+        else:
+            problems += check_esp32_romfs(c, meta, data, img)
     if "uf2" in data:
         blob = data["uf2"].read_bytes()
         if len(blob) < MIN_BYTES[c["kind"]]:

@@ -25,8 +25,10 @@ them off first.
 
 ## RP2
 
-Hold BOOTSEL while you plug the board in, and copy `firmware.uf2` to the drive
-it shows.
+Hold BOOTSEL while you plug the board in, and copy the release UF2 to the
+drive it shows. For a local Pico Plus 2 W build, copy `firmware-romfs.uf2`.
+It writes the app and its Python libraries together. Other local RP2 builds
+produce `firmware.uf2` by default.
 
 ## STM32 (Arduino GIGA R1 WiFi)
 

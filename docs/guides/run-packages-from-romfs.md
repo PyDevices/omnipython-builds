@@ -23,6 +23,12 @@ and `staged-final-20261204` put it at `0x3E0000` instead, and so can an image
 you built yourself. Coming from one of those, the filesystem starts empty, so
 copy your files off the board first.
 
+The Pimoroni Pico Plus 2 W ships its Python libraries in ROMFS. Copy the
+[merged UF2](flash-a-board.md#rp2) to the BOOTSEL drive to update the app and
+its libraries together. The writable filesystem is 11,584 KB at flash offset
+`0x4b0000`. The Pico, Pico 2 and RP2040 release builds keep their libraries
+frozen to reduce the RAM used by imports.
+
 The Arduino GIGA R1 also ships its Python libraries in ROMFS. It writes the
 ROMFS separately when you [flash the board](flash-a-board.md#stm32-arduino-giga-r1-wifi).
 

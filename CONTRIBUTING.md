@@ -110,6 +110,20 @@ When an image no longer fits, build fewer modules into it, or change the cell's
 say so: they compare the set with the newest published one and name each board
 whose filesystem moved.
 
+### Build an RP2040 image with ROMFS
+
+The RP2040 release images freeze Python to save RAM. To measure ROMFS import
+cost on a Waveshare RP2040-Plus with a 1,984 KB writable filesystem, build a
+local image with
+
+```bash
+./build.py --port rp2 --board WAVESHARE_RP2040_PLUS --keep-fs 1984K --rp2-romfs \
+    --modules displayif,lvgl,pygraphics,omnipython,svgio,pngio,jpegio,ttfio,icons,palettes
+```
+
+The build puts the app and library image in `firmware-romfs.uf2`. Use the same
+module list and filesystem size for both builds when measuring RAM.
+
 ### Build a set
 
 Actions > Release firmware > Run workflow. A pull request that touches the

@@ -100,10 +100,10 @@ FIRMWARE_WORKFLOW = ".github/workflows/release-firmware.yml"
 FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
 # build_mp.py builds every board, and the btclassic, h264enc and circuitpython
 # workflows already build esp32, rp2 and CircuitPython boards through it on a
-# change. Nothing else builds an stm32 image, whose layout build_mp.py checks
-# (the GIGA's M4 pad), so a change to it builds those cells here.
+# change. Build the GIGA and Pico Plus 2 W here to check their specific flash
+# layouts.
 BUILD_MP = "build_mp.py"
-BUILD_MP_CELLS = ("mp-giga-shield",)
+BUILD_MP_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
 
 
 def cells_of(source):
@@ -132,6 +132,8 @@ def firmware_scope(files, show_base, show_head):
     if FIRMWARE_WORKFLOW in files or any(p in files for p in FIRMWARE_PINS):
         return True, True, []
     changed = set(BUILD_MP_CELLS) if BUILD_MP in files else set()
+    if "scripts/rp2_uf2.py" in files:
+        changed.add("mp-pico-plus2-w")
     if FIRMWARE in files:
         old, old_rest = cells_of(show_base())
         new, new_rest = cells_of(show_head())
