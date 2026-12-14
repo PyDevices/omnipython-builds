@@ -42,7 +42,7 @@ assert mv.format == "B"
 
 try:
     fb.refresh()
-except (NotImplementedError, OSError) as exc:
+except OSError as exc:
     print("refresh deferred or hardware unavailable:", type(exc).__name__)
 else:
     print("refresh ok")

@@ -20,7 +20,8 @@
 // pin given (the bus is likely shared with touch or an SD card through
 // machine.SPI), dma=False, or no internal RAM for the DMA buffers.
 //
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (soft_reset.h).
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 // Everything the transfer-done interrupt touches is file-static, never in the
 // GC heap, so a bus object that is collected can't be written by an interrupt.
 
@@ -33,7 +34,6 @@
 #include "py/mpprint.h"
 #include "displayif/build.h"
 #include "displayif/mp_helpers.h"
-#include "displayif/soft_reset.h"
 #include "displayif_esp32_pins.h"
 
 #include "sdkconfig.h"
@@ -107,8 +107,11 @@ extern const mp_obj_type_t *const displayif_spibus_machine_type_ptr;
 void displayif_spibus_machine_teardown(void);
 
 static spibus_dma_t s_dma;
-static spibus_obj_t *s_owner; // compared, never dereferenced (may be collected)
-static bool s_soft_reset_registered;
+
+// The bus in use, of either kind. It stays reachable until deinit(), a new
+// SPIBus or the sweep at soft reset, so it is never collected while a display
+// still draws with it.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_spibus_esp32_live);
 
 // ---------------------------------------------------------------------------
 // DMA state (file-static)
@@ -263,37 +266,25 @@ static esp_err_t spibus_dma_open(spi_host_device_t host, int sck, int mosi, int 
 // ---------------------------------------------------------------------------
 // Lifecycle
 
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void spibus_deinit_internal(spibus_obj_t *self) {
-    if (self == NULL || self->deinited) {
+    if (self->deinited) {
         return;
+    }
+    self->deinited = true;
+    if (MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_spibus_esp32_live) = MP_OBJ_NULL;
     }
     if (self->fallback != MP_OBJ_NULL) {
         displayif_obj_call_method0(self->fallback, MP_QSTR_deinit);
-    } else if (s_owner == self) {
+    } else {
         spibus_dma_release();
-    }
-    self->deinited = true;
-    if (s_owner == self) {
-        s_owner = NULL;
-    }
-}
-
-static void spibus_host_teardown(void) {
-    // Soft reset or a new SPIBus: release the DMA host without touching the
-    // (possibly collected) object that owned it.
-    spibus_dma_release();
-    s_owner = NULL;
-}
-
-static void spibus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(spibus_host_teardown);
-        s_soft_reset_registered = true;
     }
 }
 
 static void spibus_check(spibus_obj_t *self) {
-    if (self->deinited || (self->fallback == MP_OBJ_NULL && (s_owner != self || !s_dma.active))) {
+    if (self->deinited || (self->fallback == MP_OBJ_NULL && !s_dma.active)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("spibus is deinited"));
     }
 }
@@ -406,18 +397,21 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         }
     }
 
-    // Tear down any prior SPIBus of either kind (soft-reset survivor or leaked).
-    spibus_ensure_soft_reset_registered();
-    spibus_host_teardown();
+    // One bus at a time: a new one releases the pins and SPI host of the last.
+    // The machine.SPI bus can be live on its own, when building one raised.
+    if (MP_STATE_VM(displayif_spibus_esp32_live) != MP_OBJ_NULL) {
+        spibus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_spibus_esp32_live)));
+    }
     displayif_spibus_machine_teardown();
 
-    spibus_obj_t *self = mp_obj_malloc(spibus_obj_t, type);
+    spibus_obj_t *self = mp_obj_malloc_with_finaliser(spibus_obj_t, type);
     self->fallback = MP_OBJ_NULL;
     self->reset = mp_const_none;
     self->callback = mp_const_none;
     self->has_reset = false;
     self->deinited = false;
     self->swap_bytes = swap_bytes;
+    MP_STATE_VM(displayif_spibus_esp32_live) = MP_OBJ_FROM_PTR(self);
 
     if (want_dma) {
         mp_printf(&mp_plat_print, "SPIBus loading...\n");
@@ -457,8 +451,6 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         self->fallback = mp_call_function_n_kw(MP_OBJ_FROM_PTR(displayif_spibus_machine_type_ptr), 0, m, kw);
         return MP_OBJ_FROM_PTR(self);
     }
-
-    s_owner = self;
 
     if (!displayif_pin_spec_unset(reset)) {
         mp_obj_t pin_cls = mp_load_attr(mp_import_name(MP_QSTR_machine, DISPLAYIF_EMPTY_DICT, MP_OBJ_NULL), MP_QSTR_Pin);
@@ -623,7 +615,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(spibus_send_color_obj, 1, 3, spibus_s
 
 static mp_obj_t spibus_busy(mp_obj_t self_in) {
     spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->fallback != MP_OBJ_NULL || self->deinited || s_owner != self) {
+    if (self->fallback != MP_OBJ_NULL || self->deinited) {
         return mp_const_false;
     }
     return mp_obj_new_bool(spibus_inflight() > 0);
@@ -632,7 +624,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(spibus_busy_obj, spibus_busy);
 
 static mp_obj_t spibus_wait(mp_obj_t self_in) {
     spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->fallback != MP_OBJ_NULL || self->deinited || s_owner != self) {
+    if (self->fallback != MP_OBJ_NULL || self->deinited) {
         return mp_const_none;
     }
     if (!spibus_wait_inflight(0)) {

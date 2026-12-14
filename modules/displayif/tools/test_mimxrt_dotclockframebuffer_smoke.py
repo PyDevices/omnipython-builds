@@ -12,65 +12,37 @@ import sys
 
 print("dotclockframebuffer.DotClockFramebuffer mimxrt smoke test")
 
-import dotclockframebuffer
-
-if sys.platform != "mimxrt":
-    try:
-        dotclockframebuffer.DotClockFramebuffer(
-            de=0,
-            vsync=0,
-            hsync=0,
-            dclk=0,
-            data=tuple(range(16)),
-            frequency=1,
-            width=4,
-            height=4,
-            hsync_pulse_width=1,
-            hsync_front_porch=1,
-            hsync_back_porch=1,
-            vsync_pulse_width=1,
-            vsync_front_porch=1,
-            vsync_back_porch=1,
-            hsync_idle_low=False,
-            vsync_idle_low=False,
-            de_idle_high=False,
-            pclk_active_high=False,
-            pclk_idle_high=False,
-        )
-    except NotImplementedError:
-        print("dotclockframebuffer.DotClockFramebuffer not available on this SoC (expected off mimxrt)")
-        raise SystemExit(0)
-    raise AssertionError("expected NotImplementedError off mimxrt")
+try:
+    import dotclockframebuffer
+except ImportError:
+    print("dotclockframebuffer isn't in this firmware (expected off MIMXRT1062)")
+    raise SystemExit(0)
 
 from machine import Pin
 
 _data = tuple(Pin(i) for i in range(16))
 
-try:
-    fb = dotclockframebuffer.DotClockFramebuffer(
-        de=Pin(0),
-        vsync=Pin(1),
-        hsync=Pin(2),
-        dclk=Pin(3),
-        data=_data,
-        frequency=9_000_000,
-        width=4,
-        height=4,
-        hsync_pulse_width=2,
-        hsync_front_porch=1,
-        hsync_back_porch=1,
-        vsync_pulse_width=2,
-        vsync_front_porch=1,
-        vsync_back_porch=1,
-        hsync_idle_low=True,
-        vsync_idle_low=True,
-        de_idle_high=False,
-        pclk_active_high=False,
-        pclk_idle_high=False,
-    )
-except NotImplementedError as exc:
-    print("dotclockframebuffer.DotClockFramebuffer not available on this mimxrt SoC:", exc)
-    raise SystemExit(0)
+fb = dotclockframebuffer.DotClockFramebuffer(
+    de=Pin(0),
+    vsync=Pin(1),
+    hsync=Pin(2),
+    dclk=Pin(3),
+    data=_data,
+    frequency=9_000_000,
+    width=4,
+    height=4,
+    hsync_pulse_width=2,
+    hsync_front_porch=1,
+    hsync_back_porch=1,
+    vsync_pulse_width=2,
+    vsync_front_porch=1,
+    vsync_back_porch=1,
+    hsync_idle_low=True,
+    vsync_idle_low=True,
+    de_idle_high=False,
+    pclk_active_high=False,
+    pclk_idle_high=False,
+)
 
 assert fb.width == 4
 assert fb.height == 4
@@ -81,7 +53,7 @@ assert mv.format == "H"
 
 try:
     fb.refresh()
-except (NotImplementedError, OSError) as exc:
+except OSError as exc:
     print("refresh deferred or hardware unavailable:", type(exc).__name__)
 else:
     print("refresh ok")

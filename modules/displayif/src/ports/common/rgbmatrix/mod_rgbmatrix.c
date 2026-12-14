@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // HUB75 RGB LED matrix — Protomatter (hardware timer) or portable GPIO bitbang fallback.
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// A matrix refreshed by a timer is held by a root pointer and stopped by its
+// finaliser (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 #include <stdlib.h>
@@ -13,7 +14,6 @@
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
 #include "displayif/rgbmatrix_pm.h"
-#include "displayif/soft_reset.h"
 
 #if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
 // core.h gates _PM_convert_565 behind CIRCUITPY/ARDUINO. Scope the define to
@@ -60,6 +60,7 @@ typedef struct _rgbmatrix_obj_t {
 } rgbmatrix_obj_t;
 
 static const mp_obj_type_t rgbmatrix_type;
+static void rgbmatrix_deinit_internal(rgbmatrix_obj_t *self);
 
 #if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
 typedef struct {
@@ -68,9 +69,16 @@ typedef struct {
     bool pm_started;
 } rgbmatrix_pm_host_t;
 
+// What the timer interrupt works from. The buffers it points at are in the GC
+// heap, kept alive by the copy in the matrix object.
 static rgbmatrix_pm_host_t s_pm_host;
-static bool s_soft_reset_registered;
 #endif
+
+// The matrix the timer refreshes. It stays reachable until deinit(), a new
+// RGBMatrix or the sweep at soft reset, so it is never collected while shown.
+// Outside the #if: a CMake port collects root pointers without that define
+// (docs/qstrs-and-usermod-defines.md).
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_rgbmatrix_live);
 
 static uint8_t *rgbmatrix_alloc(size_t nbytes) {
     return m_malloc(nbytes);
@@ -155,28 +163,6 @@ static void rgbmatrix_shift_row(rgbmatrix_obj_t *self, uint8_t addr, uint8_t pla
 
 #if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
 
-static void rgbmatrix_host_teardown(void) {
-    if (!s_pm_host.pm_started) {
-        return;
-    }
-    displayif_rgbmatrix_pm_timer_disable(s_pm_host.pm_timer);
-    displayif_rgbmatrix_pm_set_active(&s_pm_host.pm);
-    _PM_stop(&s_pm_host.pm);
-    _PM_deallocate(&s_pm_host.pm);
-    displayif_rgbmatrix_pm_timer_free(s_pm_host.pm_timer);
-    displayif_rgbmatrix_pm_set_active(NULL);
-    s_pm_host.pm_timer = NULL;
-    s_pm_host.pm_started = false;
-    memset(&s_pm_host.pm, 0, sizeof(s_pm_host.pm));
-}
-
-static void rgbmatrix_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(rgbmatrix_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
 static void rgbmatrix_pm_status_raise(ProtomatterStatus stat) {
     switch (stat) {
         case PROTOMATTER_ERR_PINS:
@@ -209,10 +195,10 @@ static void rgbmatrix_pm_start(rgbmatrix_obj_t *self) {
         return;
     }
 
-#if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
-    rgbmatrix_host_teardown();
-    rgbmatrix_ensure_soft_reset_registered();
-#endif
+    if (MP_STATE_VM(displayif_rgbmatrix_live) != MP_OBJ_NULL) {
+        rgbmatrix_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_rgbmatrix_live)));
+    }
+    MP_STATE_VM(displayif_rgbmatrix_live) = MP_OBJ_FROM_PTR(self);
 
     self->pm_timer = displayif_rgbmatrix_pm_timer_alloc();
     if (self->pm_timer == NULL) {
@@ -241,6 +227,8 @@ static void rgbmatrix_pm_start(rgbmatrix_obj_t *self) {
         rgbmatrix_pm_status_raise(stat);
     }
 
+    // _PM_begin allocates, so what _PM_init allocated has to be reachable.
+    self->pm = s_pm_host.pm;
     displayif_rgbmatrix_pm_set_active(&s_pm_host.pm);
     displayif_rgbmatrix_pm_timer_enable(self->pm_timer);
     stat = _PM_begin(&s_pm_host.pm);
@@ -356,7 +344,8 @@ static mp_obj_t rgbmatrix_make(const mp_obj_type_t *type, size_t n_args, size_t 
     }
 #endif
 
-    rgbmatrix_obj_t *self = mp_obj_malloc(rgbmatrix_obj_t, type);
+    rgbmatrix_obj_t *self = mp_obj_malloc_with_finaliser(rgbmatrix_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
     self->width = vals[ARG_width].u_int;
     self->height = height;
     self->row_stride = self->width * sizeof(uint16_t);
@@ -366,15 +355,6 @@ static mp_obj_t rgbmatrix_make(const mp_obj_type_t *type, size_t n_args, size_t 
     self->doublebuffer = vals[ARG_doublebuffer].u_bool;
     self->tile = tile;
     self->serpentine = vals[ARG_serpentine].u_bool;
-    self->external_fb = false;
-    self->draw_buf = NULL;
-    self->scan_buf = NULL;
-    self->deinited = false;
-#if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
-    self->pm_timer = NULL;
-    self->pm_started = false;
-    memset(&self->pm, 0, sizeof(self->pm));
-#endif
 
     for (size_t i = 0; i < RGBMATRIX_RGB_PINS; i++) {
         self->rgb_pins[i] = rgb_pin_objs[i];
@@ -521,6 +501,8 @@ static void rgbmatrix_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         } else if (attr == MP_QSTR_fill_rect) {
             dest[0] = MP_OBJ_FROM_PTR(&rgbmatrix_fill_rect_obj);
             dest[1] = self_in;
+        } else {
+            dest[1] = MP_OBJ_SENTINEL; // look in locals_dict
         }
     }
 }
@@ -540,12 +522,18 @@ static mp_int_t rgbmatrix_get_buffer(mp_obj_t self_in, mp_buffer_info_t *bufinfo
     return 0;
 }
 
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void rgbmatrix_deinit_internal(rgbmatrix_obj_t *self) {
     if (self->deinited) {
         return;
     }
+    self->deinited = true;
 #if defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
     rgbmatrix_pm_stop(self);
+    if (MP_STATE_VM(displayif_rgbmatrix_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_rgbmatrix_live) = MP_OBJ_NULL;
+    }
 #endif
     if (!self->external_fb) {
         if (self->doublebuffer && self->scan_buf != NULL && self->scan_buf != self->draw_buf) {
@@ -555,7 +543,6 @@ static void rgbmatrix_deinit_internal(rgbmatrix_obj_t *self) {
     }
     self->draw_buf = NULL;
     self->scan_buf = NULL;
-    self->deinited = true;
 }
 
 static mp_obj_t rgbmatrix_del(mp_obj_t self_in) {

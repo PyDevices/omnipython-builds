@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // QSPI display bus for ESP32-S3 (esp_lcd panel IO SPI + quad_mode).
-// API matches CircuitPython qspibus.QSPIBus; lifecycle matches displayif soft-reset.
+// API matches CircuitPython qspibus.QSPIBus.
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 //
 // Adapted from CircuitPython ports/espressif/common-hal/qspibus/QSPIBus.c
 // (MIT; Copyright (c) 2026 Przemyslaw Patrick Socha).
@@ -11,7 +13,7 @@
 #include "displayif/build.h"
 #include "py/obj.h"
 #include "py/mperrno.h"
-#include "displayif/soft_reset.h"
+#include "displayif/mp_helpers.h"
 #include "displayif_esp32_pins.h"
 
 #include "sdkconfig.h"
@@ -65,8 +67,9 @@ typedef struct _qspibus_obj_t {
 
 static const mp_obj_type_t qspibus_type;
 
-static qspibus_obj_t *s_active;
-static bool s_soft_reset_registered;
+// The bus in use. It stays reachable until deinit(), a new QSPIBus or the sweep
+// at soft reset, so it is never collected while esp_lcd holds a pointer to it.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_qspibus_live);
 
 static void qspibus_raise_esp_err(esp_err_t err) {
     if (err == ESP_OK) {
@@ -268,10 +271,13 @@ static bool IRAM_ATTR qspibus_on_color_trans_done(
     return x_higher_priority_task_woken == pdTRUE;
 }
 
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void qspibus_deinit_internal(qspibus_obj_t *self) {
-    if (self == NULL || self->deinited) {
+    if (self->deinited) {
         return;
     }
+    self->deinited = true;
 
     if (self->bus_initialized) {
         qspibus_panel_sleep_best_effort(self);
@@ -298,22 +304,9 @@ static void qspibus_deinit_internal(qspibus_obj_t *self) {
     self->pending_command = 0;
     self->transfer_in_progress = false;
     self->inflight_transfers = 0;
-    self->deinited = true;
 
-    if (s_active == self) {
-        s_active = NULL;
-    }
-}
-
-static void qspibus_host_teardown(void) {
-    qspibus_deinit_internal(s_active);
-    s_active = NULL;
-}
-
-static void qspibus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(qspibus_host_teardown);
-        s_soft_reset_registered = true;
+    if (MP_STATE_VM(displayif_qspibus_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_qspibus_live) = MP_OBJ_NULL;
     }
 }
 
@@ -365,11 +358,13 @@ static mp_obj_t qspibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_
     int dcx_pin = qspibus_optional_gpio(args[ARG_dcx].u_obj);
     int reset_pin = qspibus_optional_gpio(args[ARG_reset].u_obj);
 
-    qspibus_ensure_soft_reset_registered();
-    qspibus_host_teardown();
+    if (MP_STATE_VM(displayif_qspibus_live) != MP_OBJ_NULL) {
+        qspibus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_qspibus_live)));
+    }
 
-    qspibus_obj_t *self = mp_obj_malloc(qspibus_obj_t, type);
+    qspibus_obj_t *self = mp_obj_malloc_with_finaliser(qspibus_obj_t, type);
     memset(((uint8_t *)self) + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    MP_STATE_VM(displayif_qspibus_live) = MP_OBJ_FROM_PTR(self);
     self->host_id = SPI2_HOST;
     self->clock_pin = (int8_t)clock_pin;
     self->data0_pin = (int8_t)data0_pin;
@@ -380,11 +375,10 @@ static mp_obj_t qspibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_
     self->dcx_pin = (int8_t)dcx_pin;
     self->reset_pin = (int8_t)reset_pin;
     self->frequency = (uint32_t)frequency;
-    self->deinited = false;
 
     self->transfer_done_sem = xSemaphoreCreateCounting(QSPI_DMA_BUFFER_COUNT, 0);
     if (self->transfer_done_sem == NULL) {
-        self->deinited = true;
+        qspibus_deinit_internal(self);
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("ESP-IDF memory allocation failed"));
     }
 
@@ -444,7 +438,6 @@ static mp_obj_t qspibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_
         vTaskDelay(pdMS_TO_TICKS(120));
     }
 
-    s_active = self;
     return MP_OBJ_FROM_PTR(self);
 }
 
@@ -642,49 +635,6 @@ static MP_DEFINE_CONST_OBJ_TYPE(
 static const mp_rom_map_elem_t qspibus_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_qspibus) },
     DISPLAYIF_REVISION_ENTRY,
-    { MP_ROM_QSTR(MP_QSTR_QSPIBus), MP_ROM_PTR(&qspibus_type) },
-};
-static MP_DEFINE_CONST_DICT(qspibus_module_globals, qspibus_module_globals_table);
-
-const mp_obj_module_t qspibus_user_cmodule = {
-    .base = { &mp_type_module },
-    .globals = (mp_obj_dict_t *)&qspibus_module_globals,
-};
-
-MP_REGISTER_MODULE(MP_QSTR_qspibus, qspibus_user_cmodule);
-
-#else /* !CONFIG_IDF_TARGET_ESP32S3 */
-
-static mp_obj_t qspibus_unsupported_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
-    (void)type;
-    (void)n_args;
-    (void)n_kw;
-    (void)args;
-    mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("qspibus requires ESP32-S3 (esp_lcd SPI quad_mode)"));
-}
-
-static mp_obj_t qspibus_deinit(mp_obj_t self_in) {
-    (void)self_in;
-    return mp_const_none;
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(qspibus_deinit_obj, qspibus_deinit);
-
-static const mp_rom_map_elem_t qspibus_locals_dict_table[] = {
-    { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&qspibus_deinit_obj) },
-    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&qspibus_deinit_obj) },
-};
-static MP_DEFINE_CONST_DICT(qspibus_locals_dict, qspibus_locals_dict_table);
-
-static MP_DEFINE_CONST_OBJ_TYPE(
-    qspibus_type,
-    MP_QSTR_QSPIBus,
-    MP_TYPE_FLAG_NONE,
-    make_new, qspibus_unsupported_make,
-    locals_dict, &qspibus_locals_dict
-);
-
-static const mp_rom_map_elem_t qspibus_module_globals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_qspibus) },
     { MP_ROM_QSTR(MP_QSTR_QSPIBus), MP_ROM_PTR(&qspibus_type) },
 };
 static MP_DEFINE_CONST_DICT(qspibus_module_globals, qspibus_module_globals_table);

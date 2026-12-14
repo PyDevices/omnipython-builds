@@ -16,9 +16,8 @@
 //     back under LVGL animation (T-RGB / LCD-7).
 //
 // Buffer typecode 'B', native blit/fill_rect. Reference: Qualia S3 + TL040HDS20.
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown
-// (see src/include/displayif/soft_reset.h, docs/idempotent-lifecycle.md,
-// docs/soft-reset-and-bring-up.md).
+// The framebuffer in use is held by a root pointer and torn down by its
+// finaliser (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 #include <stdlib.h>
@@ -31,24 +30,21 @@
 #include "py/mpprint.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
-#include "displayif/soft_reset.h"
+
+#include "soc/soc_caps.h"
+
+#if SOC_LCD_RGB_SUPPORTED
 
 #define DCFB_MAX_DATA_PINS 18
 #define DCFB_NUM_FBS 2
 #define DCFB_PRESENT_TIMEOUT_US 100000
-// The bounce-buffer row range bounce_rows= is checked against. Outside the
-// SOC_LCD_RGB_SUPPORTED block below, because the constructor that checks it
-// is too: the esp32 port compiles user C modules a second time in the
-// executable's own target, without ESP_PLATFORM, and there the block is empty.
+// The bounce-buffer row range bounce_rows= is checked against.
 #define DCFB_BOUNCE_ROWS_MAX 20
 #define DCFB_BOUNCE_ROWS_MIN 4
 
-#if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
 #include "esp_err.h"
 #include "esp_timer.h"
-#include "soc/soc_caps.h"
-#if SOC_LCD_RGB_SUPPORTED
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_idf_version.h"
@@ -58,8 +54,6 @@
 #include "hal/cache_ll.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#endif
-#endif
 
 #include "displayif_esp32_pins.h"
 
@@ -70,7 +64,6 @@ typedef struct _dotclockframebuffer_obj_t {
     uint16_t row_stride;
     uint8_t *buf;
     size_t buf_len;
-    bool buf_owned; // true if we malloc'd buf; false if owned by esp_lcd panel
     int de_pin;
     int vsync_pin;
     int hsync_pin;
@@ -100,7 +93,6 @@ typedef struct _dotclockframebuffer_obj_t {
     mp_obj_t views[DCFB_NUM_FBS];
     const uint8_t *view_ptrs[DCFB_NUM_FBS];
     mp_obj_t orders[DCFB_NUM_FBS];
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     esp_lcd_panel_handle_t panel;
     bool panel_ready;
     // Bounce DRAM refill memcpy's the PSRAM FB through the CPU cache. Explicit
@@ -129,74 +121,17 @@ typedef struct _dotclockframebuffer_obj_t {
     // and checks its place at every vsync (see dcfb_scan_t), instead of
     // leaving both to ESP-IDF.
     bool self_fill;
-#endif
-} dotclockframebuffer_obj_t;
-
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
-typedef struct {
-    esp_lcd_panel_handle_t panel;
-    bool panel_ready;
-    // Frame buffers this driver allocated itself (self-fill scanout); the
-    // panel owns them otherwise.
+    // The frame buffers for self_fill, allocated here. Otherwise the panel owns
+    // them.
     uint8_t *own_fbs[DCFB_NUM_FBS];
-} dcfb_host_t;
-
-static dcfb_host_t s_host;
-#endif
-static bool s_soft_reset_registered;
+} dotclockframebuffer_obj_t;
 
 static const mp_obj_type_t dotclockframebuffer_type;
 
-#if defined(ESP_PLATFORM)
-static uint8_t *dotclockframebuffer_alloc(size_t nbytes) {
-    uint8_t *ptr = heap_caps_malloc(nbytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ptr == NULL) {
-        mp_printf(&mp_plat_print,
-            "displayif: SPIRAM alloc failed (%u bytes); trying internal heap. "
-            "Enable CONFIG_SPIRAM and size PSRAM in sdkconfig for large RGB panels.\n",
-            (unsigned)nbytes);
-        ptr = heap_caps_malloc(nbytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    }
-    return ptr;
-}
-
-static void dotclockframebuffer_free(uint8_t *ptr) {
-    if (ptr != NULL) {
-        heap_caps_free(ptr);
-    }
-}
-#else
-static uint8_t *dotclockframebuffer_alloc(size_t nbytes) {
-    return malloc(nbytes);
-}
-
-static void dotclockframebuffer_free(uint8_t *ptr) {
-    free(ptr);
-}
-#endif
-
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
-static void dcfb_host_teardown(void) {
-    if (s_host.panel_ready && s_host.panel != NULL) {
-        esp_lcd_panel_del(s_host.panel);
-        s_host.panel = NULL;
-        s_host.panel_ready = false;
-    }
-    // After the panel: its interrupts read these until it is deleted.
-    for (size_t i = 0; i < DCFB_NUM_FBS; i++) {
-        if (s_host.own_fbs[i] != NULL) {
-            heap_caps_free(s_host.own_fbs[i]);
-            s_host.own_fbs[i] = NULL;
-        }
-    }
-}
-
-static void dcfb_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(dcfb_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
+// The one framebuffer that holds the RGB peripheral. It stays reachable until
+// deinit(), a new framebuffer or the sweep at soft reset, so it is never
+// collected while the panel scans it out.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_dotclockframebuffer_live);
 
 static void dotclockframebuffer_raise_esp_err(esp_err_t err) {
     if (err == ESP_OK) {
@@ -473,7 +408,6 @@ static bool IRAM_ATTR dcfb_on_frame_buf_complete(esp_lcd_panel_handle_t panel,
     return false;
 }
 
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
 static void dotclockframebuffer_mark_dirty(dotclockframebuffer_obj_t *self, int x, int y, int w, int h) {
     if (self->num_fbs < 2) {
         return;
@@ -499,7 +433,6 @@ static void dotclockframebuffer_mark_dirty(dotclockframebuffer_obj_t *self, int 
         self->dirty_y1 = y + h;
     }
 }
-#endif
 
 // Sync dirty rows for DMA that reads PSRAM behind the cache (no bounce).
 // With bounce buffers, refill uses CPU memcpy through DCache — skip msync.
@@ -635,21 +568,19 @@ static void dotclockframebuffer_init_panel(dotclockframebuffer_obj_t *self) {
     s_scan.bb_msync = cache_hal_get_cache_line_size(CACHE_LL_LEVEL_INT_MEM, CACHE_TYPE_DATA) > 0;
     if (self->self_fill) {
         for (size_t i = 0; i < DCFB_NUM_FBS; i++) {
-            s_host.own_fbs[i] = heap_caps_aligned_calloc(DCFB_CACHE_LINE, 1, fb_bytes,
+            self->own_fbs[i] = heap_caps_aligned_calloc(DCFB_CACHE_LINE, 1, fb_bytes,
                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (s_host.own_fbs[i] == NULL) {
-                dcfb_host_teardown();
+            if (self->own_fbs[i] == NULL) {
                 mp_raise_msg_varg(&mp_type_MemoryError,
                     MP_ERROR_TEXT("RGB panel needs 2 frame buffers of %u bytes in PSRAM"), (unsigned int)fb_bytes);
             }
-            s_scan.fbs[i] = s_host.own_fbs[i];
+            s_scan.fbs[i] = self->own_fbs[i];
         }
     }
 
     esp_lcd_panel_handle_t panel = NULL;
     dotclockframebuffer_raise_esp_err(esp_lcd_new_rgb_panel(&panel_config, &panel));
-    s_host.panel = panel;
-    s_host.panel_ready = true;
+    self->panel = panel;
     // Before init: ESP-IDF fills both bounce buffers there, through
     // on_bounce_empty when the driver fills them itself.
     esp_lcd_rgb_panel_event_callbacks_t cbs = {
@@ -682,14 +613,9 @@ static void dotclockframebuffer_init_panel(dotclockframebuffer_obj_t *self) {
         dotclockframebuffer_raise_esp_err(esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &fb0, &fb1));
     }
     if (fb0 == NULL || fb1 == NULL) {
-        dcfb_host_teardown();
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("RGB panel frame buffer missing"));
     }
 
-    // Drop any provisional malloc; panel owns the scanout buffers.
-    if (self->buf_owned && self->buf != NULL) {
-        dotclockframebuffer_free(self->buf);
-    }
     self->fbs[0] = (uint8_t *)fb0;
     self->fbs[1] = (uint8_t *)fb1;
     self->num_fbs = DCFB_NUM_FBS;
@@ -697,7 +623,6 @@ static void dotclockframebuffer_init_panel(dotclockframebuffer_obj_t *self) {
     self->draw_index = 1;
     self->buf = self->fbs[self->draw_index];
     self->dirty = false;
-    self->buf_owned = false;
     self->row_stride = (uint16_t)(2 * h_res);
     self->buf_len = (size_t)self->row_stride * self->height;
     self->bounce_enabled = (panel_config.bounce_buffer_size_px != 0);
@@ -707,36 +632,34 @@ static void dotclockframebuffer_init_panel(dotclockframebuffer_obj_t *self) {
     esp_cache_msync(self->fbs[0], self->buf_len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     esp_cache_msync(self->fbs[1], self->buf_len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
 
-    self->panel = panel;
     self->panel_ready = true;
 }
-#endif
 
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void dotclockframebuffer_deinit_internal(dotclockframebuffer_obj_t *self) {
     if (self->deinited) {
         return;
     }
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
-    if (s_host.panel_ready && s_host.panel != NULL) {
-        dcfb_host_teardown();
+    self->deinited = true;
+    if (self->panel != NULL) {
+        // Frees the frame buffers it allocated.
+        esp_lcd_panel_del(self->panel);
         self->panel = NULL;
-        self->panel_ready = false;
-        // Panel deletion frees its FB; do not heap_caps_free it.
-        self->buf = NULL;
-        self->buf_owned = false;
     }
-#endif
-    if (self->buf_owned && self->buf != NULL) {
-        dotclockframebuffer_free(self->buf);
-        self->buf = NULL;
-        self->buf_owned = false;
-    }
+    self->panel_ready = false;
+    self->buf = NULL;
     for (size_t i = 0; i < DCFB_NUM_FBS; i++) {
+        // After the panel: its interrupts read these until it is deleted.
+        heap_caps_free(self->own_fbs[i]);
+        self->own_fbs[i] = NULL;
         self->views[i] = MP_OBJ_NULL;
         self->view_ptrs[i] = NULL;
         self->orders[i] = MP_OBJ_NULL;
     }
-    self->deinited = true;
+    if (MP_STATE_VM(displayif_dotclockframebuffer_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_dotclockframebuffer_live) = MP_OBJ_NULL;
+    }
 }
 
 static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
@@ -805,24 +728,20 @@ static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_arg
         mp_raise_ValueError(MP_ERROR_TEXT("frequency must be positive"));
     }
 
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
-    dcfb_host_teardown();
-    dcfb_ensure_soft_reset_registered();
-#endif
+    if (MP_STATE_VM(displayif_dotclockframebuffer_live) != MP_OBJ_NULL) {
+        dotclockframebuffer_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_dotclockframebuffer_live)));
+    }
 
-    dotclockframebuffer_obj_t *self = mp_obj_malloc(dotclockframebuffer_obj_t, type);
+    // Live before it touches the panel, so a constructor that raises part way
+    // leaves nothing the next one can't release.
+    dotclockframebuffer_obj_t *self = mp_obj_malloc_with_finaliser(dotclockframebuffer_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    MP_STATE_VM(displayif_dotclockframebuffer_live) = MP_OBJ_FROM_PTR(self);
+
     self->width = vals[ARG_width].u_int;
     self->height = vals[ARG_height].u_int;
     self->row_stride = self->width * sizeof(uint16_t);
     self->buf_len = (size_t)self->row_stride * self->height;
-    self->buf = NULL;
-    self->buf_owned = false;
-    for (size_t i = 0; i < DCFB_NUM_FBS; i++) {
-        self->views[i] = MP_OBJ_NULL;
-        self->view_ptrs[i] = NULL;
-        self->orders[i] = MP_OBJ_NULL;
-    }
-
     self->de_pin = displayif_esp32_pin_gpio(vals[ARG_de].u_obj);
     self->vsync_pin = displayif_esp32_pin_gpio(vals[ARG_vsync].u_obj);
     self->hsync_pin = displayif_esp32_pin_gpio(vals[ARG_hsync].u_obj);
@@ -853,19 +772,6 @@ static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_arg
         self->bounce_rows_max = (uint32_t)rows;
     }
     self->bits_per_pixel = 16;
-    self->deinited = false;
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
-    self->panel = NULL;
-    self->panel_ready = false;
-    self->bounce_enabled = false;
-    self->fbs[0] = NULL;
-    self->fbs[1] = NULL;
-    self->draw_index = 0;
-    self->num_fbs = 0;
-    self->dirty = false;
-    self->present_pending = false;
-    self->presented = 0;
-    self->present_frames = 0;
     // ESP-IDF puts a lost refill right at vsync on the ESP32-S3 only. The
     // driver does it on the ESP32-S31, the only other target run so far;
     // another target joins this list once it has been run on a board.
@@ -874,23 +780,12 @@ static mp_obj_t dotclockframebuffer_make(const mp_obj_type_t *type, size_t n_arg
     #else
     self->self_fill = false;
     #endif
-#endif
     self->data_pin_count = 0;
 
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dotclockframebuffer_fill_data_pins(self, vals[ARG_red].u_obj, vals[ARG_green].u_obj,
         vals[ARG_blue].u_obj);
     // Start continuous scanout immediately (CircuitPython DotClockFramebuffer model).
     dotclockframebuffer_init_panel(self);
-#else
-    // Host stub: software buffer only (no ESP-IDF RGB panel).
-    self->buf = dotclockframebuffer_alloc(self->buf_len);
-    if (self->buf == NULL) {
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("RGB framebuffer allocation failed"));
-    }
-    self->buf_owned = true;
-    memset(self->buf, 0, self->buf_len);
-#endif
 
     return MP_OBJ_FROM_PTR(self);
 }
@@ -901,7 +796,6 @@ static void dotclockframebuffer_check_live(dotclockframebuffer_obj_t *self) {
     }
 }
 
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
 // Finish a flip that present() started: wait until bounce has wrapped onto
 // the promoted buffer, then switch the paint target to the other one. If
 // the scanout does not wrap in time the flip is dropped and painting stays
@@ -942,15 +836,13 @@ static void dotclockframebuffer_finish_present(dotclockframebuffer_obj_t *self) 
         self->dirty = false;
     }
 }
-#endif
 
 // Promote the back buffer without waiting for the scanout to take it.
 // Returns false (and promotes nothing) when there is no double-buffered
 // panel: the caller then has nothing to wait for.
 static bool dotclockframebuffer_start_present(dotclockframebuffer_obj_t *self) {
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     if (!self->panel_ready || self->panel == NULL || self->num_fbs < 2) {
-        // Single-FB / stub: cache writeback only (no tear-free swap).
+        // One framebuffer: cache writeback only (no tear-free swap).
         dotclockframebuffer_msync_rows(self, 0, self->height);
         return false;
     }
@@ -973,20 +865,12 @@ static bool dotclockframebuffer_start_present(dotclockframebuffer_obj_t *self) {
     self->present_frames = s_dcfb_frame_count;
     self->present_pending = true;
     return true;
-#else
-    (void)self;
-    mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("ESP-IDF dotclock scanout not supported on this target"));
-#endif
 }
 
 // Calls that touch the paint target finish a pending flip first, so they
 // never paint the buffer on screen.
 static void dotclockframebuffer_settle(dotclockframebuffer_obj_t *self) {
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dotclockframebuffer_finish_present(self);
-#else
-    (void)self;
-#endif
 }
 
 static mp_obj_t dotclockframebuffer_refresh(mp_obj_t self_in) {
@@ -1053,10 +937,8 @@ static mp_obj_t dotclockframebuffer_blit(size_t n_args, const mp_obj_t *args) {
         dst += self->row_stride;
         src += row_bytes;
     }
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dotclockframebuffer_msync_rows(self, y, h);
     dotclockframebuffer_mark_dirty(self, x, y, w, h);
-#endif
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(dotclockframebuffer_blit_obj, 6, 6, dotclockframebuffer_blit);
@@ -1078,10 +960,8 @@ static mp_obj_t dotclockframebuffer_fill_rect(size_t n_args, const mp_obj_t *arg
     }
     dotclockframebuffer_settle(self);
     displayif_fb_fill_rect16(self->buf, self->row_stride, x, y, w, h, color);
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dotclockframebuffer_msync_rows(self, y, h);
     dotclockframebuffer_mark_dirty(self, x, y, w, h);
-#endif
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(dotclockframebuffer_fill_rect_obj, 6, 6, dotclockframebuffer_fill_rect);
@@ -1089,24 +969,17 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(dotclockframebuffer_fill_rect_obj, 6,
 /* stats() — the scanout's counters since the panel started, as a dict. */
 static mp_obj_t dotclockframebuffer_stats(mp_obj_t self_in) {
     dotclockframebuffer_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    // The names stay outside the ESP_PLATFORM block so the qstr pass sees them.
     static const qstr names[] = {
         MP_QSTR_self_fill, MP_QSTR_frames, MP_QSTR_vsyncs, MP_QSTR_chunk_us,
         MP_QSTR_resyncs, MP_QSTR_late_eofs, MP_QSTR_stale_eofs, MP_QSTR_max_eof_gap_us,
         MP_QSTR_min_eof_to_vsync_us, MP_QSTR_phase_us, MP_QSTR_phase0_us, MP_QSTR_phase_jumps,
     };
-    mp_int_t values[MP_ARRAY_SIZE(names)] = {0};
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dcfb_scan_t snap = s_scan;
-    mp_int_t v[] = {
+    mp_int_t values[MP_ARRAY_SIZE(names)] = {
         self->self_fill, s_dcfb_frame_count, snap.vsyncs, snap.chunk_us,
         snap.resyncs, snap.late_eofs, snap.stale_eofs, snap.max_eof_gap_us,
         snap.min_eof_to_vsync_us, snap.phase_us, snap.phase0_us, snap.phase_jumps,
     };
-    memcpy(values, v, sizeof(values));
-#else
-    (void)self;
-#endif
     mp_obj_t d = mp_obj_new_dict(MP_ARRAY_SIZE(names));
     for (size_t i = 0; i < MP_ARRAY_SIZE(names); i++) {
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(names[i]), mp_obj_new_int(values[i]));
@@ -1165,7 +1038,6 @@ static mp_obj_t dotclockframebuffer_framebuffers(mp_obj_t self_in) {
     if (self->deinited) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("RGB framebuffer is deinited"));
     }
-#if defined(ESP_PLATFORM) && SOC_LCD_RGB_SUPPORTED
     dotclockframebuffer_finish_present(self);
     if (self->num_fbs >= 2 && self->fbs[0] != NULL && self->fbs[1] != NULL) {
         // Paint order, not index order: the buffer refresh() presents next
@@ -1181,7 +1053,6 @@ static mp_obj_t dotclockframebuffer_framebuffers(mp_obj_t self_in) {
         mp_obj_t b = dotclockframebuffer_view(self, 1 - back, self->fbs[1 - back]);
         return dotclockframebuffer_order(self, back, 2, a, b);
     }
-#endif
     if (self->buf == NULL) {
         return mp_const_empty_tuple;
     }
@@ -1274,3 +1145,5 @@ const mp_obj_module_t dotclockframebuffer_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_dotclockframebuffer, dotclockframebuffer_user_cmodule);
+
+#endif // SOC_LCD_RGB_SUPPORTED

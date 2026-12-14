@@ -7,7 +7,7 @@ ESP-IDF display interfaces for MicroPython `esp32` port / CircuitPython `espress
 | C source | Python import | SoC | `displaydev` backend |
 |----------|---------------|-----|-------------------|
 | `mod_dotclockframebuffer.c` | `dotclockframebuffer.DotClockFramebuffer` | RGB LCD (`SOC_LCD_RGB_SUPPORTED`) | **FBDisplay** |
-| `mod_i80bus.c` | `i80bus.I80Bus` | S3 (`SOC_LCD_I80_SUPPORTED`) | bus driver |
+| `mod_i80bus.c` | `i80bus.I80Bus` | ESP32, S2, S3, P4, S31 (`SOC_LCD_I80_SUPPORTED`) | bus driver |
 | `mod_spibus.c` | `spibus.SPIBus` | every ESP32 (`esp_lcd` SPI, DMA) | bus driver |
 | `mod_qspibus.c` | `qspibus.QSPIBus` | S3 (`esp_lcd` SPI `quad_mode`) | bus driver |
 | `mod_mipidsi.c` | `mipidsi.Bus` / `mipidsi.Display` | P4 (`SOC_MIPI_DSI_SUPPORTED`) | **FBDisplay** |
@@ -20,7 +20,7 @@ and `frequency` (default 30 MHz). `data0` expands to eight consecutive GPIOs.
 CP signature parity but unused on this port (write-only path); **mimxrt**
 wires `read` into FlexIO `RDPinIndex`.
 
-On SoCs without the matching peripheral, modules import but constructors raise `NotImplementedError`.
+On a chip without the peripheral the module isn't in the firmware, and `import` fails.
 
 Pin arguments accept `machine.Pin` objects, integers, or port pin-name strings (via `displayif_pin_resolve`).
 
@@ -177,7 +177,7 @@ qspibus.QSPIBus(
 )
 ```
 
-Uses ESP-IDF `spi_bus_initialize` + `esp_lcd_new_panel_io_spi` with `quad_mode`, dual DMA bounce buffers, and encoded QSPI command words (`0x02` / `0x32`). Methods: `send(command, data)`, `write_command`, `write_data`, `reset`, `deinit` / `__del__`. Soft-reset tears down panel IO, SPI host, DMA buffers, and the transfer semaphore before GC.
+Uses ESP-IDF `spi_bus_initialize` + `esp_lcd_new_panel_io_spi` with `quad_mode`, dual DMA bounce buffers, and encoded QSPI command words (`0x02` / `0x32`). Methods: `send(command, data)`, `write_command`, `write_data`, `reset`, `deinit` / `__del__`. A soft reset tears down the panel IO, SPI host, DMA buffers and transfer semaphore.
 
 ### `dotclockframebuffer.DotClockFramebuffer` (RGB LCD / Qualia)
 
@@ -266,7 +266,7 @@ video.
 | Scanout | **On-demand, not continuous.** Every frame needs a `draw_bitmap`; the DPI engine does not keep re-reading the buffer. Contrast `DotClockFramebuffer`, which *is* continuous DMA — see below |
 | Fast path | Native `Display.blit` + dirty-row msync (Python row slices WDT) |
 | Buffer protocol | typecode `'B'` |
-| Lifecycle | BSS host mirror; `esp_lcd_del_*` + LDO + SPIRAM free on soft-reset |
+| Lifecycle | `esp_lcd_del_*`, LDO and SPIRAM freed on soft reset |
 | Methods | Custom `attr` exports `refresh` / `blit` / `deinit` / `__del__` |
 
 > **Do not copy `DotClockFramebuffer`'s continuous-DMA scanout model here.**

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Native SPIBus matching omnipython/drivers/bus/spibus.py (keyword-only ctor).
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 
@@ -10,7 +11,6 @@
 #include "py/mphal.h"
 #include "py/mpprint.h"
 #include "displayif/mp_helpers.h"
-#include "displayif/soft_reset.h"
 
 #if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
@@ -57,35 +57,33 @@ typedef struct _spibus_obj_t {
 
 static const mp_obj_type_t spibus_type;
 
-// Active instance for soft-reset / idempotent ctor (pointer valid until gc_sweep).
-static spibus_obj_t *s_active;
-static bool s_soft_reset_registered;
+// The bus in use. It stays reachable until deinit(), a new SPIBus or the sweep
+// at soft reset, so it is never collected while a display still draws with it.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_spibus_live);
 
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void spibus_deinit_internal(spibus_obj_t *self) {
-    if (self == NULL || self->deinited) {
+    if (self->deinited) {
         return;
     }
-    // Release ESP-IDF SPI host while the Python SPI object is still alive.
-    displayif_obj_call_method0(self->spi, MP_QSTR_deinit);
+    self->deinited = true;
+    if (MP_STATE_VM(displayif_spibus_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_spibus_live) = MP_OBJ_NULL;
+    }
     #if defined(ESP_PLATFORM)
     heap_caps_free(self->dma_buf);
     self->dma_buf = NULL;
     #endif
-    self->deinited = true;
-    if (s_active == self) {
-        s_active = NULL;
+    // Last, because it is a method call and may raise.
+    if (self->spi != MP_OBJ_NULL) {
+        displayif_obj_call_method0(self->spi, MP_QSTR_deinit);
     }
 }
 
-static void spibus_host_teardown(void) {
-    spibus_deinit_internal(s_active);
-    s_active = NULL;
-}
-
-static void spibus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(spibus_host_teardown);
-        s_soft_reset_registered = true;
+static void spibus_deinit_live(void) {
+    if (MP_STATE_VM(displayif_spibus_live) != MP_OBJ_NULL) {
+        spibus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_spibus_live)));
     }
 }
 
@@ -192,16 +190,14 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         mp_raise_ValueError(MP_ERROR_TEXT("soft SPI requires sck and mosi"));
     }
 
-    // Tear down any prior SPIBus (soft-reset survivor or leaked instance) before recreate.
-    spibus_ensure_soft_reset_registered();
-    spibus_host_teardown();
+    // One bus at a time: a new one releases the pins and SPI host of the last.
+    spibus_deinit_live();
 
     mp_printf(&mp_plat_print, "SPIBus loading...\n");
 
-    spibus_obj_t *self = mp_obj_malloc(spibus_obj_t, type);
-    #if defined(ESP_PLATFORM)
-    self->dma_buf = NULL;
-    #endif
+    spibus_obj_t *self = mp_obj_malloc_with_finaliser(spibus_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    MP_STATE_VM(displayif_spibus_live) = MP_OBJ_FROM_PTR(self);
 
     mp_obj_t machine_mod = mp_import_name(MP_QSTR_machine, DISPLAYIF_EMPTY_DICT, MP_OBJ_NULL);
     mp_obj_t pin_cls = mp_load_attr(machine_mod, MP_QSTR_Pin);
@@ -289,8 +285,6 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
     }
 
     self->buf1 = mp_obj_new_bytearray(1, (byte[]){0});
-    self->deinited = false;
-    s_active = self;
     mp_printf(&mp_plat_print, soft ? "SPIBus loaded (C, SoftSPI)\n" : "SPIBus loaded (C)\n");
     return MP_OBJ_FROM_PTR(self);
 }
@@ -464,7 +458,7 @@ static MP_DEFINE_CONST_OBJ_TYPE(
 const mp_obj_type_t *const displayif_spibus_machine_type_ptr = &spibus_type;
 
 void displayif_spibus_machine_teardown(void) {
-    spibus_host_teardown();
+    spibus_deinit_live();
 }
 #else
 static const mp_rom_map_elem_t spibus_module_globals_table[] = {

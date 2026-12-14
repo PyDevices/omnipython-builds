@@ -7,18 +7,18 @@
 #include "py/binary.h"
 #include "py/mphal.h"
 #include "usdl2.h"
-#include "displayif/soft_reset.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-/* Lifecycle: idempotent SDL_Quit + timer free via soft-reset registry
- * (see displayif/docs/idempotent-lifecycle.md). BSS survives soft reset. */
-static bool s_soft_reset_registered;
+#if !MICROPY_ENABLE_FINALISER
+#error "_sdl2 needs MICROPY_ENABLE_FINALISER: SDL is shut down by a finaliser"
+#endif
+
 static bool s_sdl_inited;
 
 static void usdl2_host_teardown(void);
-static void usdl2_ensure_soft_reset_registered(void);
+static void usdl2_arm_teardown(void);
 
 // --- SDL_DEFINE_PIXELFORMAT --------------------------------------
 
@@ -415,7 +415,7 @@ SDL_Rect *usdl2_optional_rect(mp_obj_t obj, SDL_Rect *storage) {
 
 mp_obj_t usdl2_init(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
-    usdl2_ensure_soft_reset_registered();
+    usdl2_arm_teardown();
     int rc = SDL_Init((Uint32)mp_obj_get_int(args[0]));
     if (rc == 0) {
         s_sdl_inited = true;
@@ -424,7 +424,7 @@ mp_obj_t usdl2_init(size_t n_args, const mp_obj_t *args) {
 }
 
 mp_obj_t usdl2_init_subsystem(mp_obj_t flags_in) {
-    usdl2_ensure_soft_reset_registered();
+    usdl2_arm_teardown();
     int rc = SDL_InitSubSystem((Uint32)mp_obj_get_int(flags_in));
     if (rc == 0) {
         s_sdl_inited = true;
@@ -463,7 +463,7 @@ mp_obj_t usdl2_window_title(mp_obj_t title_in) {
 
 mp_obj_t usdl2_create_window(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
-    usdl2_ensure_soft_reset_registered();
+    usdl2_arm_teardown();
     const char *title = mp_obj_str_get_str(usdl2_window_title(args[0]));
     SDL_Window *window = SDL_CreateWindow(
         title,
@@ -966,11 +966,19 @@ MP_DEFINE_CONST_OBJ_TYPE(
 
 MP_REGISTER_ROOT_POINTER(struct usdl2_timer_entry *usdl2_timer_list);
 
-// --- Soft-reset / idempotent host teardown -----------------------
+// --- Teardown ----------------------------------------------------
+//
+// SDL belongs to the process, not to any Python object, so a guard object shuts
+// it down: a rooted object with a finaliser, which only the sweep at the end of
+// the VM collects. The unix and windows ports do that sweep in coverage builds
+// only, and an ordinary one returns from main without it, so the same teardown
+// is also an atexit handler. Whichever comes second finds nothing to do.
+
+MP_REGISTER_ROOT_POINTER(mp_obj_t usdl2_teardown_guard);
 
 static void usdl2_host_teardown(void) {
-    /* Stop SDL timers and free malloc'd entries before the heap is swept.
-     * Do not m_free GC objects — only release non-GC host resources. */
+    /* Runs in a finaliser and at exit: it must not allocate or touch Python
+     * objects. The entries are malloc'd. */
     usdl2_timer_entry_t *entry = usdl2_timer_list;
     usdl2_timer_list = NULL;
     while (entry != NULL) {
@@ -990,10 +998,34 @@ static void usdl2_host_teardown(void) {
     s_sdl_inited = false;
 }
 
-static void usdl2_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(usdl2_host_teardown);
-        s_soft_reset_registered = true;
+static mp_obj_t usdl2_guard_del(mp_obj_t self_in) {
+    (void)self_in;
+    usdl2_host_teardown();
+    MP_STATE_VM(usdl2_teardown_guard) = MP_OBJ_NULL;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(usdl2_guard_del_obj, usdl2_guard_del);
+
+static const mp_rom_map_elem_t usdl2_guard_locals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&usdl2_guard_del_obj) },
+};
+static MP_DEFINE_CONST_DICT(usdl2_guard_locals, usdl2_guard_locals_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    usdl2_guard_type,
+    MP_QSTR_TeardownGuard,
+    MP_TYPE_FLAG_NONE,
+    locals_dict, &usdl2_guard_locals
+    );
+
+static void usdl2_arm_teardown(void) {
+    static bool at_exit;
+    if (!at_exit) {
+        at_exit = atexit(usdl2_host_teardown) == 0;
+    }
+    if (MP_STATE_VM(usdl2_teardown_guard) == MP_OBJ_NULL) {
+        mp_obj_base_t *guard = mp_obj_malloc_with_finaliser(mp_obj_base_t, &usdl2_guard_type);
+        MP_STATE_VM(usdl2_teardown_guard) = MP_OBJ_FROM_PTR(guard);
     }
 }
 

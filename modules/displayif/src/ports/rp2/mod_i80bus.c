@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Intel 8080 parallel display bus for RP2040/RP2350 (PIO + DMA via pico-sdk).
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 
@@ -10,7 +11,6 @@
 #include "py/binary.h"
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
-#include "displayif/soft_reset.h"
 #include "machine_pin.h"
 
 #include "hardware/clocks.h"
@@ -40,19 +40,6 @@ typedef struct _i80bus_obj_t {
     bool deinited;
 } i80bus_obj_t;
 
-typedef struct {
-    PIO pio;
-    int sm;
-    int dma_channel;
-    bool live;
-} i80bus_host_t;
-
-static i80bus_host_t s_host = {
-    .sm = -1,
-    .dma_channel = -1,
-};
-static bool s_soft_reset_registered;
-
 static const mp_obj_type_t i80bus_type;
 
 static uint16_t i80bus_program_data[2];
@@ -67,36 +54,30 @@ static bool i80bus_offsets_ready;
 static int i80bus_prog_offset[NUM_PIOS];
 #endif
 
-static void i80bus_host_teardown(void) {
-    if (s_host.sm >= 0) {
-        pio_sm_set_enabled(s_host.pio, s_host.sm, false);
-        pio_sm_unclaim(s_host.pio, s_host.sm);
-        s_host.sm = -1;
-    }
-    if (s_host.dma_channel >= 0) {
-        dma_channel_abort(s_host.dma_channel);
-        dma_channel_unclaim(s_host.dma_channel);
-        s_host.dma_channel = -1;
-    }
-    s_host.live = false;
-}
+// The one bus that holds the state machine and DMA channel. It stays reachable
+// until deinit(), a new bus or the sweep at soft reset, so it is never collected
+// while it runs.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_i80bus_live);
 
-static void i80bus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(i80bus_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void i80bus_deinit_internal(i80bus_obj_t *self) {
-    if (self != NULL && self->deinited) {
+    if (self->deinited) {
         return;
     }
-    i80bus_host_teardown();
-    if (self != NULL) {
+    self->deinited = true;
+    if (self->sm >= 0) {
+        pio_sm_set_enabled(self->pio, self->sm, false);
+        pio_sm_unclaim(self->pio, self->sm);
         self->sm = -1;
+    }
+    if (self->dma_channel >= 0) {
+        dma_channel_abort(self->dma_channel);
+        dma_channel_unclaim(self->dma_channel);
         self->dma_channel = -1;
-        self->deinited = true;
+    }
+    if (MP_STATE_VM(displayif_i80bus_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_NULL;
     }
 }
 
@@ -247,34 +228,44 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         i80bus_gpio_out(reset_pin, true);
     }
 
-    i80bus_host_teardown();
-    i80bus_ensure_soft_reset_registered();
+    if (MP_STATE_VM(displayif_i80bus_live) != MP_OBJ_NULL) {
+        i80bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_i80bus_live)));
+    }
+
+    // Live before it claims anything, so a constructor that raises part way
+    // leaves nothing claimed that the next one can't release.
+    i80bus_obj_t *self = mp_obj_malloc_with_finaliser(i80bus_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    self->sm = -1;
+    self->dma_channel = -1;
+    MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_FROM_PTR(self);
+
     i80bus_prepare_program();
 
     PIO pio = pio1;
-    int sm = pio_claim_unused_sm(pio, true);
+    int sm = pio_claim_unused_sm(pio, false);
     if (sm < 0) {
         pio = pio0;
-        sm = pio_claim_unused_sm(pio, true);
+        sm = pio_claim_unused_sm(pio, false);
         if (sm < 0) {
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("no PIO state machine available"));
         }
     }
+    self->pio = pio;
+    self->sm = sm;
 
     uint pio_idx = pio_get_index(pio);
     int prog_offset = i80bus_prog_offset[pio_idx];
     if (prog_offset < 0) {
         prog_offset = pio_add_program(pio, &i80bus_program);
         if (prog_offset < 0) {
-            pio_sm_unclaim(pio, sm);
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("failed to load PIO program"));
         }
         i80bus_prog_offset[pio_idx] = prog_offset;
     }
 
-    int dma_channel = dma_claim_unused_channel(true);
-    if (dma_channel < 0) {
-        pio_sm_unclaim(pio, sm);
+    self->dma_channel = dma_claim_unused_channel(false);
+    if (self->dma_channel < 0) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("no DMA channel available"));
     }
 
@@ -311,11 +302,7 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         i80bus_gpio_out(cs_pin, true);
     }
 
-    i80bus_obj_t *self = mp_obj_malloc(i80bus_obj_t, type);
-    self->pio = pio;
-    self->sm = sm;
     self->prog_offset = prog_offset;
-    self->dma_channel = dma_channel;
     self->dc_pin = dc_pin;
     self->cs_pin = cs_pin;
     self->has_cs = has_cs;
@@ -324,11 +311,6 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
     self->freq = vals[ARG_frequency].u_int;
     self->has_reset = has_reset;
     self->reset_pin = reset_pin;
-    self->deinited = false;
-    s_host.pio = pio;
-    s_host.sm = sm;
-    s_host.dma_channel = dma_channel;
-    s_host.live = true;
     return MP_OBJ_FROM_PTR(self);
 }
 

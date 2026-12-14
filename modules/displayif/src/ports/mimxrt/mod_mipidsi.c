@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // MIPI DSI host for MIMXRT1176 (LCDIFV2 + NXP mipi_dsi_split).
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The Bus in use is held by a root pointer; it and its Display are torn down by
+// their finalisers (docs/idempotent-lifecycle.md).
 
 #include <string.h>
 #include <stdlib.h>
@@ -12,22 +13,24 @@
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
-#include "displayif/soft_reset.h"
 
 #if defined(MIMXRT1176_SERIES) || defined(CPU_MIMXRT1176) || defined(CPU_MIMXRT1176DVMAA_cm7)
 
 #include "mimxrt1176_dsi_display.h"
 #include "fsl_cache.h"
 
+typedef struct _mipidsi_display_obj_t mipidsi_display_obj_t;
+
 typedef struct _mipidsi_bus_obj_t {
     mp_obj_base_t base;
+    mipidsi_display_obj_t *display; /* the Display scanning out on this bus */
     uint8_t num_lanes;
     uint32_t lane_bit_rate_hz;
     bool ready;
     bool deinited;
 } mipidsi_bus_obj_t;
 
-typedef struct _mipidsi_display_obj_t {
+struct _mipidsi_display_obj_t {
     mp_obj_base_t base;
     mipidsi_bus_obj_t *bus;
     uint16_t width;
@@ -38,9 +41,12 @@ typedef struct _mipidsi_display_obj_t {
     uint8_t virtual_channel;
     bool lcdif_ready;
     bool deinited;
-} mipidsi_display_obj_t;
+};
 
-static bool s_soft_reset_registered;
+/* The one Bus that holds the DSI host. It stays reachable until deinit(), a new
+ * Bus or the sweep at soft reset, and keeps its Display reachable, so neither is
+ * collected while the panel scans out. */
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_mipidsi_live);
 
 static const mp_obj_type_t mipidsi_bus_type;
 static const mp_obj_type_t mipidsi_display_type;
@@ -52,43 +58,40 @@ static void mipidsi_raise_status(status_t status) {
     mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("NXP SDK status %d"), (int)status);
 }
 
-/* Complete host teardown. Safe if already clean. Does not touch GC memory. */
-static void mipidsi_host_teardown(void) {
+/* Both teardowns run from deinit(), the constructors and the finalisers, so they
+ * must not allocate and a second call must do nothing. The sweep at soft reset
+ * runs every finaliser before it frees anything, in heap order: whichever of the
+ * two runs first, the other object is still intact. */
+static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
+    if (self->deinited) {
+        return;
+    }
+    self->deinited = true;
     displayif_mimxrt1176_dsi_display_stop();
-    displayif_mimxrt1176_dsi_bus_deinit();
-}
-
-static void mipidsi_host_display_teardown(void) {
-    displayif_mimxrt1176_dsi_display_stop();
-}
-
-static void mipidsi_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(mipidsi_host_teardown);
-        s_soft_reset_registered = true;
+    self->lcdif_ready = false;
+    /* After the LCDIFv2 stops reading it. */
+    if (self->buf != NULL) {
+        m_free(self->buf);
+        self->buf = NULL;
+    }
+    if (self->bus->display == self) {
+        self->bus->display = NULL;
     }
 }
 
 static void mipidsi_bus_deinit_internal(mipidsi_bus_obj_t *self) {
-    mipidsi_host_teardown();
-    if (self != NULL) {
-        self->ready = false;
-        self->deinited = true;
-    }
-}
-
-static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
-    if (self != NULL && self->deinited) {
+    if (self->deinited) {
         return;
     }
-    mipidsi_host_display_teardown();
-    if (self != NULL) {
-        if (self->buf != NULL) {
-            m_free(self->buf);
-            self->buf = NULL;
-        }
-        self->lcdif_ready = false;
-        self->deinited = true;
+    self->deinited = true;
+    /* The display first: it scans out through the bus. */
+    if (self->display != NULL) {
+        mipidsi_display_deinit_internal(self->display);
+    }
+    displayif_mimxrt1176_dsi_bus_deinit();
+    self->ready = false;
+    if (MP_STATE_VM(displayif_mipidsi_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_NULL;
     }
 }
 
@@ -111,15 +114,17 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
         mp_raise_ValueError(MP_ERROR_TEXT("num_lanes out of range"));
     }
 
-    mipidsi_host_teardown();
-    mipidsi_ensure_soft_reset_registered();
+    /* A new Bus replaces the one in use. */
+    if (MP_STATE_VM(displayif_mipidsi_live) != MP_OBJ_NULL) {
+        mipidsi_bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_mipidsi_live)));
+    }
 
-    mipidsi_bus_obj_t *self = mp_obj_malloc(mipidsi_bus_obj_t, type);
+    mipidsi_bus_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_bus_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
     self->num_lanes = vals[ARG_num_lanes].u_int;
     /* The DPHY here runs at the rate it is given, so the minimum is the rate. */
     self->lane_bit_rate_hz = (uint32_t)vals[ARG_minimum_frequency].u_int;
-    self->ready = false;
-    self->deinited = false;
+    MP_STATE_VM(displayif_mipidsi_live) = MP_OBJ_FROM_PTR(self);
 
     mipidsi_raise_status(displayif_mimxrt1176_dsi_bus_init(self->num_lanes, self->lane_bit_rate_hz));
     self->ready = true;
@@ -128,9 +133,6 @@ static mp_obj_t mipidsi_bus_make(const mp_obj_type_t *type, size_t n_args, size_
 
 static mp_obj_t mipidsi_bus_deinit(mp_obj_t self_in) {
     mipidsi_bus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->deinited) {
-        return mp_const_none;
-    }
     mipidsi_bus_deinit_internal(self);
     return mp_const_none;
 }
@@ -197,10 +199,15 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     mp_buffer_info_t init_bufinfo;
     mp_get_buffer_raise(vals[ARG_init_sequence].u_obj, &init_bufinfo, MP_BUFFER_READ);
 
-    mipidsi_host_display_teardown();
+    /* A new Display replaces the one on this bus. */
+    if (bus->display != NULL) {
+        mipidsi_display_deinit_internal(bus->display);
+    }
 
-    mipidsi_display_obj_t *self = mp_obj_malloc(mipidsi_display_obj_t, type);
+    mipidsi_display_obj_t *self = mp_obj_malloc_with_finaliser(mipidsi_display_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
     self->bus = bus;
+    bus->display = self;
     self->width = vals[ARG_width].u_int;
     self->height = vals[ARG_height].u_int;
     self->row_stride = self->width * sizeof(uint16_t);
@@ -211,8 +218,6 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     }
     memset(self->buf, 0, self->buf_len);
     self->virtual_channel = (uint8_t)vals[ARG_virtual_channel].u_int;
-    self->lcdif_ready = false;
-    self->deinited = false;
 
     displayif_mimxrt1176_dsi_timings_t timings = {
         .width = self->width,
@@ -325,6 +330,8 @@ static void mipidsi_bus_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
             dest[0] = mp_obj_new_int_from_uint(self->deinited ? 0 : self->lane_bit_rate_hz);
         } else if (attr == MP_QSTR_num_lanes) {
             dest[0] = mp_obj_new_int(self->deinited ? 0 : self->num_lanes);
+        } else {
+            dest[1] = MP_OBJ_SENTINEL; /* continue lookup in locals_dict */
         }
     }
 }

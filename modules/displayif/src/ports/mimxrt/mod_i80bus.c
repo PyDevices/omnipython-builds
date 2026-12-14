@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Intel 8080 parallel display bus for MIMXRT1062 (NXP FlexIO MCULCD, 8-bit).
-// Lifecycle: idempotent deinit/__del__/ctor + soft-reset teardown (see soft_reset.h).
+// The bus in use is held by a root pointer and torn down by its finaliser
+// (docs/idempotent-lifecycle.md).
 
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +13,6 @@
 #include "py/binary.h"
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
-#include "displayif/soft_reset.h"
 #include "pin.h"
 
 #if defined(MIMXRT1062) || defined(CPU_MIMXRT1062) || defined(__IMXRT1062__)
@@ -50,36 +50,26 @@ typedef struct _i80bus_obj_t {
 } i80bus_obj_t;
 
 static const mp_obj_type_t i80bus_type;
-static i80bus_obj_t *s_callback_bus;
-static bool s_flexio_in_use;
-static FLEXIO_MCULCD_Type s_shadow_lcd;
-static bool s_soft_reset_registered;
 
-static void i80bus_host_teardown(void) {
-    if (!s_flexio_in_use) {
-        return;
-    }
-    FLEXIO_MCULCD_Deinit(&s_shadow_lcd);
-    FLEXIO_Deinit(FLEXIO2);
-    s_flexio_in_use = false;
-    s_callback_bus = NULL;
-}
+// The one bus that holds FlexIO2. It stays reachable until deinit(), a new bus
+// or the sweep at soft reset, so it is never collected while it is in use. The
+// SDK's chip-select and command callbacks take no argument and find it here.
+MP_REGISTER_ROOT_POINTER(mp_obj_t displayif_i80bus_live);
 
-static void i80bus_ensure_soft_reset_registered(void) {
-    if (!s_soft_reset_registered) {
-        displayif_register_soft_reset(i80bus_host_teardown);
-        s_soft_reset_registered = true;
-    }
-}
-
+// Runs from deinit(), the constructor and the finaliser, so it must not
+// allocate and a second call must do nothing.
 static void i80bus_deinit_internal(i80bus_obj_t *self) {
-    if (self != NULL && self->deinited) {
+    if (self->deinited) {
         return;
     }
-    i80bus_host_teardown();
-    if (self != NULL) {
+    self->deinited = true;
+    if (self->initialized) {
+        FLEXIO_MCULCD_Deinit(&self->lcd);
+        FLEXIO_Deinit(FLEXIO2);
         self->initialized = false;
-        self->deinited = true;
+    }
+    if (MP_STATE_VM(displayif_i80bus_live) == MP_OBJ_FROM_PTR(self)) {
+        MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_NULL;
     }
 }
 
@@ -118,17 +108,21 @@ static void i80bus_mux_flexio2(const machine_pin_obj_t *pin) {
 }
 
 static void i80bus_set_cspin(bool set) {
-    if (s_callback_bus == NULL || !s_callback_bus->has_cs) {
+    if (MP_STATE_VM(displayif_i80bus_live) == MP_OBJ_NULL) {
         return;
     }
-    displayif_pin_set(s_callback_bus->cs_pin, set ? 1 : 0);
+    i80bus_obj_t *self = MP_OBJ_TO_PTR(MP_STATE_VM(displayif_i80bus_live));
+    if (self->has_cs) {
+        displayif_pin_set(self->cs_pin, set ? 1 : 0);
+    }
 }
 
 static void i80bus_set_rspin(bool set) {
-    if (s_callback_bus == NULL) {
+    if (MP_STATE_VM(displayif_i80bus_live) == MP_OBJ_NULL) {
         return;
     }
-    displayif_pin_set(s_callback_bus->dc_pin, set ? 1 : 0);
+    i80bus_obj_t *self = MP_OBJ_TO_PTR(MP_STATE_VM(displayif_i80bus_live));
+    displayif_pin_set(self->dc_pin, set ? 1 : 0);
 }
 
 static uint8_t i80bus_pick_rd_pin(uint8_t data_start, uint8_t wr_index) {
@@ -181,10 +175,10 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         mp_raise_ValueError(MP_ERROR_TEXT("Specify exactly one of data0 or data_pins"));
     }
 
-    if (s_flexio_in_use) {
-        i80bus_host_teardown();
+    // A new bus replaces the one in use.
+    if (MP_STATE_VM(displayif_i80bus_live) != MP_OBJ_NULL) {
+        i80bus_deinit_internal(MP_OBJ_TO_PTR(MP_STATE_VM(displayif_i80bus_live)));
     }
-    i80bus_ensure_soft_reset_registered();
 
     const machine_pin_obj_t *data_pin_objs[I80BUS_DATA_WIDTH];
     int flexio_indices[I80BUS_DATA_WIDTH];
@@ -237,7 +231,9 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         }
     }
 
-    i80bus_obj_t *self = mp_obj_malloc(i80bus_obj_t, type);
+    i80bus_obj_t *self = mp_obj_malloc_with_finaliser(i80bus_obj_t, type);
+    memset((char *)self + sizeof(mp_obj_base_t), 0, sizeof(*self) - sizeof(mp_obj_base_t));
+    MP_STATE_VM(displayif_i80bus_live) = MP_OBJ_FROM_PTR(self);
     self->dc_pin = displayif_pin_resolve(vals[ARG_command].u_obj);
     self->has_cs = i80bus_arg_is_set(vals[ARG_chip_select].u_obj);
     if (self->has_cs) {
@@ -255,8 +251,6 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         self->reset_pin = mp_const_none;
     }
     displayif_pin_set(self->dc_pin, 0);
-    self->initialized = false;
-    self->deinited = false;
 
     for (size_t i = 0; i < I80BUS_DATA_WIDTH; i++) {
         i80bus_mux_flexio2(data_pin_objs[i]);
@@ -290,13 +284,10 @@ static mp_obj_t i80bus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
     FLEXIO_MCULCD_GetDefaultConfig(&config);
     config.baudRate_Bps = (uint32_t)vals[ARG_frequency].u_int * I80BUS_DATA_WIDTH;
 
-    s_callback_bus = self;
     uint32_t flexio_hz = BOARD_BOOTCLOCKRUN_FLEXIO2_CLK_ROOT;
     i80bus_raise_status(FLEXIO_MCULCD_Init(&self->lcd, &config, flexio_hz));
 
-    s_shadow_lcd = self->lcd;
     self->initialized = true;
-    s_flexio_in_use = true;
     return MP_OBJ_FROM_PTR(self);
 }
 
@@ -308,8 +299,6 @@ static mp_obj_t i80bus_send(size_t n_args, const mp_obj_t *args) {
     if (self->deinited || !self->initialized) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("i80bus not initialized"));
     }
-
-    s_callback_bus = self;
 
     if (self->has_cs) {
         FLEXIO_MCULCD_StartTransfer(&self->lcd);
@@ -386,38 +375,6 @@ static MP_DEFINE_CONST_OBJ_TYPE(
 static const mp_rom_map_elem_t i80bus_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_i80bus) },
     DISPLAYIF_REVISION_ENTRY,
-    { MP_ROM_QSTR(MP_QSTR_I80Bus), MP_ROM_PTR(&i80bus_type) },
-};
-static MP_DEFINE_CONST_DICT(i80bus_module_globals, i80bus_module_globals_table);
-
-const mp_obj_module_t i80bus_user_cmodule = {
-    .base = { &mp_type_module },
-    .globals = (mp_obj_dict_t *)&i80bus_module_globals,
-};
-
-MP_REGISTER_MODULE(MP_QSTR_i80bus, i80bus_user_cmodule);
-
-#else /* MIMXRT1062 */
-
-#include "py/runtime.h"
-
-static mp_obj_t i80bus_unsupported_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
-    (void)type;
-    (void)n_args;
-    (void)n_kw;
-    (void)args;
-    mp_raise_msg(&mp_type_NotImplementedError, MP_ERROR_TEXT("FlexIO i80bus not supported on this mimxrt SoC"));
-}
-
-static MP_DEFINE_CONST_OBJ_TYPE(
-    i80bus_type,
-    MP_QSTR_I80Bus,
-    MP_TYPE_FLAG_NONE,
-    make_new, i80bus_unsupported_make
-);
-
-static const mp_rom_map_elem_t i80bus_module_globals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_i80bus) },
     { MP_ROM_QSTR(MP_QSTR_I80Bus), MP_ROM_PTR(&i80bus_type) },
 };
 static MP_DEFINE_CONST_DICT(i80bus_module_globals, i80bus_module_globals_table);
