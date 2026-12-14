@@ -1396,23 +1396,6 @@ class Esp32KeepFs(unittest.TestCase):
         dest = build_mp.esp32_keep_fs(src, mb * 1024 * 1024, fs, self.dir / "kept.csv")
         return {r[0]: (int(r[3], 0), int(r[4], 0)) for r in build_mp.esp32_table_rows(dest)}
 
-    def test_the_release_cells_keep_the_tables_their_last_set_had(self):
-        # The app partitions the release workflow's set of 2026-11-09 shipped with,
-        # each grown by autosize but the DEV-KIT's, and the Touch-LCD-4B's grown
-        # 256 KB more for esp_cam_sensor 2.7.0's JX-H63P.
-        # The P4 cells have since grown to a 9 MB slot for tflite and vision, then to
-        # 9,344 KB for MicroPython at v1.30.0-preview-322 with esp_hosted 2.13.1,
-        # then to 9,920 KB for the full module list (picotts and pdwidgets added).
-        shipped = {"mp-p4-devkit": 0x9b0000, "mp-p4-panel": 0x9b0000, "mp-s3-lcd7": 0x540000,
-                   "mp-s3-lcd43": 0x540000, "mp-p4-eye": 0x9b0000}
-        for c in rf.CELLS:
-            if c["interpreter"] != "micropython" or c["kind"] != "esp32" or "fs" not in c or c.get("romfs"):
-                continue
-            table = build_mp.esp32_table(c["chip"], c["board"], c["variant"])
-            self.assertIsNotNone(table, f"{c['id']} needs a table build_mp.py knows before it builds")
-            parts = self.keep(rf.size_bytes(c["fs"]), int(c["flash"][:-2]), src=table)
-            self.assertEqual(parts["factory"], (0x10000, shipped[c["id"]]), c["id"])
-
     def test_a_table_kept_at_its_own_size_is_unchanged(self):
         for variant, fs, mb in (("ESP32_GENERIC_P4/P4X_EYE", 0x6D0000, 16), ("ESP32_GENERIC/AUDIO_KIT", 0x26000, 4)):
             src = build_mp.VARIANTS_DIR / "esp32" / variant / "partitions.csv"
@@ -1446,6 +1429,71 @@ class Esp32KeepFs(unittest.TestCase):
                 self.keep(0x100000, table=table)
         with self.assertRaises(SystemExit):
             self.keep(0x7F0000)   # no room left for the app
+
+
+class Esp32ReleaseRomfs(unittest.TestCase):
+    """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
+
+    FILESYSTEMS = {
+        "mp-p4-devkit": (0x9C0000, 6553600),
+        "mp-p4-panel": (0x9C0000, 23330816),
+        "mp-p4-eye": (0x9C0000, 6553600),
+        "mp-s31-box": (0x810000, 8323072),
+        "mp-s31-zero": (0x810000, 25100288),
+        "mp-s3-lcd7": (0x5E0000, 2228224),
+        "mp-s3-lcd43": (0x5E0000, 2228224),
+        "mp-s3-octal": (0x8A0000, 7733248),
+        "mp-s3-16mb": (0x8A0000, 7733248),
+        "mp-s3": (0x5E0000, 2228224),
+        "mp-s3-tembed": (0x8A0000, 7733248),
+        "mp-xiao-c5": (0x5D0000, 2293760),
+        "mp-esp32-pico": (0x610000, 2031616),
+        "mp-esp32-audiokit": (0x3DA000, 155648),
+    }
+
+    def test_the_board_without_psram_keeps_its_python_frozen(self):
+        c = rf.cell("mp-s3-8mb")
+        self.assertFalse(c.get("romfs"))
+        self.assertIsNone(build_mp.esp32_release_fs(c["board"], c["variant"], c["flash"]))
+
+    def test_each_release_keeps_its_filesystem_and_coredump(self):
+        mp = Path(os.environ["MPY_DIR"]) if "MPY_DIR" in os.environ else build_mp.MP
+        for cell_id, (fs_start, fs_size) in self.FILESYSTEMS.items():
+            with self.subTest(cell=cell_id), tempfile.TemporaryDirectory() as tmp:
+                c = rf.cell(cell_id)
+                flash = int(c["flash"][:-2]) * rf.MB
+                self.assertEqual(rf.size_bytes(c.get("fs")), fs_size)
+                self.assertTrue(c.get("romfs"))
+                self.assertEqual(build_mp.esp32_release_fs(c["board"], c["variant"], c["flash"]), fs_size)
+                src = build_mp.esp32_table(c["chip"], c["board"], c["variant"])
+                if src is None:
+                    # The S31 uses the same layout with a bigger factory slot.
+                    src = mp / "ports/esp32/partitions-4MiBplus.csv"
+                    if not src.is_file():
+                        src = Path(tmp) / "upstream.csv"
+                        src.write_text(Esp32KeepFs.TABLE)
+                kept = build_mp.esp32_keep_fs(src, flash, fs_size, Path(tmp) / "kept.csv")
+                dest = Path(tmp) / "romfs.csv"
+                a_size, r_size = 0x100001, 0x80001
+                at, slot = build_mp.esp32_romfs_layout(kept, dest, a_size, r_size, flash, add=True)
+                rows = {row[0]: tuple(map(build_mp.esp32_bytes, row[3:5]))
+                        for row in build_mp.esp32_table_rows(dest)}
+                app_at, app_slot = rows["factory"]
+                self.assertEqual((app_at, app_at + app_slot), (0x10000, at))
+                self.assertEqual(rows["romfs"], (at, slot))
+                self.assertGreaterEqual(app_slot, a_size)
+                self.assertGreaterEqual(slot, r_size)
+                end = at + slot
+                if c["chip"] == "esp32s3":
+                    self.assertEqual(rows["coredump"], (fs_start - 0x10000, 0x10000))
+                    self.assertEqual(end, fs_start - 0x10000)
+                    end += 0x10000
+                self.assertEqual(end, fs_start)
+                self.assertEqual(rows.get("vfs", (end, flash - end)), (fs_start, fs_size))
+
+    def test_small_flash_and_other_variants_keep_freezing(self):
+        self.assertIsNone(build_mp.esp32_release_fs("ESP32_GENERIC_S3", None, "4MB"))
+        self.assertIsNone(build_mp.esp32_release_fs("ESP32_GENERIC", "OTA", "8MB"))
 
 
 class Stm32M4Slot(unittest.TestCase):

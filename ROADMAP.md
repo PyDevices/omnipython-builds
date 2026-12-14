@@ -23,8 +23,8 @@ or missing for you, open an
   as the ESP32-S3 builds do, would keep the sound going and free that PSRAM.
 - **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
   an LVGL image has no use for it; code that imports it installs it first.
-- **Python in a ROMFS partition.** ESP32 and RP2 images get one sized for their
-  flash and their Python moves there, so the app partition holds only C.
+- **Python in a ROMFS partition on RP2.** Run Python libraries from their own
+  area of flash, beside the firmware.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
 - **Release names that last.** Sets tagged `firmware-<version>`, files named

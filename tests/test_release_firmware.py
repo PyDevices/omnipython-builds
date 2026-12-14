@@ -39,16 +39,20 @@ def table_bin(rows):
                     for name, t, st, off, size in rows) + b"\xff" * 64
 
 
-# What an autosize cell's filesystem comes to after build_mp.py grew the app slot.
-AUTOSIZED_FS = 2624 * 1024
-
-
-def kept_table(c):
-    """The table a cell's build makes: the app partition up to the filesystem it keeps,
-    or up to the one an autosize cell was left with."""
-    flash, fs = int(c["flash"][:-2]) * rf.MB, rf.size_bytes(c.get("fs")) or AUTOSIZED_FS
-    return table_bin([("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000),
-                      ("factory", 0, 0, 0x10000, flash - fs - 0x10000)])
+def kept_table(c, rom_at=None):
+    """A partition table with the last release's filesystem and room for the test app."""
+    flash, fs = int(c["flash"][:-2]) * rf.MB, rf.size_bytes(c.get("fs")) or 4992 * 1024
+    fs_at = flash - fs
+    app_end = fs_at - (0x10000 if c["chip"] == "esp32s3" else 0)
+    rows = [("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000),
+            ("factory", 0, 0, 0x10000, (rom_at or app_end) - 0x10000)]
+    if rom_at:
+        rows.append(("romfs", 1, 0x8F, rom_at, app_end - rom_at))
+    if c["chip"] == "esp32s3":
+        rows.append(("coredump", 1, 3, app_end, 0x10000))
+    if c["id"] in ("mp-p4-eye", "mp-esp32-audiokit"):
+        rows.append(("vfs", 1, 0x81, fs_at, fs))
+    return table_bin(rows)
 
 
 # What a GIGA build moves to its ROMFS, cut down.
@@ -77,20 +81,17 @@ def fake_cell(root, c, version="v1.30.0-preview"):
         merged = b"\xff" * boot + b"\xe9" + b"\x00" * (0x10000 - boot - 1) + app + pad
         files["flash"] = put(d, "flash.bin", merged)
         files["app"] = put(d, "app.bin", app)
-        files["partitions"] = put(d, "partitions.bin", kept_table(c)) if c["kind"] == "esp32" else None
-        if files["partitions"] is None:
-            del files["partitions"]
         if c.get("romfs"):
-            rom_at = 0x300000
-            table = table_bin([("factory", 0, 0, 0x10000, rom_at - 0x10000),
-                               ("romfs", 1, 0x8F, rom_at, 0xDA000),
-                               ("vfs", 1, 0x81, 0x3DA000, 0x26000)])
+            rom_at = 0x300000 if c["id"] == "mp-esp32-audiokit" else 0x200000
+            table = kept_table(c, rom_at)
             files.update(romfs_files(d))
             flash = bytearray(merged.ljust(rom_at - c["offset"], b"\xff"))
             table_at = 0x8000 - c["offset"]
             flash[table_at:table_at + len(table)] = table
             files["partitions"] = put(d, "partitions.bin", table)
             files["flash"] = put(d, "flash.bin", flash + (d / "romfs.img").read_bytes())
+        elif c["kind"] == "esp32":
+            files["partitions"] = put(d, "partitions.bin", kept_table(c))
     elif c["kind"] == "stm32":
         # A vector table at the image's start: a stack in RAM, then a Thumb reset address inside it.
         head = struct.pack("<II", 0x24080000, c["offset"] + 0x2001)
@@ -161,6 +162,18 @@ class Esp32Romfs(unittest.TestCase):
     def test_a_merged_image_without_romfs_is_refused(self):
         self.rewrite("flash", "flash.bin", (self.dir / "flash.bin").read_bytes()[:-len(self.img)])
         self.assertIn("ROMFS image is not at", "\n".join(self.check()[0]))
+
+    def test_each_romfs_cell_rejects_a_filesystem_moved_by_one_sector(self):
+        for c in rf.CELLS:
+            if not c.get("romfs"):
+                continue
+            with self.subTest(cell=c["id"]):
+                flash = int(c["flash"][:-2]) * rf.MB
+                moved = dict(c, fs=str(rf.size_bytes(c["fs"]) - 4096))
+                path = self.dir / "test-partitions.bin"
+                path.write_bytes(kept_table(moved, 0x200000))
+                self.assertIn("would come up with an empty one",
+                              "\n".join(rf.check_fs(c, {}, {"partitions": path}, flash)))
 
     def test_a_merged_image_with_the_old_table_is_refused(self):
         flash = bytearray((self.dir / "flash.bin").read_bytes())
@@ -242,10 +255,10 @@ class Table(unittest.TestCase):
             self.assertEqual(args[args.index("--modules") + 1].split(","),
                              ["all", "btclassic", "openthread", "tflite", "vision", "picotts", "pdwidgets"], cell_id)
 
-    def test_the_audio_kit_autosizes(self):
+    def test_the_audio_kit_sizes_romfs_with_a_pinned_filesystem(self):
         args = rf.build_args(rf.cell("mp-esp32-audiokit"))
         self.assertNotIn("--no-autosize", args)
-        self.assertNotIn("--keep-fs", args)
+        self.assertEqual(args[args.index("--keep-fs") + 1], "152K")
         self.assertEqual((args[args.index("--variant") + 1], args[args.index("--flash") + 1]), ("AUDIO_KIT", "4MB"))
         for c in rf.CELLS:
             if not c.get("board_table"):
@@ -260,13 +273,11 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 9)
-        self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")],
-                         ["mp-s31-box", "mp-s31-zero", "mp-s3-lcd7", "mp-s3-lcd43", "mp-s3-octal", "mp-s3-16mb", "mp-s3",
-                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-pico2"])
+        self.assertEqual(len(kept), 19)
+        self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")], ["mp-s3-8mb", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
-            if c.get("fs") and not c.get("romfs"):
+            if c.get("fs"):
                 self.assertEqual(args[args.index("--keep-fs") + 1], c["fs"], c["id"])
             else:
                 self.assertNotIn("--keep-fs", args, c["id"])
@@ -281,7 +292,7 @@ class Table(unittest.TestCase):
                 self.assertIn("mp-p4-panel: names no filesystem to keep", str(cm.exception))
 
     def test_an_autosize_cell_that_also_names_a_filesystem_is_caught(self):
-        cells = [dict(c, fs="2688K") if c["id"] == "mp-s3-lcd7" else c for c in rf.CELLS]
+        cells = [dict(c, autosize=True) if c["id"] == "mp-s3-lcd7" else c for c in rf.CELLS]
         with mock.patch.object(rf, "CELLS", cells):
             with self.assertRaisesRegex(rf.Failed, "mp-s3-lcd7: autosize is for an esp32 or rp2 cell that names no fs"):
                 rf.check_cells()
@@ -396,6 +407,7 @@ class Assemble(unittest.TestCase):
         s3 = next(b for b in doc["builds"] if b["id"] == "mp-s3-lcd7")
         self.assertEqual(s3["flash_offset"], "0x0")
         self.assertEqual(s3["app_offset"], "0x10000")
+        self.assertEqual((s3["romfs_offset"], s3["romfs_modules"]), ("0x200000", ROMFS_MODULES))
         p4 = next(b for b in doc["builds"] if b["id"] == "mp-p4-devkit")
         self.assertEqual(p4["flash_offset"], "0x2000")
         cp4 = next(b for b in doc["builds"] if b["id"] == "cp-p4-devkit")
@@ -602,8 +614,8 @@ class Assemble(unittest.TestCase):
     def test_firmware_json_says_where_each_filesystem_is(self):
         doc = self.run_assemble()
         fs = {b["id"]: (b.get("fs_offset"), b.get("fs_bytes")) for b in doc["builds"]}
-        self.assertEqual(fs["mp-s3-lcd7"], ("0x570000", AUTOSIZED_FS))
-        self.assertEqual(fs["mp-s3-lcd43"], ("0x570000", AUTOSIZED_FS))
+        self.assertEqual(fs["mp-s3-lcd7"], ("0x5e0000", 2176 * 1024))
+        self.assertEqual(fs["mp-s3-lcd43"], ("0x5e0000", 2176 * 1024))
         self.assertEqual(fs["mp-p4-panel"], ("0x9c0000", 22784 * 1024))
         self.assertEqual(fs["mp-p4-eye"], ("0x9c0000", 6400 * 1024))
         self.assertEqual(fs["mp-esp32-audiokit"], ("0x3da000", 152 * 1024))
@@ -617,14 +629,6 @@ class Assemble(unittest.TestCase):
         f.write_bytes(data)
         meta["files"][role].update(size=len(data), sha256=rf.sha256(f))
         (d / "cell.json").write_text(json.dumps(meta))
-
-    def test_an_autosize_cell_may_grow_its_app_and_move_its_filesystem(self):
-        self.rewrite("mp-s3-lcd7", "partitions", table_bin([
-            ("nvs", 1, 2, 0x9000, 0x6000), ("phy_init", 1, 1, 0xF000, 0x1000),
-            ("factory", 0, 0, 0x10000, 0x550000), ("coredump", 1, 3, 0x560000, 0x10000)]))
-        doc = self.run_assemble()
-        lcd7 = next(b for b in doc["builds"] if b["id"] == "mp-s3-lcd7")
-        self.assertEqual((lcd7["fs_offset"], lcd7["fs_bytes"]), ("0x570000", 2624 * 1024))
 
     def test_a_filesystem_that_moved_is_caught(self):
         # autosize's table for a bigger image: the app grown by 64 KB, the filesystem after it.
@@ -815,11 +819,12 @@ class DraftRelease(unittest.TestCase):
         self.assertIn("esptool --chip esp32 write-flash 0x1000 ", row)
         self.assertNotIn("romfs.img", row)
         self.assertNotIn("`None`", row)
+        self.assertIn("Use the merged MicroPython ESP32 image for updates", text)
 
     def test_the_notes_give_each_micropython_board_its_filesystem(self):
         text = rf.notes(self.doc)
         self.assertIn("| ESP32-S3-Touch-LCD-7 | MicroPython v1.30.0-preview | ", text)
-        self.assertIn(" | 2,624 KB at 0x570000 |", text)
+        self.assertIn(" | 2,176 KB at 0x5e0000 |", text)
         self.assertIn(" | 22,784 KB at 0x9c0000 |", text)
         self.assertNotIn("This release moves the filesystem", text)
 
@@ -831,7 +836,7 @@ class DraftRelease(unittest.TestCase):
         lcd7.update(fs_offset="0x5a0000", fs_bytes=2432 * 1024)
         text = rf.notes(self.doc, previous)
         self.assertIn("**This release moves the filesystem** on the boards below. Updating one from v1.30.0-20261101", text)
-        self.assertIn("- ESP32-S3-Touch-LCD-7, MicroPython: 2,624 KB at 0x570000, was 2,432 KB at 0x5a0000", text)
+        self.assertIn("- ESP32-S3-Touch-LCD-7, MicroPython: 2,176 KB at 0x5e0000, was 2,432 KB at 0x5a0000", text)
         self.assertNotIn("- ESP32-S3-Touch-LCD-4.3", text)
 
     def test_the_notes_without_a_previous_set_say_they_cannot_say_what_moved(self):

@@ -44,15 +44,16 @@ class RomfsManifest(unittest.TestCase):
         path.start()
         self.addCleanup(path.stop)
 
-    def run_manifest(self, keep, listing=True, mode="MODE_FREEZE"):
+    def run_manifest(self, keep, listing=True, mode="MODE_FREEZE", keep_if_frozen=()):
         """Evaluate a manifest that ends with romfs_manifest.py. Returns its files."""
         import manifestfile
 
         (self.root / "versioned_manifest.py").write_text('metadata(version="1.2.3")\nmodule("versioned.py")\n')
         manifest = self.root / "manifest.py"
+        marker = 'module("_omip_left_out.py")\n' if (self.root / "_omip_left_out.py").is_file() else ""
         manifest.write_text(
             'module("_boot.py")\nmodule("app.py")\ninclude("versioned_manifest.py")\n'
-            'include("modules/romfs_manifest.py", keep=%r)\n' % (keep,)
+            + marker + 'include("modules/romfs_manifest.py", keep=%r, keep_if_frozen=%r)\n' % (keep, keep_if_frozen)
         )
         env = {"OMNIPYTHON_PYTHON_TO_ROMFS": str(self.listing)} if listing else {}
         with patch.dict(os.environ, env):
@@ -85,6 +86,12 @@ class RomfsManifest(unittest.TestCase):
             with self.subTest(listing=listing), self.assertRaisesRegex(Exception, "inisetup.py"):
                 self.run_manifest(("_boot.py", "inisetup.py"), listing=listing)
         self.assertFalse(self.listing.exists())
+
+    def test_a_partial_package_marker_stays_frozen_only_if_the_build_has_it(self):
+        self.assertEqual(self.run_manifest(("_boot.py",), keep_if_frozen=("_omip_left_out.py",)), ["_boot.py"])
+        (self.root / "_omip_left_out.py").write_text("MODULES = ()\n")
+        self.assertEqual(self.run_manifest(("_boot.py",), keep_if_frozen=("_omip_left_out.py",)),
+                         ["_boot.py", "_omip_left_out.py"])
 
     def test_the_c_module_pass_has_no_files_to_check(self):
         self.assertEqual(self.run_manifest(("_boot.py",), mode="MODE_LIST_C_MODULES"), [])

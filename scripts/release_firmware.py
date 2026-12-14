@@ -87,6 +87,9 @@ MB = 1024 * 1024
 # `board_table=True` builds with --no-autosize, in the partition table its board
 # variant names: an image that outgrows the app slot there fails its build, and the
 # filesystem stays where that table puts it.
+# ESP32 cells with `romfs=True` split the app's space with their Python ROMFS. A chip
+# with no PSRAM keeps its Python frozen: a frozen module's tables stay in flash, and one
+# imported from ROMFS builds them in RAM.
 #
 # A cell's files are named for its board and variant. `stem` names them instead
 # when another cell builds the same board and variant.
@@ -101,45 +104,45 @@ CELLS = [
     # One image for the revision 3 P4 boards with a C6 on the DEV-KIT's pins: the DEV-KIT (16 MB) and
     # the Pico-sized ESP32-P4-WIFI6 (32 MB). The size of PSRAM is read at boot, and a 16 MB image is
     # the one a 16 MB board can start (an image written for 32 MB doesn't start on 16), so a 32 MB
-    # board runs it and keeps the table it has when you write only the app.
+    # board can run the same merged image. The filesystem starts at the same address.
     dict(id="mp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT and ESP32-P4-WIFI6 (Pico-sized)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="WIFI6_DEV_KIT_H2", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K"),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.
     dict(id="mp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="PRE_REV3_C6_WIFI", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K"),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True),
     # The P4X-EYE wires its C6 to other pins than the DEV-KIT's (compiled into the image) and puts the
     # REPL on the USB Serial/JTAG port the DEV-KIT's image moves, so it can't share one.
     dict(id="mp-p4-eye", label="ESP32-P4X-EYE", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="P4X_EYE", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K"),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # The ESP32-S31 builds on ESP-IDF 6.1, from a tree of its own (see build_mp.py).
     dict(id="mp-s31-box", label="ESP32-S31-Touch-LCD-4.3C", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S31", variant="LCD_4_3C", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32s31", offset=0x2000, kind="esp32", deps="idf6", autosize=True),
+         chip="esp32s31", offset=0x2000, kind="esp32", deps="idf6", fs="8128K", romfs=True),
     dict(id="mp-s31-zero", label="ESP32-S31-Zero", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S31", variant="ZERO", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32s31", offset=0x2000, kind="esp32", deps="idf6", autosize=True),
+         chip="esp32s31", offset=0x2000, kind="esp32", deps="idf6", fs="24512K", romfs=True),
     dict(id="mp-s3-lcd7", label="ESP32-S3-Touch-LCD-7", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="LCD_7", flash="8MB", modules="all",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
     dict(id="mp-s3-lcd43", label="ESP32-S3-Touch-LCD-4.3", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="LCD_4_3", flash="8MB", modules="all",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
     # The generic S3 images, for the boards that have no cell of their own. Each is a plain
     # upstream board with our S3 settings and no board variant of its own.
     # Octal PSRAM, 16 MB flash: Adafruit Qualia ESP32-S3, LilyGO T-Display-S3, T-HMI, T-RGB,
     # T-Watch S3 and other octal-PSRAM S3 boards.
     dict(id="mp-s3-octal", label="ESP32-S3 with octal PSRAM (Qualia ESP32-S3, T-Display-S3, T-HMI, T-RGB, T-Watch S3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="16MB",
-         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True),
     # Quad PSRAM (or none found), 16 MB flash. The octal image finds no PSRAM on these, and the
     # FeatherS3 boot-loops on it.
     dict(id="mp-s3-16mb", label="ESP32-S3 with quad PSRAM, 16 MB flash (WT32-SC01 Plus, Unexpected Maker FeatherS3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant=None, flash="16MB",
-         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True,
+         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True,
          stem="esp32_generic_s3-16mb"),
     # Quad PSRAM (or none found), 8 MB flash: the Adafruit QT Py ESP32-S3 that has PSRAM (2 MB) and
     # the other 8 MB quad-PSRAM boards. An image written with an 8 MB header also runs on a board
@@ -147,7 +150,7 @@ CELLS = [
     # 8 MB board.
     dict(id="mp-s3", label="ESP32-S3 with quad PSRAM, 8 MB flash (QT Py ESP32-S3 with PSRAM, most 8 MB S3 boards)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant=None, flash="8MB",
-         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
     # No PSRAM, 8 MB flash: an S3 board with only its internal RAM, such as the Adafruit QT Py
     # ESP32-S3 with no PSRAM. Our S3 builds put the TLS library in PSRAM, so this one is the
     # NO_PSRAM variant, which keeps it in internal RAM and Wi-Fi joins a WPA2 network. "all" is
@@ -161,15 +164,15 @@ CELLS = [
          chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
     dict(id="mp-s3-tembed", label="LilyGO T-Embed S3", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="T_EMBED", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True),
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
-         chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", autosize=True),
+         chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
     # The ESP32-PICO-V3-02 system in package: the QT Py ESP32 Pico, and the Feather ESP32 V2, whose
     # ESP32-PICO-MINI-02 module carries the same one. 8 MB flash, 2 MB PSRAM.
     dict(id="mp-esp32-pico", label="ESP32-PICO-V3-02 boards (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="QTPY_PICO", flash="8MB",
-         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", autosize=True),
+         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True),
     # The app and Python ROMFS share the space before the kit's 152 KB filesystem.
     # The module list and AUDIODSP_MODULES carry what Bluetooth Receiver uses.
     # ttfio and icons stay out to save room: applibs draws its controls with LVGL's symbols without them.
@@ -470,7 +473,7 @@ def build_args(c):
         args += ["--variant", c["variant"]]
     if c["interpreter"] == "micropython" and c["port"] == "esp32":
         args += ["--flash", c["flash"]]
-    if c.get("fs") and not c.get("romfs"):
+    if c.get("fs"):
         args += ["--keep-fs", c["fs"]]
     if c.get("board_table"):
         args += ["--no-autosize"]
@@ -1015,10 +1018,13 @@ def notes(doc, previous=None):
                   "they boot but can't join a WPA2 network. Run `esptool chip-id` with the board plugged in. A board "
                   "with PSRAM has an `Embedded PSRAM` entry on its Features line (take the quad-PSRAM image); one "
                   "without it has none (take the no-PSRAM image)."]
+    if any(b["chip"].startswith("esp32") and b.get("romfs_offset") for b in doc["builds"]):
+        lines += ["",
+                  "Use the merged MicroPython ESP32 image for updates. It writes the app, partition table and matching "
+                  "Python libraries in ROMFS together. The `.app.bin` file alone leaves out those libraries."]
     if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
         lines += ["",
-                  "Use the merged Audio Kit image for updates. It writes the app, partition table and matching "
-                  "ROMFS together. A board whose filesystem is already at `0x3DA000` keeps its files. The images in "
+                  "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
                   "`staged-0.8.3.dev5-20261203` and `staged-final-20261204` put it at `0x3E0000`: coming from one of "
                   "those, or from your own build, copy your files off first, because the filesystem starts empty."]
     lines += ["",

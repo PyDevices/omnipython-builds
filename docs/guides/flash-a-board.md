@@ -6,9 +6,10 @@ An esp32 build ends with ESP-IDF's `To flash, run: idf.py flash`. That isn't
 the route here: `idf.py` lives in the ESP-IDF environment the build sets up,
 not on your shell's `PATH`. Write `firmware.bin` with esptool (`pip install
 esptool`) instead. It's the merged image, with bootloader, partition table and
-app in one, so it goes where the bootloader goes: 0x2000 on the P4, 0x0 on the
-S3. For another chip, the build folder's `flasher_args.json` has the
-bootloader's offset.
+app in one, plus the [ROMFS](run-packages-from-romfs.md) for builds that carry
+their Python there. Write it where the bootloader goes, at 0x2000 on the P4 or
+0x0 on the S3. For another chip, the build folder's `flasher_args.json` has the
+bootloader's offset. A merged write can clear NVS, which holds Bluetooth pairings.
 
 ```bash
 esptool --chip esp32p4 --baud 460800 write-flash 0x2000 builds/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT_H2/firmware.bin

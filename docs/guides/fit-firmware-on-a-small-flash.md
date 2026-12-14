@@ -5,6 +5,12 @@ image: on esp32 the app partition, on rp2 the region before the filesystem. It
 leaves 1/32 of the flash as headroom, 64 KB to 256 KB. That moves the
 filesystem, so a board flashed with that image comes up with an empty one.
 
+MicroPython ESP32 release layouts for boards with PSRAM keep the writable
+filesystem and share the previous app slot between the app and the
+[Python ROMFS](run-packages-from-romfs.md).
+Build with the same board, variant and `--flash` as the release to use that
+layout. The build stops if the app and ROMFS outgrow their space.
+
 On the Arduino GIGA R1 the firmware has 1,280 KB, and the 512 KB after it is
 the M4 core's. A build that doesn't fit takes that too, 1,792 KB in all, and
 leaves out OpenAMP, which loads and talks to M4 programs: with its flash taken,
@@ -12,7 +18,7 @@ the board has nowhere to keep one. The filesystem doesn't move. The [flash
 guide](flash-a-board.md#stm32-arduino-giga-r1-wifi) says what that means for
 the M4.
 
-To refuse the growth and stop instead, add `--no-autosize`.
+Use `--no-autosize` to build against the board's own partition layout.
 
 ## Keep a board's files through an update
 
@@ -43,9 +49,9 @@ and build with that size:
 
 If the firmware fits beside it, the image keeps that filesystem and your files
 are there after the flash. If it doesn't, the build stops and says what size
-would fit, rather than moving it. On esp32 the filesystem is the end of the
-flash, so `--keep-fs` needs `--flash`, and the app partition takes the flash
-before it. On rp2, a rebuild in the same build folder starts from the size that
+would fit when it can. On esp32 the filesystem is the end of the flash, so
+`--keep-fs` needs `--flash`. The app and any ROMFS partition fit before the
+filesystem. On rp2, a rebuild in the same build folder starts from the size that
 folder used last, so it keeps the filesystem without `--keep-fs` unless the
 image has outgrown it.
 
@@ -58,8 +64,12 @@ tool refuses a table larger than the configured flash, so give `--flash`.
 
 ## What you will see
 
-The build finds out by trying. The first link fails, loudly, and only then does
-it build again. On esp32 that is a red `Error: app partition is too small for
+The build sizes an ESP32 ROMFS layout after it has both the app and the ROMFS
+image. A second pass writes the final table and puts ROMFS in `firmware.bin`.
+
+When growing an app without ROMFS, the build finds the size it needs by
+trying. On esp32 a first pass that exceeds the app slot prints
+`Error: app partition is too small for
 binary micropython.bin size 0x…`, then `ninja: build stopped`, `make: *** Error
 1` and a Build-Troubleshooting link. On rp2 it is ``region `FLASH' overflowed
 by … bytes``, `collect2: error: ld returned 1 exit status` and nested `Error 2`
@@ -67,9 +77,7 @@ lines; on the GIGA, ``region `FLASH_TEXT' overflowed by … bytes``. Then an
 `autosize:` line says the image didn't fit and the build is running once more.
 On the GIGA that second build starts from scratch, because leaving out OpenAMP
 changes what every file is compiled with; a later build of the same modules
-starts in the larger region. With `all`, expect that second pass on every esp32
-and rp2 board; it roughly doubles the build time, because the whole esp32
-compile runs twice.
+starts in the larger region.
 
 ## When nothing will fit
 
