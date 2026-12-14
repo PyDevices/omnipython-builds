@@ -54,6 +54,8 @@ applibs.ui.controls._safe
 applibs.ui.controls.bars
 applibs.ui.controls.envelope_view
 applibs.ui.controls.fonts
+applibs.ui.controls.fonts.latin1_14
+applibs.ui.controls.fonts.latin1_16
 applibs.ui.controls.glyphs
 applibs.ui.controls.lamp_button
 applibs.ui.controls.pad_grid
