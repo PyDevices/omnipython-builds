@@ -68,7 +68,7 @@ ORT_FILES = ("ort.all.min.mjs", "ort-wasm-simd-threaded.jsep.mjs", "ort-wasm-sim
 # release DEPENDENCIES.lock pins, with its SHA-256 here. It ships in the
 # page's models/ folder with YOLOX's licence beside it, and is fetched from
 # there only when Object detection first opens. /models/yolo11n_coco.espdl,
-# where the Detect app looks for its model, is a note of where that is.
+# where object detection looks for its model, is a note of where that is.
 DETECT = "yolox-nano"
 DETECT_MODEL = "yolo11n_coco.espdl"
 DETECT_FILE = "models/yolox_nano.onnx"

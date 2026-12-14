@@ -55,26 +55,26 @@ first build fetches it from npm again; on a slow link that alone took
 The page takes `?width=` and `?height=` to size the screen, and `?app=clock`
 to start in an app, as a restart into one does.
 
-## Home or Watch
+## Home or the watch face
 
-One build boots either home screen. By default the page boots Home, the grid
-of tabs. `?home=watch` boots Watch instead, the watch face with its wheel of
-apps, as Home's `main.py` picks on a board with a round or small screen. Add
-`?round=1` for a round screen, so Watch keeps its text inside the circle:
+By default the page opens Home, the grid of tabs. Add `?home=watch` to open
+the watch face with its wheel of apps, like the Home screen on a round or
+small board. This address works with releases that ship Watch as a separate
+app and with releases where Clock provides the watch face and wheel. Add
+`?round=1` to keep the face's text inside the circle.
 
 ```text
 http://localhost:8000/?home=watch&round=1&width=240&height=240
 ```
 
-In a browser Watch leaves out the line under its face (the date, battery,
-steps and network on a board): a page has none of the board's to show. It
-needs no parameter, since Watch knows when it runs in a page.
+In a browser the face leaves out the line that shows the date, battery,
+steps and network on a board.
 
-`?home=` takes any installed app's name; one that isn't installed boots Home,
-and the log says so. Another page that loads the runtime itself does the
-same in its own boot code: set `board_config.display_drv.round = True` before
-starting `appdev.lvgl` for a round screen, and set `launcher.home` after
-`launcher.scan("apps")`.
+`?home=` takes any installed app's name, including names the launcher knows
+from older releases. If the launcher cannot find the app, the page opens
+Home and says so in the log. If you load the runtime from another page, set
+`board_config.display_drv.round = True` before starting `appdev.lvgl` for a
+round screen, and set `launcher.home` after `launcher.scan("apps")`.
 
 ## Serve it and look
 
@@ -119,9 +119,10 @@ in without `castfast.py`, which it only imports where it's there.
 
 ## Object detection
 
-The Detect app runs in the page as it does on a board: `espdl` and `image`
-are frozen into the page as small Python modules over `detect.mjs`, which
-runs [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) with
+Open Camera and choose Detect, or open Detect directly if your release
+ships it as a separate app. The page freezes `espdl` and `image` as small
+Python modules over `detect.mjs`. It runs
+[YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) with
 [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/) on WebGPU, or
 WebGL, or the CPU, whichever works first. It knows the same 80 COCO classes
 as a board's YOLO11n and returns the same `(x, y, w, h, score, class)`
@@ -160,9 +161,9 @@ const { loadMicroPython } = await import("https://apps.omnipython.org/micropytho
 
 The runtime finds `micropython.wasm` beside itself. GitHub Pages serves both
 with `Access-Control-Allow-Origin: *`, and the wasm as `application/wasm`, so
-any origin may load them. Your page then boots the launcher itself, as
-[Home or Watch](#home-or-watch) says. It always gets the newest published
-build.
+any origin may load them. Your page gets the newest published build and
+boots the launcher as shown under
+[Home or the watch face](#home-or-the-watch-face).
 
 ## Offline and updates
 
@@ -236,11 +237,17 @@ seeing an app on CPython without installing anything.
 ## In CI
 
 The [All-apps browser page](https://github.com/PyDevices/omnipython-builds/actions/workflows/wasm-allapps.yml)
-workflow builds the page, checks that the runtime starts and imports Home,
-that Object detection's page side works
-(`variants/webassembly/tests/detect.mjs`, with a stand-in for ONNX Runtime),
+workflow builds the page and checks that the runtime starts and imports
+Home and the app that provides the watch face. It checks object detection
+with a stand-in for ONNX Runtime (`variants/webassembly/tests/detect.mjs`)
 and runs Wake word's model on a spoken "Hey Jarvis"
-(`variants/webassembly/tests/wakeword.mjs`), builds the [Pyodide page](#the-same-apps-on-pyodide) into its `pyodide/` folder and checks in Chrome that it installs everything from PyPI and that Home and Clock start there (`variants/webassembly/tests/pyodide_home.py`), and uploads it as the `allapps-page` artifact. On `main` it then asks the
+(`variants/webassembly/tests/wakeword.mjs`). It builds the
+[Pyodide page](#the-same-apps-on-pyodide) into `pyodide/` and checks in
+Chrome that it installs everything from PyPI and that Home and Clock start
+(`variants/webassembly/tests/pyodide_home.py`).
+
+The workflow uploads the finished page as the `allapps-page` artifact. On
+`main` it then asks the
 [apps.omnipython.org](https://github.com/PyDevices/apps.omnipython.org)
 repository to publish that artifact: its workflow downloads the page from
 this run and deploys it to its GitHub Pages site. No build output is

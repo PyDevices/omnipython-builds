@@ -1,5 +1,5 @@
 // Object detection for the all-apps page: YOLOX-nano through ONNX Runtime
-// Web, behind the page's `espdl.YOLO11` (vision/espdl.py), so the Detect app
+// Web, behind the page's `espdl.YOLO11` (vision/espdl.py), so object detection
 // runs as it does on a board.
 //
 // ONNX Runtime Web ships with the page, in ./ort/, at the version

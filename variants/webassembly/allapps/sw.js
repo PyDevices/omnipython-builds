@@ -48,8 +48,8 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(caches.open(CACHE).then((cache) =>
     cache.match(key, { ignoreSearch: true }).then((hit) => hit || fetch(request).then((response) => {
       // Object detection's ONNX Runtime (30 MB) isn't fetched with the page:
-      // it is kept the first time Detect loads it, so Detect opens offline
-      // after that too. Its model is kept by the page itself.
+      // it is kept the first time you use object detection, so you can use
+      // it offline after that. The page keeps the model itself.
       if (response.ok && LATER.test(new URL(request.url).pathname)) cache.put(request, response.clone());
       return response;
     }))));

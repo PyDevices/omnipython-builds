@@ -51,7 +51,8 @@
 // from PyPI with micropip, at the exact versions pyodide.json names, while
 // the progress screen shows each one. It takes the same query parameters:
 // ?width= and ?height= size the screen (800x480 by default), ?app= starts in
-// an app, ?home=watch boots Watch, ?round=1 makes the screen round.
+// an app, ?home=watch opens the watch face and app wheel, and ?round=1
+// uses the display layout of a round panel.
 const BUILD = "__BUILD__";
 const $ = (id) => document.getElementById(id);
 const state = { phase: "loading", log: [], runtime: "pyodide", timing: {} };
@@ -211,6 +212,8 @@ from applibs.app import boardshell as shell
 shell.quiet_app_timers(app)
 launcher = shell.TouchLauncher(app, home="home")
 launcher.scan("apps")
+# The launcher accepts watch from older releases and resolves it to clock
+# when Clock provides the watch face and wheel.
 if PAGE["home"] in launcher.names:
     launcher.home = PAGE["home"]
 else:

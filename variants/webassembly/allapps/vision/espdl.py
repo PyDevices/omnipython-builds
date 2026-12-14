@@ -5,7 +5,7 @@
 """A browser page's ``espdl``: object detection through ONNX Runtime Web.
 
 On a board ``espdl`` is the vision module's ESP-DL binding. In the all-apps
-page this module gives the same ``YOLO11`` class, so the Detect app runs
+page this module gives the same ``YOLO11`` class, so object detection runs
 unchanged::
 
     import espdl, image
