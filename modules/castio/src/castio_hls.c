@@ -71,7 +71,9 @@ typedef struct {
 
 typedef struct _castio_hls_obj_t {
     mp_obj_base_t base;
+    const h264enc_api_t *enc_api;
     h264enc_session_t *enc;
+    const tsmux_api_t *mux_api;
     tsmux_t *mux;
     uint16_t w, h;
     uint32_t frame_us, target_ms, target90, target_s;
@@ -174,9 +176,9 @@ static void hls_frame(castio_hls_obj_t *h, const uint8_t *au, uint32_t len, bool
         h->cur = s;
     }
     if (idr) {
-        tsmux_tables(h->mux);
+        h->mux_api->tables(h->mux);
     }
-    tsmux_video(h->mux, au, len, pts, idr);
+    h->mux_api->video(h->mux, au, len, pts, idr);
 }
 
 // --- HTTP -------------------------------------------------------------------------
@@ -499,7 +501,7 @@ static void hls_task(void *arg) {
                 goto serve;
             }
             if (key) {
-                h264enc_force_idr(h->enc);          // a segment every target ms, whatever the fps
+                h->enc_api->force_idr(h->enc);          // a segment every target ms, whatever the fps
                 last_key = now;
             }
             changed = false;
@@ -507,9 +509,9 @@ static void hls_task(void *arg) {
             const uint8_t *au;
             uint32_t len;
             bool idr;
-            if (h264enc_encode(h->enc, h->front, &au, &len, &idr) == 0) {
+            if (h->enc_api->encode(h->enc, h->front, &au, &len, &idr) == 0) {
                 uint32_t ppa, enc;
-                h264enc_timing(h->enc, &ppa, &enc);
+                h->enc_api->timing(h->enc, &ppa, &enc);
                 h->ppa_us = ppa;
                 h->enc_us = enc;
                 hls_frame(h, au, len, idr, 90000 + (uint32_t)(((now - h->t0) * 9) / 100));
@@ -533,11 +535,11 @@ static void hls_task(void *arg) {
 
 static void hls_free(castio_hls_obj_t *h) {
     if (h->enc) {
-        h264enc_close(h->enc);
+        h->enc_api->close(h->enc);
         h->enc = NULL;
     }
     if (h->mux) {
-        tsmux_free(h->mux);
+        h->mux_api->free(h->mux);
         h->mux = NULL;
     }
     for (int i = 0; i < HLS_KEEP; i++) {
@@ -578,7 +580,9 @@ static mp_obj_t castio_hls_make_new(const mp_obj_type_t *type, size_t n_args, si
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed), allowed, args);
-    if (h264enc_open == NULL || tsmux_new == NULL) {
+    const h264enc_api_t *enc_api = castio_encoder_api();
+    const tsmux_api_t *mux_api = castio_mux_api();
+    if (enc_api == NULL || mux_api == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castio.Hls needs h264enc and tsmux in this firmware"));
     }
     mp_int_t fps = args[ARG_fps].u_int, seg = args[ARG_segments].u_int, target = args[ARG_target].u_int;
@@ -588,6 +592,8 @@ static mp_obj_t castio_hls_make_new(const mp_obj_type_t *type, size_t n_args, si
     castio_hls_obj_t *h = mp_obj_malloc_with_finaliser(castio_hls_obj_t, type);
     memset((char *)h + sizeof(mp_obj_base_t), 0, sizeof(*h) - sizeof(mp_obj_base_t));
     h->ls = -1;
+    h->enc_api = enc_api;
+    h->mux_api = mux_api;
     h->w = args[ARG_width].u_int;
     h->h = args[ARG_height].u_int;
     h->frame_us = 1000000 / fps;
@@ -605,7 +611,7 @@ static mp_obj_t castio_hls_make_new(const mp_obj_type_t *type, size_t n_args, si
         memcpy(h->path, p, l);
     }
     // h264enc checks the size; a keyframe is forced by the clock, so the GOP is the longest allowed
-    const char *why = h264enc_open(&h->enc, h->w, h->h, 0, 0, fps, 255, args[ARG_bitrate].u_int, 10, 45, 0);
+    const char *why = h->enc_api->open(&h->enc, h->w, h->h, 0, 0, fps, 255, args[ARG_bitrate].u_int, 10, 45, 0);
     if (why != NULL) {
         h->enc = NULL;
         if (strcmp(why, "busy") == 0) {
@@ -613,7 +619,7 @@ static mp_obj_t castio_hls_make_new(const mp_obj_type_t *type, size_t n_args, si
         }
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("castio.Hls: %s"), why);
     }
-    h->mux = tsmux_new(0, hls_append, h);
+    h->mux = h->mux_api->new(0, hls_append, h);
     h->frame_bytes = (uint32_t)h->w * h->h * 2;
     h->front = heap_caps_calloc(1, h->frame_bytes, MALLOC_CAP_SPIRAM);
     h->back = heap_caps_calloc(1, h->frame_bytes, MALLOC_CAP_SPIRAM);

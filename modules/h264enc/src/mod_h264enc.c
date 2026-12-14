@@ -47,34 +47,10 @@
 #include "esp_h264_alloc.h"
 #endif
 
+#include "module_api.h"
 #include "h264enc.h"
 
-// The colour conversion is ppa's (modules/pixelops/src/ppa_mod.h): declared here,
-// weak, so h264enc builds without ppa and h264enc_open() says it's missing.
-typedef struct ppa_mod_client ppa_mod_client_t;
-typedef struct {
-    const void *src;
-    uint32_t src_w, src_h;
-    int src_fmt;
-    uint32_t sx, sy, sw, sh;
-    void *dst;
-    size_t dst_len;
-    uint32_t dst_w, dst_h;
-    int dst_fmt;
-    uint32_t x, y, w, h;
-    int rotate;
-    bool mirror_x, mirror_y;
-    bool swap;
-    bool yuv_limited;
-    bool approx;
-} ppa_mod_srm_t;
-
-extern ppa_mod_client_t *ppa_mod_open(int hw) __attribute__((weak));
-extern void ppa_mod_close(ppa_mod_client_t *c) __attribute__((weak));
-extern const char *ppa_mod_srm(ppa_mod_client_t *c, const ppa_mod_srm_t *op) __attribute__((weak));
-// pixelops' format numbers (ppa_mod.h): framebuf.RGB565, and its YUV420.
-#define H264ENC_PPA_RGB565 1
-#define H264ENC_PPA_YUV420 21
+#include "ppa_mod.h"
 
 // The output buffer, when out_size doesn't say: room for a keyframe of the
 // whole canvas at its raw size. A busy picture (a camera's, with its sensor
@@ -88,6 +64,7 @@ struct h264enc_session {
     esp_h264_enc_handle_t enc;
     esp_h264_enc_param_hw_handle_t param;
     bool enc_open;
+    const pixelops_api_t *pixels;
     ppa_mod_client_t *ppa;
     uint8_t *yuv;
     uint8_t *yuv2;              // the second canvas, pipeline only
@@ -184,7 +161,7 @@ void h264enc_close(h264enc_session_t *s) {
         esp_h264_enc_del(s->enc);
     }
     if (s->ppa) {
-        ppa_mod_close(s->ppa);
+        s->pixels->close(s->ppa);
     }
     if (s->yuv) {
         esp_h264_free(s->yuv);
@@ -243,6 +220,10 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     if (fps < 1 || fps > 255 || gop < 1 || gop > 255) {
         return "fps and gop are 1..255";
     }
+    const pixelops_api_t *pixels = module_api_find(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t));
+    if (pixels == NULL) {
+        return "needs the pixelops module in this firmware (it converts each frame for the encoder)";
+    }
     h264enc_session_t *s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (s == NULL) {
         return "no memory";
@@ -254,11 +235,8 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     s->in_len = (uint32_t)cw * ch * 3 / 2;
 
     const char *why = NULL;
-    if (ppa_mod_open == NULL) {
-        why = "needs the ppa module in this firmware (it converts each frame for the encoder)";
-        goto fail;
-    }
-    s->ppa = ppa_mod_open(1);       // the PPA, never the software path: this is the hot loop
+    s->pixels = pixels;
+    s->ppa = s->pixels->open(1);       // the PPA, never the software path: this is the hot loop
     if (s->ppa == NULL) {
         why = "no memory for a ppa client";
         goto fail;
@@ -346,12 +324,12 @@ fail:
 static int h264enc_convert(h264enc_session_t *s, const uint8_t *rgb565, uint8_t *yuv) {
     int64_t t0 = esp_timer_get_time();
     ppa_mod_srm_t op = {
-        .src = rgb565, .src_w = s->w, .src_h = s->h, .src_fmt = H264ENC_PPA_RGB565,
-        .dst = yuv, .dst_len = s->yuv_len, .dst_w = s->cw, .dst_h = s->ch, .dst_fmt = H264ENC_PPA_YUV420,
+        .src = rgb565, .src_w = s->w, .src_h = s->h, .src_fmt = PPA_MOD_RGB565,
+        .dst = yuv, .dst_len = s->yuv_len, .dst_w = s->cw, .dst_h = s->ch, .dst_fmt = PPA_MOD_YUV420,
         .x = ((s->cw - s->w) / 2) & ~1u, .y = ((s->ch - s->h) / 2) & ~1u, .w = s->w, .h = s->h,
         .yuv_limited = true,
     };
-    const char *perr = ppa_mod_srm(s->ppa, &op);
+    const char *perr = s->pixels->srm(s->ppa, &op);
     s->ppa_us = (uint32_t)(esp_timer_get_time() - t0);
     return perr != NULL ? -1 : 0;
 }
@@ -700,8 +678,21 @@ MP_DEFINE_CONST_OBJ_TYPE(
 #endif
 static const MP_DEFINE_STR_OBJ(h264enc_revision_obj, H264ENC_REVISION);
 
+static const h264enc_api_t h264enc_api = {
+    .head = MODULE_API_HEAD(h264enc_api_t, H264ENC_API_VERSION),
+    .open = h264enc_open,
+    .encode = h264enc_encode,
+    .encode_yuv = h264enc_encode_yuv,
+    .force_idr = h264enc_force_idr,
+    .set_bitrate = h264enc_set_bitrate,
+    .timing = h264enc_timing,
+    .close = h264enc_close,
+};
+MODULE_API_DEFINE_OBJ(h264enc_api_obj, h264enc_api);
+
 static const mp_rom_map_elem_t h264enc_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_h264enc) },
+    { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&h264enc_api_obj) },
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&h264enc_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_Encoder), MP_ROM_PTR(&h264enc_encoder_type) },
 };

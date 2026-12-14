@@ -1,6 +1,7 @@
 # pixelops on the make ports: the software path only (the PPA is the ESP32-P4's,
 # built by micropython.cmake). ppa_hw.c is the client code and, here, stubs.
 PPA_DIR := $(USERMOD_DIR)/src
+CFLAGS_USERMOD += -I$(PPA_DIR)/../..
 
 CFLAGS_USERMOD += -I$(PPA_DIR)
 

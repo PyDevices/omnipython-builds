@@ -43,7 +43,6 @@ static void *castio_spiram(size_t n) {
     return heap_caps_aligned_calloc(16, 1, n, MALLOC_CAP_SPIRAM);
 }
 
-#define PCR_LEAD  36000           // 400 ms in 90 kHz ticks
 #define A_BLOCK   1920            // one 10 ms LPCM block: 480 frames * 4 bytes (48 kHz stereo s16)
 #define A_BLOCKS  64              // ring depth: 640 ms of audio
 #define TAP_CHUNK 4096            // bytes read from the pump's tap per call (85 ms of 24 kHz mono)
@@ -60,6 +59,7 @@ extern uint32_t audiopump_tap_read_since(mp_obj_t tap, uint32_t *cursor,
 typedef struct _castio_obj_t {
     mp_obj_base_t base;
     // the encoder session (h264enc: PPA + esp_h264)
+    const h264enc_api_t *enc_api;
     h264enc_session_t *enc;
     uint16_t w, h, cw, ch;
     // source framebuffer (RGB565), pinned by start()
@@ -67,6 +67,7 @@ typedef struct _castio_obj_t {
     const uint8_t *fb;
     uint32_t fb_len;
     // TS mux
+    const tsmux_api_t *mux_api;
     tsmux_t *mux;                 // the TS (tsmux), its packets out through rtp_push
     // RTP
     int sock;
@@ -227,7 +228,7 @@ static int drain_one(castio_obj_t *c) {
     } else if (c->sync_limit) {
         int32_t off = c->drift - c->drift_ref;
         if (off > (int32_t)c->sync_limit) {          // audio would play early: pad
-            tsmux_lpcm(c->mux, SILENCE, A_BLOCK, c->apts);
+            c->mux_api->lpcm(c->mux, SILENCE, A_BLOCK, c->apts);
             c->apts += 900; c->audio_inserted++; c->drift -= 900;
             return 1;
         }
@@ -236,7 +237,7 @@ static int drain_one(castio_obj_t *c) {
             return 0;
         }
     }
-    tsmux_lpcm(c->mux, c->audio_ring + i * A_BLOCK, A_BLOCK, c->apts);
+    c->mux_api->lpcm(c->mux, c->audio_ring + i * A_BLOCK, A_BLOCK, c->apts);
     c->a_tail++; c->apts += 900; c->audio_muxed++; c->since_anchor++;
     return 1;
 }
@@ -399,12 +400,12 @@ static void cast_task(void *arg) {
         }
         // controls
         if (c->new_bitrate > 0) {
-            h264enc_set_bitrate(c->enc, (uint32_t)c->new_bitrate);
+            c->enc_api->set_bitrate(c->enc, (uint32_t)c->new_bitrate);
             c->new_bitrate = -1;
         }
         int idr = c->want_idr;
         if (idr) {
-            h264enc_force_idr(c->enc);
+            c->enc_api->force_idr(c->enc);
             c->want_idr = false;
         }
         // one wall clock for both tracks: this tick's PTS in 90 kHz ticks
@@ -425,15 +426,15 @@ static void cast_task(void *arg) {
             }
         }
         int64_t m0 = now;
-        c->ts90 = pts - PCR_LEAD;
+        c->ts90 = pts - TSMUX_PCR_LEAD;
         if (!skip) {
             const uint8_t *au;
             uint32_t au_len;
             bool key;
-            int err = c->yuv ? h264enc_encode_yuv(c->enc, src, &au, &au_len, &key)
-                : h264enc_encode(c->enc, src, &au, &au_len, &key);
+            int err = c->yuv ? c->enc_api->encode_yuv(c->enc, src, &au, &au_len, &key)
+                : c->enc_api->encode(c->enc, src, &au, &au_len, &key);
             uint32_t ppa_us, enc_us;
-            h264enc_timing(c->enc, &ppa_us, &enc_us);
+            c->enc_api->timing(c->enc, &ppa_us, &enc_us);
             c->ppa_us = ppa_us;
             c->enc_us = enc_us;
             if (err != 0) {
@@ -442,14 +443,14 @@ static void cast_task(void *arg) {
                 c->last_len = au_len;
                 c->last_type = key ? 0 : 2;     // esp_h264's frame types: 0 IDR, 2 P
                 m0 = esp_timer_get_time();
-                if (key) tsmux_tables(c->mux);
-                tsmux_video(c->mux, au, au_len, pts, key);
+                if (key) c->mux_api->tables(c->mux);
+                c->mux_api->video(c->mux, au, au_len, pts, key);
                 c->frames++;
                 win_frames++;
             }
         }
         if (c->audio_on) {
-            if (skip) tsmux_pcr(c->mux, pts - PCR_LEAD);
+            if (skip) c->mux_api->pcr(c->mux, pts - TSMUX_PCR_LEAD);
             pace_audio(c, esp_timer_get_time());
             // the producer has stopped: the track is more than 200 ms behind the picture
             if (c->apts && (int32_t)(pts - c->apts) > 18000) c->audio_underruns++;
@@ -507,15 +508,17 @@ static mp_obj_t castio_make_new(const mp_obj_type_t *type, size_t n_args, size_t
     self->new_bitrate = -1;
     self->max_skip_us = 500000;   // static UIs: >=2 fps floor; set_skip(0) turns it off
     self->frame_us = 1000000 / args[ARG_fps].u_int;
-    if (tsmux_new == NULL) {
+    self->mux_api = castio_mux_api();
+    if (self->mux_api == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castio: needs the tsmux module in this firmware"));
     }
-    if (h264enc_open == NULL || (yuv && h264enc_encode_yuv == NULL)) {
+    self->enc_api = castio_encoder_api();
+    if (self->enc_api == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castio: needs the h264enc module in this firmware"));
     }
     self->yuv = yuv;
     self->frame_bytes = (uint32_t)w * h * (yuv ? 3 : 4) / 2;
-    const char *why = h264enc_open(&self->enc, w, h, cw, ch, args[ARG_fps].u_int, args[ARG_gop].u_int,
+    const char *why = self->enc_api->open(&self->enc, w, h, cw, ch, args[ARG_fps].u_int, args[ARG_gop].u_int,
         args[ARG_bitrate].u_int, args[ARG_qp_min].u_int, args[ARG_qp_max].u_int, (uint32_t)args[ARG_out_size].u_int);
     if (why != NULL) {
         if (strcmp(why, "busy") == 0) {
@@ -531,7 +534,7 @@ static mp_obj_t castio_make_new(const mp_obj_type_t *type, size_t n_args, size_t
         self->audio_ring = castio_spiram(A_BLOCKS * A_BLOCK);
         if (!self->audio_ring) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("castio: audio ring"));
     }
-    self->mux = tsmux_new(self->audio_on, castio_ts_out, self);
+    self->mux = self->mux_api->new(self->audio_on, castio_ts_out, self);
     if (self->mux == NULL) mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("castio: muxer"));
     return MP_OBJ_FROM_PTR(self);
 }
@@ -588,7 +591,7 @@ static mp_obj_t castio_start(size_t n_args, const mp_obj_t *pos_args, mp_map_t *
     self->dst.sin_port = htons(dst_port);
     self->dst.sin_addr.s_addr = inet_addr(ip);
     self->rtp_n = 0;
-    tsmux_reset(self->mux);
+    self->mux_api->reset(self->mux);
     self->frames = self->packets = self->sent = self->stalls = self->idr_reqs = 0;
     self->running = true;
     self->want_idr = true;   // start with a keyframe
@@ -816,8 +819,8 @@ static MP_DEFINE_CONST_FUN_OBJ_1(castio_stats_obj, castio_stats);
 static mp_obj_t castio_close(mp_obj_t self_in) {
     castio_obj_t *self = MP_OBJ_TO_PTR(self_in);
     castio_stop(self_in);
-    if (self->enc) { h264enc_close(self->enc); self->enc = NULL; }
-    if (self->mux) { tsmux_free(self->mux); self->mux = NULL; }
+    if (self->enc) { self->enc_api->close(self->enc); self->enc = NULL; }
+    if (self->mux) { self->mux_api->free(self->mux); self->mux = NULL; }
     if (self->audio_ring) { heap_caps_free(self->audio_ring); self->audio_ring = NULL; }
     if (self->tap_in) { heap_caps_free(self->tap_in); self->tap_in = NULL; }
     if (self->front) { heap_caps_free(self->front); self->front = NULL; }

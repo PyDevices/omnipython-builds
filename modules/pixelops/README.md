@@ -128,8 +128,9 @@ is identical).
 [`src/ppa_mod.h`](src/ppa_mod.h) is the same thing for native code: `ppa_mod_open()`,
 `ppa_mod_srm()`, `ppa_mod_used_hw()`, `ppa_mod_close()`. Each caller opens its
 own client. h264enc's colour conversion and cameraio's `capture_scaled` and
-`capture_yuy2` use it. A module that may be built without pixelops declares these
-weak and checks `ppa_mod_open()` for `NULL`.
+`capture_yuy2` use it. They reach it through `pixelops._api`, a `pixelops_api_t`:
+look that up with `module_api_find()` in [`module_api.h`](../module_api.h),
+which gives `NULL` in a firmware without pixelops.
 
 ## Tests
 

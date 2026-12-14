@@ -39,9 +39,6 @@ SOURCES = [
     ("jpegio/src/jpegio.h", "JPEGIO_FORMAT_", {}),
     ("pixelops/src/ppa_mod.h", "PPA_MOD_", {}),
     ("cameraio/src/mod_cameraio.c", "CAMERAIO_PF_", {"GRAYSCALE": "GS8"}),
-    ("cameraio/src/mod_cameraio.c", "CAMERAIO_PPA_", {}),
-    ("cameraio/src/mod_cameraio.c", "CAMERAIO_JPEGIO_", {}),
-    ("h264enc/src/mod_h264enc.c", "H264ENC_PPA_", {}),
 ]
 
 
@@ -75,14 +72,22 @@ class PixelFormats(unittest.TestCase):
                     self.assertIn(key, shared, "%s%s is not in pixel-formats.md" % (prefix, name))
                     self.assertEqual(num, shared[key])
 
-    def test_no_bare_format_numbers_at_jpegio_calls(self):
-        """cameraio hands jpegio_encode a named format, not a bare number."""
-        text = (MODULES / "cameraio/src/mod_cameraio.c").read_text()
-        for call in re.findall(r"jpegio_encode\(([^;]*)\);", text):
-            if "const void *pixels" in call:
-                continue
+    def test_callers_name_the_providers_formats(self):
+        """cameraio and h264enc pass jpegio's and pixelops' own names, never a number."""
+        camera = (MODULES / "cameraio/src/mod_cameraio.c").read_text()
+        calls = re.findall(r"jpeg->encode\(([^;]*)\);", camera)
+        self.assertTrue(calls, "cameraio makes no jpeg->encode() call")
+        for call in calls:
             args = [a.strip() for a in call.split(",")]
-            self.assertEqual(args[5], "CAMERAIO_JPEGIO_RGB565", call)
+            self.assertEqual(args[5], "JPEGIO_FORMAT_RGB565", call)
+        for path in ("cameraio/src/mod_cameraio.c", "h264enc/src/mod_h264enc.c"):
+            text = (MODULES / path).read_text()
+            formats = re.findall(r"\.(?:src|dst)_fmt = ([^;\n]*?),(?:\s|$)", text)
+            self.assertTrue(formats, "%s sets no pixelops format" % path)
+            for value in formats:
+                with self.subTest(path=path, value=value):
+                    self.assertIn("PPA_MOD_", value)
+                    self.assertNotRegex(value, r"\b\d")
 
 
 if __name__ == "__main__":

@@ -2,14 +2,13 @@
 // h264enc's C API, for native code that encodes without Python in the loop
 // (castio's core-0 cast task is the first user).
 //
-// A module that may be built without h264enc declares these weak and checks
-// h264enc_open for NULL before using any of them, so it still links.
-//
 // The P4 has one H.264 encoder, so there is one session at a time:
 // h264enc_open() returns "busy" while another is open (a Python Encoder or a
 // cast), and the open one carries on untouched.
 #ifndef H264ENC_H
 #define H264ENC_H
+
+#include "../../module_api_head.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,5 +43,17 @@ void h264enc_timing(h264enc_session_t *s, uint32_t *ppa_us, uint32_t *enc_us);
 
 // Frees everything and gives the encoder back. NULL is fine.
 void h264enc_close(h264enc_session_t *s);
+
+#define H264ENC_API_VERSION 1
+typedef struct {
+    module_api_head_t head;
+    __typeof__(&h264enc_open) open;
+    __typeof__(&h264enc_encode) encode;
+    __typeof__(&h264enc_encode_yuv) encode_yuv;
+    __typeof__(&h264enc_force_idr) force_idr;
+    __typeof__(&h264enc_set_bitrate) set_bitrate;
+    __typeof__(&h264enc_timing) timing;
+    __typeof__(&h264enc_close) close;
+} h264enc_api_t;
 
 #endif

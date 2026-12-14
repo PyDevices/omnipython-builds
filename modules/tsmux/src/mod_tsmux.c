@@ -20,6 +20,7 @@
 #include "py/objstr.h"
 #include "py/runtime.h"
 
+#include "module_api.h"
 #include "tsmux_core.h"
 
 static void tsmux_to_vstr(void *ctx, const uint8_t *pkt) {
@@ -311,8 +312,21 @@ MP_DEFINE_CONST_OBJ_TYPE(
 #endif
 static const MP_DEFINE_STR_OBJ(tsmux_revision_obj, TSMUX_REVISION);
 
+static const tsmux_api_t tsmux_api = {
+    .head = MODULE_API_HEAD(tsmux_api_t, TSMUX_API_VERSION),
+    .new = tsmux_new,
+    .free = tsmux_free,
+    .reset = tsmux_reset,
+    .tables = tsmux_tables,
+    .video = tsmux_video,
+    .lpcm = tsmux_lpcm,
+    .pcr = tsmux_pcr,
+};
+MODULE_API_DEFINE_OBJ(tsmux_api_obj, tsmux_api);
+
 static const mp_rom_map_elem_t tsmux_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_tsmux) },
+    { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&tsmux_api_obj) },
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&tsmux_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_Muxer), MP_ROM_PTR(&tsmux_muxer_type) },
     { MP_ROM_QSTR(MP_QSTR_Segmenter), MP_ROM_PTR(&tsmux_segmenter_type) },

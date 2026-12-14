@@ -18,6 +18,7 @@
 #include "py/runtime.h"
 #include "py/objstr.h"
 
+#include "module_api.h"
 #include "ppa_mod.h"
 #include "ppa_sw.h"
 
@@ -214,8 +215,19 @@ static MP_DEFINE_CONST_FUN_OBJ_3(ppa_py_size_obj, ppa_py_size);
 #endif
 static const MP_DEFINE_STR_OBJ(ppa_revision_obj, PPA_REVISION);
 
+static const pixelops_api_t pixelops_api = {
+    .head = MODULE_API_HEAD(pixelops_api_t, PIXELOPS_API_VERSION),
+    .open = ppa_mod_open,
+    .close = ppa_mod_close,
+    .srm = ppa_mod_srm,
+    .used_hw = ppa_mod_used_hw,
+    .size = ppa_mod_size,
+};
+MODULE_API_DEFINE_OBJ(pixelops_api_obj, pixelops_api);
+
 static const mp_rom_map_elem_t ppa_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pixelops) },
+    { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&pixelops_api_obj) },
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&ppa_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_srm), MP_ROM_PTR(&ppa_py_srm_obj) },
     { MP_ROM_QSTR(MP_QSTR_convert), MP_ROM_PTR(&ppa_py_convert_obj) },

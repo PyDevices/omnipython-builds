@@ -92,6 +92,7 @@ typedef struct {
 
 typedef struct _castio_rtsp_obj_t {
     mp_obj_base_t base;
+    const h264enc_api_t *enc_api;
     h264enc_session_t *enc;
     uint16_t w, h;
     uint16_t port;
@@ -1056,7 +1057,7 @@ static void rtsp_task(void *arg) {
                 h->want = true;
             }
             if (idr) {
-                h264enc_force_idr(h->enc);
+                h->enc_api->force_idr(h->enc);
                 h->idr_wanted = false;
                 h->last_idr_req = now;
             }
@@ -1065,11 +1066,11 @@ static void rtsp_task(void *arg) {
             const uint8_t *au;
             uint32_t len;
             bool key;
-            int err = h->yuv ? h264enc_encode_yuv(h->enc, h->front, &au, &len, &key)
-                : h264enc_encode(h->enc, h->front, &au, &len, &key);
+            int err = h->yuv ? h->enc_api->encode_yuv(h->enc, h->front, &au, &len, &key)
+                : h->enc_api->encode(h->enc, h->front, &au, &len, &key);
             if (err == 0) {
                 uint32_t ppa, enc;
-                h264enc_timing(h->enc, &ppa, &enc);
+                h->enc_api->timing(h->enc, &ppa, &enc);
                 h->ppa_us = ppa;
                 h->enc_us = enc;
                 rtsp_send_au(h, au, len, key, rtsp_rtp_now(h, at));
@@ -1096,7 +1097,7 @@ static void rtsp_task(void *arg) {
 
 static void rtsp_free(castio_rtsp_obj_t *h) {
     if (h->enc) {
-        h264enc_close(h->enc);
+        h->enc_api->close(h->enc);
         h->enc = NULL;
     }
     rtsp_unlisten(h);
@@ -1138,7 +1139,8 @@ static mp_obj_t castio_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed), allowed, args);
-    if (h264enc_open == NULL || (args[ARG_yuv420].u_bool && h264enc_encode_yuv == NULL)) {
+    const h264enc_api_t *enc_api = castio_encoder_api();
+    if (enc_api == NULL) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("castio.Rtsp needs h264enc in this firmware"));
     }
     mp_int_t fps = args[ARG_fps].u_int, gop = args[ARG_gop].u_int, clients = args[ARG_clients].u_int;
@@ -1155,6 +1157,7 @@ static mp_obj_t castio_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     castio_rtsp_obj_t *h = mp_obj_malloc_with_finaliser(castio_rtsp_obj_t, type);
     memset((char *)h + sizeof(mp_obj_base_t), 0, sizeof(*h) - sizeof(mp_obj_base_t));
     h->ls = h->udp_rtp = h->udp_rtcp = -1;
+    h->enc_api = enc_api;
     h->w = args[ARG_width].u_int;
     h->h = args[ARG_height].u_int;
     h->fps = fps;
@@ -1168,7 +1171,7 @@ static mp_obj_t castio_rtsp_make_new(const mp_obj_type_t *type, size_t n_args, s
     h->a_seq = esp_random() & 0xffff;
     h->ts_base = esp_random();
     h->seq = esp_random() & 0xffff;
-    const char *why = h264enc_open(&h->enc, h->w, h->h, 0, 0, fps, gop, args[ARG_bitrate].u_int, 10, 45, 0);
+    const char *why = h->enc_api->open(&h->enc, h->w, h->h, 0, 0, fps, gop, args[ARG_bitrate].u_int, 10, 45, 0);
     if (why != NULL) {
         h->enc = NULL;
         if (strcmp(why, "busy") == 0) {

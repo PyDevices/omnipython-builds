@@ -23,6 +23,7 @@ ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 ifeq ($(IDF_TARGET),esp32p4)
 
 H264ENC_MOD_DIR := $(USERMOD_DIR)
+CFLAGS_USERMOD += -I$(H264ENC_MOD_DIR)/.. -I$(H264ENC_MOD_DIR)/../pixelops/src
 H264ENC_ESP_H264 := $(filter %/esp_h264,$(USER_ESP_IDF_COMPONENT_DIRS:/=))
 ifeq ($(H264ENC_ESP_H264),)
 $(error h264enc: USER_ESP_IDF_COMPONENT_DIRS names no esp_h264. ESP-IDF doesn't ship the H.264 encoder; build with omnipython-builds' build_mp.py, or pass the esp_h264 component's directory)

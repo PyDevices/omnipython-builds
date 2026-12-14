@@ -204,8 +204,10 @@ The software and hardware encoders write different bytes for the same image
 same quality threshold (the test, [`tests/test_jpegio_encode.py`](tests/test_jpegio_encode.py), holds both
 to it).
 
-Other C modules can encode through `jpegio_encode()` in [`src/jpegio.h`](src/jpegio.h);
-cameraio's `capture_jpeg()` does.
+Other C modules can encode through `jpegio._api`, the `jpegio_api_t` in
+[`src/jpegio.h`](src/jpegio.h); cameraio's `capture_jpeg()` does. Look it up with
+`module_api_find()` in [`module_api.h`](../module_api.h), which gives `NULL` in a
+firmware without jpegio.
 
 ### Hardware decode (ESP32-P4)
 

@@ -2,6 +2,7 @@
 # MicroPython in it (castio links the same file on the P4); mod_tsmux.c is the
 # Python binding.
 TSMUX_DIR := $(USERMOD_DIR)/src
+CFLAGS_USERMOD += -I$(TSMUX_DIR)/../..
 
 CFLAGS_USERMOD += -I$(TSMUX_DIR)
 

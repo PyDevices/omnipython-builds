@@ -111,8 +111,9 @@ YUV 4:2:0, the only raw format the pre-revision-3 P4 accepts.
 
 [`src/h264enc.h`](src/h264enc.h) is the same session for native code: `h264enc_open()`,
 `h264enc_encode()` into the session's own buffer, `h264enc_force_idr()`,
-`h264enc_set_bitrate()`, `h264enc_close()`. castio's core-0 cast task encodes
-through it, declaring the functions weak so castio still links without
+`h264enc_set_bitrate()`, `h264enc_close()`. The module
+publishes them as `h264enc._api`, an `h264enc_api_t`, and castio looks that
+table up with [`module_api.h`](../module_api.h), so it still builds without
 h264enc.
 
 ## Tests
