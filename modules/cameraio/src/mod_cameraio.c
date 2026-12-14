@@ -20,8 +20,8 @@
 //
 // Lifecycle follows displayif's idempotent-lifecycle contract: the
 // constructor tears down any previous camera before building a new one,
-// deinit() is idempotent, __del__ is best-effort, and a soft-reset hook runs
-// teardown before the heap is wiped. That last one is not optional -- a soft
+// deinit() is idempotent, and a rooted object's finaliser runs the
+// teardown when a soft reset sweeps the heap. That last one is not optional -- a soft
 // reset clears MicroPython's heap and leaves ESP-IDF's CSI, ISP, LDO and I2C
 // allocations live, so without it the second construction fails on resources
 // the first still holds. Measured exactly that way before it was fixed:
@@ -81,13 +81,6 @@
 #endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-
-// displayif owns the pre-gc-sweep hook (it wraps gc_sweep_all for the whole
-// firmware). Declared weak so cameraio still links and runs in a build
-// without displayif -- there it simply has no soft-reset teardown, and
-// deinit() remains the working path.
-extern void displayif_register_soft_reset(void (*fn)(void)) __attribute__((weak));
-extern void displayif_unregister_soft_reset(void (*fn)(void)) __attribute__((weak));
 
 #include "module_api.h"
 #include "jpegio.h"
@@ -223,13 +216,11 @@ typedef struct {
 // One camera, mirrored in BSS.
 //
 // Not a limitation dressed as a design: the P4 has one CSI controller, and
-// the soft-reset hook has to reach the hardware after the Python object is
-// gone. displayif's mipidsi keeps its handles the same way and for the same
-// reason.
+// the soft-reset teardown has to reach the hardware after the Python object is
+// gone.
 static cameraio_obj_t cameraio_singleton;
 
-static mp_obj_t cameraio_api_release(mp_obj_t self_in) {
-    cameraio_api_obj_t *api = MP_OBJ_TO_PTR(self_in);
+static void cameraio_api_release(cameraio_api_obj_t *api) {
     if (api->ppa) {
         api->pixels->close(api->ppa);
         api->ppa = NULL;
@@ -238,17 +229,26 @@ static mp_obj_t cameraio_api_release(mp_obj_t self_in) {
         cameraio_singleton.api = NULL;
         MP_STATE_VM(cameraio_live_api) = MP_OBJ_NULL;
     }
+}
+
+static void cameraio_teardown(void);
+
+// The camera is a static singleton, not an object on the heap, so this one
+// carries its finaliser. It is rooted while the camera is open, so only the
+// sweep at soft reset collects it then.
+static mp_obj_t cameraio_api_del(mp_obj_t self_in) {
+    if (cameraio_singleton.api == MP_OBJ_TO_PTR(self_in)) {
+        cameraio_teardown();
+    }
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_api_release_obj, cameraio_api_release);
+static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_api_del_obj, cameraio_api_del);
 static const mp_rom_map_elem_t cameraio_api_locals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&cameraio_api_release_obj) },
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&cameraio_api_del_obj) },
 };
 static MP_DEFINE_CONST_DICT(cameraio_api_locals, cameraio_api_locals_table);
 static MP_DEFINE_CONST_OBJ_TYPE(cameraio_api_type, MP_QSTR__api, MP_TYPE_FLAG_NONE,
     locals_dict, &cameraio_api_locals);
-
-static void cameraio_teardown(void);
 
 // --- ISR callbacks -------------------------------------------------------
 
@@ -457,10 +457,9 @@ static void cameraio_set_para_fraction(uint32_t id, int percent) {
 // measured as a 97 ms wait for a sensor delivering a frame every 28 ms. It
 // looked exactly like a slow camera.
 
-// Complete host teardown. Safe if already clean. It reads and clears c->api, an
-// object on the Python heap, so the heap must still be live: the soft-reset
-// hook runs before the final sweep, and c->api's finaliser clears the pointer
-// if the sweep comes first. It must not allocate.
+// Complete host teardown. Safe if already clean. At soft reset it runs in
+// c->api's finaliser, with the heap still intact but locked, so it must not
+// allocate.
 static void cameraio_teardown(void) {
     cameraio_obj_t *c = &cameraio_singleton;
     c->open = false;
@@ -500,7 +499,7 @@ static void cameraio_teardown(void) {
         c->isp = NULL;
     }
     if (c->api) {
-        cameraio_api_release(MP_OBJ_FROM_PTR(c->api));
+        cameraio_api_release(c->api);
     }
     if (c->yuy2_buf) {
         heap_caps_free(c->yuy2_buf);
@@ -604,8 +603,7 @@ static esp_err_t cameraio_xclk_start(cameraio_obj_t *c, int pin, uint32_t hz) {
 // (reset_port in its supervisor/port.c; omnipython-builds' CircuitPython
 // patches add the call). Otherwise the camera's SCCB device on board.I2C,
 // the CSI controller, the ISP and the PHY's LDO would outlive the program
-// that opened them. The same job as displayif's soft-reset hook on
-// MicroPython.
+// that opened them. The same job as the finaliser of c->api on MicroPython.
 void cameraio_reset(void);
 void cameraio_reset(void) {
     cameraio_teardown();
@@ -1894,9 +1892,6 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         c->test_pattern = esp_cam_sensor_ioctl(c->sensor, ESP_CAM_SENSOR_IOC_S_TEST_PATTERN, &on) == ESP_OK;
     }
 
-    if (displayif_register_soft_reset) {
-        displayif_register_soft_reset(cameraio_teardown);
-    }
     return MP_OBJ_FROM_PTR(c);
 }
 
@@ -2626,17 +2621,14 @@ static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_stats_obj, cameraio_stats);
 // Idempotent: a second call is a no-op, per displayif's lifecycle contract.
 static mp_obj_t cameraio_deinit(mp_obj_t self_in) {
     (void)self_in;
-    if (displayif_unregister_soft_reset) {
-        displayif_unregister_soft_reset(cameraio_teardown);
-    }
     cameraio_teardown();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_deinit_obj, cameraio_deinit);
 
 static mp_obj_t cameraio_del(mp_obj_t self_in) {
-    // Best-effort only: __del__ is unreliable and must never be the sole
-    // teardown path. deinit() and the soft-reset hook are the real ones.
+    // The camera is a static singleton, so nothing collects it and this runs
+    // only when called by name. deinit() and the finaliser of c->api are the real teardown.
     return cameraio_deinit(self_in);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(cameraio_del_obj, cameraio_del);
