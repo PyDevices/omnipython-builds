@@ -140,8 +140,12 @@ jobs:
         run: |
           cat > /tmp/check.py <<'EOF'
           import os, sys
+          from _appkit_apps import APPS
+
+          # Watch shares the bundle with an older Clock. Check Watch when present.
+          face = "watch" if any(entry == "watch" for entry, _ in APPS) else "clock"
           print(sys.implementation)
-          for name in ("applibs.app", "applibs.app.boardshell", "applibs.time", "vtterm", "frozen_apps", "frozen_apps.home", "frozen_apps.watch", "midiports.endpoints", "midiports.webble", "bledev.webble"):
+          for name in ("applibs.app", "applibs.app.boardshell", "applibs.time", "vtterm", "frozen_apps", "frozen_apps.home", "frozen_apps." + face, "midiports.endpoints", "midiports.webble", "bledev.webble"):
               __import__(name)
               print("imports", name)
           assert hasattr(os, "dupterm"), "no os.dupterm"

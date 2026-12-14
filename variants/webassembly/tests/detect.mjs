@@ -1,5 +1,5 @@
 // Object detection in the all-apps page: the page's espdl.YOLO11 and image,
-// called as the Detect app calls them, over detect.mjs with a stand-in for
+// called as the Detect mode calls them, over detect.mjs with a stand-in for
 // ONNX Runtime. It checks that the page carries YOLOX-nano, the model its
 // note in /models names; that a model is fetched from the note's address,
 // with the note on screen and its SHA-256 checked; that the picture reaches
