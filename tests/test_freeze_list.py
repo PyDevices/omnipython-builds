@@ -259,5 +259,78 @@ class Evaluate(unittest.TestCase):
                 freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, {"OMNIPYTHON_LIBRARY": str(lib)}, str(manifest))
 
 
+@unittest.skipUnless((MICROPYTHON / "tools" / "manifestfile.py").is_file(), "needs a MicroPython checkout")
+class EvaluateFamilies(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.lib = self.root / "library"
+        for name, version, needs, payload, files in (
+            ("omnipython", "2.0", ("omnipython-core", "omnipython-mp4mux", "hmilink", "endpointkit"), "", ()),
+            ("omnipython-core", "2.1", ("endpointkit",), 'package("omnipython")',
+             ("omnipython/__init__.py", "omnipython/events.py")),
+            ("omnipython-mp4mux", "2.2", ("omnipython-core",), 'package("omnipython/mp4mux")',
+             ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/box.py")),
+            ("hmilink", "2.3", ("omnipython-core",), 'package("hmilink")', ("hmilink/__init__.py",)),
+            ("bledev", "2.4", ("omnipython-core", "hmilink"), 'package("bledev")',
+             ("bledev/__init__.py", "bledev/cpble.py", "bledev/fake.py")),
+            ("endpointkit", "2.5", (), 'package("endpointkit")',
+             ("endpointkit/__init__.py", "endpointkit/providers/lora.py", "endpointkit/providers/wifi.py")),
+        ):
+            folder = self.lib / name
+            folder.mkdir(parents=True)
+            requires = "".join(f'require({dep!r}, library="omnipython-lib", opt=options.opt)\n' for dep in needs)
+            (folder / "manifest.py").write_text(f'options.defaults(opt=None)\nmetadata(version={version!r})\n{requires}{payload}\n')
+            for file in files:
+                path = folder / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x = 1\n")
+
+    def evaluate(self, *leave_out, before="", after=""):
+        manifest = self.root / "manifest.py"
+        manifest.write_text(
+            f'include({str(HERE / "modules" / "library.py")!r})\n'
+            + before
+            + f'include({str(HERE / "modules" / "omnipython" / "manifest.py")!r}, leave_out={leave_out!r})\n'
+            + after
+        )
+        env = {"OMNIPYTHON_LIBRARY": str(self.lib), "OMNIPYTHON_PLATFORM": "board", "OMNIPYTHON_INTERPRETER": "micropython"}
+        return freeze_list.evaluate(str(MICROPYTHON), str(self.root), None, None, env, str(manifest))
+
+    def test_leaving_out_a_family_stays_in_effect_through_other_requires(self):
+        doc = self.evaluate("hmilink", after='require("hmilink", library="omnipython-lib")\n')
+        self.assertNotIn("hmilink/__init__.py", doc["files"])
+        self.assertNotIn("hmilink", doc["packages"])
+        self.assertIn("omnipython/mp4mux/box.py", doc["files"])
+        marker = self.root / "left-out" / "_omip_left_out.py"
+        self.assertEqual(marker.read_text(), "MODULES = ('bledev', 'hmilink')\n")
+        doc = self.evaluate("omnipython-mp4mux")
+        self.assertNotIn("omnipython-mp4mux", doc["packages"])
+        self.assertEqual(marker.read_text(), "MODULES = ('bledev', 'omnipython')\n")
+
+    def test_leaving_out_a_dotted_member_keeps_the_other_families_and_versions(self):
+        doc = self.evaluate("omnipython.mp4mux", "bledev.cpble")
+        self.assertNotIn("omnipython/mp4mux/box.py", doc["files"])
+        self.assertNotIn("bledev/cpble.py", doc["files"])
+        self.assertEqual(doc["files"]["omnipython/events.py"]["version"], "2.1")
+        self.assertEqual(doc["files"]["hmilink/__init__.py"]["version"], "2.3")
+        marker = self.root / "left-out" / "_omip_left_out.py"
+        self.assertEqual(marker.read_text(), "MODULES = ('bledev', 'omnipython')\n")
+        doc = self.evaluate("omnipython.mp4mux.box")
+        self.assertNotIn("omnipython/mp4mux/box.py", doc["files"])
+        self.assertEqual(doc["files"]["omnipython/mp4mux/__init__.py"]["version"], "2.2")
+        with self.assertRaisesRegex(SystemExit, "omnipython has no member omnipython.missing"):
+            self.evaluate("omnipython.missing")
+
+    def test_a_family_required_twice_is_frozen_once_with_its_omissions(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            doc = self.evaluate("endpointkit.providers.lora", before='require("endpointkit", library="omnipython-lib")\n')
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertNotIn("endpointkit/providers/lora.py", doc["files"])
+        self.assertEqual(doc["files"]["endpointkit/providers/wifi.py"]["version"], "2.5")
+
+
 if __name__ == "__main__":
     unittest.main()

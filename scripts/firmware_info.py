@@ -24,6 +24,7 @@ it can see every file and C module the build takes.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 import re
@@ -104,13 +105,36 @@ def manifest_version(folder: Path) -> str | None:
     return found.group(2) if found else None
 
 
-def packages(outputs, stop=()) -> dict[str, str]:
-    """``{name: version}`` for the packages of the frozen files.
+def _bundle_version(manifest: Path) -> str | None:
+    """Read the version of a library manifest that only requires other packages."""
+    version = None
+    for statement in ast.parse(manifest.read_text(encoding="utf-8")).body:
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str):
+            continue  # docstring
+        if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+            return None
+        call = statement.value
+        if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+            if call.func.value.id == "options" and call.func.attr == "defaults":
+                continue
+        if not isinstance(call.func, ast.Name) or call.func.id not in ("metadata", "require"):
+            return None
+        if call.func.id == "metadata":
+            for keyword in call.keywords:
+                if keyword.arg == "version" and isinstance(keyword.value, ast.Constant) and isinstance(keyword.value.value, str):
+                    version = keyword.value.value
+    return version
+
+
+def packages(outputs, stop=(), *, library=None, manifests=()) -> dict[str, str]:
+    """``{name: version}`` for frozen files and the library bundles the build required.
 
     Args:
         outputs: ``(full_path, version)`` for each frozen file, version being
             what the manifest's metadata gave, or None.
         stop: Folders the search for a package's manifest doesn't go above.
+        library: Root of the assembled OmniPython library.
+        manifests: Manifest paths visited by the build.
     """
     found: dict[str, str] = {}
     for full_path, version in outputs:
@@ -120,6 +144,15 @@ def packages(outputs, stop=()) -> dict[str, str]:
         version = version or manifest_version(folder)
         if version:
             found[folder.name] = version
+    if library:
+        root = Path(library).resolve()
+        for path in manifests:
+            manifest = Path(path).resolve()
+            folder = manifest.parent
+            if folder.parent == root and folder.name not in found and manifest.name == "manifest.py" and manifest.is_file():
+                version = _bundle_version(manifest)
+                if version:
+                    found[folder.name] = version
     return dict(sorted(found.items()))
 
 

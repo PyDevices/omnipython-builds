@@ -31,7 +31,7 @@ if _manifest._mode == _mode:
     _library = os.environ.get("OMNIPYTHON_LIBRARY")
     _outputs = [(o.full_path, o.metadata.version) for o in _manifest.files()]
     _stop = [p for p in (_lib, _library) if p]
-    _found = _writer.packages(_outputs, _stop)
+    _found = _writer.packages(_outputs, _stop, library=_library, manifests=_manifest._visited)
     _dirs = sorted({str(d) for d in (_writer.package_dir(p, _stop) for p, _ in _outputs) if d})
     _from_lib = bool(_lib) and any(os.path.realpath(p).startswith(os.path.realpath(_lib) + os.sep) for p, _ in _outputs)
     _interpreter = "CircuitPython" if os.environ.get("OMNIPYTHON_INTERPRETER") == "circuitpython" else "MicroPython"
