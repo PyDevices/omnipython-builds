@@ -97,9 +97,23 @@ class FirmwareCells(unittest.TestCase):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["mp-s3-lcd43"]))
 
-    def test_lcd7_board_files_build_its_release_cell(self):
-        path = "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/sdkconfig.board"
-        self.assertEqual(self.scope([path]), (True, False, ["mp-s3-lcd7"]))
+    def test_product_board_files_build_their_release_cells(self):
+        root = "boards/micropython/esp32/"
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        paths = []
+        for folder, cell in (
+            ("LILYGO_T_EMBED_S3", "mp-s3-tembed"),
+            ("WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "mp-s3-lcd43"),
+            ("WAVESHARE_ESP32_S3_TOUCH_LCD_7", "mp-s3-lcd7"),
+        ):
+            path = f"{root}{folder}/mpconfigboard.cmake"
+            with self.subTest(cell=cell):
+                self.assertIn(f"'{root}{folder}/**'", workflow)
+                self.assertEqual(self.scope([path]), (True, False, [cell]))
+            paths.append(path)
+        self.assertEqual(self.scope(paths), (True, False, ["mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed"]))
+        self.assertEqual(self.scope([f"{root}WAVESHARE_ESP32_S3_TOUCH_LCD_4_3C/mpconfigboard.cmake"]),
+                         (False, False, []))
 
     def test_two_rows_build_two_cells(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')

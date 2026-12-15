@@ -1,0 +1,19 @@
+{
+    "deploy": [],
+    "deploy_options": {
+        "flash_offset": "0"
+    },
+    "docs": "",
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "esp32s3",
+    "product": "T-Embed S3",
+    "thumbnail": "",
+    "url": "https://lilygo.cc/products/t-embed",
+    "vendor": "LilyGO"
+}

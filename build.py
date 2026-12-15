@@ -1227,8 +1227,14 @@ def foreign_sources(build, roots):
 
 def esp32_product_board(board, variant):
     """Find the board folder behind a legacy board and variant pair."""
-    if (board, variant) == ("ESP32_GENERIC_S3", "LCD_7"):
-        return REPO / "boards" / "micropython" / "esp32" / "WAVESHARE_ESP32_S3_TOUCH_LCD_7"
+    if board == "ESP32_GENERIC_S3":
+        folder = {
+            "LCD_7": "WAVESHARE_ESP32_S3_TOUCH_LCD_7",
+            "LCD_4_3": "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+            "T_EMBED": "LILYGO_T_EMBED_S3",
+        }.get(variant)
+        if folder:
+            return REPO / "boards" / "micropython" / "esp32" / folder
     return None
 
 
