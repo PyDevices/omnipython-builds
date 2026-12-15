@@ -1,0 +1,19 @@
+{
+    "deploy": [],
+    "deploy_options": {
+        "flash_offset": "0x2000"
+    },
+    "docs": "",
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "esp32p4",
+    "product": "ESP32-P4-WIFI6-DEV-KIT",
+    "thumbnail": "",
+    "url": "https://www.waveshare.com/esp32-p4-wifi6-dev-kit.htm",
+    "vendor": "Waveshare"
+}

@@ -104,7 +104,10 @@ class FirmwareCells(unittest.TestCase):
         for folder, cell in (
             ("ADAFRUIT_QTPY_ESP32_PICO", "mp-esp32-pico"),
             ("AI_THINKER_ESP32_AUDIO_KIT", "mp-esp32-audiokit"),
+            ("ESPRESSIF_ESP32_P4X_EYE", "mp-p4-eye"),
             ("LILYGO_T_EMBED_S3", "mp-s3-tembed"),
+            ("WAVESHARE_ESP32_P4_WIFI6_DEV_KIT", "mp-p4-devkit"),
+            ("WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3", "mp-p4-panel"),
             ("WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "mp-s3-lcd43"),
             ("WAVESHARE_ESP32_S3_TOUCH_LCD_7", "mp-s3-lcd7"),
         ):
@@ -113,8 +116,10 @@ class FirmwareCells(unittest.TestCase):
                 self.assertIn(f"'{root}{folder}/**'", workflow)
                 self.assertEqual(self.scope([path]), (True, False, [cell]))
             paths.append(path)
-        self.assertEqual(self.scope(paths),
-                         (True, False, ["mp-esp32-audiokit", "mp-esp32-pico", "mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed"]))
+        self.assertEqual(self.scope(paths), (True, False, [
+            "mp-esp32-audiokit", "mp-esp32-pico", "mp-p4-devkit", "mp-p4-eye",
+            "mp-p4-panel", "mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed",
+        ]))
         self.assertEqual(self.scope([f"{root}WAVESHARE_ESP32_S3_TOUCH_LCD_4_3C/mpconfigboard.cmake"]),
                          (False, False, []))
 

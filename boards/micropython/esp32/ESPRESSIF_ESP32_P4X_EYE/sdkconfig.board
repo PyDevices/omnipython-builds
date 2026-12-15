@@ -1,6 +1,3 @@
-# Espressif ESP32-P4X-EYE, after variants/esp32/sdkconfig.esp32p4 and the
-# selected modules' fragments.
-
 # The C6 is wired to SDMMC slot 1 on GPIO 27 (CMD), 28 (CLK), 29..32 (D0..D3),
 # with its reset on GPIO 9. Upstream's p4_wifi_common picks the Function EV
 # board's pins (14..19), which on this board are the LCD and I2C SDA.

@@ -1,0 +1,19 @@
+{
+    "deploy": [],
+    "deploy_options": {
+        "flash_offset": "0x2000"
+    },
+    "docs": "",
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "esp32p4",
+    "product": "ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)",
+    "thumbnail": "",
+    "url": "https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm",
+    "vendor": "Waveshare"
+}
