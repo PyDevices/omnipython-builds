@@ -12,10 +12,9 @@
 # One input goes further: "draft_release" attests every file and puts them on a
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
-# draft creates no tag until someone presses Publish on the Release page. A set
-# built from preview pins only takes a tag that starts "staged-" and is a
-# pre-release, so once published it says what it is (release_firmware.py
-# notes). Only the draft job can write, and only on a manual run.
+# draft creates no tag until someone presses Publish on the Release page.
+# Give a pre-release version if the set uses preview pins. Only the draft job
+# can write, and only on a manual run.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
@@ -25,9 +24,9 @@ name: Release firmware
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Name for the set's files and its draft (empty makes v<MicroPython version>-<date>; a draft built from preview pins needs staged-<name>)
-        default: ""
+      version:
+        description: Firmware version, such as 1.0.0, 1.0.1rc1 or 1.0.1.dev3
+        required: true
         type: string
       draft_release:
         description: Attest the files and put them on a draft GitHub Release (manual runs only; publishing it is a separate step on the Release page)
@@ -91,6 +90,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      tag: ${{ steps.tag.outputs.tag }}
       build: ${{ steps.scope.outputs.build }}
       full: ${{ steps.scope.outputs.full }}
     steps:
@@ -118,15 +118,30 @@ jobs:
           else
             python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
           fi
+      - name: Check the firmware version
+        id: tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            VERSION="0.0.0.dev$GITHUB_RUN_ID"
+          fi
+          tag=$(python3 scripts/release_firmware.py tag "$VERSION")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: The checks themselves pass
         run: PYTHONPATH=tests python3 -m unittest test_release_firmware test_stage_firmware_page test_ci_scope -v
       - name: Which cells this run builds
         id: matrix
         env:
-          PICO2: ${{ inputs.pico2 && '--pico2' || '' }}
+          PICO2: ${{ inputs.pico2 }}
           ONLY: ${{ steps.scope.outputs.only }}
         run: |
-          echo "matrix=$(python3 scripts/release_firmware.py matrix $PICO2 ${ONLY:+--only "$ONLY"})" | tee -a "$GITHUB_OUTPUT"
+          args=()
+          if [[ "$PICO2" == true ]]; then
+            args+=(--pico2)
+          fi
+          matrix=$(python3 scripts/release_firmware.py matrix "${args[@]}" --only "$ONLY")
+          echo "matrix=$matrix" | tee -a "$GITHUB_OUTPUT"
 
   build:
     name: build ${{ matrix.id }}
@@ -263,10 +278,14 @@ jobs:
 
       - name: Check the files and write firmware.json
         env:
-          PICO2: ${{ inputs.pico2 && '--pico2' || '' }}
-          TAG: ${{ inputs.tag }}
+          PICO2: ${{ inputs.pico2 }}
+          TAG: ${{ needs.gate.outputs.tag }}
         run: |
-          python3 scripts/release_firmware.py assemble in firmware $PICO2 \
+          args=()
+          if [[ "$PICO2" == true ]]; then
+            args+=(--pico2)
+          fi
+          python3 scripts/release_firmware.py assemble in firmware "${args[@]}" \
             --tag "$TAG" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           ls -l firmware
@@ -349,7 +368,7 @@ jobs:
           fi
           python3 scripts/release_firmware.py notes firmware/firmware.json "${previous[@]}" --out "$RUNNER_TEMP/notes.md"
           echo "TAG=$(python3 -c 'import json; print(json.load(open("firmware/firmware.json"))["tag"])')" >> "$GITHUB_ENV"
-          echo "PRERELEASE=$(python3 -c 'import json; print("--prerelease" if json.load(open("firmware/firmware.json"))["preview"] else "")')" >> "$GITHUB_ENV"
+          echo "PRERELEASE=$(python3 -c 'import json; print(str(json.load(open("firmware/firmware.json"))["prerelease"]).lower())')" >> "$GITHUB_ENV"
 
       - name: Nothing of that name exists yet
         run: |
@@ -366,7 +385,11 @@ jobs:
 
       - name: Create the draft Release
         run: |
-          gh release create "$TAG" firmware/* --draft $PRERELEASE --target "$GITHUB_SHA" \
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" firmware/* --draft "${flags[@]}" --target "$GITHUB_SHA" \
             --title "OmniPython firmware $TAG" --notes-file "$RUNNER_TEMP/notes.md"
           gh release view "$TAG" --json isDraft,url,assets --jq '"draft=\(.isDraft) \(.url) assets=\(.assets|length)"'
 

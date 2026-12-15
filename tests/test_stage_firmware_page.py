@@ -20,7 +20,7 @@ import release_firmware as rf
 import stage_firmware_page as sp
 from test_release_firmware import fake_set
 
-URL = "https://github.com/PyDevices/omnipython-builds/releases/download/staged-20261020/"
+URL = "https://github.com/PyDevices/omnipython-builds/releases/download/firmware-1.0.0/"
 INTERP = {"tag": "v0.5.5", "files": {"micropython": {"sha256": "0" * 64, "size": 1, "platform": "linux-x86_64",
                                                      "version": "x"}}}
 INTERP_REL = {"tag_name": "v0.5.5", "html_url": "https://github.com/PyDevices/omnipython/releases/tag/v0.5.5",
@@ -34,13 +34,13 @@ class Stage(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         indir = self.root / "in"
         indir.mkdir()
-        fake_set(indir)
+        fake_set(indir, version="v1.30.0", cp_version="11.0.0")
         self.fw = self.root / "fw"
-        self.doc = rf.assemble(indir, self.fw, False, "staged-20261020", "https://run")
+        self.doc = rf.assemble(indir, self.fw, False, "firmware-1.0.0", "https://run")
         self.page = self.root / "page"
         names = {f["name"]: f["size"] for b in self.doc["builds"] for f in b["files"]}
-        self.release = {"tag_name": "staged-20261020", "name": "OmniPython firmware test", "draft": False,
-                        "html_url": "https://github.com/PyDevices/omnipython-builds/releases/tag/staged-20261020",
+        self.release = {"tag_name": "firmware-1.0.0", "name": "OmniPython firmware test", "draft": False,
+                        "html_url": "https://github.com/PyDevices/omnipython-builds/releases/tag/firmware-1.0.0",
                         "assets": [{"name": n, "size": sz, "browser_download_url": URL + n}
                                    for n, sz in names.items()]}
 
@@ -55,7 +55,7 @@ class Stage(unittest.TestCase):
             for f in b["files"]:
                 self.assertIn(URL + f["name"], text)
         self.assertIn("esptool --chip esp32p4 write-flash 0x2000 ", text)
-        self.assertIn("--preview", text)
+        self.assertNotIn("--preview", text)
         self.assertIn("gh attestation verify", text)
 
     def test_the_giga_lists_its_three_images_in_order(self):
@@ -91,8 +91,22 @@ class Stage(unittest.TestCase):
         with self.assertRaisesRegex(sp.Failed, "bytes on the release"):
             sp.stage(self.doc, self.release, self.page)
 
+    def test_a_prerelease_is_refused(self):
+        self.release.update(tag_name="firmware-1.0.1rc1", prerelease=True)
+        with self.assertRaisesRegex(sp.Failed, "is a pre-release"):
+            sp.stage(self.doc, self.release, self.page)
+        self.assertFalse(self.page.exists())
+
+    def test_a_release_without_a_final_firmware_tag_is_refused(self):
+        for tag in ("staged-other", "firmware-1.0.1.dev3", "pngio-v1.0.0"):
+            with self.subTest(tag=tag):
+                self.release["tag_name"] = tag
+                with self.assertRaisesRegex(sp.Failed, "must be a final firmware tag"):
+                    sp.stage(self.doc, self.release, self.page)
+        self.assertFalse(self.page.exists())
+
     def test_another_release_is_refused(self):
-        self.release["tag_name"] = "staged-other"
+        self.release["tag_name"] = "firmware-1.0.1"
         with self.assertRaisesRegex(sp.Failed, "firmware.json names"):
             sp.stage(self.doc, self.release, self.page)
 

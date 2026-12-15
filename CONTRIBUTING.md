@@ -126,39 +126,44 @@ module list and filesystem size for both builds when measuring RAM.
 
 ### Build a set
 
-Actions > Release firmware > Run workflow. A pull request that touches the
-recipe, and a run every Monday, build the same cells and keep the files as a run
-artifact for 14 days. They publish nothing.
+Open Actions > Release firmware > Run workflow and enter a **version** such as
+`1.0.0`, `1.0.1rc1` or `1.0.1.dev3`. Pull requests that reach the whole matrix
+and the Monday run use `0.0.0.dev<run id>`. These builds keep the files as a run
+artifact for 14 days.
 
 ### Put a set on a draft Release
 
-Tick **draft_release** and give a **tag**. After `assemble`, the `draft` job
+Tick **draft_release** when you enter the **version**. After `assemble`, the `draft` job
 attests every file (`gh attestation verify <file> --repo
 PyDevices/omnipython-builds`) and creates a *draft* GitHub Release holding
 the flash images, the `.elf` and `.map` of each build, and `firmware.json`. A
 draft is seen only by people who can push to the repository, and GitHub makes no
 tag until someone publishes it.
 
-The tag is `v<MicroPython version>-<YYYYMMDD>`. A set built from a preview
-MicroPython or CircuitPython only takes a tag that starts with `staged-`, is
-created as a pre-release, and its notes open by saying the interpreters are
-previews.
+The tag is `firmware-<version>`. Use a three-part version with an optional
+`aN`, `bN`, `rcN` or `.devN` suffix in PEP 440 form. A suffix makes the set a
+pre-release. A final requires a tagged MicroPython release and a
+CircuitPython version without a pre-release suffix.
+
+MicroPython downloads start with `omnipython-<version>-<product>`.
+CircuitPython downloads start with `omnipython-<version>-cp-<board>`.
+The release notes show how each previous file stem maps to the new one.
 
 ### Publish a set
 
 Open the draft on the Releases page, give it a title that names the OmniPython
-version it carries, and press Publish. That makes the tag. A preview set stays
-a pre-release, so it is never marked Latest, and `mcuctl firmware download
---source omnipython` takes it with `--preview`. Read the notes once before you publish:
-they are the release's description from then on.
+version it carries, and press Publish. That makes the tag. Keep a pre-release
+marked as such and leave **Set as latest** unticked. You can download it with
+`mcuctl firmware download --source omnipython --preview`. Read the notes before
+publishing. They become the release description.
 
 ### The download page
 
 [`scripts/stage_firmware_page.py`](scripts/stage_firmware_page.py) writes the
-site's `firmware/` page for a published set: each board's image as a link to
-the release, the command that writes it, and the desktop interpreters of the
-newest omnipython final. The images stay on the release. It refuses a draft, and
-a set whose release is missing a file or has one of another size.
+site's `firmware/` page for a published final tagged `firmware-X.Y.Z`. It
+links each board's image, shows the command that writes it and lists the
+desktop interpreters from the newest OmniPython final. It checks that each
+release asset named in `firmware.json` exists and matches its recorded size.
 
 ```bash
 python3 scripts/stage_firmware_page.py <tag> <site checkout>/firmware \

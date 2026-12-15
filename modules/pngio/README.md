@@ -135,6 +135,8 @@ for `rv32imc`. CI builds all five.
 On MicroPython a package folder, or a `.py`, wins over a `.mpy` of the same
 name in the same folder, so remove any other `pngio` from that folder.
 
+When you publish a `pngio-vX.Y.Z` release, untick **Set as latest**.
+
 ## Tests
 
 [`tests/test_pngio.py`](tests/test_pngio.py) runs on any MicroPython and on CPython: exact round

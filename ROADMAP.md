@@ -25,9 +25,6 @@ or missing for you, open an
   an LVGL image has no use for it; code that imports it installs it first.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
-- **Release names that last.** Sets tagged `firmware-<version>`, files named
-  `omnipython-<version>-<product>.bin`, each built on a tagged MicroPython
-  release. Links to today's `staged-` sets don't carry over.
 
 ## Native modules
 

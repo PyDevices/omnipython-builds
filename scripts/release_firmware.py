@@ -17,7 +17,10 @@ on Linux or WSL.
         a cell.json in <out-dir>/<cell>/. LVGL (omnipython-lvgl) comes in at
         the commit DEPENDENCIES.lock pins, for MicroPython and CircuitPython alike.
 
-    release_firmware.py assemble <in-dir> <out-dir> [--pico2] [--tag TAG]
+    release_firmware.py tag <version>
+        Print the firmware tag for a version such as 1.0.0 or 1.0.1rc1.
+
+    release_firmware.py assemble <in-dir> <out-dir> --tag TAG [--pico2]
                                  [--run-url URL]
         Check every cell in <in-dir> (one directory per cell, as `build`
         wrote them), name the files for the set and write firmware.json
@@ -27,8 +30,7 @@ on Linux or WSL.
     release_firmware.py notes <firmware.json> [--previous FILE] [--out FILE]
         Check that the set's tag may go on a draft Release and write the
         Release's notes (to FILE, or stdout). A set built from preview pins
-        only takes a tag that starts with "staged-", and its notes say the
-        interpreters are previews, so a published one reads as a pre-release. With --previous, the firmware.json of the
+        needs a pre-release version. With --previous, the firmware.json of the
         set to compare with, the notes name every board whose
         filesystem this set moves. This is what the workflow's draft step runs.
 
@@ -63,6 +65,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO))
+from build import esp32_product_board, stm32_product_board  # noqa: E402
 import pins as pinfile  # noqa: E402
 import rp2_uf2  # noqa: E402
 
@@ -92,8 +96,8 @@ MB = 1024 * 1024
 # with no PSRAM keeps its Python frozen: a frozen module's tables stay in flash, and one
 # imported from ROMFS builds them in RAM.
 #
-# A cell's files are named for its board and variant. `stem` names them instead
-# when another cell builds the same board and variant.
+# A cell's files are named for its board folder and variant. Use `stem` to
+# distinguish cells that build the same board and variant with different flash.
 
 # Every MicroPython ESP32 cell with 16 MB of flash or more builds FULL: "all" and the opt-in
 # modules beside it. Each one builds as nothing on a chip it can't run on: btclassic is for the
@@ -354,8 +358,27 @@ def keeps_fs(c):
 
 
 def asset_stem(c):
-    """What a cell's file names start from, after omnipython-mp- or omnipython-cp-."""
+    """The board and variant stem used in earlier releases."""
     return c.get("stem") or "-".join(p.lower() for p in (c["board"], c["variant"]) if p)
+
+
+def product(c):
+    """The board folder, with a variant suffix when the folder is shared."""
+    board, variant = c["board"], c["variant"]
+    if c["interpreter"] == "circuitpython":
+        return f"cp-{board}"
+    folder = None
+    if c["port"] == "esp32":
+        folder = esp32_product_board(board, variant)
+    elif c["port"] == "stm32":
+        folder = stm32_product_board(board, variant)
+    elif (board, variant) == ("RPI_PICO2_W", "PIMORONI_PICO_PLUS2_W"):
+        folder = REPO / "boards" / "micropython" / "rp2" / variant
+    return folder.name.lower() if folder else asset_stem(c)
+
+
+def versioned_stem(version, c):
+    return f"omnipython-{version}-{product(c)}"
 
 
 # Making a SoundFont drum kit with the frozen audioinstruments takes about
@@ -398,7 +421,7 @@ def check_cells():
     problems = []
     stems = {}
     for c in CELLS:
-        key = (c["interpreter"], asset_stem(c))
+        key = product(c)
         if key in stems:
             problems.append(f"{c['id']}: its files would have the names of {stems[key]}'s; give one a stem")
         stems[key] = c["id"]
@@ -441,16 +464,6 @@ def matrix(pico2, only=()):
 
 
 # ---- build -----------------------------------------------------------------
-
-def micropython_version(tree="micropython"):
-    """The checkout's own version, vX.Y.Z with -preview while upstream says so.
-    It names the set's files; the image's own sys.version tag is checked apart.
-    The ESP32-S31 cells build from their own tree, micropython-s31."""
-    h = (REPO / tree / "py" / "mpconfig.h").read_text()
-    nums = [re.search(rf"define MICROPY_VERSION_{k} (\d+)", h).group(1) for k in ("MAJOR", "MINOR", "MICRO")]
-    pre = int(re.search(r"define MICROPY_VERSION_PRERELEASE (\d+)", h).group(1))
-    return "v" + ".".join(nums) + ("-preview" if pre else "")
-
 
 def check_version_tag(tag, elf, cell_id, after=b""):
     """The image has to print a version. A build that couldn't ask git for one
@@ -562,8 +575,7 @@ def build(cell_id, out):
         meta["frozen_libraries"] = record["frozen_libraries"]
     meta["files"] = files
     meta["build_seconds"] = seconds
-    meta["interpreter_version"] = (micropython_version("micropython-s31" if c.get("deps") == "idf6" else "micropython") if c["interpreter"] == "micropython"
-                                   else record.get("circuitpython_version"))
+    meta["interpreter_version"] = record[f"{c['interpreter']}_version"]
     meta["module_revisions"] = {n: m for n, m in sorted((record.get("module_revisions") or {}).items())}
     if c["interpreter"] == "circuitpython":
         meta["circuitpython_patches"] = record.get("circuitpython_patches", [])
@@ -817,25 +829,46 @@ def check_cell(d, c):
     return problems, meta
 
 
-def version_numbers(describe):
-    m = re.match(r"v?(\d+\.\d+\.\d+)", describe or "")
-    return m.group(1) if m else None
+# Use canonical PEP 440 spellings for three-part releases.
+VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
+RELEASE_VERSION = rf"{VERSION_NUMBER}\.{VERSION_NUMBER}\.{VERSION_NUMBER}"
+FINAL_TAG = re.compile(rf"firmware-{RELEASE_VERSION}")
+FIRMWARE_TAG = re.compile(
+    rf"firmware-(?P<version>{RELEASE_VERSION}"
+    rf"(?P<prerelease>(?:a|b|rc){VERSION_NUMBER})?(?P<dev>\.dev{VERSION_NUMBER})?)"
+)
 
 
-def preview_reasons(upstream_describe, cp_version):
-    """Why a set built from these pins is a preview (D3: it is staged, and published only as a pre-release)."""
+def parse_firmware_tag(tag):
+    match = FIRMWARE_TAG.fullmatch(tag)
+    if not match:
+        raise Failed(f"{tag!r} must be firmware-X.Y.Z with an optional aN, bN, rcN or .devN suffix "
+                     "(for example, firmware-1.0.0 or firmware-1.0.1rc1)")
+    return match["version"], bool(match["prerelease"] or match["dev"])
+
+
+def preview_reasons(upstream_describe, cp_versions):
+    """Why the interpreter pins still need a pre-release set."""
     reasons = []
-    if "preview" in (upstream_describe or "") or re.search(r"-\d+-g[0-9a-f]+$", upstream_describe or ""):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", upstream_describe or ""):
         reasons.append(f"MicroPython is {upstream_describe}, not a tagged release")
-    if cp_version and re.search(r"(alpha|beta|rc)", cp_version):
-        reasons.append(f"CircuitPython is {cp_version}, a pre-release")
+    for version in sorted(cp_versions):
+        if re.search(r"(alpha|beta|rc|[.-]dev)", version):
+            reasons.append(f"CircuitPython is {version}, a pre-release")
     return reasons
 
 
+def check_preview_pins(tag, prerelease, reasons):
+    if reasons and not prerelease:
+        raise Failed(f"{tag} is a final release, but this set uses preview pins ({'; '.join(reasons)}). "
+                     "Use a pre-release version.")
+
+
 def assemble(indir, out, pico2, tag, run_url, now=None):
+    version, prerelease = parse_firmware_tag(tag)
+    check_cells()
     indir, out = Path(indir), Path(out)
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    date = now.strftime("%Y%m%d")
     problems, metas = [], {}
     for c in wanted(pico2):
         d = indir / c["id"]
@@ -853,27 +886,21 @@ def assemble(indir, out, pico2, tag, run_url, now=None):
         raise Failed("\n".join(problems))
 
     mp_versions = {m["interpreter_version"] for m in metas.values() if m["interpreter"] == "micropython"}
-    cp_versions = {m["interpreter_version"] for m in metas.values() if m["interpreter"] == "circuitpython"}
+    cp_versions = {re.sub(r"-dirty$", "", m["interpreter_version"]) for m in metas.values()
+                   if m["interpreter"] == "circuitpython"}
     if len(mp_versions) > 1:
         raise Failed(f"the MicroPython cells disagree about what they built: {sorted(mp_versions)}")
     mp_version = mp_versions.pop() if mp_versions else None
-    cp_version = re.sub(r"-dirty$", "", cp_versions.pop()) if len(cp_versions) == 1 else None
-    nums = version_numbers(mp_version)
-    tag = tag or (f"v{nums}-{date}" if nums else f"unreleased-{date}")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", tag):
-        raise Failed(f"'{tag}' is not a usable tag")
+    cp_version = next(iter(cp_versions)) if len(cp_versions) == 1 else None
+    reasons = preview_reasons(mp_version, cp_versions)
+    check_preview_pins(tag, prerelease, reasons)
 
     out.mkdir(parents=True, exist_ok=True)
     builds = []
     for c in wanted(pico2):
         m = metas[c["id"]]
         d = indir / c["id"]
-        kind = "mp" if c["interpreter"] == "micropython" else "cp"
-        stem = asset_stem(c)
-        if kind == "mp":
-            base = f"omnipython-mp-{stem}-{tag}"
-        else:
-            base = f"omnipython-cp-{stem}-{re.sub(r'-dirty$', '', m['interpreter_version'])}-{date}"
+        base = versioned_stem(version, c)
         files = []
         for role, info in m["files"].items():
             name = base + asset_extension(c, role)
@@ -901,16 +928,16 @@ def assemble(indir, out, pico2, tag, run_url, now=None):
     # the line names one), a download's version.
     pins = {p.name: {"version": p.ref} if p.download else dict({"commit": p.ref}, **({"tag": p.tag} if p.tag else {}))
             for p in pinfile.read(REPO).values()}
-    reasons = preview_reasons(mp_version, cp_version)
-    doc = {"schema": 2, "tag": tag, "built": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    doc = {"schema": 2, "tag": tag, "version": version, "built": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "run": run_url, "micropython": mp_version, "circuitpython": cp_version,
-           "preview": bool(reasons), "preview_reasons": reasons, "pins": pins, "builds": builds}
+           "prerelease": prerelease, "preview": bool(reasons), "preview_reasons": reasons,
+           "pins": pins, "builds": builds}
     (out / "firmware.json").write_text(json.dumps(doc, indent=1) + "\n")
     return doc
 
 
 def summary(doc):
-    lines = [f"Firmware set {doc['tag']}" + (" (preview pins: a pre-release)" if doc["preview"] else ""),
+    lines = [f"Firmware set {doc['tag']}" + (" (pre-release)" if doc["prerelease"] else ""),
              "", "| Cell | Build | Flash image | Offset | Filesystem | Build time |", "|---|---|---:|---|---|---:|"]
     for b in doc["builds"]:
         main = next(f for f in b["files"] if f["role"] in ("flash", "uf2"))
@@ -922,19 +949,13 @@ def summary(doc):
 # ---- the draft Release -----------------------------------------------------
 
 REPO_SLUG = "PyDevices/omnipython-builds"
-STAGED_TAG = re.compile(r"staged-[A-Za-z0-9][A-Za-z0-9._-]*")
-FINAL_TAG = re.compile(r"v\d+\.\d+\.\d+-\d{8}")
 
 
 def check_draft_tag(doc):
-    """A set built from preview pins (D3) only gets a tag that says it is staged."""
+    """Check the firmware tag and the interpreter pins before drafting."""
     tag = doc["tag"]
-    if doc["preview"]:
-        if not STAGED_TAG.fullmatch(tag):
-            raise Failed(f"this set is built from preview pins ({'; '.join(doc['preview_reasons'])}), "
-                         f"so its tag must start with 'staged-', not '{tag}'")
-    elif not (FINAL_TAG.fullmatch(tag) or STAGED_TAG.fullmatch(tag)):
-        raise Failed(f"'{tag}' is neither v<MicroPython version>-<YYYYMMDD> nor staged-<name>")
+    _, prerelease = parse_firmware_tag(tag)
+    check_preview_pins(tag, prerelease, doc["preview_reasons"])
 
 
 def write_command(b, f):
@@ -984,7 +1005,7 @@ def notes(doc, previous=None):
     lines = []
     if doc["preview"]:
         lines += ["> **Built on preview interpreters.** " + "; ".join(doc["preview_reasons"]) +
-                  ". Published, this set is a pre-release, and its tag starts with `staged-`.", ""]
+                  ". This set is a pre-release.", ""]
     lines += [f"OmniPython firmware {tag}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
@@ -1045,6 +1066,13 @@ def notes(doc, previous=None):
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
                   "`staged-0.8.3.dev5-20261203` and `staged-final-20261204` put it at `0x3E0000`: coming from one of "
                   "those, or from your own build, copy your files off first, because the filesystem starts empty."]
+    lines += ["", "### Firmware file names", "",
+              "Find the stem of your old download below to see the new one.", "",
+              "| Previous stem | New stem |", "|---|---|"]
+    for b in doc["builds"]:
+        c = cell(b["id"])
+        interpreter = "mp" if c["interpreter"] == "micropython" else "cp"
+        lines.append(f"| `omnipython-{interpreter}-{asset_stem(c)}` | `{versioned_stem(doc['version'], c)}` |")
     lines += ["",
               "Each build also ships its `.elf` and `.map`, and the ESP32 builds their `.app.bin` (the application "
               "alone) and partition table. The `.elf` that matches a "
@@ -1072,7 +1100,7 @@ def main(argv=None):
     a.add_argument("indir")
     a.add_argument("out")
     a.add_argument("--pico2", action="store_true")
-    a.add_argument("--tag", default="")
+    a.add_argument("--tag", required=True)
     a.add_argument("--run-url", default="")
     n = sub.add_parser("notes")
     n.add_argument("firmware_json")
@@ -1080,11 +1108,16 @@ def main(argv=None):
     n.add_argument("--out")
     pv = sub.add_parser("previous")
     pv.add_argument("releases_json", help="the GitHub API's release list for this repository")
+    sub.add_parser("tag").add_argument("version")
     sub.add_parser("cells")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "matrix":
             print(json.dumps(matrix(args.pico2, [i for i in args.only.split(",") if i]), separators=(",", ":")))
+        elif args.cmd == "tag":
+            tag = f"firmware-{args.version}"
+            parse_firmware_tag(tag)
+            print(tag)
         elif args.cmd == "cells":
             for c in CELLS:
                 print(f"{c['id']:20} {c['interpreter']:14} {c['board']} {c['variant'] or ''}"
