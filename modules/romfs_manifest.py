@@ -11,7 +11,7 @@ from pathlib import Path
 
 from manifestfile import tagged_py_file
 
-options.defaults(keep=())
+options.defaults(keep=(), keep_if_frozen=())
 
 # Record the firmware's packages before removing their manifest entries.
 include("firmware_info.py")
@@ -22,7 +22,8 @@ if _files:
     _missing = sorted(set(options.keep) - {f.target_path for f in _files})
     if _missing:
         raise ValueError("romfs_manifest.py: keep names files the manifest doesn't freeze: " + ", ".join(_missing))
-_moved = [f for f in _files if f.target_path not in options.keep]
+_keep = set(options.keep) | set(options.keep_if_frozen)
+_moved = [f for f in _files if f.target_path not in _keep]
 if _listing and _moved:
     if not os.path.isfile(_listing):
         # makemanifest checks file dates, so it can miss a shrinking frozen set.
@@ -41,4 +42,4 @@ if _listing and _moved:
         _entries.append([_source, _file.target_path, _file.opt])
     with open(_listing, "w") as _out:
         json.dump(_entries, _out)
-    _files[:] = [f for f in _files if f.target_path in options.keep]
+    _files[:] = [f for f in _files if f.target_path in _keep]

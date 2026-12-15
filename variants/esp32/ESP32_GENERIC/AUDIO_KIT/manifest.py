@@ -32,5 +32,6 @@ include("../../../../modules/library_modules.py", listing=os.path.abspath("libra
 # _omip_left_out only in frozen modules when restoring or updating an app.
 include(
     "../../../../modules/romfs_manifest.py",
-    keep=("_boot.py", "flashbdev.py", "inisetup.py", "_omip_left_out.py"),
+    keep=("_boot.py", "flashbdev.py", "inisetup.py"),
+    keep_if_frozen=("_omip_left_out.py",),
 )

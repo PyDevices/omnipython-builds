@@ -182,8 +182,10 @@ comfortable fit: the Bluetooth stack's buffers go there.
 Pairings live in the board's NVS partition, and the last sender with them.
 Writing a whole `firmware.bin` at 0x1000 rewrites that partition, so every
 device has to pair again (forget the board on the phone first). To update a
-board whose partition table hasn't changed, write only the app,
-`micropython.bin`, at 0x10000: pairings and files stay.
+build with all of its Python frozen and the same partition table, you can
+write `micropython.bin` at 0x10000 and keep your pairings. For a build
+that carries its libraries in ROMFS, write the
+[merged image](../../docs/guides/flash-a-board.md#esp32).
 
 ## On the ESP32-S31
 

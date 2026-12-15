@@ -41,7 +41,9 @@ winning ([`variants/esp32/partitions.esp32s3.csv`](https://github.com/PyDevices/
 adds a coredump partition on the S3, which a standard build leaves unused).
 Without one, the board's own is used. Either way, autosize grows the app
 partition when the image doesn't fit, unless the build keeps a board's
-filesystem with `--keep-fs`.
+filesystem with `--keep-fs`. Builds using an ESP32 release layout split the
+space available for the app between the app and its
+[Python ROMFS](run-packages-from-romfs.md#add-a-romfs-partition-to-a-custom-esp32-variant).
 
 Run the CPU, flash and PSRAM at the fastest clocks the board's chips are
 rated for. The CPU's rating is the chip's: 240 MHz for an ESP32, S2, S3 or C5,

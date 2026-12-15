@@ -4,13 +4,20 @@ On a board with ROMFS, you can compile packages on your computer and write
 them to the partition. MicroPython reads bytecode directly from flash. Native
 and Viper functions in a ROMFS module load their machine code into RAM.
 
-The ESP32 Audio Kit (`ESP32_GENERIC` `AUDIO_KIT`) ships its Python libraries
-in ROMFS. Flash the merged `firmware.bin` at `0x1000` to update the app,
-partition table and matching ROMFS together. An app-only update or an ESP-IDF
-`idf.py flash` from the build directory can leave the board with no ROMFS
-or an older set of libraries.
+The MicroPython ESP32 releases for boards with PSRAM ship their Python
+libraries in ROMFS. The image for an ESP32-S3 without PSRAM freezes them into
+the app instead, because a library uses about twice the RAM when it's imported
+from ROMFS. Flash the merged `firmware.bin` to write the app, partition table and matching
+ROMFS together. An app-only update or `idf.py flash` can leave the board
+with missing or older libraries. The [flash guide](flash-a-board.md#esp32)
+shows where to write the merged image.
 
-The kit's writable filesystem is 152 KB at `0x3DA000`, and a board that
+The app and ROMFS share the old app partition's space. Updates from a release
+with the same writable filesystem layout keep your files. Check the Filesystem
+column in the release notes before updating from an older release or a custom
+build.
+
+The Audio Kit's writable filesystem is 152 KB at `0x3DA000`, and a board that
 already has it there keeps its files. The images in `staged-0.8.3.dev5-20261203`
 and `staged-final-20261204` put it at `0x3E0000` instead, and so can an image
 you built yourself. Coming from one of those, the filesystem starts empty, so
@@ -28,7 +35,7 @@ print(vfs.rom_ioctl(1))   # how many ROMFS partitions: 1
 
 An `AttributeError` means the firmware was built without ROMFS, and 0 means it
 has no partition for one. For a board of your own, see
-[add a ROMFS partition](#add-a-romfs-partition-to-a-board) below.
+[add a ROMFS partition](#add-a-romfs-partition-to-a-custom-esp32-variant) below.
 
 ## Lay out your files
 
@@ -71,7 +78,7 @@ import greenhouse, datetime
 print(greenhouse.__file__)   # /rom/lib/greenhouse/__init__.mpy
 ```
 
-Deploying replaces the whole partition. On an Audio Kit or GIGA, start with
+Deploying replaces the whole partition. If the firmware ships libraries in ROMFS, start with
 the build's `romfs/` directory or unzip the release's `romfs-files.zip` into
 your deploy folder so the firmware keeps its libraries. Add your files beside
 those libraries or in the folder's `lib/` directory. A file of
@@ -92,10 +99,11 @@ and a two-module package took this much of the heap:
 MicroPython still allocates module objects and the data they create at import.
 ROMFS lets it read the bytecode and eligible constants in place.
 
-## Add a ROMFS partition to a board
+## Add a ROMFS partition to a custom ESP32 variant
 
-This needs one firmware build. On esp32, turn ROMFS on in the variant's
-`mpconfigvariant.cmake`:
+Build with the board, variant and flash size of a release image to get its
+ROMFS layout automatically. For another ESP32 target, enable ROMFS in the
+variant's `mpconfigvariant.cmake`:
 
 ```cmake
 list(APPEND MICROPY_DEF_BOARD MICROPY_VFS_ROM=1)
@@ -110,8 +118,11 @@ romfs,    data, 0x8f,    0x3D6000, 0x4000,
 
 Take the space from the app partition to keep the writable filesystem at the
 same address. To ship the firmware's own Python in ROMFS, end the variant's
-manifest by including `modules/romfs_manifest.py`. Pass the boot and recovery
-files in `keep`. The ESP32 build sizes the app and ROMFS within the range
+manifest by including `modules/romfs_manifest.py`. Keep `_boot.py`,
+`flashbdev.py` and `inisetup.py` frozen so the board can mount or format its
+writable filesystem even if ROMFS fails to mount. Use `keep_if_frozen` for
+`_omip_left_out.py` so the installer can find it when the build carries partial
+packages. The ESP32 build sizes the app and ROMFS within the range
 those two partitions occupy in the variant's table, then includes the ROMFS
 in `firmware.bin`. [Add a board variant](add-a-board-variant.md) covers the
 variant files.

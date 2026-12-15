@@ -65,6 +65,16 @@ class Stage(unittest.TestCase):
         at = [text.index("-D " + n) for n in order]
         self.assertEqual(at, sorted(at))
 
+    def test_the_generic_s3_flashes_romfs_inside_the_merged_image(self):
+        text = html.unescape(sp.stage(self.doc, self.release, self.page))
+        s3 = next(b for b in self.doc["builds"] if b["id"] == "mp-s3")
+        flash = next(f["name"] for f in s3["files"] if f["role"] == "flash")
+        romfs = next(f["name"] for f in s3["files"] if f["role"] == "romfs")
+        self.assertEqual([f["name"] for f in sp.flash_files(s3)], [flash])
+        self.assertIn("esptool --chip esp32s3 write-flash 0x0 " + flash, text)
+        self.assertNotIn("write-flash " + s3["romfs_offset"] + " " + romfs, text)
+        self.assertIn(URL + romfs, text)
+
     def test_a_draft_is_refused(self):
         self.release["draft"] = True
         with self.assertRaisesRegex(sp.Failed, "draft"):
