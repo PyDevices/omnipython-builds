@@ -1,0 +1,4 @@
+Opt-in on ESP32 boards: name audiovorbis to build the Ogg Vorbis decoder in;
+--modules all leaves it out there. It is about 100 KB, and
+omip.install("audiovorbis") adds it to a running board. The other ports have no
+file to install, so they build it in with audiodsp.

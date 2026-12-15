@@ -56,7 +56,7 @@ probability = model.predict([fill])[0][0][0]  # uint8: 255 is certain
 [`tflite_streaming_simpletest.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/tflite/examples/tflite_streaming_simpletest.py)
 runs one, and
 [`tflite_wakeword.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/tflite/examples/tflite_wakeword.py)
-listens for a wake word, with audiodsp's `audiofeatures` making the slices
+listens for a wake word, with `audioanalysis.Frontend` making the slices
 and ESPHome's detection rules in Python.
 [`tflite_wakeword_mic.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/tflite/examples/tflite_wakeword_mic.py)
 does the same live from the board's microphone. It reads the microphone with

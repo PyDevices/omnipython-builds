@@ -4,7 +4,7 @@
 """Listen for a wake word in a WAV file.
 
 Runs one of ESPHome's microWakeWord models, such as "Hey Jarvis", over a
-recording and prints the time of each detection. audiofeatures turns the
+recording and prints the time of each detection. `audioanalysis.Frontend` turns the
 audio into 10 ms feature slices, the tflite model turns every few slices into
 a probability, and the detector in this file decides, following ESPHome's
 micro_wake_word: the mean of the last few probabilities must pass the model's
@@ -32,7 +32,7 @@ Tested on: an ESP32-P4 board on MicroPython v1.30.0-preview.160.gb70ae1aca6
 import json
 import struct
 
-import audiofeatures
+import audioanalysis
 import tflite
 
 # Change these to match your setup.
@@ -52,7 +52,7 @@ def main():
     cutoff = int(micro["probability_cutoff"] * 255)
     window = micro["sliding_window_size"]
     stride = model.input_shape[0][1]
-    size = audiofeatures.FEATURE_SIZE
+    size = audioanalysis.FEATURE_SIZE
 
     # Slices go straight into the model's int8 input tensor.
     group = bytearray(stride * size)
@@ -72,7 +72,7 @@ def main():
                 kind, channels, rate = struct.unpack("<HHI", body[:8])
                 assert kind == 1 and body[14] == 16, "16-bit PCM only"
 
-        frontend = audiofeatures.Frontend()
+        frontend = audioanalysis.Frontend()
         features = bytearray(size * 10)
         probabilities = [0] * window
         ignore = -WARM_UP

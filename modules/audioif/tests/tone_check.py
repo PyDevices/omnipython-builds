@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Is there a tone at `hz` in this recording? Asked through `audiometer`.
+"""Is there a tone at `hz` in this recording? Asked through `audioanalysis`.
 
     from tone_check import tone_check
     r = tone_check(buf, 16000, hz=1000)
@@ -22,7 +22,7 @@ and read as 16 kHz is at 2 kHz), and on a slot with no microphone in it.
 Runs on a board and on a desktop build carrying audiodsp.
 """
 
-import audiometer
+import audioanalysis
 
 
 def tone_check(buf, rate, hz=1000, bands=48, low_hz=100, high_hz=None,
@@ -36,7 +36,7 @@ def tone_check(buf, rate, hz=1000, bands=48, low_hz=100, high_hz=None,
     k = int(math.log(hz / low_hz) / step)
     low_hz = hz / math.exp((k + 0.5) * step)
     high_hz = low_hz * math.exp(bands * step)
-    meter = audiometer.Meter(bands, low_hz=low_hz, high_hz=high_hz)
+    meter = audioanalysis.Meter(bands, low_hz=low_hz, high_hz=high_hz)
     view = memoryview(buf)
     sums = [0] * bands
     reads = 0

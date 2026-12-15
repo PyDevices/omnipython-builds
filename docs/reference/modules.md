@@ -34,10 +34,11 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | `lvgl` | [omnipython-lvgl](https://github.com/PyDevices/omnipython-lvgl), fetched at the commit in `DEPENDENCIES.lock` into `modules/.omnipython-lvgl`, or linked from a sibling checkout. A build compiles its `ports/micropython` or `ports/circuitpython`, whichever the interpreter is, and `all` includes it. |
 | `omnipython`, `palettes`, `pdwidgets`, `icons`, `audioinstruments`, `audioeffects` | Manifests here that require the Python packages from omnipython-lib. `audiocomponents` is the old name for the last two together and still builds both. `omnipython` also freezes `midiports` (MIDI over UART, USB and Bluetooth LE) when the build's `--flash` is 8 MB or more; a smaller image leaves it out, and the board installs it with `omip`. A variant's manifest can include `icons` with `deflate=True`, through `modules/manifest.py`'s `module_options`, to freeze its font deflated, in about half the flash, and inflate it into RAM at import; the Audio Kit's does. |
 | `micropython-lib` | MicroPython's own upstream packages, frozen from the checkout the MicroPython tree carries. |
+| `audiovorbis` | [Ogg Vorbis files](https://github.com/PyDevices/audiodsp/blob/main/docs/guides/decode-vorbis.md), part of audiodsp. Opt-in on ESP32 boards, which can [install it](../guides/choose-modules.md) instead; every other port builds it in. |
 | `tflite`, `vision` | [esp-vision's modules](../guides/use-esp-vision-modules.md), opt-in: `all` leaves them out, except `tflite` on the unix and windows ports. |
 
 [`modules/all`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/all) is not a module but the rule behind `all`: every module beside it
-except those with an `OPT_IN` file: `btclassic`, `openthread`, `pdwidgets`, `picotts`, `tflite` and `vision`. On the unix and windows ports, `all` takes `tflite` as well.
+except those with an `OPT_IN` file: `audiovorbis`, `btclassic`, `openthread`, `pdwidgets`, `picotts`, `tflite` and `vision`. On the unix and windows ports, `all` takes `tflite` as well.
 
 ## Which modules build on CircuitPython
 
@@ -61,6 +62,7 @@ and the windows port builds the same set, run in
 |---|---|---|---|
 | pygraphics | yes | all five | |
 | audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiopump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
+| audiovorbis | yes | the four ESP32 cells | `audiodsp` builds it in, so naming it adds nothing. `MICROPYTHON_ONLY`. |
 | displayif | yes (`_sdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `_sdl2`. |
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
 | svgio | yes | all five | |

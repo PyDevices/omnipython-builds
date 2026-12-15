@@ -29,7 +29,7 @@ import sys
 import audioi2sin
 
 try:
-    import audiometer  # noqa: F401
+    import audioanalysis  # noqa: F401
     from tone_check import report, tone_check
 except ImportError:
     tone_check = None
@@ -194,9 +194,9 @@ with audioi2sin.I2SIn(*PINS, sample_rate=16000, bit_depth=16) as mic:
 check("no source: the count recorded, all silence",
       n == 1600 and max(buf) == 0 and min(buf) == 0)
 
-# --- a 1 kHz tone, through audiometer --------------------------------------
+# --- a 1 kHz tone, through audioanalysis --------------------------------------
 if tone_check is None:
-    print("audiometer is not in this build: the tone leg is skipped")
+    print("audioanalysis is not in this build: the tone leg is skipped")
 else:
     made_at = 8000 if FAULT == "rate" else 16000
     frames = made_at // 2
@@ -218,7 +218,7 @@ else:
         else:
             mic.record(buf, len(buf))
     r = tone_check(buf, 16000, hz=1000)
-    check("a 1 kHz tone shows at 1 kHz through audiometer", r["ok"], report(r))
+    check("a 1 kHz tone shows at 1 kHz through audioanalysis", r["ok"], report(r))
 
 print()
 print("%d failed" % len(FAILS) if FAILS else "all passed")

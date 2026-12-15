@@ -1062,6 +1062,14 @@ def desktop_all(spec, port):
     return ",".join(items + [m for m in DESKTOP_ALL if m not in items])
 
 
+def audiodsp_leave_out(port, module_dirs):
+    """The audiodsp modules a build leaves out: the Ogg Vorbis decoder on ESP32,
+    which has a native file to install instead, unless the build names it."""
+    if port == "esp32" and "audiovorbis" not in [d.name for d in module_dirs]:
+        return "audiovorbis"
+    return ""
+
+
 def lvgl_in(module_dirs):
     """The omnipython-lvgl checkout a build compiles, or None when it has no LVGL."""
     return next((r for r in (lvgl_root_of(d) for d in module_dirs) if r), None)
@@ -3042,9 +3050,10 @@ def main():
     env = dict(os.environ)
     for leak in ("USER_C_MODULES", "FROZEN_MANIFEST", "BUILD", "BOARD", "VARIANT", "BOARD_DIR", "VARIANT_DIR",
                  "BINDINGS_DIR", "OMNIPYTHON_LVGL", "OMNIPYTHON_BOARD_MANIFEST", "OMNIPYTHON_FLASH",
-                 "OMNIPYTHON_C_MODULES", "OMNIPYTHON_PYTHON_TO_ROMFS"):
+                 "OMNIPYTHON_C_MODULES", "AUDIODSP_LEAVE_OUT", "OMNIPYTHON_PYTHON_TO_ROMFS"):
         env.pop(leak, None)
     env["OMNIPYTHON_MODULES"] = spec
+    env["AUDIODSP_LEAVE_OUT"] = audiodsp_leave_out(port, module_dirs)
     own = board_manifest(port, board)
     if own is not None:
         env["OMNIPYTHON_BOARD_MANIFEST"] = own.as_posix()

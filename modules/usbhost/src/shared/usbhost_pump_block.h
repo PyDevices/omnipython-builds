@@ -19,7 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// audiodsp's audiometer_uac_feed(), or NULL in a firmware without it.
+// The meter callback receives the PCM written to the sink.
 typedef void (*usbhost_pump_meter_fn)(const int16_t *frames, uint32_t n, uint32_t channels, uint32_t rate);
 
 // Shapes `usable` bytes of whole host frames in `block`, in place, and returns
@@ -79,7 +79,7 @@ static inline uint16_t usbhost_pump_shape_block(uint8_t *block, uint16_t usable,
         out_bytes = (uint16_t)(kept * 2);
     }
     #ifndef USBHOST_PUMP_PLANT_METER_BEFORE_GAIN
-    // With no Meter attached to audiometer.UAC this costs a call and a load.
+    // Skip the callback when no meter is attached.
     if (meter && out_bytes) {
         meter((const int16_t *)(void *)block, out_bytes / (2u * sink_channels),
             sink_channels, host_rate / decimate);
