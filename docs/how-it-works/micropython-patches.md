@@ -1,13 +1,13 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 105 patches in
+`DEPENDENCIES.lock` pins, plus the 106 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (71).** A fix or build change any MicroPython user could hit,
+- **Upstream (72).** A fix or build change any MicroPython user could hit,
   with no new names. All but one (0089) apply cleanly to upstream's
   `master`, and each would leave our series if upstream took it.
 - **Here (33).** New names, new behaviour or build plumbing for our own
@@ -155,3 +155,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0104 | extmod/btstack | `BLE().active()` raises `EBUSY` rather than hang with the scheduler locked | fix | upstream |
 | 0105 | webassembly | `time.sleep` and tight loops yield to the event loop and wake on Ctrl-C under Asyncify | fix | upstream |
 | 0106 | shared/tinyusb | Failed IN stream packets are sent again, and `stream_stats` counts bus errors | fix | here |
+| 0107 | shared/tinyusb | The high-speed CDC REPL keeps answering when a host opens it | fix | upstream |
