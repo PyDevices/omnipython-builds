@@ -318,7 +318,7 @@
    "sha256": "f25b0070b09d1fb58b25716cf82627614bd9dc07feaf34eccc6fcc97e7715f7a"
   },
   "0107-micropython-shared-tinyusb-flush-cdc-on-a-deadline.patch": {
-   "sha256": "5333d1c32b347e8631df3a4ef906e1ce14b789a5824cc8b3bcaf799ac4984d9d"
+   "sha256": "093d690aa0d5801d4321b5e97caca9d06c88f2684b1263a1bc3c186ab55e03fb"
   }
  },
  "tinyusb_patches": {

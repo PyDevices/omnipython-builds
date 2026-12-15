@@ -6,42 +6,188 @@ event queue can fill before the delay ends. If a transfer completion is
 lost, TinyUSB keeps the endpoint busy even after the controller has
 finished with it, and the REPL stops responding.
 
-Set a 16 ms deadline for the built-in CDC port and consume it from the
-regular console poll. Closing the port cancels a pending flush. Keep
-TinyUSB's event queue available for transfer completions during the delay.
+Arm a one-shot timer when the built-in CDC port opens. Queue the flush
+on the MicroPython scheduler so buffered output reaches the host even
+when the application never reads the console. A close cancels the
+pending flush, and a reopen starts a new 16 ms delay.
 
 Based-on: micropython ced2dfa37c (v1.30.0-preview.395)
 ---
- shared/tinyusb/mp_usbd_cdc.c | 31 ++++++++++++++++++-------------
- 1 file changed, 18 insertions(+), 13 deletions(-)
+ ports/esp32/mphalport.h      |    2 +
+ ports/esp32/usb.c            |   29 ++++++++++++++++++-
+ ports/nrf/mphalport.c        |   24 ++++++++++++++++
+ ports/nrf/mphalport.h        |    2 +
+ shared/tinyusb/mp_usbd_cdc.c |   64 +++++++++++++++++++++++++++++++++---------
+ shared/tinyusb/mp_usbd_cdc.h |    7 +++++
+ 6 files changed, 114 insertions(+), 14 deletions(-)
 
+diff --git a/ports/esp32/mphalport.h b/ports/esp32/mphalport.h
+index a50ad9d..6fa1707 100644
+--- a/ports/esp32/mphalport.h
++++ b/ports/esp32/mphalport.h
+@@ -109,6 +109,8 @@ uint32_t mp_hal_get_cpu_freq(void);
+ #define mp_hal_quiet_timing_enter() MICROPY_BEGIN_ATOMIC_SECTION()
+ #define mp_hal_quiet_timing_exit(irq_state) MICROPY_END_ATOMIC_SECTION(irq_state)
+
++#define MICROPY_HW_USB_CDC_PORT_TIMER (1)
++
+ // Wake up the main task if it is sleeping
+ void mp_hal_wake_main_task(void);
+ void mp_hal_wake_main_task_from_isr(void);
+diff --git a/ports/esp32/usb.c b/ports/esp32/usb.c
+index fbc8fd1..94145f0 100644
+--- a/ports/esp32/usb.c
++++ b/ports/esp32/usb.c
+@@ -32,9 +32,36 @@
+
+ #include "esp_mac.h"
+ #include "esp_rom_gpio.h"
++#include "esp_timer.h"
+ #include "esp_private/usb_phy.h"
+
+-#include "shared/tinyusb/mp_usbd.h"
++#include "shared/tinyusb/mp_usbd_cdc.h"
++
++#if MICROPY_HW_USB_CDC && !MICROPY_EXCLUDE_SHARED_TINYUSB_USBD_CDC
++
++static void cdc_flush_timer_callback(void *arg) {
++    mp_usbd_cdc_schedule_flush();
++    mp_hal_wake_main_task();
++}
++
++bool mp_usbd_cdc_arm_flush(uint32_t delay_ms) {
++    static esp_timer_handle_t timer;
++    if (timer == NULL) {
++        static const esp_timer_create_args_t args = {
++            .callback = cdc_flush_timer_callback,
++            .dispatch_method = ESP_TIMER_TASK,
++            .name = "usb_cdc_flush",
++        };
++        if (esp_timer_create(&args, &timer) != ESP_OK) {
++            return false;
++        }
++    }
++    // The previous one-shot may have expired already.
++    esp_timer_stop(timer);
++    return esp_timer_start_once(timer, (uint64_t)delay_ms * 1000) == ESP_OK;
++}
++
++#endif
+
+ static usb_phy_handle_t phy_hdl;
+
+diff --git a/ports/nrf/mphalport.c b/ports/nrf/mphalport.c
+index 2149b64..2259595 100644
+--- a/ports/nrf/mphalport.c
++++ b/ports/nrf/mphalport.c
+@@ -152,8 +152,26 @@ static void rtc_irq_time(nrfx_rtc_int_type_t event) {
+     if (event == NRFX_RTC_INT_COMPARE0) {
+         RTC_RESCHEDULE_CC(rtc1, 0, RTC_TICK_INCREASE_MSEC)
+     }
++    #if MICROPY_HW_ENABLE_USBDEV && MICROPY_HW_USB_CDC && !MICROPY_EXCLUDE_SHARED_TINYUSB_USBD_CDC
++    if (event == NRFX_RTC_INT_COMPARE1) {
++        nrfx_rtc_cc_disable(&rtc1, 1);
++        mp_usbd_cdc_schedule_flush();
++    }
++    #endif
+ }
+
++#if MICROPY_HW_ENABLE_USBDEV && MICROPY_HW_USB_CDC && !MICROPY_EXCLUDE_SHARED_TINYUSB_USBD_CDC
++bool mp_usbd_cdc_arm_flush(uint32_t delay_ms) {
++    // RTC1 runs at 32768 Hz. Round up and keep the compare in its 24-bit range.
++    uint32_t ticks = (delay_ms * 32768 + 999) / 1000;
++    uint32_t compare = (nrfx_rtc_counter_get(&rtc1) + ticks) & RTC_COUNTER_COUNTER_Msk;
++    if (nrfx_rtc_cc_set(&rtc1, 1, compare, true) != NRFX_SUCCESS) {
++        return false;
++    }
++    return ((compare - nrfx_rtc_counter_get(&rtc1)) & RTC_COUNTER_COUNTER_Msk) <= ticks;
++}
++#endif
++
+ void rtc1_init_time_ticks(void) {
+     // Start the low-frequency clock (if it hasn't been started already)
+     mp_nrf_start_lfclk();
+@@ -199,6 +217,12 @@ mp_uint_t mp_hal_ticks_us(void) {
+
+ #else
+
++#if MICROPY_HW_ENABLE_USBDEV && MICROPY_HW_USB_CDC && !MICROPY_EXCLUDE_SHARED_TINYUSB_USBD_CDC
++bool mp_usbd_cdc_arm_flush(uint32_t delay_ms) {
++    return false;
++}
++#endif
++
+ mp_uint_t mp_hal_ticks_ms(void) {
+     return 0;
+ }
+diff --git a/ports/nrf/mphalport.h b/ports/nrf/mphalport.h
+index 31b7862..eb148ac 100644
+--- a/ports/nrf/mphalport.h
++++ b/ports/nrf/mphalport.h
+@@ -79,6 +79,8 @@ void mp_hal_set_interrupt_char(int c); // -1 to disable
+ int mp_hal_stdin_rx_chr(void);
+ void mp_hal_stdout_tx_str(const char *str);
+
++#define MICROPY_HW_USB_CDC_PORT_TIMER (1)
++
+ static inline void mp_hal_wake_main_task_from_isr(void) {
+     // Defined for tinyusb support, nothing needs to be done here.
+ }
 diff --git a/shared/tinyusb/mp_usbd_cdc.c b/shared/tinyusb/mp_usbd_cdc.c
-index a5f60c8..43983fc 100644
+index 4a84966..04c3cf8 100644
 --- a/shared/tinyusb/mp_usbd_cdc.c
 +++ b/shared/tinyusb/mp_usbd_cdc.c
-@@ -41,5 +41,6 @@
- 
+@@ -40,7 +40,45 @@
+ #include "device/usbd_pvt.h"
+
  static uint8_t cdc_itf_pending; // keep track of cdc interfaces which need attention to poll
 -static int8_t cdc_connected_flush_delay = 0;
 +static mp_uint_t cdc_connected_flush_at;
 +static bool cdc_connected_flush_pending;
- 
- uintptr_t mp_usbd_cdc_poll_interfaces(uintptr_t poll_flags) {
-@@ -51,4 +52,11 @@ uintptr_t mp_usbd_cdc_poll_interfaces(uintptr_t poll_flags) {
-     }
- 
-+    if (cdc_connected_flush_pending && (mp_int_t)(mp_hal_ticks_ms() - cdc_connected_flush_at) >= 0) {
-+        cdc_connected_flush_pending = false;
-+        if (tud_cdc_connected()) {
-+            tud_cdc_write_flush();
-+        }
-+    }
 +
-     // any CDC interfaces left to poll?
-     if (cdc_itf_pending && ringbuf_free(&stdin_ringbuf)) {
-@@ -147,12 +155,4 @@ mp_uint_t mp_usbd_cdc_tx_strn(const char *str, mp_uint_t len) {
++#if !MICROPY_HW_USB_CDC_PORT_TIMER
++#include "shared/runtime/softtimer.h"
++
++static void cdc_flush_timer_callback(soft_timer_entry_t *entry) {
++    mp_usbd_cdc_schedule_flush();
++}
++
++static bool mp_usbd_cdc_arm_flush(uint32_t delay_ms) {
++    static soft_timer_entry_t timer = {
++        .mode = SOFT_TIMER_MODE_ONE_SHOT,
++        .c_callback = cdc_flush_timer_callback,
++    };
++    soft_timer_reinsert(&timer, delay_ms);
++    return true;
++}
++#endif
++
++static void cdc_flush_task(mp_sched_node_t *node) {
++    if (!cdc_connected_flush_pending) {
++        return;
++    }
++    // A reopened port can have a later deadline than an already queued flush.
++    mp_int_t remaining_ms = (mp_int_t)(cdc_connected_flush_at - mp_hal_ticks_ms());
++    if (remaining_ms > 0 && mp_usbd_cdc_arm_flush(remaining_ms)) {
++        return;
++    }
++    cdc_connected_flush_pending = false;
++    if (tud_cdc_connected()) {
++        tud_cdc_write_flush();
++    }
++}
++
++void mp_usbd_cdc_schedule_flush(void) {
++    static mp_sched_node_t flush_node;
++    mp_sched_schedule_node(&flush_node, cdc_flush_task);
++}
+
+ uintptr_t mp_usbd_cdc_poll_interfaces(uintptr_t poll_flags) {
+     uintptr_t ret = 0;
+@@ -151,14 +189,6 @@ mp_uint_t mp_usbd_cdc_tx_strn(const char *str, mp_uint_t len) {
+     return i;
  }
- 
+
 -void MICROPY_WRAP_TUD_SOF_CB(tud_sof_cb)(uint32_t frame_count) {
 -    if (--cdc_connected_flush_delay < 0) {
 -        // Finished on-connection delay, disable SOF interrupt again.
@@ -51,8 +197,10 @@ index a5f60c8..43983fc 100644
 -}
 -
  #endif
- 
-@@ -186,9 +186,14 @@ void MICROPY_WRAP_TUD_CDC_LINE_STATE_CB(tud_cdc_line_state_cb)(uint8_t itf, bool
+
+ #if MICROPY_HW_ENABLE_USBDEV && ( \
+@@ -190,11 +220,19 @@ void MICROPY_WRAP_TUD_CDC_LINE_STATE_CB(tud_cdc_line_state_cb)(uint8_t itf, bool
+         if (itf == 0 && usbd_edpt_stalled(TUD_OPT_RHPORT, USBD_CDC_EP_IN)) {
              usbd_edpt_clear_stall(TUD_OPT_RHPORT, USBD_CDC_EP_IN);
          }
 -        // Wait a few ms for host to be ready then send tx buffer.
@@ -60,10 +208,13 @@ index a5f60c8..43983fc 100644
 -        cdc_connected_flush_delay = (tud_speed_get() == TUSB_SPEED_HIGH) ? 128 : 16;
 -        tud_sof_cb_enable(true);
 +        if (itf == 0) {
-+            // Give the host time to receive buffered output without queuing
-+            // a USB event on every frame or microframe.
-+            cdc_connected_flush_at = mp_hal_ticks_ms() + 16;
++            // Give the host time to receive the buffered output.
++            const uint32_t delay_ms = 16;
++            cdc_connected_flush_at = mp_hal_ticks_ms() + delay_ms;
 +            cdc_connected_flush_pending = true;
++            if (!mp_usbd_cdc_arm_flush(delay_ms)) {
++                mp_usbd_cdc_schedule_flush();
++            }
 +        }
      } else {
 +        if (itf == 0) {
@@ -71,3 +222,20 @@ index a5f60c8..43983fc 100644
 +        }
          // Host has closed the cdc serial port. Discard pending TX data to
          // avoid a full FIFO blocking writes on the next connection.
+         //
+diff --git a/shared/tinyusb/mp_usbd_cdc.h b/shared/tinyusb/mp_usbd_cdc.h
+index 6d653a1..325f294 100644
+--- a/shared/tinyusb/mp_usbd_cdc.h
++++ b/shared/tinyusb/mp_usbd_cdc.h
+@@ -43,4 +43,11 @@ uintptr_t mp_usbd_cdc_poll_interfaces(uintptr_t poll_flags);
+ void MICROPY_WRAP_TUD_CDC_RX_CB(tud_cdc_rx_cb)(uint8_t itf);
+ mp_uint_t mp_usbd_cdc_tx_strn(const char *str, mp_uint_t len);
+
++// Called by the one-shot timer to flush on the MicroPython scheduler.
++void mp_usbd_cdc_schedule_flush(void);
++#if MICROPY_HW_USB_CDC_PORT_TIMER
++// Arm or replace a pending timer. Return false if the timer could not be armed.
++bool mp_usbd_cdc_arm_flush(uint32_t delay_ms);
++#endif
++
+ #endif // MICROPY_INCLUDED_SHARED_TINYUSB_MP_USBD_CDC_H
