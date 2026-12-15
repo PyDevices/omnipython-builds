@@ -169,11 +169,13 @@ def wanted_versions(lock, apps, omnipython):
     """[(PyPI project, version)]: everything the page installs, in the order
     its progress screen lists them."""
     got = [("omnipython", omnipython), ("omnipython-desktop", omnipython)]
+    locked_tags = {}
     for lock_name, project in LOCKED:
         pin = lock[lock_name]
         if not pin.tag:
             die("DEPENDENCIES.lock's %s line names no tag" % lock_name)
         got.append((project, version_of(pin.tag, lock_name)))
+        locked_tags[pin.url.removeprefix("https://github.com/").removesuffix(".git")] = pin.tag
     tag = "v" + omnipython
     pinned = json.loads(fetch_text(OMNIPYTHON_RAW % (tag, "lib-lock.json")))["pinned"]
     for name, entry in sorted(pinned.items()):
@@ -184,10 +186,14 @@ def wanted_versions(lock, apps, omnipython):
         # a computer or a page its Python stand-in comes with omnipython-desktop.
         if entry.get("native"):
             continue
-        # The audiodsp wheel already includes audiocomponent.
-        if name == "audiocomponent":
+        # A locked wheel can carry several packages from its repository.
+        repository = entry["repository"]
+        if repository in locked_tags:
+            if entry["ref"] != locked_tags[repository]:
+                die("lib-lock.json pins %s from %s at %s, but DEPENDENCIES.lock pins %s"
+                    % (name, repository, entry["ref"], locked_tags[repository]))
             continue
-        got.append(("omnipython-" + name, version_of(entry["ref"], entry["repository"])))
+        got.append(("omnipython-" + name, version_of(entry["ref"], repository)))
     for name in OMNIPYTHON_PACKAGES:
         version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
         got.append(("omnipython-" + name, version))
