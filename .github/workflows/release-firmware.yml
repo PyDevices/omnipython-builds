@@ -57,6 +57,8 @@ on:
       - 'scripts/ci_scope.py'
       - 'build.py'
       - 'build_mp.py'
+      - 'boards/micropython/esp32/LILYGO_T_EMBED_S3/**'
+      - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/**'
       - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/**'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'

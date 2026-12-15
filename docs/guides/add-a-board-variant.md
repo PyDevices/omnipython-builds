@@ -2,8 +2,7 @@
 
 Most boards need no variant: pick the upstream board that matches the chip and
 give `--flash` its flash size ([Build for a board](build-for-a-board.md)). Make
-a variant only for settings that really are one board's, such as the LCD-7's
-cache sizes and tick.
+a variant for settings a board needs beyond the shared defaults.
 
 ## An esp32 board
 
@@ -18,12 +17,13 @@ this order:
 2. The same two names at the root of each module you selected: what that module
    needs. usbhost's USB host settings and cameraio's OV5647 driver live in
    their own module directories.
-3. `variants/esp32/<BOARD>/<VARIANT>/sdkconfig`: what's left that is one board's
-   alone.
+3. The product board folder's `sdkconfig.board` and then
+   `variants/esp32/<BOARD>/<VARIANT>/sdkconfig`: settings specific to the board.
 
-A variant directory of ours also holds an `mpconfigvariant.cmake` that includes
-the upstream variant it builds on, which is how `LCD_7` and `T_EMBED` become
-variants of `ESP32_GENERIC_S3`, and `WIFI6_DEV_KIT` one of `ESP32_GENERIC_P4`.
+A variant directory holds an `mpconfigvariant.cmake`. It can include an
+upstream variant, as `WIFI6_DEV_KIT` does for `ESP32_GENERIC_P4`. The
+`LCD_4_3`, `LCD_7` and `T_EMBED` variants use the S3 product board folders
+and retain the board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
 
 It may also hold:
 

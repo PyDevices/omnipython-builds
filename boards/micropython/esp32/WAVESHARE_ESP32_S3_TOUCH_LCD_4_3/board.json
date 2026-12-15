@@ -1,0 +1,19 @@
+{
+    "deploy": [],
+    "deploy_options": {
+        "flash_offset": "0"
+    },
+    "docs": "",
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "esp32s3",
+    "product": "ESP32-S3-Touch-LCD-4.3",
+    "thumbnail": "",
+    "url": "https://www.waveshare.com/esp32-s3-touch-lcd-4.3.htm",
+    "vendor": "Waveshare"
+}

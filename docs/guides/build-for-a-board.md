@@ -19,18 +19,24 @@ Output lands in `builds/<port>/[<board>/]<variant>/`, beside
 on the desktop ports. [Flash a board](flash-a-board.md) says where
 `firmware.bin` goes.
 
-## Build stock MicroPython for the LCD-7
+## Build stock MicroPython for an ESP32-S3 product
 
 Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
-`ports/esp32` directory, pass the LCD-7 board folder to `make`:
+`ports/esp32` directory, run the command for your board:
 
 ```bash
+# Waveshare ESP32-S3-Touch-LCD-7
 make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7
+# Waveshare ESP32-S3-Touch-LCD-4.3
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3
+# LilyGO T-Embed S3
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/LILYGO_T_EMBED_S3
 ```
 
 Back up your files before switching from an OmniPython release image.
-Stock MicroPython puts the filesystem at `0x200000`, while the OmniPython
-LCD-7 release puts it at `0x5e0000`.
+Stock MicroPython puts the filesystem at `0x200000` on all three boards.
+The OmniPython releases put it at `0x5e0000` on the Waveshare boards and
+`0x8a0000` on the T-Embed S3.
 
 ## A board that isn't in the table
 
