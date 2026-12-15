@@ -55,7 +55,7 @@ fit there with room for little else. When flash is tight, freeze them.
 ## A few effects
 
 `audioeffects` works the same way. Name the effects you use in
-`AUDIOEFFECTS`, by module or class name, and the build freezes only those,
+`AUDIOEFFECTS`, by module or class name, and the build includes only those,
 the package's `__init__` and the base they share, and any effect they build
 on:
 
@@ -70,17 +70,16 @@ name stops the build and lists the effects the package has. Leave
 `AUDIOEFFECTS` unset, or empty, for all of them.
 
 Only an `audioeffects` that loads each effect the first time it's used can be
-frozen in part, which it does from 0.5.2.dev0. With an older one, the build
-stops and says so, rather than freezing a package that fails to import.
+built in part, which it does from 0.5.2.dev0. With an older one, the build
+stops and says so, rather than including a package that fails to import.
 
 Compiled, the whole package is 49 files and 278 KB. Chorus and reverb are 4
-files and 23 KB. On an ESP32 Audio Kit, with the modules above, `ttfio`,
-`icons`, `soundfont` from `audioinstruments` and a General MIDI sound module's
-libraries, the
-whole package makes a 4,095 KB image, which no partition table on a 4 MB flash
-can hold. With the two effects it's 3,843 KB, 252 KB less, and fits the kit's
-3,904 KB app partition beside a 128 KB filesystem. Leaving out `ttfio` and
-`icons` saves about 58 KB in each: the whole package still doesn't fit.
+files and 23 KB. On an ESP32 Audio Kit the app and the Python libraries, which
+[run from ROMFS](run-packages-from-romfs.md), share 3,880 KB of the 4 MB
+flash. With the modules above, `ttfio`, `icons` and the two effects, the app is
+2,926 KB and the libraries 731 KB, which fits beside a 152 KB filesystem. The
+whole package adds about 255 KB, and then they no longer fit. Leaving out
+`ttfio` and `icons`, as the released image does, saves about 58 KB.
 
 `modules/audioeffects/selection.py` writes the same selection as files, with
 the same `--out` and `--mpy-cross` options as the instruments' script, for a

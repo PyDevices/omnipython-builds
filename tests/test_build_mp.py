@@ -1406,8 +1406,8 @@ class Esp32KeepFs(unittest.TestCase):
         shipped = {"mp-p4-devkit": 0x9b0000, "mp-p4-panel": 0x9b0000, "mp-s3-lcd7": 0x540000,
                    "mp-s3-lcd43": 0x540000, "mp-p4-eye": 0x9b0000}
         for c in rf.CELLS:
-            if c["interpreter"] != "micropython" or c["kind"] != "esp32" or "fs" not in c:
-                continue  # a cell with no fs autosizes its filesystem: nothing is kept
+            if c["interpreter"] != "micropython" or c["kind"] != "esp32" or "fs" not in c or c.get("romfs"):
+                continue
             table = build_mp.esp32_table(c["chip"], c["board"], c["variant"])
             self.assertIsNotNone(table, f"{c['id']} needs a table build_mp.py knows before it builds")
             parts = self.keep(rf.size_bytes(c["fs"]), int(c["flash"][:-2]), src=table)
@@ -1698,6 +1698,35 @@ class PythonToRomfs(unittest.TestCase):
             build_mp.romfs_image(self.root / "mp", self.root / "src", out)
         self.assertEqual(out.read_bytes(), repr((["core.py", "data.mpy"], False)).encode())
         self.assertNotIn("a tree", said.getvalue())
+
+    def test_esp32_uses_the_configured_targets_native_architecture(self):
+        for chip, arch in (("esp32", "xtensawin"), ("esp32s3", "xtensawin"),
+                           ("esp32c5", "rv32imc"), ("esp32s31", "rv32imc -march-flags=zcmp"),
+                           ("esp32p4", "rv32imc -march-flags=zcmp")):
+            with self.subTest(chip=chip):
+                sdk = self.root / "sdkconfig"
+                family = "XTENSA" if chip in ("esp32", "esp32s3") else "RISCV"
+                sdk.write_text(f'CONFIG_IDF_TARGET_ARCH_{family}=y\nCONFIG_IDF_TARGET="{chip}"\n')
+                self.assertEqual(build_mp.mpy_cross_arch(self.root, "esp32", "BOARD", sdk), arch)
+
+    def test_esp32_shares_the_old_app_slot_without_moving_the_filesystem(self):
+        src, dest = self.root / "seed.csv", self.root / "sized.csv"
+        src.write_text("factory, app, factory, 0x10000, 0x3C9000\n"
+                       "romfs, data, 0x8f, 0x3D9000, 0x1000\n"
+                       "vfs, data, fat, 0x3DA000, 0x26000\n")
+        offset, size = build_mp.esp32_romfs_layout(src, dest, 0x300001, 0x80000, 0x400000)
+        self.assertEqual((offset, size), (0x331000, 0xA9000))
+        self.assertEqual(build_mp.esp32_table_rows(dest)[-1], build_mp.esp32_table_rows(src)[-1])
+        with self.assertRaisesRegex(SystemExit, "without moving the filesystem"):
+            build_mp.esp32_romfs_layout(src, dest, 0x350001, 0x80000, 0x400000)
+
+    def test_esp32_embeds_romfs_at_its_flash_offset(self):
+        (self.root / "sdkconfig").write_text("CONFIG_BOOTLOADER_OFFSET_IN_FLASH=0x1000\n")
+        (self.root / "firmware.bin").write_bytes(b"firmware")
+        (self.root / "romfs.img").write_bytes(b"\xd2\xcd\x31romfs")
+        build_mp.esp32_embed_romfs(self.root, 0x2000, 0x1000)
+        image = (self.root / "firmware.bin").read_bytes()
+        self.assertEqual(image, b"firmware".ljust(0x1000, b"\xff") + b"\xd2\xcd\x31romfs")
 
     def test_the_giga_compiles_for_its_h7(self):
         mp = self.root / "mp"

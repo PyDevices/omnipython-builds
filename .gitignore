@@ -11,6 +11,7 @@
 !/modules/module_api.h
 !/modules/module_api_head.h
 !/modules/firmware_info.py
+!/modules/romfs_manifest.py
 !/modules/left_out.py
 !/modules/library_modules.py
 !/modules/omnipython/

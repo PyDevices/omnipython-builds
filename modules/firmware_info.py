@@ -9,9 +9,9 @@
 #
 # build_mp.py includes this last, from the manifest it writes around the
 # build's own, so it sees every file and C module the build takes. A variant
-# that moves its Python somewhere else at its end (the GIGA's DISPLAY_SHIELD,
-# to the ROMFS) includes it itself first, and the second include does
-# nothing. scripts/firmware_info.py does the work.
+# that moves its Python to ROMFS includes it before removing those files from
+# the manifest. The second include does nothing. scripts/firmware_info.py does
+# the work.
 import importlib.util
 import os
 import sys

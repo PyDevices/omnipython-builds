@@ -2073,6 +2073,54 @@ def esp32_bytes(v):
     return int(v.rstrip("km"), 0) * mult
 
 
+def esp32_romfs_layout(src, dest, app_size, romfs_size, flash_bytes, *, resize=True):
+    """Share the space from the app start to the ROMFS end, keeping all other rows."""
+    rows = esp32_table_rows(src)
+    apps = [i for i, row in enumerate(rows) if row[1] == "app"]
+    roms = [i for i, row in enumerate(rows) if row[:3] == ["romfs", "data", "0x8f"]]
+    if len(apps) != 1 or roms != [apps[0] + 1]:
+        die("Python in ROMFS needs one ESP32 app followed by a romfs partition of subtype 0x8f")
+    app, rom = rows[apps[0]], rows[roms[0]]
+    start, app_slot = map(esp32_bytes, app[3:5])
+    rom_start, rom_slot = map(esp32_bytes, rom[3:5])
+    end = rom_start + rom_slot
+    if rom_start != start + app_slot:
+        die("the romfs partition must start at the end of the app partition")
+    if not resize:
+        if app_size > app_slot or romfs_size > rom_slot:
+            die("--no-autosize: the app or ROMFS image doesn't fit the board's partition table")
+        return rom_start, rom_slot
+
+    min_app = (app_size + 0xFFF) & ~0xFFF
+    min_rom = (romfs_size + 0xFFF) & ~0xFFF
+    room = end - start
+    if min_app + min_rom > room:
+        die(f"the app ({app_size:#x}) and ROMFS ({romfs_size:#x}) don't fit in {room:#x} bytes "
+            "without moving the filesystem")
+    app_slot = min(min_app + autosize_headroom(flash_bytes), room - min_rom)
+    rom_start, rom_slot = start + app_slot, room - app_slot
+    app[4], rom[3], rom[4] = hex(app_slot), hex(rom_start), hex(rom_slot)
+    dest.write_text("# Name, Type, SubType, Offset, Size, Flags\n" +
+                    "".join(", ".join(row).rstrip(", ") + "\n" for row in rows))
+    return rom_start, rom_slot
+
+
+def esp32_embed_romfs(build, offset, size):
+    """Append the ROMFS to the port's merged firmware.bin at its flash address."""
+    sdk = (build / "sdkconfig").read_text()
+    boot = re.search(r"^CONFIG_BOOTLOADER_OFFSET_IN_FLASH=(0x[0-9a-fA-F]+)$", sdk, re.M)
+    at = offset - (int(boot.group(1), 16) if boot else 0x1000)
+    image = (build / "romfs.img").read_bytes()
+    merged = build / "firmware.bin"
+    gap = at - merged.stat().st_size
+    if gap < 0 or len(image) > size:
+        die("ROMFS doesn't fit its partition in firmware.bin")
+    with merged.open("ab") as f:
+        f.write(b"\xff" * gap)
+        f.write(image)
+    say(f"ROMFS       @{offset:#08x} {len(image):8d}  ({size - len(image):8d} remaining)")
+
+
 def esp32_used_table(build, port_dir):
     """The partition table a configured build in `build` used, or None."""
     try:
@@ -3002,7 +3050,7 @@ def main():
     env = dict(os.environ)
     for leak in ("USER_C_MODULES", "FROZEN_MANIFEST", "BUILD", "BOARD", "VARIANT", "BOARD_DIR", "VARIANT_DIR",
                  "BINDINGS_DIR", "OMNIPYTHON_LVGL", "OMNIPYTHON_BOARD_MANIFEST", "OMNIPYTHON_FLASH",
-                 "OMNIPYTHON_C_MODULES", "AUDIODSP_LEAVE_OUT"):
+                 "OMNIPYTHON_C_MODULES", "AUDIODSP_LEAVE_OUT", "OMNIPYTHON_PYTHON_TO_ROMFS"):
         env.pop(leak, None)
     env["OMNIPYTHON_MODULES"] = spec
     env["AUDIODSP_LEAVE_OUT"] = audiodsp_leave_out(port, module_dirs)
@@ -3014,9 +3062,11 @@ def main():
         # when it must; empty until then. Regenerated before each make.
         env["OMNIPYTHON_MODULES"] = ",".join(x for x in (spec, (build / "m4pad-src" / "m4pad").as_posix()) if x)
     romfs_list = build / "romfs-python.json"
-    if port == "stm32":
-        # A variant whose manifest moves its Python to the ROMFS partition (the
-        # GIGA's DISPLAY_SHIELD) lists the modules here and freezes none of them.
+    if port in ("esp32", "stm32"):
+        # A variant whose manifest moves its Python to ROMFS lists the modules here.
+        if romfs_list.is_file():
+            # The selected manifest may have switched back to frozen Python.
+            (build / "frozen_content.c").unlink(missing_ok=True)
         romfs_list.unlink(missing_ok=True)
         (build / "romfs.img").unlink(missing_ok=True)
         shutil.rmtree(build / "romfs", ignore_errors=True)
@@ -3105,6 +3155,8 @@ def main():
     copies = {}
     stm32_grown = False
     stm32_m4_pad = 0
+    romfs_modules = None
+    romfs_partition = None
     try:
         if port == "esp32":
             base = board_dir(port, board)
@@ -3112,6 +3164,7 @@ def main():
             gen = build / board
             frag = build / "sdkconfig.pydevices"
             table = esp32_table(chip, board, variant)
+            board_table = table
             if args.coredump and not (table and has_coredump_partition(table)):
                 die("--coredump: this board's table has no coredump partition yet, and the dump needs one. "
                     "The ESP32-S3 boards' table has it.")
@@ -3141,6 +3194,35 @@ def main():
                         say(f"  fragment: {u}")
                     shell(make_esp + ["submodules"])
                 rc, out = shell(make_esp, log=True)
+                if romfs_list.is_file():
+                    if attempt == 2 or (rc and "app partition is too small for binary" not in out):
+                        break
+                    src = board_table or esp32_used_table(build, port_dir)
+                    if not src:
+                        die("the build needs an ESP32 partition table to place its ROMFS")
+                    sdk = build / "sdkconfig"
+                    if not flash_bytes:
+                        mb = re.search(r'^CONFIG_ESPTOOLPY_FLASHSIZE="(\d+)MB"$', sdk.read_text(), re.M)
+                        if not mb:
+                            die("the build didn't configure a flash size for ROMFS")
+                        flash_bytes = int(mb.group(1)) * 1024 * 1024
+                    if keep_fs:
+                        rows = esp32_table_rows(src)
+                        last = rows[-1]
+                        fs_start = (esp32_bytes(last[3]) if last[2] in ESP32_FS_SUBTYPES
+                                    else esp32_bytes(last[3]) + esp32_bytes(last[4]))
+                        if flash_bytes - fs_start != keep_fs:
+                            die("--keep-fs must match the board's filesystem when its Python is in ROMFS")
+                    romfs_modules = build_python_romfs(mp, build, romfs_list, env, port, board, sdk)
+                    sized = build / "partitions-romfs.csv"
+                    romfs_partition = esp32_romfs_layout(
+                        src, sized, (build / "micropython.bin").stat().st_size,
+                        (build / "romfs.img").stat().st_size, flash_bytes, resize=not args.no_autosize)
+                    if args.no_autosize:
+                        break
+                    table = sized
+                    say(f"\nautosize: building with {table}, sharing the old app slot with ROMFS.\n")
+                    continue
                 if keep_fs and table != kept:
                     # The board's own table, found only once a build has
                     # configured: size it, and build against that.
@@ -3183,6 +3265,8 @@ def main():
                 say(f"partition layout in this image{fs}:\n" + "\n".join("  " + l for l in rows))
                 if args.coredump:
                     say("This is a troubleshooting build: a crash writes a core dump to the 'coredump' partition.")
+            if rc == 0 and romfs_partition is not None:
+                esp32_embed_romfs(build, *romfs_partition)
         elif port == "rp2":
             gen = build / board
             rp2_board_dir(gen, board_dir(port, board), board, variant)
@@ -3323,11 +3407,8 @@ def main():
         shown = "\n  ".join(stray[:10]) + (f"\n  ... and {len(stray) - 10} more" if len(stray) > 10 else "")
         die(f"some of this build's objects were compiled from outside their module:\n  {shown}\n"
             "A directory of the module's name beside another module was searched before the module's own.")
-    romfs_modules = None
-    if romfs_list.is_file():
-        romfs_modules = python_to_romfs(romfs_list, build / "romfs", Path(env["MICROPY_MPYCROSS"]),
-                                        mpy_cross_arch(mp, port, board))
-        romfs_image(mp, build / "romfs", build / "romfs.img")
+    if port == "stm32" and romfs_list.is_file():
+        romfs_modules = build_python_romfs(mp, build, romfs_list, env, port, board)
     rec = dict(want, complete=True)
     if romfs_modules is not None:
         rec["romfs_modules"] = romfs_modules
@@ -3354,6 +3435,8 @@ def main():
     if romfs_modules is not None:
         say(f"  {build / 'romfs.img'}  (the firmware's Python modules, for the board's ROMFS partition)")
         say(f"  {build / 'romfs'}/  (the same modules: put them at the root of any ROMFS you deploy)")
+    if romfs_partition is not None:
+        say("Flash the merged firmware.bin to update the app, partition table and ROMFS together.")
 
 
 # The -march mpy-cross takes for an STM32 series, as ports/stm32/Makefile sets it.
@@ -3361,10 +3444,19 @@ STM32_MPY_ARCH = {"f0": "armv6m", "g0": "armv6m", "l0": "armv6m", "f4": "armv7em
                   "wb": "armv7emsp", "g4": "armv7emsp", "f7": "armv7emdp", "h7": "armv7emdp"}
 
 
-def mpy_cross_arch(mp, port, board):
-    """The -march for a board's .mpy files, so native and viper code in them runs."""
+def mpy_cross_arch(mp, port, board, sdk=None):
+    """The -march and any extra architecture flags for native and viper code."""
+    if port == "esp32":
+        # Match ports/esp32/esp32_common.cmake, including the S31 port patch.
+        config = sdk.read_text().splitlines()
+        if "CONFIG_IDF_TARGET_ARCH_XTENSA=y" in config:
+            return "xtensawin"
+        if "CONFIG_IDF_TARGET_ARCH_RISCV=y" in config:
+            zcmp = any(f'CONFIG_IDF_TARGET="{chip}"' in config for chip in ("esp32p4", "esp32s31"))
+            return "rv32imc -march-flags=zcmp" if zcmp else "rv32imc"
+        die(f"no mpy-cross architecture known for {board}, whose Python goes to ROMFS")
     if port != "stm32":
-        die("only an stm32 board moves its Python to ROMFS")
+        die(f"no mpy-cross architecture known for the {port} ROMFS build")
     text = (mp / "ports" / "stm32" / "boards" / board / "mpconfigboard.mk").read_text()
     series = re.search(r"^MCU_SERIES\s*=\s*(\w+)", text, re.MULTILINE)
     if not series or series.group(1) not in STM32_MPY_ARCH:
@@ -3384,7 +3476,7 @@ def python_to_romfs(listing, out, mpy_cross, arch):
         dest = out / target
         dest.parent.mkdir(parents=True, exist_ok=True)
         if target.endswith(".py"):
-            cmd = [str(mpy_cross), f"-march={arch}", "-s", target, "-o", str(dest.with_suffix(".mpy")), source]
+            cmd = [str(mpy_cross), *f"-march={arch}".split(), "-s", target, "-o", str(dest.with_suffix(".mpy")), source]
             if opt is not None:
                 cmd.insert(1, f"-O{opt}")
             run(cmd)
@@ -3406,6 +3498,13 @@ def romfs_image(mp, src, dest):
         data = writer.make_romfs(str(src), mpy_cross=False)
     dest.write_bytes(data)
     say(f"python-to-romfs: {dest.name}, {len(data):,} bytes")
+
+
+def build_python_romfs(mp, build, listing, env, port, board, sdk=None):
+    modules = python_to_romfs(listing, build / "romfs", Path(env["MICROPY_MPYCROSS"]),
+                              mpy_cross_arch(mp, port, board, sdk))
+    romfs_image(mp, build / "romfs", build / "romfs.img")
+    return modules
 
 
 if __name__ == "__main__":
