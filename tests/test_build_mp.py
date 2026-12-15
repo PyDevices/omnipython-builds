@@ -1644,6 +1644,67 @@ class Esp32S3DebugBoard(unittest.TestCase):
                       build_mp.esp32_table_rows(table))
 
 
+class Esp32ClassicProductBoards(unittest.TestCase):
+    """The classic product folders supply static settings to the legacy builds."""
+
+    def test_legacy_variants_keep_their_release_settings(self):
+        board = "ESP32_GENERIC"
+        for cell, variant, folder, flash, manifest in (
+            ("mp-esp32-audiokit", "AUDIO_KIT", "AI_THINKER_ESP32_AUDIO_KIT", "4MB",
+             "variants/esp32/ESP32_GENERIC/AUDIO_KIT/manifest.py"),
+            ("mp-esp32-pico", "QTPY_PICO", "ADAFRUIT_QTPY_ESP32_PICO", "8MB", "modules/manifest.py"),
+        ):
+            with self.subTest(cell=cell), tempfile.TemporaryDirectory() as tmp:
+                c = rf.cell(cell)
+                self.assertEqual((c["board"], c["variant"], c["flash"], c["offset"]), (board, variant, flash, 0x1000))
+                self.assertEqual(rf.asset_stem(c), f"esp32_generic-{variant.lower()}")
+                self.assertIn(variant, build_mp.variants("esp32", board))
+                self.assertIsNone(build_mp.esp32_product_board("ESP32_GENERIC_S3", variant))
+                product = build_mp.esp32_product_board(board, variant)
+                self.assertEqual(product.name, folder)
+                self.assertEqual(build_mp.esp32_chip(product), "esp32")
+                self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), build_mp.REPO / manifest)
+                self.assertIn(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash}=y", (product / "sdkconfig.flash").read_text())
+                self.assertIn('include("$(PORT_DIR)/boards/manifest.py")', (product / "manifest.py").read_text())
+
+                root = Path(tmp)
+                module = root / "module"
+                module.mkdir()
+                module_config = module / "sdkconfig"
+                module_config.write_text("CONFIG_SPIRAM_SPEED_40M=y\n")
+                table = build_mp.esp32_table(c["chip"], board, variant)
+                fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, flash, table)
+                stock_config = product / "sdkconfig.board"
+                self.assertLess(sources.index(module_config), sources.index(stock_config))
+                self.assertIn("CONFIG_SPIRAM_SPEED_40M=n", stock_config.read_text())
+                self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
+                no_flash, _ = build_mp.esp32_fragment(c["chip"], [], board, variant, None, table)
+                self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE", no_flash)
+
+                gen = root / board
+                sdkconfig = root / "sdkconfig.pydevices"
+                sdkconfig.write_text(fragment)
+                build_mp.esp32_board_dir(gen, product, board, variant, sdkconfig, [module], romfs=table is None)
+                self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
+                              (gen / "mpconfigboard.cmake").read_text())
+                legacy = build_mp.board_variant_dir("esp32", board, variant)
+                hook = legacy / "mpconfigvariant.cmake"
+                variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
+                self.assertIn(f"include({hook})", variant_cmake)
+                self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32 module with SPIRAM"', hook.read_text())
+                if variant == "AUDIO_KIT":
+                    self.assertEqual(table, legacy / "partitions.csv")
+                    self.assertEqual(sources[-2:], [stock_config, legacy / "sdkconfig"])
+                    self.assertNotIn("CONFIG_ETH_USE_ESP32_EMAC", stock_config.read_text())
+                    self.assertIn("CONFIG_ETH_USE_ESP32_EMAC=n", fragment)
+                    self.assertIn("MICROPY_VFS_ROM=1", hook.read_text())
+                    self.assertIn("set(JPEGIO_ENCODER OFF)", hook.read_text())
+                else:
+                    self.assertIsNone(table)
+                    self.assertEqual(sources[-1], stock_config)
+                    self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
+
+
 class Esp32ReleaseRomfs(unittest.TestCase):
     """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
 

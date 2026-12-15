@@ -1227,15 +1227,21 @@ def foreign_sources(build, roots):
 
 def esp32_product_board(board, variant):
     """Find the board folder behind a legacy board and variant pair."""
-    if board == "ESP32_GENERIC_S3":
-        folder = {
+    folders = {
+        "ESP32_GENERIC": {
+            "AUDIO_KIT": "AI_THINKER_ESP32_AUDIO_KIT",
+            "QTPY_PICO": "ADAFRUIT_QTPY_ESP32_PICO",
+        },
+        "ESP32_GENERIC_S3": {
             "LCD_7": "WAVESHARE_ESP32_S3_TOUCH_LCD_7",
             "LCD_4_3": "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
             "SPIRAM_OCT_DEBUG": "ESP32_GENERIC_S3_SPIRAM_OCT_DEBUG",
             "T_EMBED": "LILYGO_T_EMBED_S3",
-        }.get(variant)
-        if folder:
-            return REPO / "boards" / "micropython" / "esp32" / folder
+        },
+    }
+    folder = folders.get(board, {}).get(variant)
+    if folder:
+        return REPO / "boards" / "micropython" / "esp32" / folder
     return None
 
 
@@ -1358,15 +1364,15 @@ def esp32_speed_note(sdk, where="the board's variant sdkconfig"):
     if cpu and rated and cpu < rated:
         say(f"  The CPU: set CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_{rated}=y,")
         say(f"  CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_{cpu}=n and CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ={rated},")
-        say("  as variants/esp32/ESP32_GENERIC/AUDIO_KIT does. Below its rating, audio")
-        say("  work runs out of time: a synth with a reverb clicks at 160 MHz on an ESP32.")
+        say("  as boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/sdkconfig.board does.")
+        say("  Below its rating, a synth with a reverb clicks at 160 MHz on an ESP32.")
     if (flash and flash < flash_floor) or (psram and psram < 80):
         say("  Flash and PSRAM: most are rated for 80 MHz or more, and at 40 MHz a")
         say("  classic ESP32 can fall behind in Bluetooth audio. Check the chips'")
         say("  datasheets (esptool's flash-id reads the flash's JEDEC ID), then set")
         say("  CONFIG_ESPTOOLPY_FLASHFREQ_80M=y and CONFIG_SPIRAM_SPEED_80M=y, as")
-        say("  variants/esp32/ESP32_GENERIC/QTPY_PICO does. The flash clock lives in")
-        say("  the bootloader: flash it with the app.")
+        say("  boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/sdkconfig.board does.")
+        say("  The flash clock lives in the bootloader: flash it with the app.")
     say("!" * 72 + "\n")
 
 

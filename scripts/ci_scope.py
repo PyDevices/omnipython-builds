@@ -106,6 +106,8 @@ FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
 # layouts.
 BUILD_ENTRY_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
 FIRMWARE_BOARD_CELLS = {
+    "boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/": "mp-esp32-pico",
+    "boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/": "mp-esp32-audiokit",
     "boards/micropython/esp32/LILYGO_T_EMBED_S3/": "mp-s3-tembed",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/": "mp-s3-lcd43",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/": "mp-s3-lcd7",

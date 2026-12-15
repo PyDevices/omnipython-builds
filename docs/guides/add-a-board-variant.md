@@ -24,6 +24,8 @@ A variant directory holds an `mpconfigvariant.cmake`. It can include an
 upstream variant, as `WIFI6_DEV_KIT` does for `ESP32_GENERIC_P4`. The
 `LCD_4_3`, `LCD_7` and `T_EMBED` variants use the S3 product board folders
 and retain the board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
+`AUDIO_KIT` and `QTPY_PICO` use their product board folders and retain
+`ESP32_GENERIC`'s SPIRAM board name.
 
 It may also hold:
 
@@ -51,15 +53,15 @@ rated for. The CPU's rating is the chip's: 240 MHz for an ESP32, S2, S3 or C5,
 Every S3 build already runs at 240
 ([`variants/esp32/sdkconfig.esp32s3`](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/sdkconfig.esp32s3)),
 and a P4 build runs at its revision's rating by default. A classic ESP32
-board sets 240 in the variant's `sdkconfig`, as
-[`AUDIO_KIT`'s](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/ESP32_GENERIC/AUDIO_KIT/sdkconfig)
+board sets 240 in its sdkconfig, as the
+[Audio Kit](https://github.com/PyDevices/omnipython-builds/blob/main/boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/sdkconfig.board)
 does: upstream's default is 160 MHz, and at 160 a 48 kHz synth with a reverb
 runs out of time and clicks. The ESP32-S0WD and ESP32-D2WD are the exceptions,
 rated for 160.
 
-Flash and PSRAM are usually rated for 80 MHz, which the variant's `sdkconfig`
+Flash and PSRAM are usually rated for 80 MHz, which the board's sdkconfig
 sets in two lines
-([`QTPY_PICO`'s](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/ESP32_GENERIC/QTPY_PICO/sdkconfig)).
+([QT Py ESP32 Pico](https://github.com/PyDevices/omnipython-builds/blob/main/boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/sdkconfig.board)).
 Upstream's generic boards run them at 40 MHz, and at that clock a classic
 ESP32 can fall behind in Bluetooth audio. Read the flash's JEDEC ID with
 `esptool.py flash-id` and check its datasheet first. The flash clock lives in
