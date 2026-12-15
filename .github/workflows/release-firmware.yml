@@ -65,6 +65,7 @@ on:
       - 'boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/**'
       - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/**'
       - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/**'
+      - 'boards/micropython/rp2/PIMORONI_PICO_PLUS2_W/**'
       - 'boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/**'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'

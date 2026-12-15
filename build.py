@@ -1457,8 +1457,8 @@ def esp32_board_dir(gen, base, board, variant, fragment_path, module_dirs, compo
 
 
 def rp2_board_dir(gen, base, board, variant, *, romfs_bytes=None):
-    """Upstream's board, unchanged, plus what we add to it, as BOARD_DIR=.
-    Every rp2 build gets one: its mpconfigboard.cmake includes upstream's,
+    """Wrap the upstream or product board with the driver settings.
+    Every rp2 build gets one: its mpconfigboard.cmake includes the board's,
     then variants/rp2/board.cmake, which runs the CPU at its chip's rated
     clock. A variant of ours adds its files too. The port takes BOARD_VARIANT=
     only when the board holds an mpconfigvariant_<V>.cmake, and builds the pin
@@ -1468,6 +1468,8 @@ def rp2_board_dir(gen, base, board, variant, *, romfs_bytes=None):
     header followed by ours (upstream's defines its name and hostname without
     #ifndef, so ours has to come after to #undef them). A variant of
     upstream's own is linked through with the rest of the board."""
+    if VARIANTS_DIR == REPO / "variants" and (board, variant) == ("RPI_PICO2_W", "PIMORONI_PICO_PLUS2_W"):
+        base = REPO / "boards" / "micropython" / "rp2" / variant
     ours = board_variant_dir("rp2", board, variant) if variant else None
     vfile = f"mpconfigvariant_{variant}.cmake" if variant else None
     if variant and not ours and not (base / vfile).exists():

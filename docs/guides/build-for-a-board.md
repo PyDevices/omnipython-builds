@@ -77,6 +77,25 @@ Audio Kit and `0x610000` on the QT Py ESP32 Pico.
 The Audio Kit's codec uses the RMII pins. The OmniPython variant disables the
 Ethernet MAC, while stock MicroPython needs it enabled to build `network.LAN`.
 
+## Build stock MicroPython for the Pimoroni Pico Plus 2 W
+
+Check out MicroPython at the revision in [DEPENDENCIES.lock](../../DEPENDENCIES.lock)
+and set up the Arm toolchain for rp2. From the MicroPython checkout, run
+
+```bash
+board_dir=/path/to/omnipython-builds/boards/micropython/rp2/PIMORONI_PICO_PLUS2_W
+git submodule update --init lib/berkeley-db-1.xx
+make -C mpy-cross
+make -C ports/rp2 BOARD_DIR="$board_dir" submodules
+make -C ports/rp2 BOARD_DIR="$board_dir"
+```
+
+The build writes `ports/rp2/build-PIMORONI_PICO_PLUS2_W/firmware.uf2`.
+Back up your files before switching from an OmniPython release image.
+Stock MicroPython defaults to a 13 MiB filesystem at `0x300000`. To build
+with the release's writable boundary at `0x4b0000`, use a fresh build
+directory and pass `MICROPY_HW_FLASH_STORAGE_BYTES=11862016` to make.
+
 ## Build stock MicroPython for the Arduino GIGA Display Shield
 
 Start in a clean MicroPython checkout at the revision in

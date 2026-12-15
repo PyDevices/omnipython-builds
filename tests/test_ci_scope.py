@@ -98,18 +98,19 @@ class FirmwareCells(unittest.TestCase):
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["mp-s3-lcd43"]))
 
     def test_product_board_files_build_their_release_cells(self):
-        root = "boards/micropython/esp32/"
+        root = "boards/micropython/"
         workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
         paths = []
         for folder, cell in (
-            ("ADAFRUIT_QTPY_ESP32_PICO", "mp-esp32-pico"),
-            ("AI_THINKER_ESP32_AUDIO_KIT", "mp-esp32-audiokit"),
-            ("ESPRESSIF_ESP32_P4X_EYE", "mp-p4-eye"),
-            ("LILYGO_T_EMBED_S3", "mp-s3-tembed"),
-            ("WAVESHARE_ESP32_P4_WIFI6_DEV_KIT", "mp-p4-devkit"),
-            ("WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3", "mp-p4-panel"),
-            ("WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "mp-s3-lcd43"),
-            ("WAVESHARE_ESP32_S3_TOUCH_LCD_7", "mp-s3-lcd7"),
+            ("esp32/ADAFRUIT_QTPY_ESP32_PICO", "mp-esp32-pico"),
+            ("esp32/AI_THINKER_ESP32_AUDIO_KIT", "mp-esp32-audiokit"),
+            ("esp32/ESPRESSIF_ESP32_P4X_EYE", "mp-p4-eye"),
+            ("esp32/LILYGO_T_EMBED_S3", "mp-s3-tembed"),
+            ("esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT", "mp-p4-devkit"),
+            ("esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3", "mp-p4-panel"),
+            ("esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "mp-s3-lcd43"),
+            ("esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7", "mp-s3-lcd7"),
+            ("rp2/PIMORONI_PICO_PLUS2_W", "mp-pico-plus2-w"),
         ):
             path = f"{root}{folder}/mpconfigboard.cmake"
             with self.subTest(cell=cell):
@@ -118,9 +119,9 @@ class FirmwareCells(unittest.TestCase):
             paths.append(path)
         self.assertEqual(self.scope(paths), (True, False, [
             "mp-esp32-audiokit", "mp-esp32-pico", "mp-p4-devkit", "mp-p4-eye",
-            "mp-p4-panel", "mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed",
+            "mp-p4-panel", "mp-pico-plus2-w", "mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed",
         ]))
-        self.assertEqual(self.scope([f"{root}WAVESHARE_ESP32_S3_TOUCH_LCD_4_3C/mpconfigboard.cmake"]),
+        self.assertEqual(self.scope([f"{root}esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3C/mpconfigboard.cmake"]),
                          (False, False, []))
 
     def test_two_rows_build_two_cells(self):

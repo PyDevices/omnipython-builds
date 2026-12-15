@@ -114,6 +114,7 @@ FIRMWARE_BOARD_CELLS = {
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/": "mp-p4-panel",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/": "mp-s3-lcd43",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/": "mp-s3-lcd7",
+    "boards/micropython/rp2/PIMORONI_PICO_PLUS2_W/": "mp-pico-plus2-w",
     "boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/": "mp-giga-shield",
 }
 
