@@ -7,8 +7,8 @@ and Viper functions in a ROMFS module load their machine code into RAM.
 The MicroPython ESP32 releases for boards with PSRAM ship their Python
 libraries in ROMFS. The image for an ESP32-S3 without PSRAM freezes them into
 the app instead, because a library uses about twice the RAM when it's imported
-from ROMFS. Flash the merged `firmware.bin` to write the app, partition table and matching
-ROMFS together. An app-only update or `idf.py flash` can leave the board
+from ROMFS. Flash the merged `omnipython-<version>-<product>.bin` to write the
+app, partition table and matching ROMFS together. An app-only update or `idf.py flash` can leave the board
 with missing or older libraries. The [flash guide](flash-a-board.md#esp32)
 shows where to write the merged image.
 
