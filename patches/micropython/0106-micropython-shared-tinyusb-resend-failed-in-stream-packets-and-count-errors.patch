@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:36:38 -0600
+Subject: [PATCH] shared/tinyusb: resend failed IN stream packets and count
+ errors.
+
+When an isochronous IN transfer ended with XFER_RESULT_FAILED,
+runtime_dev_xfer_isr ignored the result and called stream_arm(), which
+read the next packet from the ring over the failed packet's buffer and
+left every counter unchanged. The failed packet's samples or video bytes
+were lost without drops moving, and on a UVC stream the next chunk went
+out with frame_pos and FID already advanced past the lost payload.
+
+Re-queue the armed packet buffer and length as they stand (UVC header
+and frame state intact) when an active non-feedback IN stream transfer
+completes with a non-success result, so the payload arrives late rather
+than lost. Feedback endpoints send their latest value instead, empty
+placeholder transfers re-arm from the ring, and transfers left from
+before a stream stopped or changed buffer are not re-sent. If stream_arm
+is called outside the interrupt while an older transfer is still busy on
+the endpoint, wait for that completion before reading from the new ring.
+
+Count non-success transfer completions in a fourth USBDevice.stream_stats
+field, (packets, bytes, drops, errors), leaving drops for packets that
+were actually lost.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ extmod/machine_usb_device.c      | 11 +++---
+ shared/tinyusb/mp_usbd.h         |  2 +-
+ shared/tinyusb/mp_usbd_runtime.c | 62 ++++++++++++++++++++++++++++----
+ 3 files changed, 62 insertions(+), 13 deletions(-)
+
+diff --git a/extmod/machine_usb_device.c b/extmod/machine_usb_device.c
+index 44c5e88..6de25d3 100644
+--- a/extmod/machine_usb_device.c
++++ b/extmod/machine_usb_device.c
+@@ -352,19 +352,20 @@ static mp_obj_t usb_device_feedback(mp_obj_t self_in, mp_obj_t ep_in, mp_obj_t v
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(usb_device_feedback_obj, usb_device_feedback);
+ 
+-// USBDevice.stream_stats(ep): (packets, bytes, drops), or None if no stream.
++// USBDevice.stream_stats(ep): (packets, bytes, drops, errors), or None if no stream.
+ static mp_obj_t usb_device_stream_stats(mp_obj_t self_in, mp_obj_t ep_in) {
+     (void)self_in;
+-    uint32_t packets, bytes, drops;
+-    if (!mp_usbd_stream_stats((uint8_t)mp_obj_get_int(ep_in), &packets, &bytes, &drops)) {
++    uint32_t packets, bytes, drops, errors;
++    if (!mp_usbd_stream_stats((uint8_t)mp_obj_get_int(ep_in), &packets, &bytes, &drops, &errors)) {
+         return mp_const_none;
+     }
+-    mp_obj_t items[3] = {
++    mp_obj_t items[4] = {
+         mp_obj_new_int_from_uint(packets),
+         mp_obj_new_int_from_uint(bytes),
+         mp_obj_new_int_from_uint(drops),
++        mp_obj_new_int_from_uint(errors),
+     };
+-    return mp_obj_new_tuple(3, items);
++    return mp_obj_new_tuple(4, items);
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(usb_device_stream_stats_obj, usb_device_stream_stats);
+ 
+diff --git a/shared/tinyusb/mp_usbd.h b/shared/tinyusb/mp_usbd.h
+index 03df849..7406573 100644
+--- a/shared/tinyusb/mp_usbd.h
++++ b/shared/tinyusb/mp_usbd.h
+@@ -196,7 +196,7 @@ void mp_usbd_stream_feedback(mp_obj_usb_device_t *usbd, uint8_t ep_addr, const u
+ // Feed an OUT endpoint's packets to sink(ctx, ...) instead (sink NULL stops);
+ // owner is kept alive while the stream runs.
+ void mp_usbd_stream_sink(uint8_t ep_addr, mp_usbd_sink_fn sink, void *ctx, mp_obj_t owner, uint16_t packet);
+-bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops);
++bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors);
+ 
+ // A USBDevice.Ring from C, for a producer or consumer in another module (a
+ // USB host's isochronous streams). One producer and one consumer, on any
+diff --git a/shared/tinyusb/mp_usbd_runtime.c b/shared/tinyusb/mp_usbd_runtime.c
+index 8bc78e2..a7b5d30 100644
+--- a/shared/tinyusb/mp_usbd_runtime.c
++++ b/shared/tinyusb/mp_usbd_runtime.c
+@@ -729,8 +729,10 @@ typedef struct {
+     uint8_t ep;                 // 0: this slot is free
+     uint8_t last_ep;            // the endpoint the slot last streamed on
+     bool feedback;
++    bool armed;                 // queued holds a transfer of this stream
+     volatile bool active;
+     uint16_t packet;            // bytes per transfer
++    uint16_t queued_len;        // bytes in the transfer last armed
+     uint32_t frame;             // video: bytes per frame (0: a plain stream,
+                                 // MP_USBD_FRAME_VARIABLE: each frame in the
+                                 // ring led by its length, 4 bytes little-endian)
+@@ -744,7 +746,7 @@ typedef struct {
+     uint8_t *queued;            // the buffer last queued on last_ep
+     uint8_t fb_len;
+     uint8_t fb[4];              // feedback streams: the value to send
+-    volatile uint32_t packets, bytes, drops;
++    volatile uint32_t packets, bytes, drops, errors;
+ } mp_usbd_stream_t;
+ 
+ static mp_usbd_stream_t mp_usbd_streams[MP_USBD_STREAMS];
+@@ -759,6 +761,12 @@ static MP_USBD_ISR_ATTR mp_usbd_stream_t *stream_find(uint8_t ep_addr) {
+ }
+ 
+ static MP_USBD_ISR_ATTR void stream_arm(mp_usbd_stream_t *s, bool in_isr) {
++    if (!in_isr && usbd_edpt_busy(RHPORT, s->ep)) {
++        // The endpoint still holds the transfer queued before this stream
++        // last stopped (see stream_buffer); the interrupt re-arms once it
++        // finishes, so don't take a packet from the new ring yet.
++        return;
++    }
+     uint16_t n = s->packet;
+     if (s->feedback) {
+         memcpy(s->pkt, s->fb, s->fb_len);
+@@ -807,8 +815,14 @@ static MP_USBD_ISR_ATTR void stream_arm(mp_usbd_stream_t *s, bool in_isr) {
+     // refusal in the interrupt's re-arm is a lost packet.
+     if (usbd_edpt_xfer(RHPORT, s->ep, s->pkt, n, in_isr)) {
+         s->queued = s->pkt;
+-    } else if (in_isr) {
+-        s->drops++;
++        s->queued_len = n;
++        s->armed = true;
++    } else {
++        s->armed = false;
++        s->queued_len = 0;
++        if (in_isr) {
++            s->drops++;
++        }
+     }
+ }
+ 
+@@ -823,6 +837,7 @@ static MP_USBD_ISR_ATTR bool runtime_dev_xfer_isr(uint8_t rhport, uint8_t ep_add
+     if (result == XFER_RESULT_SUCCESS) {
+         s->packets++;
+         s->bytes += xferred_bytes;
++        s->armed = false;
+         if (!s->feedback && tu_edpt_dir(ep_addr) == TUSB_DIR_OUT && xferred_bytes) {
+             if (s->sink != NULL) {
+                 if (!isr_reaches((const void *)s->sink) || !isr_reaches(s->sink_ctx)
+@@ -833,6 +848,28 @@ static MP_USBD_ISR_ATTR bool runtime_dev_xfer_isr(uint8_t rhport, uint8_t ep_add
+                 s->drops++;
+             }
+         }
++    } else {
++        s->errors++;
++        // An IN data or video packet that failed on the bus is sent again as
++        // it stands (UVC header and frame position included), so it arrives
++        // late rather than dropped. Feedback takes the latest value instead,
++        // and a transfer left from before the stream stopped or changed buffer
++        // is not re-sent.
++        if (s->active && !s->feedback && tu_edpt_dir(ep_addr) == TUSB_DIR_IN
++            && s->armed && s->queued == s->pkt && s->queued_len > 0) {
++            if (isr_reaches(s->pkt)
++                && usbd_edpt_xfer(RHPORT, s->ep, s->pkt, s->queued_len, true)) {
++                return true;
++            }
++            s->armed = false;
++            s->queued_len = 0;
++            s->drops++;
++            if (!isr_reaches(s->pkt)) {
++                stream_arm(s, true);
++            }
++            return true;
++        }
++        s->armed = false;
+     }
+     if (s->active) {
+         stream_arm(s, true);
+@@ -957,6 +994,8 @@ static void stream_buffer(mp_obj_usb_device_t *usbd, int i, uint8_t ep_addr, uin
+ static void stream_release(mp_obj_usb_device_t *usbd, int i) {
+     mp_usbd_stream_t *s = &mp_usbd_streams[i];
+     s->active = false;
++    s->armed = false;
++    s->queued_len = 0;
+     s->ep = 0;
+     // The buffer stays: the controller may still hold it (see above).
+     usbd->stream_objs[i][0] = mp_const_none;
+@@ -978,6 +1017,8 @@ void mp_usbd_stream_attach(mp_obj_usb_device_t *usbd, uint8_t ep_addr, mp_obj_t
+         mp_raise_ValueError(MP_ERROR_TEXT("packet"));
+     }
+     s->active = false;
++    s->armed = false;
++    s->queued_len = 0;
+     stream_buffer(usbd, i, ep_addr, packet);
+     usbd->stream_objs[i][0] = ring;
+     s->ring = ((mp_usbd_ring_obj_t *)MP_OBJ_TO_PTR(ring))->r;
+@@ -988,7 +1029,7 @@ void mp_usbd_stream_attach(mp_obj_usb_device_t *usbd, uint8_t ep_addr, mp_obj_t
+     s->frame_pos = 0;
+     s->fid = 0;
+     s->feedback = false;
+-    s->packets = s->bytes = s->drops = 0;
++    s->packets = s->bytes = s->drops = s->errors = 0;
+     s->ep = ep_addr;
+     s->active = true;
+     stream_arm(s, false);
+@@ -1013,11 +1054,13 @@ void mp_usbd_stream_feedback(mp_obj_usb_device_t *usbd, uint8_t ep_addr, const u
+     s->fb_len = (uint8_t)len;
+     if (!started) {
+         s->active = false;
++        s->armed = false;
++        s->queued_len = 0;
+         stream_buffer(usbd, i, ep_addr, 4);
+         usbd->stream_objs[i][0] = mp_const_none;
+         s->feedback = true;
+         s->frame = 0;
+-        s->packets = s->bytes = s->drops = 0;
++        s->packets = s->bytes = s->drops = s->errors = 0;
+         s->ep = ep_addr;
+         s->active = true;
+         stream_arm(s, false);
+@@ -1041,6 +1084,8 @@ void mp_usbd_stream_sink(uint8_t ep_addr, mp_usbd_sink_fn sink, void *ctx, mp_ob
+         mp_raise_ValueError(MP_ERROR_TEXT("a sink takes an OUT endpoint and a packet size"));
+     }
+     s->active = false;
++    s->armed = false;
++    s->queued_len = 0;
+     stream_buffer(usbd, i, ep_addr, packet);
+     usbd->stream_objs[i][0] = owner;
+     s->ring = NULL;
+@@ -1049,13 +1094,13 @@ void mp_usbd_stream_sink(uint8_t ep_addr, mp_usbd_sink_fn sink, void *ctx, mp_ob
+     s->packet = packet;
+     s->frame = 0;
+     s->feedback = false;
+-    s->packets = s->bytes = s->drops = 0;
++    s->packets = s->bytes = s->drops = s->errors = 0;
+     s->ep = ep_addr;
+     s->active = true;
+     stream_arm(s, false);
+ }
+ 
+-bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops) {
++bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors) {
+     mp_usbd_stream_t *s = stream_find(ep_addr);
+     if (s == NULL) {
+         return false;
+@@ -1063,6 +1108,7 @@ bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, u
+     *packets = s->packets;
+     *bytes = s->bytes;
+     *drops = s->drops;
++    *errors = s->errors;
+     return true;
+ }
+ 
+@@ -1158,6 +1204,8 @@ void mp_usbd_deinit(void) {
+     for (int i = 0; i < MP_USBD_STREAMS; i++) {
+         mp_usbd_stream_t *s = &mp_usbd_streams[i];
+         s->active = false;
++        s->armed = false;
++        s->queued_len = 0;
+         s->ep = 0;
+         s->last_ep = 0;
+         s->queued = NULL;

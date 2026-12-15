@@ -37,6 +37,7 @@ on:
       - 'patches/esp_hosted/**'
       - 'patches/micropython-lib/**'
       - 'tests/test_usb_device_port.py'
+      - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
       - 'scripts/update_provenance.py'
@@ -74,6 +75,7 @@ on:
       - 'patches/esp_hosted/**'
       - 'patches/micropython-lib/**'
       - 'tests/test_usb_device_port.py'
+      - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
       - 'scripts/update_provenance.py'
@@ -138,6 +140,40 @@ jobs:
         env:
           OMNIPYTHON_REQUIRE_MICROPYTHON: '1'
         run: PYTHONPATH=tests python3 -m unittest test_usb_device_port -v
+
+  usb-iso-in:
+    # Isochronous IN retries in MicroPython's streaming endpoints and TinyUSB's
+    # dwc2 driver (patches/micropython/0106, patches/tinyusb/0005), compiled
+    # with the host compiler against stubs. It skips without both checkouts,
+    # so here both are required.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the pins from DEPENDENCIES.lock
+        id: pin
+        run: |
+          echo "micropython=$(python3 scripts/pins.py micropython)" >> "$GITHUB_OUTPUT"
+          echo "tinyusb=$(python3 scripts/pins.py espressif__tinyusb)" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned upstream
+        uses: actions/checkout@v7
+        with:
+          repository: micropython/micropython
+          ref: ${{ steps.pin.outputs.micropython }}
+          path: micropython
+          fetch-depth: 1
+      - name: Check out the pinned TinyUSB
+        uses: actions/checkout@v7
+        with:
+          repository: micropython/tinyusb-espressif
+          ref: ${{ steps.pin.outputs.tinyusb }}
+          path: deps/espressif__tinyusb
+          fetch-depth: 1
+      - name: A failed isochronous IN packet is sent again and counted
+        env:
+          OMNIPYTHON_REQUIRE_MICROPYTHON: '1'
+          OMNIPYTHON_REQUIRE_TINYUSB: '1'
+        run: PYTHONPATH=tests python3 -m unittest test_usbd_iso_in -v
 
   vpath:
     # make must find each user C module's sources in its own directory, not in

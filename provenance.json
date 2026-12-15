@@ -313,6 +313,9 @@
   },
   "0105-micropython-webassembly-yield-and-interrupt-under-asyncify.patch": {
    "sha256": "93bf5b7bd2d7acbda6acaf4f2b233d55943a2ef1930756c3dffa91520c0e36f7"
+  },
+  "0106-micropython-shared-tinyusb-resend-failed-in-stream-packets-and-count-errors.patch": {
+   "sha256": "f25b0070b09d1fb58b25716cf82627614bd9dc07feaf34eccc6fcc97e7715f7a"
   }
  },
  "tinyusb_patches": {
@@ -327,6 +330,9 @@
   },
   "0004-dcd_dwc2-bound-the-waits-when-disabling-an-in-endpoint.patch": {
    "sha256": "bde9e67d38fe33fe65d822ecd8d70a54f2901cfd8caeb3f8552a81525bd4b07d"
+  },
+  "0005-dcd_dwc2-keep-isochronous-in-parity-across-late-eopf-interrupts.patch": {
+   "sha256": "0f3da62116ae08c754c3c57b1ff3353fdac0e82a156574654bd801437d694b87"
   }
  },
  "esp_hosted_patches": {}
