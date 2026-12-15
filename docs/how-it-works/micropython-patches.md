@@ -1,7 +1,7 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 106 patches in
+`DEPENDENCIES.lock` pins, plus the 105 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
@@ -10,7 +10,7 @@ it exists, with what it fixed on which board.
 - **Upstream (72).** A fix or build change any MicroPython user could hit,
   with no new names. All but one (0089) apply cleanly to upstream's
   `master`, and each would leave our series if upstream took it.
-- **Here (33).** New names, new behaviour or build plumbing for our own
+- **Here (32).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
   names are listed in [Names stock MicroPython doesn't
   have](../reference/micropython-additions.md).
@@ -45,6 +45,8 @@ different files.
 
 ## Every patch
 
+Patch 0009 moved to the [ESP32-S3 JTAG debug board](../guides/build-a-troubleshooting-image.md#build-for-esp32-s3-usb-serial-jtag).
+
 Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 `feature` (something new to call) or `behaviour` (above).
 
@@ -58,7 +60,6 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0006 | webassembly | A `softReset()` in the JavaScript API | feature | here |
 | 0007 | webassembly | A Python callback that outlives its interpreter does nothing | fix | upstream |
 | 0008 | py | The lexer handles empty input without a stray token | fix | upstream |
-| 0009 | esp32 | An ESP32-S3 octal-PSRAM variant with JTAG and core dumps | config | here |
 | 0011 | esp32 | Ctrl-C over WebREPL breaks a loop that never waits | fix | upstream |
 | 0012 | unix | A variant can set the default GC heap size | build | upstream |
 | 0013 | windows | The REPL reads piped stdin | fix | upstream |

@@ -1231,6 +1231,7 @@ def esp32_product_board(board, variant):
         folder = {
             "LCD_7": "WAVESHARE_ESP32_S3_TOUCH_LCD_7",
             "LCD_4_3": "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+            "SPIRAM_OCT_DEBUG": "ESP32_GENERIC_S3_SPIRAM_OCT_DEBUG",
             "T_EMBED": "LILYGO_T_EMBED_S3",
         }.get(variant)
         if folder:
