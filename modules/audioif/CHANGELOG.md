@@ -125,7 +125,7 @@
   `playing`, `paused`, `deinit`, plus `retarget()`, `.status` and `starved()`).
   Drivers for ESP32 (a pinned FreeRTOS task and the I2S peripheral), unix
   (`pthread`) and Windows (`_beginthreadex`); WebAssembly and any port without
-  threads service the engine on the interpreter thread and need nothing from
+  threads run the engine through `audiopump.service()` and need nothing from
   here.
 - The portable half — the pull loop, the ring, the event queue, the tap and the
   lock as port hooks — lives in

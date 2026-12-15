@@ -10,7 +10,7 @@ the I2S calls, Windows has the endpoint calls, the STM32H7 has the DAC and
 capture calls, and every port has `driver()`. A port with no audio driver has no
 `_audioif` at all.
 
-Use `audiodev.pump.lock_stats` for the engine’s lock counters.
+Use `audiodev.pump.lock_stats` for the engine's lock counters.
 """
 
 from typing import Any
