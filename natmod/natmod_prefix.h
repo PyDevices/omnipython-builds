@@ -15,6 +15,11 @@
 #define MICROPY_NLR_SETJMP (1)
 #endif
 
+#ifdef NATMOD_PATCH_TABLES
+// Rewritten inline functions in MicroPython's headers can use this table.
+extern const void *natmod_objs[];
+#endif
+
 #include <errno.h>
 #include <math.h>
 #include <stdarg.h>
@@ -57,7 +62,6 @@ typedef struct {
 #ifdef NATMOD_PATCH_TABLES
 // A builder that patches static tables at import needs qstrs and constants
 // as numbers and the interpreter's types as symbols it can rewrite.
-extern const void *natmod_objs[];
 // dynruntime.h asks the interpreter for these. They are the same numbers in
 // every build with MicroPython's usual object layout, which is every port with
 // a native module architecture this is built for, and as numbers they can be
