@@ -1,5 +1,4 @@
-# Waveshare ESP32-S3-Touch-LCD-7: the tuning that is this board's alone, on
-# top of every S3's (variants/esp32/sdkconfig.esp32s3).
+# Waveshare ESP32-S3-Touch-LCD-7 memory tuning.
 # Measured 2026-09-25 with an LVGL remote-control UI on the panel and a
 # Spotify Connect speaker streaming into a USB sound card hosted on the
 # native port.
@@ -22,8 +21,6 @@ CONFIG_ESP_WIFI_RX_BA_WIN=8
 CONFIG_LWIP_TCP_WND_DEFAULT=16384
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
 
-# The 1 ms tick and the larger caches come from every S3's settings now. With
-# them, free internal RAM under the remote's UI went 54 -> 23 KB, and a 30 min
-# soak of real use stayed above 17 KB with no allocation failures, Wi-Fi drops
-# or audio stalls. (A 24-byte failure on this board came from every malloc
-# under 8 KB landing in internal RAM; ALWAYSINTERNAL=512 sends those to PSRAM.)
+# With the shared S3 tick and cache settings, a 30-minute soak stayed above
+# 17 KB of free internal RAM with no allocation failures, Wi-Fi drops or
+# audio stalls.

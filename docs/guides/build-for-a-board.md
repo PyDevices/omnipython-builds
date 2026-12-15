@@ -1,7 +1,6 @@
 # Build for a board
 
-Every board here is one of upstream's, with at most a small variant of ours on
-top. Find yours in [the boards table](../reference/boards.md), which gives the
+Find yours in [the boards table](../reference/boards.md), which gives the
 `--port`, `--board`, `--variant` and `--flash` to use, and add `--modules`:
 
 ```bash
@@ -19,6 +18,19 @@ Output lands in `builds/<port>/[<board>/]<variant>/`, beside
 `--variant`, that last directory is `default` on esp32 and rp2, and `standard`
 on the desktop ports. [Flash a board](flash-a-board.md) says where
 `firmware.bin` goes.
+
+## Build stock MicroPython for the LCD-7
+
+Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
+`ports/esp32` directory, pass the LCD-7 board folder to `make`:
+
+```bash
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7
+```
+
+Back up your files before switching from an OmniPython release image.
+Stock MicroPython puts the filesystem at `0x200000`, while the OmniPython
+LCD-7 release puts it at `0x5e0000`.
 
 ## A board that isn't in the table
 

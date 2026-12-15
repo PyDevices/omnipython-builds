@@ -97,6 +97,10 @@ class FirmwareCells(unittest.TestCase):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["mp-s3-lcd43"]))
 
+    def test_lcd7_board_files_build_its_release_cell(self):
+        path = "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/sdkconfig.board"
+        self.assertEqual(self.scope([path]), (True, False, ["mp-s3-lcd7"]))
+
     def test_two_rows_build_two_cells(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
         head = with_cell(head, "cp-twatch", 'flash="16MB"', 'flash="8MB"')
