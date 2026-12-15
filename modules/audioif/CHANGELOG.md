@@ -14,7 +14,7 @@
   stays on the interpreter.
 - **A microphone and a speaker on two clocks.** `_audioif.Input(...,
   ring=ring)` on Windows reads the microphone on its own thread into an
-  `audiopump.Ring`, so an `audiopump.DriftResampler` can play it at the
+  `audiodev.pump.Ring`, so an `audiodev.pump.DriftResampler` can play it at the
   speaker's pace without a dropped or starved block when the two devices
   drift apart. `_audioif.same_clock()` says whether a speaker and a
   microphone are one device, and `_audioif.endpoint()` names an endpoint and

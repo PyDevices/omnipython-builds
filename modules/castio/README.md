@@ -156,8 +156,8 @@ While it runs, you can call `force_idr()`, `set_bitrate(n)` and
 `set_fps(n)`, and read counters from `stats()`. `stop()` ends it.
 
 With `audio=True`, it carries a 48 kHz stereo LPCM track on the video's
-clock. Feed it 10 ms blocks with `feed_audio()`, or give it an audiodsp
-`audiopump.Tap` with `set_tap(tap, rate, channels)` and the task reads the
+clock. Feed it 10 ms blocks with `feed_audio()`, or give it an
+`audiodev.pump.Tap` with `set_tap(tap, rate, channels)` and the task reads the
 pump itself. `set_tap()` needs audioif in the firmware as well as audiodsp, so
 it isn't on CircuitPython. The task keeps the track on the wall clock by dropping or
 inserting one 10 ms block at a time, never by jumping.

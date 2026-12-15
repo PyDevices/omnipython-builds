@@ -203,7 +203,7 @@ def host_stream(
         dev: The device.
         ep: The endpoint address; an IN endpoint fills the ring, an OUT
             endpoint drains it.
-        ring: A `Ring`, or for a capture stream an `audiopump.Ring`. None
+        ring: A `Ring`, or for a capture stream an `audiodev.pump.Ring`. None
             stops the stream.
         packet: The packet size in bytes.
         rate: The sample rate, to pace a PCM OUT stream.
@@ -214,7 +214,7 @@ def host_stream(
 
     Raises:
         TypeError: `ring` is neither kind.
-        ValueError: An `audiopump.Ring` was given for an OUT or video stream.
+        ValueError: An `audiodev.pump.Ring` was given for an OUT or video stream.
         OSError: The interface isn't claimed at its streaming setting, no
             stream is free, or this firmware's host has no isochronous streams.
     """

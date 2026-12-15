@@ -35,7 +35,6 @@ codec played the computer's audio.
 
 import time
 
-import audiopump
 import usb.device
 from audiodev import AudioFormat, pump
 from boarddev import pcm_out
@@ -64,8 +63,8 @@ def _percent(spk):
 
 def main(block_frames=480, blocks=8):
     # 8 blocks of 10 ms: the feedback holds the ring near half, 40 ms.
-    ring = audiopump.Ring(sample_rate=FORMAT.rate, channel_count=FORMAT.channels,
-                          frames=block_frames, capacity=blocks)
+    ring = pump.Ring(sample_rate=FORMAT.rate, channel_count=FORMAT.channels,
+                     frames=block_frames, capacity=blocks)
     spk = SpeakerInterface(sink=ring)
     usb.device.get().init(spk, builtin_driver=True)
 

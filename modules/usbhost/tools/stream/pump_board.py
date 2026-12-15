@@ -3,16 +3,15 @@
 # SPDX-License-Identifier: MIT
 
 # Board half of the sound card through audiodsp's pump: usbdev-device-audio's
-# speaker writes into an audiopump.Ring from the USB interrupt
+# speaker writes into a pump.Ring from the USB interrupt
 # (Ring.from_usb), and audiodsp's pump plays that ring on the board's I2S
 # wire through a BusioDriver. Python only steers the clock feedback.
 import time
 
 import machine
 
-import audiopump
 import usb.device
-from audiodev import AudioFormat
+from audiodev import AudioFormat, pump
 from usbdev.device.audio import SpeakerInterface
 
 ring = None
@@ -21,7 +20,7 @@ spk = None
 
 def start(block_frames=480, blocks=8):
     global ring, spk
-    ring = audiopump.Ring(sample_rate=48000, channel_count=2, frames=block_frames, capacity=blocks)
+    ring = pump.Ring(sample_rate=48000, channel_count=2, frames=block_frames, capacity=blocks)
     spk = SpeakerInterface(sink=ring)
     usb.device.get().init(spk, builtin_driver=True)
     return spk.packet
@@ -29,18 +28,17 @@ def start(block_frames=480, blocks=8):
 
 def _driver(fmt, volume):
     # The pump plays only through a driver on the board's I2S wire.
-    from audiodev import pump
     from boarddev import pcm_out
 
     transport = pcm_out(fmt)
     while transport is not None and getattr(transport, "wire", None) is None:
         transport = getattr(transport, "_inner", None)
-    return pump, pump.BusioDriver(transport.wire, fmt, power=getattr(transport, "audio_power", None),
-                                  volume=volume, transport=transport)
+    return pump.BusioDriver(transport.wire, fmt, power=getattr(transport, "audio_power", None),
+                           volume=volume, transport=transport)
 
 
 def play(seconds, volume=85):
-    pump, driver = _driver(AudioFormat(48000, 2, 16), volume)
+    driver = _driver(AudioFormat(48000, 2, 16), volume)
     if not pump.owner().play(spk, ring, driver=driver, raises=True):
         raise RuntimeError(pump.owner().fault())
     fb_lo = fb_hi = None

@@ -61,7 +61,7 @@ and ESPHome's detection rules in Python.
 [`tflite_wakeword_mic.py`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/tflite/examples/tflite_wakeword_mic.py)
 does the same live from the board's microphone. It reads the microphone with
 `board_peripherals.pcm_in()` and hands each block to the frontend's `feed()`:
-an audiopump `Tap` sees only what the board plays, so it can't carry a
+an `audiodev.pump.Tap` sees only what the board plays, so it can't carry a
 microphone.
 
 ## Models that run

@@ -13,15 +13,15 @@ pump-to-driver boundary, normal I2S API, and firmware integration map.
 
 The portable half — the pull loop, `service()`, the push ring, the event queue,
 the tap, the status words, the fault register, `retarget`/`park` and the
-finaliser guard — is the `audiopump` module in
+finaliser guard — is the audio engine in
 [audiodsp](https://github.com/PyDevices/audiodsp), and ships with it on every
 port. This repository binds to it by defining `audiodsp_port_driver()`.
 
 Ask a firmware whether this half is in it:
 
 ```python
->>> import audiopump
->>> audiopump.driver()
+>>> from audiodev import pump
+>>> pump.driver_name()
 'esp32'          # or 'stm32', 'pthread', 'win32', 'none'
 ```
 
@@ -73,10 +73,8 @@ in silence.
 `audiobusio` directly does not. `audiodev` has a new tail for the same output
 every time a client arrives or leaves, and going through `play()` there is a
 stop, a join and a fresh channel on every kit change and every note a second
-voice starts. It is the pump's own `retarget` with the new object rooted by
-this class — which is the part a caller reaching for `audiopump.retarget()`
-behind its back gets wrong, because the output would still hold the old graph
-and the new one would be unrooted while a thread pulls it.
+voice starts. The output keeps the new graph alive while the pump thread pulls
+from it. Bypassing the output would leave it holding the old graph instead.
 
 Two things `retarget` refuses, each with a `ValueError` naming which:
 a sample that is not signed 16-bit, and a sample at a different rate. The
@@ -321,25 +319,25 @@ receive (the C3, C6) raises `NotImplementedError`.
 
 ## `_audioif` — the module this half publishes
 
-Private by convention, the way `usbhost` ships a C `_usbhost` under a Python
-package; `audiodev` is the public face. It carries the hardware and nothing
-else. The engine's counters — `lock_stats`, `lock_reset`, `fault` — stayed on
-`audiopump`, because they are the engine's. Other C modules reach the output tap
-and the capture ring through `audiopump._api`, the `audiopump_api_t` in
-[`src/audiopump_api.h`](src/audiopump_api.h): castio's `set_tap()` and
-btclassic's `HandsFree.uplink()` look it up with `audiopump_api_find()`
-from the same header, which gives `NULL` in a firmware without audioif, whether
-or not it has `audiopump`.
+Use `audiodev` in your program. The native module supplies the hardware
+operations below. Other C modules reach the output tap and capture ring
+through [the C interface](src/audiopump_api.h). The lookup returns `NULL`
+when the firmware lacks audioif.
+
+For a fixed 48 kHz stereo graph, power the codec first and give the driver
+the board's I2S pins. Here the DMA holds four blocks of 128 frames each.
 
 ```python
-import audiopump, _audioif
+from audiodev import AudioFormat, I2SWire, pump
 
-cushion = _audioif.i2s_start(port, bclk, ws, dout, 48000,
-                             bits=16, channels=2, mclk=13, mclk_fs=256,
+wire = I2SWire(port, sck=bclk, ws=ws, sd=dout, mck=13)
+driver = pump.FixedI2SDriver(wire, AudioFormat(48000, 2, 16),
                              dma_desc=4, dma_frame=128)
-audiopump.spawn(fx.output, 0x7FFFFFFF, status, sink=True)
-...
-audiopump.shutdown()          # closes the channel with the task
+player = pump.owner()
+if not player.play(fx, fx.output, driver=driver, raises=True):
+    raise RuntimeError(player.fault())
+# When you finish playing, release the channel.
+player.stop(fx)
 ```
 
 | call | what it does |
@@ -356,7 +354,7 @@ audiopump.shutdown()          # closes the channel with the task
 | `i2s_dma_bytes()`, `i2s_rx_bytes()` | What the two DMAs actually clocked, from their ISRs. Bytes the DMA sent that the pump never wrote *are* the silence a listener heard, so these are how starvation gets measured at all. |
 | `Input(sample_rate=, channel_count=, frames=, timeout_ms=)` | An audiosample whose `get_buffer` is an I2S read, so a live microphone is a source like any other and `audioeffects.create(name, Input(…), rate)` builds a graph on it. The read blocks, and that is the pacing. `stats()` reports what it has read and what it has missed. |
 | `rt_probe(capture, frames=, lead=, prime=, level=, channels=, timeout_ms=)` | Round-trip latency in frames rather than in host time: it preloads a click into the TX DMA *before* either channel is enabled and captures RX from the same instant. Runs with no pump spawned — two owners of one channel is the failure that sounds like silence. |
-| `driver()` | The same name `audiopump.driver()` returns. |
+| `driver()` | The same name `pump.driver_name()` returns. |
 | `pdm_open(clock, data, rate, edge=0)` | STM32H7 only: records a PDM microphone through DFSDM1 into the capture ring, as signed 16-bit mono, and returns the rate it really runs at. `edge` is the clock edge its data is read on, 0 rising and 1 falling, which follows how the microphone's L/R pin is tied. `rx_read`, `rx_close` and `rx_stats` read and end it. |
 | `adc_open(pin, rate, raw=False)` | STM32H7 only: the same from an ADC1 pin paced by TIM15. `raw=True` gives the ADC's unsigned values with no high-pass or gain. |
 | `rx_gain([db])` | STM32H7 only: the capture's gain in dB, read, or set from -40 to 60. 0 dB puts the input's full scale at int16's; it holds across recordings. |
@@ -388,7 +386,7 @@ WebAssembly is not a gap. That build has no threads (no `-pthread`, no
 "Tried to spawn a new thread, but this is not supported" — which would be the
 same compiles-links-silently-wrong trap in a new place. So this file compiles
 to nothing there, no driver binds, the engine's default hooks take over, and
-`audiopump.driver()` says `'none'`, which is exactly true.
+`pump.driver_name()` says `'none'`, which is exactly true.
 
 Two more things the desktop ports are honest about. On unix there is no audio
 device: the sink is a file, and what plays it is `audiodev`'s own transport.
@@ -425,9 +423,7 @@ before the first block, the cushion against the first periods. `BUFFER_MS` (20)
 is the device buffer asked for, and it is the most a pump that is not paced by
 a microphone can queue ahead. `ENDPOINT_ID` picks a device that is not the
 default, by the ID Windows' `IMMDevice::GetId` returns, such as
-`{0.0.0.00000000}.{786d5d70-...}`. The same path works as
-`audiopump.spawn(..., sink=...)`; pass `pace=False` there, because the speaker
-is the clock.
+`{0.0.0.00000000}.{786d5d70-...}`. The speaker sets the pace.
 
 `Input` takes three keywords on Windows besides the shared ones: `device=` is
 a capture endpoint ID, `buffer_ms=` (100) is the capture buffer, and
@@ -457,14 +453,16 @@ have what the path costs before Windows' own engine and the converters.
 
 The microphone and the speaker are two clocks unless they are one device. A
 pump paced by both drops or starves a block each time they slip. Give the
-`Input` an `audiopump.Ring` and play an `audiopump.DriftResampler` instead:
+`Input` a `pump.Ring` and play a `pump.DriftResampler` instead:
 
 ```python
-ring = audiopump.Ring(sample_rate=48000, channel_count=2, frames=128,
-                      capacity=64)
+from audiodev import pump
+
+ring = pump.Ring(sample_rate=48000, channel_count=2, frames=128,
+                 capacity=64)
 mic = _audioif.Input(sample_rate=48000, channel_count=2, frames=128,
                      device=mic_id, ring=ring)
-drift = audiopump.DriftResampler(ring, target=1024)
+drift = pump.DriftResampler(ring, target=1024)
 fx = audioeffects.create("Overdrive", drift, 48000)
 ```
 
@@ -506,7 +504,7 @@ the C module, which gives you `audiobusio` and `_audioif`. The driver finds the
 engine's headers among the modules your build names, so audiodsp can be checked
 out anywhere; failing that it looks at `../audiodsp`. A build that names audioif
 but can't find audiodsp stops with an error saying so. Tested on the unix port against MicroPython v1.29.0, where
-`audiopump.driver()` answers `'pthread'`.
+`pump.driver_name()` answers `'pthread'`.
 
 The platform driver is unix, Windows, esp32 and the STM32H7 (`audioio.AudioOut`
 on its DAC). Any other port (rp2, say) skips it by design.
@@ -534,7 +532,7 @@ omnipython-builds/build.py --port esp32 --board ESP32_GENERIC_P4 --variant C6_WI
 ```
 
 Without this repository the firmware still builds and still plays: the engine's
-hooks default to one thread and no hardware, `audiopump.driver()` says
+hooks default to one thread and no hardware, `pump.driver_name()` says
 `'none'`, and `audiodev` falls back to `machine.I2S` and says so once.
 
 **[`micropython.cmake`](micropython.cmake) defines `AUDIOIF_DRIVER_ESP32` itself**, and that is not
@@ -543,7 +541,7 @@ the POSIX branch of this file compiles *and links* on esp32 because the IDF's
 newlib has `pthread.h` — so keying off the wrong macro gets you an unpinned
 pump on a default stack with no sink and nothing failing to say so. That cost
 the spike a whole firmware once, and it is most of the reason
-`audiopump.driver()` exists.
+`pump.driver_name()` exists.
 
 ## Adding a port
 
@@ -554,7 +552,7 @@ port. Fill in `thread_start` and the mutex first — those are what turn
 `service()` into a pump that runs by itself — then the sink, then `park_spin`.
 Leave that last one out and you get a pump that free-runs and drops blocks
 when the output ring fills instead of waiting for room; it is the one missing
-hook Python can see, as `audiopump.backpressure()` returning False.
+hook Python can see, as `pump.backpressure()` returning False.
 
 The page for it is the engine's own [`docs/how-it-works/pump-ports.md`](https://github.com/PyDevices/audiodsp/blob/main/docs/how-it-works/pump-ports.md): what each hook must
 guarantee, how the weak-symbol binding works and the static-archive trap it
@@ -570,20 +568,9 @@ esp32 trap happened.
 
 ## Where this fits
 
-This repository was the private `audiopump` driver repo until 2026-09-21. It
-took the name `audioif` when the DSP repository that used to carry it became
-[audiodsp](https://github.com/PyDevices/audiodsp) — so a link to
-`PyDevices/audioif` written before that date was about the DSP nodes, and wants
-`audiodsp` now.
-
-What the split cost: nothing that plays. The Python module `audiopump` kept
-its name and its whole surface and moved to audiodsp; `i2s_start`, `i2s_stop`,
-`i2s_dma_bytes`, `i2s_rx_bytes`, `Input` and `rt_probe` moved from
-`audiopump.*` to `_audioif.*`; `lock_stats`, `lock_reset` and `fault` stayed
-on `audiopump`, because they are the engine's counters and not this half's.
-The lock's three platform branches are gone — it calls hooks now. Every
-digest in the merge's table matched afterwards, on unix, on Windows and on
-WebAssembly.
+[audiodsp](https://github.com/PyDevices/audiodsp) owns the portable pump.
+`_audioif` supplies I2S, capture and platform timing. For the pump's lock
+counters use `pump.lock_stats()`.
 
 ## What it is not
 

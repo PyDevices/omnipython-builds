@@ -9,9 +9,9 @@ audio into 10 ms feature slices, the tflite model turns every few slices into
 a probability, and the detector in this file decides, following ESPHome's
 micro_wake_word: the mean of the last few probabilities must pass the model's
 cutoff, nothing fires in the first second, and after a detection the
-probabilities must fall back below the cutoff before the next. For a
-microphone, give the Frontend an audiopump tap with ``attach()`` instead of
-feeding it the file.
+probabilities must fall back below the cutoff before the next. For live input,
+see ``tflite_wakeword_mic.py``, which feeds microphone samples to the same
+frontend.
 
 Needs: an ESP32-S3 or ESP32-P4 board with firmware built with tflite, ulab
 and audiodsp, a model and its JSON manifest from ESPHome's
