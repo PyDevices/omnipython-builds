@@ -316,6 +316,9 @@
   },
   "0106-micropython-shared-tinyusb-resend-failed-in-stream-packets-and-count-errors.patch": {
    "sha256": "f25b0070b09d1fb58b25716cf82627614bd9dc07feaf34eccc6fcc97e7715f7a"
+  },
+  "0107-micropython-shared-tinyusb-flush-cdc-on-a-deadline.patch": {
+   "sha256": "5333d1c32b347e8631df3a4ef906e1ce14b789a5824cc8b3bcaf799ac4984d9d"
   }
  },
  "tinyusb_patches": {
