@@ -176,8 +176,7 @@ class ModulesMoved(unittest.TestCase):
 
 
 class CpFrozenManifest(unittest.TestCase):
-    """A Python-only module freezes into a CircuitPython build; one that names
-    c_module() goes through USER_C_MODULES instead."""
+    """CircuitPython freezes manifests that use supported directives."""
 
     def check(self, text):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,7 +189,16 @@ class CpFrozenManifest(unittest.TestCase):
         self.assertTrue(self.check('require("x")\n'))
 
     def test_c_module(self):
-        self.assertFalse(self.check("c_module(\"x\")\n"))
+        self.assertFalse(self.check('c_module("x")\n'))
+
+    def test_c_module_with_whitespace(self):
+        self.assertFalse(self.check('c_module  (\n    "x",\n)\n'))
+
+    def test_c_module_in_comment(self):
+        self.assertTrue(self.check('# C registration uses c_module() on MicroPython.\npackage("pkg")\n'))
+
+    def test_c_module_in_string(self):
+        self.assertTrue(self.check('note = "c_module()"\npackage("pkg")\n'))
 
     def test_exec_module_is_not_c_module(self):
         # audioinstruments' and audioeffects' manifests load selection.py this way.
@@ -199,6 +207,36 @@ class CpFrozenManifest(unittest.TestCase):
     def test_shipped_audio_manifests(self):
         for name in ("audioinstruments", "audioeffects"):
             self.assertTrue(build_mp.cp_frozen_manifest_dir(build_mp.MODULES_DIR / name), name)
+
+    def test_generated_manifest_and_omission_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            python, mixed, absent = (root / name for name in ("python", "mixed", "absent"))
+            modules = [python, mixed, absent]
+            for d in modules:
+                d.mkdir()
+            (python / "manifest.py").write_text('# C registration uses c_module() on MicroPython.\npackage("pkg")\n')
+            (mixed / "manifest.py").write_text('c_module(".")\npackage("pkg")\n')
+
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                for _ in range(2):
+                    for d in modules:
+                        build_mp.cp_frozen_manifest_dir(d)
+                self.assertEqual(output.getvalue(), "")
+                with mock.patch.object(build_mp, "cp_frozen_library_dirs", return_value=[]):
+                    generated, _ = build_mp.cp_frozen_manifest(
+                        root / "cp", "unix", None, None, modules, [], root, None,
+                    )
+
+            source = generated.read_text()
+            self.assertIn(f'include("{python.as_posix()}")\n', source)
+            self.assertNotIn(f'include("{mixed.as_posix()}")', source)
+            self.assertNotIn(f'include("{absent.as_posix()}")', source)
+            self.assertEqual(
+                output.getvalue().splitlines(),
+                [f"{mixed / 'manifest.py'}: skipped for CircuitPython freezing because it calls c_module()"],
+            )
 
 
 class CpSupported(unittest.TestCase):
