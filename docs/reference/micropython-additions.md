@@ -19,7 +19,7 @@ whose header describes it in full.
 |---|---|---|
 | `machine.I2S.PDM_RX`, and `ws=` optional in that mode | esp32 | 0028 |
 | `machine.USBDevice.speed()`, `USBDevice.SPEED_FULL`, `USBDevice.SPEED_HIGH` | esp32 | 0031 |
-| `machine.USBDevice.stream()`, `USBDevice.feedback()`, `USBDevice.stream_stats` | esp32 | 0033, 0106 |
+| `machine.USBDevice.stream()`, `USBDevice.feedback()`, `USBDevice.stream_stats` | esp32 | 0033, 0106, 0108 |
 | `machine.USBDevice.Ring`, with `any()`, `readinto()`, `write()` and `stats()` | esp32 | 0033 |
 | `USBDevice.stream(..., frame)` for video frames, fixed or variable size | esp32 | 0034, 0036 |
 | `machine.USBDevice.EP_IN_MAX` | esp32, rp2 | 0059, 0060 |
@@ -30,6 +30,23 @@ whose header describes it in full.
 | `vfs.VfsLfs2(readsize=)` | every port with littlefs v2 | 0096 |
 | The `_timing` module | windows | 0015 |
 | `softReset()` on the JavaScript API object | webassembly | 0006 |
+
+## USB headset microphone
+
+Keep the default one-millisecond microphone interval on the ESP32-P4. At high
+speed, overriding the microphone packet size selects `bInterval` 1. That
+leaves just 125 µs to service the completion interrupt and arm the next
+packet. A late interrupt can leave the computer recording silence even when
+the microphone ring is full.
+
+`USBDevice.stream_stats(ep)` returns `(packets, bytes, drops, errors, skipped)`
+for an active stream. The fifth field counts whole service intervals missed
+between successful isochronous IN transfers on the P4. A host scheduling gap
+can also raise it. The samples may arrive later, so `drops` can stay at zero.
+The hardware frame number wraps every 2.048 seconds, so the counter may
+undercount longer gaps. Other controllers, OUT streams and feedback endpoints
+report zero for `skipped`. Older firmware returns fewer fields. Use
+`stats[:4]` if you only need the original four counters.
 
 ## For C module authors
 

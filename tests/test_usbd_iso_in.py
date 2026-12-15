@@ -420,6 +420,15 @@ MP_HARNESS_C = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+
+// The DWC2 harness below tests the frame arithmetic. Here, inject two
+// skipped slots between the first and second successful completions.
+static uint16_t dcd_edpt_iso_in_gap(uint8_t rhport, uint8_t ep, uint16_t *previous) {
+    uint16_t gap = *previous == UINT16_MAX ? 0 : 2;
+    *previous = 1;
+    return gap;
+}
 
 #include "shared/tinyusb/mp_usbd_runtime.c"
 #include "stream_stats_slice.c"
@@ -630,7 +639,7 @@ static mp_obj_t make_ring(uint32_t size) {
     return mp_usbd_ring_make_new(&mp_usbd_ring_type, 1, 0, &arg);
 }
 
-static bool read_stats(uint8_t ep, size_t *arity, uint32_t *pkts, uint32_t *bytes, uint32_t *drops, uint32_t *errs) {
+static bool read_stats(uint8_t ep, size_t *arity, uint32_t *pkts, uint32_t *bytes, uint32_t *drops, uint32_t *errs, uint32_t *skipped) {
     mp_obj_t res = usb_device_stream_stats(mp_const_none, mp_obj_new_int(ep));
     if (res == mp_const_none) return false;
     const mp_obj_tuple_t *t = (const mp_obj_tuple_t *)MP_OBJ_TO_PTR(res);
@@ -639,6 +648,7 @@ static bool read_stats(uint8_t ep, size_t *arity, uint32_t *pkts, uint32_t *byte
     *bytes = (uint32_t)mp_obj_get_int(t->items[1]);
     *drops = (uint32_t)mp_obj_get_int(t->items[2]);
     *errs = (t->len >= 4) ? (uint32_t)mp_obj_get_int(t->items[3]) : 0;
+    *skipped = (t->len >= 5) ? (uint32_t)mp_obj_get_int(t->items[4]) : 0;
     return true;
 }
 
@@ -680,12 +690,20 @@ static void test_audio_in_resends_failed_packet_and_counts_errors(void) {
     complete_ep(ep, XFER_RESULT_SUCCESS, 4);
 
     size_t arity = 0;
-    uint32_t pkts = 0, bytes = 0, drops = 0, errs = 0;
-    CHECK(read_stats(ep, &arity, &pkts, &bytes, &drops, &errs), "stats present");
-    CHECK(arity == 4, "stream_stats tuple len=%zu, expected 4 (packets, bytes, drops, errors)", arity);
+    uint32_t pkts = 0, bytes = 0, drops = 0, errs = 0, skipped = 0;
+    CHECK(read_stats(ep, &arity, &pkts, &bytes, &drops, &errs, &skipped), "stats present");
+    CHECK(arity == 5, "stream_stats tuple len=%zu, expected 5 (packets, bytes, drops, errors, skipped)", arity);
     CHECK(pkts == 2 && bytes == 8, "packets=%u bytes=%u, expected 2 and 8", pkts, bytes);
     CHECK(drops == 0, "drops=%u, expected 0 (re-sent packets were late, not lost)", drops);
     CHECK(errs == 2, "errors=%u, expected 2", errs);
+    CHECK(skipped == 2, "skipped=%u, expected 2", skipped);
+
+    mp_usbd_stream_attach(&usbd, ep, mp_const_none, 0, 0);
+    mp_usbd_stream_attach(&usbd, ep, ring, 4, 0);
+    complete_ep(ep, XFER_RESULT_SUCCESS, 0); // Previous stream was still busy.
+    complete_ep(ep, XFER_RESULT_SUCCESS, 0);
+    CHECK(read_stats(ep, &arity, &pkts, &bytes, &drops, &errs, &skipped), "restart stats");
+    CHECK(skipped == 0, "a restart must begin with a new reference frame");
 
     mp_usbd_stream_attach(&usbd, ep, mp_const_none, 0, 0);
 }
@@ -802,6 +820,7 @@ TUSB_STUB_FILES = {
     "tusb_config.h": """\
 #ifndef TEST_TUSB_CONFIG_H
 #define TEST_TUSB_CONFIG_H
+#define CONFIG_IDF_TARGET_ESP32P4 1
 #define CFG_TUSB_MCU OPT_MCU_STM32F7
 #define CFG_TUD_ENABLED 1
 #define CFG_TUH_ENABLED 0
@@ -942,6 +961,8 @@ typedef struct {
     uint8_t next_seq;
     uint8_t cur_seq;
     uint8_t buf[64];
+    uint16_t previous;
+    uint32_t skipped;
     uint32_t ok_count;
     uint32_t fail_count;
     uint8_t delivered_seq[256];
@@ -970,6 +991,7 @@ void dcd_event_handler(dcd_event_t const *event, bool in_isr) {
             st->delivered_seq[st->delivered_count] = g_tx_fifo_buf[epnum][0];
         }
         st->delivered_count++;
+        st->skipped += dcd_edpt_iso_in_gap(0, ep_addr, &st->previous);
         st->ok_count++;
         if (st->auto_rearm) {
             arm_ep_seq(epnum, st->next_seq++);
@@ -1018,6 +1040,7 @@ static void sim_open_iso_in(uint8_t epnum, uint16_t mps, uint8_t bInterval) {
     desc.bmAttributes.xfer = TUSB_XFER_ISOCHRONOUS;
     desc.wMaxPacketSize = mps;
     desc.bInterval = bInterval;
+    g_streams[epnum].previous = UINT16_MAX;
     if (!dcd_edpt_open(0, &desc)) {
         fprintf(stderr, "dcd_edpt_open failed for ep %u\n", epnum);
         abort();
@@ -1113,6 +1136,7 @@ static void test_hs_binterval4_late_eopf_before_poll(void) {
         }
     }
 
+    CHECK(g_streams[1].skipped == 0, "seven idle microframes per poll are normal at bInterval=4");
     CHECK(wire_packets == host_polls,
           "bInterval=4 missed %u/%u host polls (fail_count=%u)",
           host_polls - wire_packets, host_polls, g_streams[1].fail_count);
@@ -1194,6 +1218,8 @@ static void test_irq_order_fs_wrap_and_zlp_packet_count(void) {
     CHECK(sim_host_poll_iso_in(2), "stale IISOIXFR ran after XFRC and corrupted uf=3 parity");
     sim_run_irq();
 
+    CHECK(g_streams[2].skipped == 1, "late XFRC left uf=2 unarmed");
+
     // 3b. Full-Speed 11-bit SOFFN wrap-around (0x07FE -> 0x07FF -> 0x0000) with late EOPF and 0-byte ZLP retry.
     sim_reset_bus(false);
     sim_set_uframe(0x07FE, false);
@@ -1213,7 +1239,56 @@ static void test_irq_order_fs_wrap_and_zlp_packet_count(void) {
     CHECK(sim_host_poll_iso_in(1), "Full-Speed wrap 0x07FF->0x0000 failed to align parity for frame 0x0000");
 }
 
+// One-millisecond polls at 8, 16, 24 and 32. A long critical section
+// leaves the IN for 16 enabled from 8, then prevents re-arming for 24.
+static void test_early_target_does_not_count_an_extra_poll(void) {
+    sim_reset_bus(true);
+    sim_open_iso_in(1, 196, 4);
+    g_streams[1].pkt_len = 24;
+    sim_set_uframe(7, true);
+    arm_ep_seq(1, 1);
+    sim_set_uframe(8, true);
+    CHECK(sim_host_poll_iso_in(1), "poll 8");
+    sim_run_irq();
+    arm_ep_seq(1, 2);
+    sim_set_uframe(16, true);
+    CHECK(sim_host_poll_iso_in(1), "poll 16");
+    sim_set_uframe(24, true);
+    CHECK(!sim_host_poll_iso_in(1), "poll 24 should be empty");
+    sim_run_irq();
+    sim_set_uframe(31, true);
+    arm_ep_seq(1, 3);
+    sim_set_uframe(32, true);
+    CHECK(sim_host_poll_iso_in(1), "poll 32");
+    sim_run_irq();
+    CHECK(g_streams[1].skipped == 1, "count only poll 24, got %u", g_streams[1].skipped);
+}
+
+static void test_skipped_intervals_across_wrap(void) {
+    for (int hs = 0; hs <= 1; hs++) {
+        for (int cadence = 1; cadence <= (hs ? 8 : 1); cadence *= 8) {
+            sim_reset_bus(hs);
+            sim_open_iso_in(1, 64, cadence == 8 ? 4 : 1);
+            g_streams[1].pkt_len = 24;
+            // Deliver consecutive polls straddling SOFFN wrap. Then leave
+            // two complete service intervals unarmed before the next IN.
+            const int frames[] = {-cadence, 0, 3 * cadence};
+            for (unsigned i = 0; i < 3; i++) {
+                sim_set_uframe(frames[i] - 1, hs);
+                arm_ep_seq(1, i);
+                sim_set_uframe(frames[i], hs);
+                CHECK(sim_host_poll_iso_in(1), "poll %u, interval %d", i, cadence);
+                sim_run_irq();
+                CHECK(g_streams[1].skipped == (i == 2 ? 2 : 0),
+                      "poll %u, interval %d, skipped %u", i, cadence, g_streams[1].skipped);
+            }
+        }
+    }
+}
+
 int main(void) {
+    test_early_target_does_not_count_an_extra_poll();
+    test_skipped_intervals_across_wrap();
     test_hs_binterval4_late_eopf_before_poll();
     test_headset_feedback_late_eopf_does_not_corrupt_binterval1_mic();
     test_irq_order_fs_wrap_and_zlp_packet_count();

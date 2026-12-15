@@ -316,6 +316,9 @@
   },
   "0107-micropython-shared-tinyusb-flush-cdc-on-a-deadline.patch": {
    "sha256": "093d690aa0d5801d4321b5e97caca9d06c88f2684b1263a1bc3c186ab55e03fb"
+  },
+  "0108-micropython-shared-tinyusb-count-skipped-iso-in-intervals.patch": {
+   "sha256": "6e3552ef9930af371217659af7de8dec428f18be7ba8a952f45e17a2afa599b1"
   }
  },
  "tinyusb_patches": {
@@ -333,6 +336,9 @@
   },
   "0005-dcd_dwc2-keep-isochronous-in-parity-across-late-eopf-interrupts.patch": {
    "sha256": "0f3da62116ae08c754c3c57b1ff3353fdac0e82a156574654bd801437d694b87"
+  },
+  "0006-dcd_dwc2-measure-skipped-iso-in-intervals.patch": {
+   "sha256": "d4de74d130332744c146f1a06ea7cf2bd3dc4a11cf7a37330656d6793313679d"
   }
  },
  "esp_hosted_patches": {}
