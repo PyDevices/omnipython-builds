@@ -110,8 +110,6 @@ typedef struct _audioi2sin_i2sin_obj_t {
     size_t source_len;
 } audioi2sin_i2sin_obj_t;
 
-extern const mp_obj_type_t audioi2sin_i2sin_type;
-
 static void audioi2sin_check(audioi2sin_i2sin_obj_t *self) {
     if (self->deinited) {
         mp_raise_ValueError(MP_ERROR_TEXT(
@@ -333,7 +331,7 @@ static mp_obj_t audioi2sin_i2sin_make_new(const mp_obj_type_t *type,
     }
 
     audioi2sin_i2sin_obj_t *self = mp_obj_malloc_with_finaliser(
-        audioi2sin_i2sin_obj_t, &audioi2sin_i2sin_type);
+        audioi2sin_i2sin_obj_t, type);
     memset((char *)self + sizeof(mp_obj_base_t), 0,
         sizeof(*self) - sizeof(mp_obj_base_t));
     self->mono = mono;
@@ -747,6 +745,16 @@ static MP_DEFINE_CONST_DICT(audioi2sin_i2sin_locals,
 
 MP_DEFINE_CONST_OBJ_TYPE(
     audioi2sin_i2sin_type,
+    MP_QSTR_I2SIn,
+    MP_TYPE_FLAG_NONE,
+    make_new, audioi2sin_i2sin_make_new,
+    attr, cp_compat_attr,
+    locals_dict, &audioi2sin_i2sin_locals,
+    protocol, &audioi2sin_i2sin_proto
+    );
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    audioif_i2sin_type,
     MP_QSTR_I2SIn,
     MP_TYPE_FLAG_NONE,
     make_new, audioi2sin_i2sin_make_new,

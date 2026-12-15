@@ -57,17 +57,24 @@ clocking zeros rather than disabling the channel, and `left_justified` and
 `external_clock` raise `NotImplementedError` rather than half-shifting a bus
 in silence.
 
-### The seven keywords and methods that are ours
+### Extra controls on `audioutility.I2SOut`
+
+Use `audioutility.I2SOut` for the options below. It shares the bus and pump
+with `audiobusio.I2SOut`, so close one before opening the other.
 
 | | what it is for |
 |---|---|
 | `port=` | Which I2S peripheral. CircuitPython picks one itself and so do we by default, but a board can have its codec on one port and its microphone on another, and the LilyGO T-Embed S3 does. |
 | `sample_rate=` | The rate the bus is opened at, before anything plays. The first `play()` retunes it to whatever the sample asks for. |
-| `main_clock_fs=` | Bit clocks of MCLK per frame. 256 is what every board in this workspace straps and what CircuitPython's espressif port hard-codes, so it is the default — but a codec wanting 384 has nowhere else to say so, and `audiodev`'s `I2SWire` has carried the number since before this class existed. Dropping it silently is a half-shifted clock that sounds like a bad cable. |
+| `main_clock_fs=` | Bit clocks of MCLK per frame. The default is 256. Set 384 for a codec that needs it. |
 | `sink=` | Desktop only: the file the blocks are written to, which is what makes the whole lifecycle testable with no board. |
 | `data_in=` | The microphone's data pin, on a board whose microphone shares this output's clocks. The channel opens as a TX/RX pair so `_audioif.rx_open()` can record while this plays (see below). The channel then stays stereo, so a mono sample is copied to both slots on the pump's thread, and while a recorder is open a sample at another rate is refused rather than retuning the bus under the recording. |
 | `retarget(sample, loop=…)` | Swap the tail **without a gap** — no `stop()`, no join, no channel close and re-open between two blocks a listener is in the middle of. |
 | `.status` | The pump's status `bytearray`, which is the only way a caller that spawned through `play()` can reach the two words that say why the pump stopped. |
+
+`pump_frame_bytes` gives the number of bytes per frame after conversion.
+Read `starved()` for bytes of silence caused by underruns and `sink_timeouts()`
+for blocks the sink refused.
 
 `retarget` is here because a policy layer needs it and a program calling
 `audiobusio` directly does not. `audiodev` has a new tail for the same output
@@ -123,12 +130,13 @@ out.play(sample, loop=True)
 
 PA5 and PA4 are the GIGA's DAC1 (A13) and DAC0 (A12), its jack's left and
 right. Each channel plays on the pin you name for it. The DAC
-plays 12 bits, so each 16-bit sample loses its low four. Everything after the
-constructor is `I2SOut`'s: `play`, `stop`, `pause`, `resume`, `retarget`,
-`playing`, `starved()` and `status`. It plays a `RawSample` or a `WaveFile`,
-and `while out.playing: pass` waits for either. `quiescent_value` takes
-only CircuitPython's default, 0x8000, which is where the DAC rests, and
-`sample_rate=` (ours) is the rate it opens at before the first `play()`.
+plays 12 bits, so each 16-bit sample loses its low four. It plays a `RawSample` or a
+`WaveFile`, and `while out.playing: pass` waits for either. The DAC rests at
+0x8000, the only supported `quiescent_value`.
+
+Use `audioutility.AudioOut` for the same pump controls and counters as
+`audioutility.I2SOut`. Set `sample_rate=` for the initial rate before the
+first `play()`, and `buffer_ms=` for the ring size.
 
 The port has no threads, so the pump runs in the engine's service mode: a soft
 timer looks at the DMA every 4 ms and, whenever a block's worth of its ring has
@@ -191,7 +199,7 @@ its own, as CircuitPython does. Beside an `audiobusio.I2SOut` on other pins, a
 receive-only channel next to it: on the T-Embed the amplifier is on one port
 and the microphone on another, and either can open first, play or record, and
 close without disturbing the other. On a board whose codec and microphone
-share one port's clocks, open the output first with `data_in=` and the
+share one port's clocks, open `audioutility.I2SOut` first with `data_in=` and the
 recorder joins its channel at its rate; an output asked for after a
 receive-only recorder on the same clocks is refused, because that channel has
 no transmit half to give it.
@@ -208,14 +216,14 @@ second, `record()` returns the short count instead of blocking forever.
 port. A second `I2SIn` raises CircuitPython's `"Peripheral in use"`: there is
 one capture ring.
 
-Three keywords are ours: `port=` picks the I2S peripheral, `main_clock_fs=`
+On `audioutility.I2SIn`, `port=` picks the I2S peripheral, `main_clock_fs=`
 sets MCLK in bit clocks per frame (256 by default), and `source=`, on a
 desktop build, is a buffer of two-slot wire frames that `record()` reads in a
 loop. With no `source=` a desktop records silence, paced at the sample rate.
 
 **One microphone of two.** A codec with two microphones on one wire, like the
 ES7210 with MIC1 on the left slot and MIC2 on the right, needs a choice the
-hardware doesn't make. `take=` makes it, as `_audioif.rx_open` does: 0 keeps
+hardware doesn't make. On `audioutility.I2SIn`, `take=` makes it, as `_audioif.rx_open` does: 0 keeps
 the left slot, 1 the right, 2 their average, and 3 both, which needs
 `mono=False`. Without it you get CircuitPython's choice, the left slot when
 mono and both when not.
@@ -311,7 +319,7 @@ the filter's own DC offset is left in. `record()` returns the number of
 samples. A recording runs through the same quarter-second ring as `I2SIn`,
 so a pause between two calls loses nothing.
 
-Only I2S0 has the filter, so an output on `I2SOut` that plays beside the
+Only I2S0 has the filter, so an output on `audioutility.I2SOut` that plays beside the
 microphone has to use `port=1`. While a `PDMIn` is open, a second one raises
 `RuntimeError("Peripheral in use")`; `deinit()` (or leaving the `with`) stops
 the clock and returns both pins to plain GPIO. A chip without PDM
@@ -346,7 +354,7 @@ player.stop(fx)
 | `i2s_start(…, din=PIN)` | Opens the RX half of the **same** channel pair, so one clock tree drives capture and playback and the two DMAs cannot drift. |
 | `i2s_start(…, din=, in_port=, in_bclk=, in_ws=, in_mclk=)` | Opens RX on a **different** peripheral, for a board whose microphone is not on the speaker's port. See the warning below. |
 | `i2s_stop()` | Closes both channels, a recording included. |
-| `rx_open(port, bclk, ws, dout, din, rate, mclk=, mclk_fs=, ring=, take=)` | Records from the RX half while an output plays on the same port. Opens the channel pair if nothing has (TX then clocks zeros until an output joins), or joins the one `I2SOut(..., data_in=)` opened; `dout=-1` opens a receive-only channel instead, the one `audioi2sin.I2SIn` uses; the output and the recorder each hold the channel and it closes when the last lets go. The RX interrupt copies every DMA block into a ring of `ring` bytes, taking the left slot, the right, their average or both (`take` 0, 1, 2, 3). A recorder at another rate than the open channel is refused by name. |
+| `rx_open(port, bclk, ws, dout, din, rate, mclk=, mclk_fs=, ring=, take=)` | Records from the RX half while an output plays on the same port. Opens the channel pair if nothing has (TX then clocks zeros until an output joins), or joins the one `audioutility.I2SOut(..., data_in=)` opened; `dout=-1` opens a receive-only channel instead, the one `audioi2sin.I2SIn` uses; the output and the recorder each hold the channel and it closes when the last lets go. The RX interrupt copies every DMA block into a ring of `ring` bytes, taking the left slot, the right, their average or both (`take` 0, 1, 2, 3). A recorder at another rate than the open channel is refused by name. |
 | `rx_read(buf)` | Copies whole frames from that ring into `buf` and returns the bytes copied, 0 when nothing is waiting. Never blocks. |
 | `rx_close()` | Stops recording. The channel closes only if no output holds it. |
 | `rx_stats()` | `(frames captured, frames dropped, bytes waiting)`. Dropped frames are a reader that fell further behind than `ring`. |
@@ -401,11 +409,11 @@ no Python between them, so a live input through an effect to the output runs
 entirely on the pump's thread:
 
 ```python
-import _audioif, audiobusio, audioeffects
+import _audioif, audioutility, audioeffects
 
 mic = _audioif.Input(sample_rate=48000, channel_count=2, frames=128)
 fx = audioeffects.create("Overdrive", mic, 48000)
-out = audiobusio.I2SOut(0, 1, 2, sample_rate=48000, sink="wasapi")
+out = audioutility.I2SOut(0, 1, 2, sample_rate=48000, sink="wasapi")
 out.play(fx.output)
 ```
 
@@ -417,7 +425,7 @@ rather than a file:
 
     wasapi[:RATE[:CHANNELS[:PRIME_MS[:BUFFER_MS]]]][@ENDPOINT_ID]
 
-`audiobusio.I2SOut` fills in its own rate, so `"wasapi"` alone is the default
+`audioutility.I2SOut` fills in its own rate, so `"wasapi"` alone is the default
 speaker at the output's rate. `PRIME_MS` (10 by default) is silence queued
 before the first block, the cushion against the first periods. `BUFFER_MS` (20)
 is the device buffer asked for, and it is the most a pump that is not paced by

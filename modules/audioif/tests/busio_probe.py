@@ -7,7 +7,7 @@
 Everything here is a CircuitPython behaviour taken off
 `shared-bindings/audiobusio/I2SOut.c` and
 `ports/espressif/common-hal/audiobusio/__init__.c`, asked of this firmware's
-`audiobusio`. On a desktop the bus is the driver's file sink, paced off the
+`audiobusio` and the file sink on `audioutility.I2SOut`. Both use the
 wall clock, so `playing`, `pause`, `resume` and the end of a sample mean the
 same thing here as they do on a board.
 
@@ -40,6 +40,7 @@ import sys
 import time
 
 import audiobusio
+import audioutility
 import audiocore
 import audiomixer
 import audiopump
@@ -133,13 +134,15 @@ def leg_construct():
     out = audiobusio.I2SOut(1, 0, 9)
     check("construct: takes three pins", True)
     try:
-        audiobusio.I2SOut(4, 5, 6)
+        audioutility.I2SOut(4, 5, 6)
         check("construct: a second one is refused", False, "it was allowed")
     except RuntimeError as exc:
         check("construct: a second one is refused", "in use" in str(exc),
               repr(str(exc)))
     out.deinit()
-    second = audiobusio.I2SOut(4, 5, 6)
+    second = audioutility.I2SOut(4, 5, 6)
+    check("construct: distinct utility output", type(second) is audioutility.I2SOut
+          and type(second) is not type(out))
     check("construct: allowed again after deinit", True)
     second.deinit()
 
@@ -173,7 +176,7 @@ def leg_construct():
 
 def leg_play():
     path = sink("play")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     sample = raw(220)
     out.play(sample, loop=True)
     check("play: playing goes True", out.playing is True)
@@ -203,7 +206,7 @@ def leg_play():
 
 def leg_loop():
     path = sink("loop")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     out.play(raw(220), loop=True)
     time.sleep(0.4)
     looped = size(path)
@@ -211,7 +214,7 @@ def leg_loop():
     out.deinit()
 
     path2 = sink("once")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path2)
+    out = audioutility.I2SOut(1, 0, 9, sink=path2)
     once = raw(220)
     out.play(once, loop=False)
     deadline = time.time() + 2.0
@@ -232,7 +235,7 @@ def leg_loop():
 
 def leg_pause():
     path = sink("pause")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     out.play(raw(220), loop=True)
     time.sleep(0.2)
     out.pause()
@@ -263,7 +266,7 @@ def leg_pause():
 
 def leg_graphs():
     path = sink("mixer")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     mixer = audiomixer.Mixer(voice_count=2, sample_rate=RATE, channel_count=2,
                              bits_per_sample=16, samples_signed=True,
                              buffer_size=2048)
@@ -282,7 +285,7 @@ def leg_graphs():
         check("synthio.Synthesizer: plays", False, "no synthio in this build")
         return
     path = sink("synth")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     synth = synthio.Synthesizer(sample_rate=RATE, channel_count=2)
     out.play(synth)
     synth.press((60, 64, 67))
@@ -299,7 +302,7 @@ def leg_graphs():
 def leg_wav():
     src = wav("%s/busio_tone.wav" % DIR, seconds=0.4)
     path = sink("wav")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     f = open(src, "rb")
     w = audiocore.WaveFile(f)
     out.play(w)
@@ -319,7 +322,7 @@ def leg_wav():
 
     # ...and looped, which is the other half of what the output does.
     path = sink("wavloop")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     f = open(src, "rb")
     out.play(audiocore.WaveFile(f), loop=True)
     time.sleep(1.0)
@@ -335,7 +338,7 @@ def leg_wav():
 
 def leg_storm():
     path = sink("storm")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     sample = raw(220)
     bad = 0
     for i in range(50):
@@ -368,7 +371,7 @@ def leg_ours():
     channel between two blocks a listener is in the middle of.
     """
     path = sink("ours")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path, main_clock_fs=384)
+    out = audioutility.I2SOut(1, 0, 9, sink=path, main_clock_fs=384)
     check("ours: main_clock_fs is taken", True, "constructed")
 
     check("ours: status is the pump's block",
@@ -417,7 +420,7 @@ def frame_bytes(out, sample):
 def leg_frame():
     """`pump_frame_bytes`: what one frame takes in the pump's byte count."""
     path = sink("frame")
-    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    out = audioutility.I2SOut(1, 0, 9, sink=path)
     check("frame: 0 before anything plays", out.pump_frame_bytes == 0,
           "%d" % out.pump_frame_bytes)
 
@@ -444,7 +447,7 @@ def leg_frame():
     out.deinit()
 
     # A microphone on the same port keeps the channel stereo.
-    out = audiobusio.I2SOut(1, 0, 9, sink=path, data_in=10)
+    out = audioutility.I2SOut(1, 0, 9, sink=path, data_in=10)
     sample = raw(220, channels=1)
     out.play(sample, loop=True)
     got = frame_bytes(out, sample)
