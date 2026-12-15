@@ -54,11 +54,13 @@ INERT = (
     "scripts/exercise_build.sh", "tests/**", ".gitignore", ".github/dependabot.yml",
 )
 
+BUILD_ENTRY_POINTS = ("build.py", "build_mp.py")
+
 # What the three CircuitPython jobs can read. They build CircuitPython, so
 # MicroPython's, TinyUSB's and esp_hosted's patches reach none of them, and no job
 # builds a module's examples or docs. DEPENDENCIES.lock is one file, so a move
 # of any pin in it, MicroPython's too, reaches all three.
-CP_COMMON = ("build_mp.py", "DEPENDENCIES.lock", "scripts/pins.py", "patches/circuitpython/**",
+CP_COMMON = BUILD_ENTRY_POINTS + ("DEPENDENCIES.lock", "scripts/pins.py", "patches/circuitpython/**",
              "modules/library.py", "modules/manifest.py", "scripts/ci_scope.py")
 CP_NOT_BUILT = ("patches/micropython/**", "patches/micropython-lib/**", "patches/tinyusb/**",
                 "patches/esp_hosted/**", "patches/esp-idf/**", "patches/esp-idf6/**", "patches/apply_patches.py", "modules/*/examples/**", "modules/*/docs/**")
@@ -98,12 +100,11 @@ FIRMWARE = "scripts/release_firmware.py"
 FIRMWARE_WORKFLOW = ".github/workflows/release-firmware.yml"
 # The pins every build fetches, and their reader: a change to one can break any board.
 FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
-# build_mp.py builds every board, and the btclassic, h264enc and circuitpython
+# The build command reaches every board, and the btclassic, h264enc and circuitpython
 # workflows already build esp32, rp2 and CircuitPython boards through it on a
 # change. Build the GIGA and Pico Plus 2 W here to check their specific flash
 # layouts.
-BUILD_MP = "build_mp.py"
-BUILD_MP_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
+BUILD_ENTRY_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
 
 
 def cells_of(source):
@@ -126,12 +127,12 @@ def firmware_scope(files, show_base, show_head):
     The workflow, or anything in release_firmware.py besides CELLS, builds the
     whole set. A change to CELLS builds the cells whose row changed, and the
     whole set when a cell is added or removed. A pin in DEPENDENCIES.lock
-    builds the whole set too, and build_mp.py the cells nothing else
-    builds through it. Everything else the workflow watches is read by the unit
-    tests its gate job runs and by no build."""
+    builds the whole set too. A change to either build entry point checks the
+    cells the other workflows miss. The unit tests in the gate job read the
+    rest of the files the workflow watches."""
     if FIRMWARE_WORKFLOW in files or any(p in files for p in FIRMWARE_PINS):
         return True, True, []
-    changed = set(BUILD_MP_CELLS) if BUILD_MP in files else set()
+    changed = set(BUILD_ENTRY_CELLS) if any(p in files for p in BUILD_ENTRY_POINTS) else set()
     if "scripts/rp2_uf2.py" in files:
         changed.add("mp-pico-plus2-w")
     if FIRMWARE in files:

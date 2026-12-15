@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'modules/usbhost/**'
+      - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -18,6 +19,7 @@ on:
   pull_request:
     paths:
       - 'modules/usbhost/**'
+      - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'

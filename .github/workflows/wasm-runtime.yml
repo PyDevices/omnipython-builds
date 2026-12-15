@@ -17,6 +17,7 @@ on:
     branches: [main]
     paths:
       - 'DEPENDENCIES.lock'
+      - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'modules/**'
