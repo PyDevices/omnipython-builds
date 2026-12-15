@@ -26,9 +26,6 @@
   "0008-micropython-webassembly-fix-empty-single-input-lexer-eof-primer.patch": {
    "sha256": "60fd92772c5f83b1e9ad20ca27722d4ca8d580e688027a964cc7b798db0b9ad4"
   },
-  "0009-micropython-esp32s3-add-SPIRAM_OCT_DEBUG-variant.patch": {
-   "sha256": "4765393d799fff2ed8822769d6af31cc5e39773f04062a2fa7d9a32fa20dbe03"
-  },
   "0011-micropython-esp32-webrepl-ctrl-c-in-tight-loops.patch": {
    "sha256": "c3d6a1e8374f07e7d68eca25ce7aa4ca9146c428f56b50cceee27a963a680f08"
   },

@@ -1587,6 +1587,63 @@ class Esp32S3ProductBoards(unittest.TestCase):
                 self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"', hook.read_text())
 
 
+class Esp32S3DebugBoard(unittest.TestCase):
+    BOARD = "ESP32_GENERIC_S3"
+    VARIANT = "SPIRAM_OCT_DEBUG"
+    PRODUCT = REPO / "boards" / "micropython" / "esp32" / "ESP32_GENERIC_S3_SPIRAM_OCT_DEBUG"
+
+    def test_legacy_variant_wraps_stock_debug_settings_and_keeps_the_s3_table(self):
+        board, variant = self.BOARD, self.VARIANT
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_mp, "MP", Path(tmp) / "stock"):
+            self.assertIn(variant, build_mp.variants("esp32", board))
+            self.assertEqual(build_mp.esp32_product_board(board, variant), self.PRODUCT)
+            self.assertIsNone(build_mp.esp32_product_board(board, "SPIRAM_OCT"))
+            self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
+                             build_mp.MODULES_DIR / "manifest.py")
+            table = build_mp.esp32_table("esp32s3", board, variant)
+            self.assertEqual(table, build_mp.VARIANTS_DIR / "esp32" / "partitions.esp32s3.csv")
+            for coredump in (False, True):
+                with self.subTest(coredump=coredump):
+                    fragment, _ = build_mp.esp32_fragment("esp32s3", [], board, variant, None, table, coredump)
+                    self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
+                    self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE", fragment)
+                    self.assertEqual("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y" in fragment, coredump)
+                    sdkconfig = Path(tmp) / "sdkconfig.pydevices"
+                    sdkconfig.write_text(fragment)
+                    gen = Path(tmp) / board
+                    build_mp.esp32_board_dir(gen, self.PRODUCT, board, variant, sdkconfig, [])
+                    self.assertIn(f"include({self.PRODUCT / 'mpconfigboard.cmake'})",
+                                  (gen / "mpconfigboard.cmake").read_text())
+                    variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
+                    hook = build_mp.board_variant_dir("esp32", board, variant) / "mpconfigvariant.cmake"
+                    self.assertLess(variant_cmake.index(f"include({hook})"), variant_cmake.index(str(sdkconfig)))
+                    self.assertIn('include(${MICROPY_BOARD_DIR}/mpconfigvariant.cmake)', hook.read_text())
+                    self.assertEqual((gen / "mpconfigvariant.cmake").resolve(),
+                                     self.PRODUCT / "mpconfigvariant.cmake")
+
+    def test_stock_board_selects_a_partition_for_its_flash_coredump(self):
+        product = self.PRODUCT
+        self.assertEqual(build_mp.esp32_chip(product), "esp32s3")
+        cmake = (product / "mpconfigboard.cmake").read_text()
+        self.assertIn("if(NOT MICROPY_BOARD_VARIANT)", cmake)
+        self.assertIn("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", cmake)
+        self.assertIn("${CMAKE_CURRENT_LIST_DIR}/partitions.csv", cmake)
+        variant = (product / "mpconfigvariant.cmake").read_text()
+        for setting in ("sdkconfig.240mhz", "sdkconfig.spiram_oct", "sdkconfig.jtag_coredump",
+                        "MICROPY_HW_ENABLE_USBDEV=0"):
+            self.assertIn(setting, variant)
+        header = (product / "mpconfigboard.h").read_text()
+        self.assertIn('"Generic ESP32S3 module with Octal-SPIRAM (JTAG debug)"', header)
+        self.assertIn("#define MICROPY_HW_ENABLE_UART_REPL (1)", header)
+        for setting in ("ENABLE_TO_FLASH", "DATA_FORMAT_ELF", "CHECKSUM_CRC32"):
+            self.assertIn(f"CONFIG_ESP_COREDUMP_{setting}=y", (product / "sdkconfig.jtag_coredump").read_text())
+        table = product / "partitions.csv"
+        self.assertEqual(build_mp.esp32_table_rows(table), build_mp.esp32_table_rows(
+            build_mp.esp32_table("esp32s3", self.BOARD, self.VARIANT)))
+        self.assertIn(["coredump", "data", "coredump", "0x200000", "0x10000", ""],
+                      build_mp.esp32_table_rows(table))
+
+
 class Esp32ReleaseRomfs(unittest.TestCase):
     """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
 
