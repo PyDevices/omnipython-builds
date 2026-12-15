@@ -1,7 +1,6 @@
-# Upstream's octal-PSRAM variant, with the audio graph's kernels in IRAM. This
-# board's own settings are the sdkconfig beside this file, which build_mp.py
-# appends last.
-include(${MICROPY_BOARD_DIR}/mpconfigvariant_SPIRAM_OCT.cmake)
+list(APPEND MICROPY_DEF_BOARD
+    MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"
+)
 
 # The audio graph's per-block kernels in IRAM. The RGB panel's scanout keeps
 # the flash and PSRAM bus busy, and kernels fetched from flash stall on it:

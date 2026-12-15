@@ -105,6 +105,7 @@ FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
 # change. Build the GIGA and Pico Plus 2 W here to check their specific flash
 # layouts.
 BUILD_ENTRY_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
+LCD_7_BOARD = "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/"
 
 
 def cells_of(source):
@@ -128,11 +129,14 @@ def firmware_scope(files, show_base, show_head):
     whole set. A change to CELLS builds the cells whose row changed, and the
     whole set when a cell is added or removed. A pin in DEPENDENCIES.lock
     builds the whole set too. A change to either build entry point checks the
-    cells the other workflows miss. The unit tests in the gate job read the
-    rest of the files the workflow watches."""
+    cells the other workflows miss. A change under the LCD-7 board directory
+    builds the LCD-7 cell. The unit tests in the gate job read the rest of the
+    files the workflow watches."""
     if FIRMWARE_WORKFLOW in files or any(p in files for p in FIRMWARE_PINS):
         return True, True, []
     changed = set(BUILD_ENTRY_CELLS) if any(p in files for p in BUILD_ENTRY_POINTS) else set()
+    if any(p.startswith(LCD_7_BOARD) for p in files):
+        changed.add("mp-s3-lcd7")
     if "scripts/rp2_uf2.py" in files:
         changed.add("mp-pico-plus2-w")
     if FIRMWARE in files:

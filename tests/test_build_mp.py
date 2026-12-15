@@ -1453,6 +1453,48 @@ class Esp32KeepFs(unittest.TestCase):
             self.keep(0x7F0000)   # no room left for the app
 
 
+class Esp32Lcd7Board(unittest.TestCase):
+    """The LCD_7 release and legacy CLI build from the stock board folder."""
+
+    def test_legacy_variant_wraps_the_product_board(self):
+        c = rf.cell("mp-s3-lcd7")
+        board, variant = c["board"], c["variant"]
+        product = build_mp.esp32_product_board(board, variant)
+        self.assertEqual(build_mp.esp32_chip(product), "esp32s3")
+        self.assertIn(variant, build_mp.variants("esp32", board))
+        self.assertIsNone(build_mp.esp32_product_board(board, "LCD_4_3"))
+        self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
+                         build_mp.MODULES_DIR / "manifest.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            module = build / "module"
+            component = module / "components" / "lcd"
+            component.mkdir(parents=True)
+            (component / "CMakeLists.txt").touch()
+            (module / "sdkconfig").write_text("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=40\n")
+            table = build_mp.esp32_table(c["chip"], board, variant)
+            fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, c["flash"], table)
+            self.assertEqual(sources[-2:], [module / "sdkconfig", product / "sdkconfig.board"])
+            self.assertLess(fragment.index("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=40"),
+                            fragment.index("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=24"))
+            self.assertIn('CONFIG_ESPTOOLPY_FLASHSIZE="8MB"', fragment)
+            self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
+            sdkconfig = build / "sdkconfig.pydevices"
+            sdkconfig.write_text(fragment)
+            gen = build / board
+            build_mp.esp32_board_dir(gen, product, board, variant, sdkconfig, [module], romfs=True)
+            cmake = (gen / "mpconfigboard.cmake").read_text()
+            self.assertIn(str(product / "mpconfigboard.cmake"), cmake)
+            self.assertIn(f"EXTRA_COMPONENT_DIRS {component}", cmake)
+            self.assertIn(str(product / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
+            hook = build_mp.board_variant_dir("esp32", board, variant) / "mpconfigvariant.cmake"
+            variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
+            self.assertIn(f"include({hook})", variant_cmake)
+            self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
+            self.assertIn("set(AUDIODSP_GRAPH_IRAM 1)", hook.read_text())
+            self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"', hook.read_text())
+
+
 class Esp32ReleaseRomfs(unittest.TestCase):
     """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
 

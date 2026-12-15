@@ -57,6 +57,7 @@ on:
       - 'scripts/ci_scope.py'
       - 'build.py'
       - 'build_mp.py'
+      - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/**'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'tests/test_release_firmware.py'

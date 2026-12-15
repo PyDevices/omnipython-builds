@@ -2,8 +2,8 @@
 
 ## Boards we build for
 
-Every board here is one of upstream's, with at most a small variant of ours on
-top. Add `--modules` to any of these:
+Use these board and variant arguments with `build.py`. Add `--modules` to
+choose which modules to build:
 
 | Board | Command |
 |---|---|
@@ -15,7 +15,7 @@ top. Add `--modules` to any of these:
 | Another ESP32-P4 board, chip revision 3 or later, with an ESP32-C6 for Wi-Fi | `--port esp32 --board ESP32_GENERIC_P4 --variant C6_WIFI --flash 16MB` |
 | Waveshare ESP32-S31-Touch-LCD-4.3C | `--port esp32 --board ESP32_GENERIC_S31 --variant LCD_4_3C --flash 16MB`; [built on ESP-IDF 6.1](#the-esp32-s31), with no USB device yet |
 | Waveshare ESP32-S31-Zero | `--port esp32 --board ESP32_GENERIC_S31 --variant ZERO --flash 32MB`; [built on ESP-IDF 6.1](#the-esp32-s31), REPL on its USB-C through the chip's USB Serial/JTAG |
-| Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB` |
+| Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-lcd-7) |
 | Waveshare ESP32-S3-Touch-LCD-4.3 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_4_3 --flash 8MB` |
 | LilyGO T-Embed S3 | `--port esp32 --board ESP32_GENERIC_S3 --variant T_EMBED --flash 16MB` |
 | Ai-Thinker ESP32-Audio-Kit (ESP32-A1S), CPU at 240 MHz, flash and PSRAM at 80 MHz | `--port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB` (write the merged image) |
