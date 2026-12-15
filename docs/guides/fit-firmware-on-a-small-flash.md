@@ -11,6 +11,11 @@ filesystem and share the previous app slot between the app and the
 Build with the same board, variant and `--flash` as the release to use that
 layout. The build stops if the app and ROMFS outgrow their space.
 
+The Pimoroni Pico Plus 2 W build shares the first 4,800 KB of flash between
+the app and Python ROMFS. Its default layout keeps an 11,584 KB writable
+filesystem at `0x4b0000`. A second link reserves the ROMFS space immediately
+before that address and the build puts both images in `firmware-romfs.uf2`.
+
 On the Arduino GIGA R1 the firmware has 1,280 KB, and the 512 KB after it is
 the M4 core's. A build that doesn't fit takes that too, 1,792 KB in all, and
 leaves out OpenAMP, which loads and talks to M4 programs: with its flash taken,

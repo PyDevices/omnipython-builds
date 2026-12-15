@@ -57,7 +57,10 @@ records the packages before the build moves them, then goes into ROMFS with them
 On esp32 and rp2 the build can grow the firmware's share of flash to fit the
 image. If the first pass outgrows its slot, the build tries again with a bigger
 partition. An ESP32 ROMFS build uses a second pass to fit the app and ROMFS
-into the space before the existing filesystem and any coredump partition.
+into the space before the existing filesystem and any coredump partition. On RP2, the linker
+reserves ROMFS just before the writable filesystem. The Pico Plus 2 W build
+measures the Python image before its final link, then appends the image's pages
+to the UF2 at that address.
 A saved `sdkconfig` in the build directory
 would otherwise pin the wrong partition table for every run after a failed one,
 so the build deletes it first and afterwards checks that the configured table is

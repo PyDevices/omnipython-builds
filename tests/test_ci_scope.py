@@ -83,10 +83,11 @@ class FirmwareCells(unittest.TestCase):
         self.assertEqual(self.scope(["scripts/pins.py"]), (True, True, []))
 
     def test_build_mp_builds_the_stm32_cells(self):
-        self.assertEqual(self.scope(["build_mp.py"]), (True, False, ["mp-giga-shield"]))
+        self.assertEqual(self.scope(["scripts/rp2_uf2.py"]), (True, False, ["mp-pico-plus2-w"]))
+        self.assertEqual(self.scope(["build_mp.py"]), (True, False, ["mp-giga-shield", "mp-pico-plus2-w"]))
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
         self.assertEqual(self.scope(["build_mp.py", ci_scope.FIRMWARE], head),
-                         (True, False, ["mp-giga-shield", "mp-s3-lcd43"]))
+                         (True, False, ["mp-giga-shield", "mp-pico-plus2-w", "mp-s3-lcd43"]))
 
     def test_one_cells_row_builds_that_cell(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')

@@ -51,6 +51,7 @@ on:
     paths:
       - '.github/workflows/release-firmware.yml'
       - 'scripts/release_firmware.py'
+      - 'scripts/rp2_uf2.py'
       - 'scripts/pin_lvgl_ref.sh'
       - 'scripts/stage_firmware_page.py'
       - 'scripts/ci_scope.py'
