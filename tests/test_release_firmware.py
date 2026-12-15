@@ -55,6 +55,16 @@ def kept_table(c):
 ROMFS_MODULES = ["asyncio/core.mpy", "webrepl.mpy"]
 
 
+def romfs_files(d):
+    image = rf.ROMFS_HEADER + b"\x80\x01" + b"core.mpy webrepl.mpy" + b"r" * 30000
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, "w") as z:
+        for name in ROMFS_MODULES:
+            z.writestr(name, b"M")
+    return {"romfs": put(d, "romfs.img", image),
+            "romfs-files": put(d, "romfs-files.zip", zipped.getvalue())}
+
+
 def fake_cell(root, c, version="v1.30.0-preview"):
     """A cell directory as `build` leaves it, with files that pass every check."""
     d = Path(root) / c["id"]
@@ -70,17 +80,23 @@ def fake_cell(root, c, version="v1.30.0-preview"):
         files["partitions"] = put(d, "partitions.bin", kept_table(c)) if c["kind"] == "esp32" else None
         if files["partitions"] is None:
             del files["partitions"]
+        if c.get("romfs"):
+            rom_at = 0x300000
+            table = table_bin([("factory", 0, 0, 0x10000, rom_at - 0x10000),
+                               ("romfs", 1, 0x8F, rom_at, 0xDA000),
+                               ("vfs", 1, 0x81, 0x3DA000, 0x26000)])
+            files.update(romfs_files(d))
+            flash = bytearray(merged.ljust(rom_at - c["offset"], b"\xff"))
+            table_at = 0x8000 - c["offset"]
+            flash[table_at:table_at + len(table)] = table
+            files["partitions"] = put(d, "partitions.bin", table)
+            files["flash"] = put(d, "flash.bin", flash + (d / "romfs.img").read_bytes())
     elif c["kind"] == "stm32":
         # A vector table at the image's start: a stack in RAM, then a Thumb reset address inside it.
         head = struct.pack("<II", 0x24080000, c["offset"] + 0x2001)
         files["flash"] = put(d, "firmware0.bin", head + b"\x00" * (1536 * 1024))
         files["wifi"] = put(d, "firmware1.bin", b"w" * 400000)
-        files["romfs"] = put(d, "romfs.img", rf.ROMFS_HEADER + b"\x80\x01" + b"core.mpy webrepl.mpy" + b"r" * 30000)
-        zipped = io.BytesIO()
-        with zipfile.ZipFile(zipped, "w") as z:
-            for name in ROMFS_MODULES:
-                z.writestr(name, b"M")
-        files["romfs-files"] = put(d, "romfs-files.zip", zipped.getvalue())
+        files.update(romfs_files(d))
     else:
         block = b"UF2\n" + b"WQ]\x9e" + b"\x00" * 500 + b"\x30\x6f\xb1\x0a"
         files["uf2"] = put(d, "firmware.uf2", block * 2000)   # 1 MB
@@ -90,6 +106,8 @@ def fake_cell(root, c, version="v1.30.0-preview"):
     if c["kind"] == "stm32":
         meta["wifi_offset"] = rf.hex8(rf.WIFI_OFFSET)
         meta["romfs_offset"], meta["romfs_modules"] = rf.hex8(rf.ROMFS_OFFSET), ROMFS_MODULES
+    if c.get("romfs"):
+        meta["romfs_modules"] = ROMFS_MODULES
     meta.update(kind=c["kind"], flash_offset=None if c["offset"] is None else rf.hex8(c["offset"]) if c["kind"] == "stm32" else hex(c["offset"]),
                 flash_bytes=int(c["flash"][:-2]) * rf.MB, files=files, build_seconds=61,
                 interpreter_version=version if c["interpreter"] == "micropython" else "11.0.0-alpha.1-dirty",
@@ -104,6 +122,51 @@ def fake_cell(root, c, version="v1.30.0-preview"):
 def fake_set(root, pico2=False):
     for c in rf.wanted(pico2):
         fake_cell(root, c)
+
+
+class Esp32Romfs(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cell = rf.cell("mp-esp32-audiokit")
+        self.dir = fake_cell(tmp.name, self.cell)
+        self.meta = json.loads((self.dir / "cell.json").read_text())
+        self.img = (self.dir / "romfs.img").read_bytes()
+        self.table = (self.dir / "partitions.bin").read_bytes()
+
+    def rewrite(self, role, name, data):
+        self.meta["files"][role] = put(self.dir, name, data)
+
+    def check(self):
+        (self.dir / "cell.json").write_text(json.dumps(self.meta))
+        return rf.check_cell(self.dir, self.cell)
+
+    def test_the_released_image_records_the_partition(self):
+        problems, meta = self.check()
+        self.assertEqual(problems, [])
+        self.assertEqual(meta["romfs_offset"], "0x300000")
+
+    def test_romfs_is_required_as_a_release_artifact(self):
+        del self.meta["files"]["romfs"]
+        self.assertIn("no romfs file", "\n".join(self.check()[0]))
+
+    def test_a_romfs_without_magic_is_refused(self):
+        self.rewrite("romfs", "romfs.img", b"invalid")
+        self.assertIn("does not start with a ROMFS header", "\n".join(self.check()[0]))
+
+    def test_a_romfs_larger_than_its_partition_is_refused(self):
+        self.rewrite("romfs", "romfs.img", self.img.ljust(0xDA001, b"x"))
+        self.assertIn("more than the ROMFS partition holds", "\n".join(self.check()[0]))
+
+    def test_a_merged_image_without_romfs_is_refused(self):
+        self.rewrite("flash", "flash.bin", (self.dir / "flash.bin").read_bytes()[:-len(self.img)])
+        self.assertIn("ROMFS image is not at", "\n".join(self.check()[0]))
+
+    def test_a_merged_image_with_the_old_table_is_refused(self):
+        flash = bytearray((self.dir / "flash.bin").read_bytes())
+        flash[0x7000:0x7000 + len(self.table)] = b"\xff" * len(self.table)
+        self.rewrite("flash", "flash.bin", flash)
+        self.assertIn("partition table is not at", "\n".join(self.check()[0]))
 
 
 class Table(unittest.TestCase):
@@ -197,13 +260,13 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 8)
+        self.assertEqual(len(kept), 9)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")],
                          ["mp-s31-box", "mp-s31-zero", "mp-s3-lcd7", "mp-s3-lcd43", "mp-s3-octal", "mp-s3-16mb", "mp-s3",
-                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-esp32-audiokit", "mp-pico2"])
+                          "mp-s3-8mb", "mp-s3-tembed", "mp-xiao-c5", "mp-esp32-pico", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
-            if c.get("fs"):
+            if c.get("fs") and not c.get("romfs"):
                 self.assertEqual(args[args.index("--keep-fs") + 1], c["fs"], c["id"])
             else:
                 self.assertNotIn("--keep-fs", args, c["id"])
@@ -543,7 +606,7 @@ class Assemble(unittest.TestCase):
         self.assertEqual(fs["mp-s3-lcd43"], ("0x570000", AUTOSIZED_FS))
         self.assertEqual(fs["mp-p4-panel"], ("0x9c0000", 22784 * 1024))
         self.assertEqual(fs["mp-p4-eye"], ("0x9c0000", 6400 * 1024))
-        self.assertEqual(fs["mp-esp32-audiokit"], ("0x170000", AUTOSIZED_FS))
+        self.assertEqual(fs["mp-esp32-audiokit"], ("0x3da000", 152 * 1024))
         self.assertEqual(fs["mp-pico"], (hex(2048 * 1024 - 288 * 1024), 288 * 1024))
         self.assertEqual(fs["cp-s3-lcd7"], (None, None))
 
@@ -745,6 +808,13 @@ class DraftRelease(unittest.TestCase):
         self.assertIn(wifi + "`, then `" + romfs + "`, then `" + main, text)
         self.assertIn("romfs-files", text)
         self.assertIn("flash-a-board.md#stm32-arduino-giga-r1-wifi", text)
+
+    def test_the_notes_give_the_audio_kit_one_merged_image_to_flash(self):
+        text = rf.notes(self.doc)
+        row = next(line for line in text.splitlines() if line.startswith("| Ai-Thinker ESP32-Audio-Kit"))
+        self.assertIn("esptool --chip esp32 write-flash 0x1000 ", row)
+        self.assertNotIn("romfs.img", row)
+        self.assertNotIn("`None`", row)
 
     def test_the_notes_give_each_micropython_board_its_filesystem(self):
         text = rf.notes(self.doc)
