@@ -26,6 +26,10 @@ and the file is the only reason any of it is checkable without ears.
 asks "did the bytes come out", so if the run still passes with the sink
 reading empty, the legs are not reading anything and the whole file is
 decoration. It is the one plant that cannot be satisfied by accident.
+
+`--fault frame` reads each sample's own frame size where `pump_frame_bytes`
+should be, which is what a program had to assume before the property: the
+legs where the output widens a mono or 8-bit sample to stereo must fail.
 """
 
 import array
@@ -404,8 +408,53 @@ def leg_ours():
     out.deinit()
 
 
+def frame_bytes(out, sample):
+    if FAULT == "frame":
+        return sample.channel_count * sample.bits_per_sample // 8
+    return out.pump_frame_bytes
+
+
+def leg_frame():
+    """`pump_frame_bytes`: what one frame takes in the pump's byte count."""
+    path = sink("frame")
+    out = audiobusio.I2SOut(1, 0, 9, sink=path)
+    check("frame: 0 before anything plays", out.pump_frame_bytes == 0,
+          "%d" % out.pump_frame_bytes)
+
+    # Converting an 8-bit sample: the pump keeps converting from the format
+    # it was spawned with, so a 16-bit tail would be read as 8-bit.
+    out.play(raw(220, channels=1, signed=False, bits=8), loop=True)
+    try:
+        out.retarget(raw(330, channels=1), loop=True)
+        check("frame: retarget refuses another bit depth", False, "it was allowed")
+    except ValueError as exc:
+        check("frame: retarget refuses another bit depth",
+              "conversion format" in str(exc), str(exc))
+    out.stop()
+
+    for name, sample, want in (
+            ("mono 16-bit plays as it is", raw(220, channels=1), 2),
+            ("stereo 16-bit", raw(220), 4),
+            ("mono 8-bit unsigned is widened", raw(220, channels=1, signed=False, bits=8), 4)):
+        out.play(sample, loop=True)
+        got = frame_bytes(out, sample)
+        check("frame: %s: %d" % (name, want), got == want, "%d" % got)
+        out.stop()
+
+    out.deinit()
+
+    # A microphone on the same port keeps the channel stereo.
+    out = audiobusio.I2SOut(1, 0, 9, sink=path, data_in=10)
+    sample = raw(220, channels=1)
+    out.play(sample, loop=True)
+    got = frame_bytes(out, sample)
+    check("frame: mono with data_in is widened: 4", got == 4, "%d" % got)
+    out.stop()
+    out.deinit()
+
+
 for leg in (leg_construct, leg_play, leg_loop, leg_pause, leg_graphs,
-            leg_wav, leg_storm, leg_ours):
+            leg_wav, leg_storm, leg_ours, leg_frame):
     print("-- %s" % leg.__name__)
     leg()
 

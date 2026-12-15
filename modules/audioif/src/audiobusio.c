@@ -68,6 +68,7 @@ typedef struct _audiobusio_i2sout_obj_t {
     mp_obj_t sink_obj;        // kept alive because `sink` points into it
     mp_obj_t sample;          // what play() was handed
     mp_obj_t status;          // the pump's status bytearray
+    uint8_t pump_frame_bytes;
     // --- the file-backed path, and only then ------------------------------
     // A WaveFile or an MP3Decoder reads through the VFS inside its own
     // get_buffer, and the pump thread has no interpreter to do that on. So
@@ -790,6 +791,8 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
         audiobusio_start_fed(self, sample, self->loop, base);
         self->tail_channels = 2;      // the pump pulls the stereo ring
     }
+    // The status counts the direct, converted or fed frames the sink sees.
+    self->pump_frame_bytes = want_channels * sizeof(int16_t);
     self->playing = true;
     #if MICROPY_ENABLE_SCHEDULER
     audiobusio_arm(self);
@@ -858,7 +861,9 @@ static mp_obj_t audiobusio_i2sout_retarget(size_t n_args,
         mp_raise_ValueError(MP_ERROR_TEXT(
             "retarget takes a signed 16-bit sample; call play() instead"));
     }
-    if (audiopump_i2s_have() && base->sample_rate != self->rate) {
+    const audiosample_base_t *current = MP_OBJ_TO_PTR(self->sample);
+    const uint32_t rate = audiopump_i2s_have() ? self->rate : current->sample_rate;
+    if (base->sample_rate != rate) {
         mp_raise_ValueError(MP_ERROR_TEXT(
             "retarget cannot retune the bus; call play() instead"));
     }
@@ -868,6 +873,12 @@ static mp_obj_t audiobusio_i2sout_retarget(size_t n_args,
     if (base->channel_count != self->tail_channels) {
         mp_raise_ValueError(MP_ERROR_TEXT(
             "retarget cannot change the channel count; call play() instead"));
+    }
+    // The pump retains the source format of the converter it spawned with.
+    if (self->converting && (base->bits_per_sample != current->bits_per_sample
+        || base->samples_signed != current->samples_signed)) {
+        mp_raise_ValueError(MP_ERROR_TEXT(
+            "retarget cannot change the conversion format; call play() instead"));
     }
     if (self->converting && base->channel_count
         && (base->max_buffer_length / (2u * base->channel_count)) * 4u
@@ -910,6 +921,16 @@ static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_get_status_obj,
     audiobusio_i2sout_get_status);
 MP_PROPERTY_GETTER(audiobusio_i2sout_status_obj,
     (mp_obj_t)&audiobusio_i2sout_get_status_obj);
+
+static mp_obj_t audiobusio_i2sout_get_pump_frame_bytes(mp_obj_t self_in) {
+    audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    audiobusio_check(self);
+    return MP_OBJ_NEW_SMALL_INT(self->pump_frame_bytes);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_get_pump_frame_bytes_obj,
+    audiobusio_i2sout_get_pump_frame_bytes);
+MP_PROPERTY_GETTER(audiobusio_i2sout_pump_frame_bytes_obj,
+    (mp_obj_t)&audiobusio_i2sout_get_pump_frame_bytes_obj);
 
 static mp_obj_t audiobusio_i2sout_get_playing(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
@@ -1041,6 +1062,8 @@ static const mp_rom_map_elem_t audiobusio_i2sout_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_sink_timeouts),
       MP_ROM_PTR(&audiobusio_i2sout_sink_timeouts_obj) },
     { MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&audiobusio_i2sout_status_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pump_frame_bytes),
+      MP_ROM_PTR(&audiobusio_i2sout_pump_frame_bytes_obj) },
 };
 static MP_DEFINE_CONST_DICT(audiobusio_i2sout_locals,
     audiobusio_i2sout_locals_table);

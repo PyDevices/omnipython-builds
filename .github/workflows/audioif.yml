@@ -80,6 +80,7 @@ jobs:
           TMP="${RUNNER_TEMP:-/tmp}"
           run () { "$MP" -X heapsize=256M "modules/audioif/tests/$@"; }
           for planted in "busio_probe.py $TMP --fault deaf" \
+                         "busio_probe.py $TMP --fault frame" \
                          "sink_probe.py $TMP --fault flip" \
                          "sink_probe.py $TMP --fault truncate" \
                          "i2sin_probe.py --fault rate" \

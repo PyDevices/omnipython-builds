@@ -31,6 +31,16 @@ class I2SOut:
     """The audio pump's status words, which say why it stopped. The same object
     every time."""
 
+    @property
+    def pump_frame_bytes(self) -> int:
+        """Bytes one frame takes in the pump's byte count, for the latest `play()`.
+
+        2 for a mono signed 16-bit sample played as it is. 4 when the output
+        plays stereo: a stereo sample, and a sample it widens to signed 16-bit
+        stereo (8-bit or unsigned, read from a file, or mono on a port that
+        shares its clocks with a microphone). 0 before anything has played.
+        """
+
     def __init__(
         self,
         bit_clock: Any,

@@ -13,8 +13,8 @@ from typing import Any
 class AudioOut:
     """The DAC output. It has everything `audiobusio.I2SOut` has after its
     constructor: `play`, `retarget`, `stop`, `pause`, `resume`, `deinit`,
-    `starved` and `sink_timeouts`, and the properties `playing`, `paused` and
-    `status`.
+    `starved` and `sink_timeouts`, and the properties `playing`, `paused`,
+    `status` and `pump_frame_bytes`.
 
     Only one output can exist at a time; a second raises
     `RuntimeError("Peripheral in use")`.
@@ -26,6 +26,16 @@ class AudioOut:
     """True after `pause()` and before `resume()`."""
     status: bytearray
     """The audio pump's status words, which say why it stopped."""
+
+    @property
+    def pump_frame_bytes(self) -> int:
+        """Bytes one frame takes in the pump's byte count, for the latest `play()`.
+
+        2 for a mono signed 16-bit sample played as it is. 4 when the output
+        plays stereo: a stereo sample, and a sample it widens to signed 16-bit
+        stereo (8-bit or unsigned, read from a file, or mono on a port that
+        shares its clocks with a microphone). 0 before anything has played.
+        """
 
     def __init__(
         self,
