@@ -69,7 +69,7 @@ def romfs_files(d):
             "romfs-files": put(d, "romfs-files.zip", zipped.getvalue())}
 
 
-def fake_cell(root, c, version="v1.30.0-preview"):
+def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dirty"):
     """A cell directory as `build` leaves it, with files that pass every check."""
     d = Path(root) / c["id"]
     d.mkdir(parents=True)
@@ -127,7 +127,7 @@ def fake_cell(root, c, version="v1.30.0-preview"):
         meta["romfs_modules"] = ROMFS_MODULES
     meta.update(kind=c["kind"], flash_offset=None if c["offset"] is None else rf.hex8(c["offset"]) if c["kind"] == "stm32" else hex(c["offset"]),
                 flash_bytes=int(c["flash"][:-2]) * rf.MB, files=files, build_seconds=61,
-                interpreter_version=version if c["interpreter"] == "micropython" else "11.0.0-alpha.1-dirty",
+                interpreter_version=version if c["interpreter"] == "micropython" else cp_version,
                 module_revisions={"omnipython": {"commit": COMMIT, "dirty": False}})
     if c["kind"] == "rp2" and (c.get("fs") or c.get("autosize")):
         # An autosize cell has no size to keep: what the build ended up with is recorded.
@@ -136,9 +136,9 @@ def fake_cell(root, c, version="v1.30.0-preview"):
     return d
 
 
-def fake_set(root, pico2=False):
+def fake_set(root, pico2=False, **versions):
     for c in rf.wanted(pico2):
-        fake_cell(root, c)
+        fake_cell(root, c, **versions)
 
 
 class Rp2Romfs(unittest.TestCase):
@@ -251,6 +251,8 @@ class Table(unittest.TestCase):
         self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 10)
 
     def test_no_two_cells_name_their_files_alike(self):
+        products = [rf.product(c) for c in rf.CELLS]
+        self.assertEqual(len(products), len(set(products)))
         rf.check_cells()
         cells = [dict(c, stem=None) if c["id"] == "mp-s3-16mb" else c for c in rf.CELLS]
         with mock.patch.object(rf, "CELLS", cells):
@@ -410,7 +412,6 @@ class BuildTheGiga(unittest.TestCase):
 
     def test_the_romfs_image_and_zip_go_with_firmware0(self):
         with mock.patch.object(rf, "build_dir", return_value=self.src), \
-                mock.patch.object(rf, "micropython_version", return_value="v1.30.0-preview"), \
                 mock.patch.object(rf.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(io.StringIO()):
             rf.build("mp-giga-shield", self.root / "out")
@@ -433,7 +434,7 @@ class Assemble(unittest.TestCase):
         fake_set(self.indir)
 
     def run_assemble(self, **kw):
-        return rf.assemble(self.indir, self.out, kw.pop("pico2", False), kw.pop("tag", ""), "https://run", **kw)
+        return rf.assemble(self.indir, self.out, kw.pop("pico2", False), kw.pop("tag", "firmware-0.9.1rc15"), "https://run", **kw)
 
     def fails_with(self, text):
         with self.assertRaises(rf.Failed) as cm:
@@ -447,7 +448,9 @@ class Assemble(unittest.TestCase):
         names = {f["name"] for b in doc["builds"] for f in b["files"]}
         for name in names:
             self.assertTrue((self.out / name).is_file(), name)
-        self.assertTrue(doc["preview"])  # v1.30.0-preview-160 and CircuitPython alpha: a pre-release
+        self.assertTrue(doc["preview"])
+        self.assertTrue(doc["prerelease"])
+        self.assertEqual(doc["version"], "0.9.1rc15")
 
     def test_firmware_json_records_the_pins_and_the_run(self):
         doc = json.loads((self.out / "firmware.json").read_text()) if self.run_assemble() else None
@@ -468,10 +471,10 @@ class Assemble(unittest.TestCase):
         self.assertEqual(cp4["app_offset"], "0x10000")
 
     def test_the_giga_ships_three_images_named_for_where_they_go(self):
-        doc = self.run_assemble(tag="v1.30.0-20261106")
+        doc = self.run_assemble()
         giga = next(b for b in doc["builds"] if b["id"] == "mp-giga-shield")
         names = {f["role"]: f["name"] for f in giga["files"]}
-        stem = "omnipython-mp-arduino_giga-display_shield-v1.30.0-20261106"
+        stem = "omnipython-0.9.1rc15-arduino_giga_display_shield"
         self.assertEqual(names["flash"], stem + ".firmware0-at-0x08040000.bin")
         self.assertEqual(names["wifi"], stem + ".firmware1-at-0x90F00000.bin")
         self.assertEqual(names["romfs"], stem + ".romfs-at-0x90B00000.img")
@@ -482,24 +485,42 @@ class Assemble(unittest.TestCase):
         for name in names.values():
             self.assertTrue((self.out / name).is_file(), name)
 
-    def test_a_tagged_release_is_not_a_preview(self):
-        shutil.rmtree(self.indir)
-        self.indir.mkdir()
-        for c in rf.wanted():
-            fake_cell(self.indir, c, version="v1.30.0")
-            if c["interpreter"] == "circuitpython":
-                p = self.indir / c["id"] / "cell.json"
-                m = json.loads(p.read_text())
-                m["interpreter_version"] = "11.0.0"
-                p.write_text(json.dumps(m))
-        doc = self.run_assemble(tag="v1.30.0-20261101")
-        self.assertFalse(doc["preview"])
-        self.assertEqual(doc["tag"], "v1.30.0-20261101")
+    def test_files_use_the_version_and_the_product_or_variant(self):
+        doc = self.run_assemble()
+        by_id = {b["id"]: b for b in doc["builds"]}
+        for cell_id, name in (
+            ("mp-s3-octal", "omnipython-0.9.1rc15-esp32_generic_s3-spiram_oct.bin"),
+            ("mp-s3-lcd7", "omnipython-0.9.1rc15-waveshare_esp32_s3_touch_lcd_7.bin"),
+            ("cp-s3-lcd7", "omnipython-0.9.1rc15-cp-waveshare_esp32s3_touch_lcd_7.bin"),
+        ):
+            with self.subTest(cell=cell_id):
+                flash = next(f for f in by_id[cell_id]["files"] if f["role"] == "flash")
+                self.assertEqual(flash["name"], name)
+        self.assertEqual(doc["circuitpython"], "11.0.0-alpha.1")
 
-    def test_default_tag_is_version_and_date(self):
-        import datetime
-        doc = self.run_assemble(now=datetime.datetime(2026, 11, 1, tzinfo=datetime.timezone.utc))
-        self.assertEqual(doc["tag"], "v1.30.0-20261101")
+    def test_the_version_controls_prerelease_even_with_final_pins(self):
+        shutil.rmtree(self.indir)
+        fake_set(self.indir, version="v1.30.0", cp_version="11.0.0")
+        for version, prerelease in (("1.0.0", False), ("1.0.1rc1", True)):
+            with self.subTest(version=version):
+                self.out = self.root / version
+                doc = self.run_assemble(tag=f"firmware-{version}")
+                self.assertFalse(doc["preview"])
+                self.assertEqual(doc["preview_reasons"], [])
+                self.assertEqual(doc["version"], version)
+                self.assertEqual(doc["prerelease"], prerelease)
+
+    def test_a_final_release_refuses_each_kind_of_preview_pin(self):
+        for mp, cp, reason in (
+            ("v1.30.0.1.g123abcd", "11.0.0", "MicroPython"),
+            ("v1.30.0", "11.0.0-alpha.1", "CircuitPython"),
+        ):
+            with self.subTest(mp=mp, cp=cp):
+                shutil.rmtree(self.indir)
+                fake_set(self.indir, version=mp, cp_version=cp)
+                with self.assertRaisesRegex(rf.Failed, f"preview pins.*{reason}"):
+                    self.run_assemble(tag="firmware-1.0.0")
+                self.assertFalse(self.out.exists())
 
     # -- planted faults: each must be caught --
 
@@ -824,7 +845,7 @@ class CircuitpythonVersionTag(unittest.TestCase):
 
 
 class DraftRelease(unittest.TestCase):
-    """The draft Release's tag rule and notes. A preview set may only be staged."""
+    """Check firmware versions and write release notes."""
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -832,24 +853,39 @@ class DraftRelease(unittest.TestCase):
         indir = self.root / "in"
         indir.mkdir()
         fake_set(indir)
-        self.doc = rf.assemble(indir, self.root / "out", False, "staged-20261020", "https://run")
+        self.doc = rf.assemble(indir, self.root / "out", False, "firmware-0.9.1rc15", "https://run")
 
-    def test_a_preview_set_takes_only_a_staged_tag(self):
-        rf.check_draft_tag(self.doc)
-        self.doc["tag"] = "v1.30.0-20261020"
-        with self.assertRaises(rf.Failed) as cm:
-            rf.check_draft_tag(self.doc)
-        self.assertIn("preview pins", str(cm.exception))
+    def test_previews_require_a_prerelease_tag(self):
+        for version in ("1.0.1rc1", "0.9.1rc15", "0.9.1.dev3", "1.0.0a1", "1.0.0b2", "1.0.0rc1.dev2"):
+            with self.subTest(version=version):
+                tag = f"firmware-{version}"
+                rf.check_draft_tag(dict(self.doc, tag=tag))
+                self.assertEqual(rf.parse_firmware_tag(tag), (version, True))
+        with self.assertRaisesRegex(rf.Failed, "preview pins"):
+            rf.check_draft_tag(dict(self.doc, tag="firmware-1.0.0"))
 
-    def test_a_final_set_takes_a_dated_version_or_a_staged_tag(self):
+    def test_bad_tags_are_refused_in_assemble_and_notes(self):
         self.doc.update(preview=False, preview_reasons=[])
-        for tag in ("v1.30.0-20261101", "staged-1"):
-            self.doc["tag"] = tag
-            rf.check_draft_tag(self.doc)
-        for tag in ("v1.30.0", "1.30.0-20261101", "latest", "v1.30.0-2026"):
-            self.doc["tag"] = tag
-            with self.assertRaises(rf.Failed, msg=tag):
-                rf.check_draft_tag(self.doc)
+        rf.check_draft_tag(dict(self.doc, tag="firmware-1.0.0"))
+        for tag in ("", "staged-1", "v1.30.0-20261101", "1.0.0", "firmware-v1.0.0",
+                    "firmware-1.0", "firmware-1.0.0-20261101", "firmware-1.0.0rc", "firmware-1.0.0.dev"):
+            with self.subTest(tag=tag):
+                with self.assertRaisesRegex(rf.Failed, "must be firmware-X.Y.Z"):
+                    rf.check_draft_tag(dict(self.doc, tag=tag))
+                with self.assertRaisesRegex(rf.Failed, "must be firmware-X.Y.Z"):
+                    rf.assemble(self.root / "in", self.root / "bad", False, tag, "")
+                self.assertFalse((self.root / "bad").exists())
+
+    def test_notes_map_each_previous_stem_to_the_new_one(self):
+        text = rf.notes(self.doc)
+        self.assertIn("### Firmware file names", text)
+        self.assertIn("| `omnipython-mp-esp32_generic_s3-lcd_7` | `omnipython-0.9.1rc15-waveshare_esp32_s3_touch_lcd_7` |", text)
+        self.assertIn("| `omnipython-cp-waveshare_esp32s3_touch_lcd_7` | `omnipython-0.9.1rc15-cp-waveshare_esp32s3_touch_lcd_7` |", text)
+        rows = [line for line in text.splitlines() if line.startswith("| `omnipython-")]
+        self.assertEqual(len(rows), len(self.doc["builds"]))
+        for row, build in zip(rows, self.doc["builds"]):
+            new_stem = row.split("`")[3]
+            self.assertTrue(all(f["name"].startswith(new_stem + ".") for f in build["files"]))
 
     def test_the_notes_warn_name_every_board_and_say_how_to_verify(self):
         text = rf.notes(self.doc)
@@ -858,13 +894,13 @@ class DraftRelease(unittest.TestCase):
         self.assertIn("gh attestation verify", text)
         for b in self.doc["builds"]:
             self.assertIn(b["label"], text)
-        self.assertIn("esptool --chip esp32p4 write-flash 0x2000 omnipython-mp-esp32_generic_p4-wifi6_dev_kit_h2-staged-20261020.bin", text)
+        self.assertIn("esptool --chip esp32p4 write-flash 0x2000 omnipython-0.9.1rc15-waveshare_esp32_p4_wifi6_dev_kit.bin", text)
         self.assertIn("--chip esp32s3 write-flash 0x0 ", text)
         self.assertIn("BOOTSEL drive", text)
 
     def test_the_notes_give_the_giga_three_dfu_commands_wifi_first_firmware0_last(self):
         text = rf.notes(self.doc)
-        stem = "omnipython-mp-arduino_giga-display_shield-staged-20261020"
+        stem = "omnipython-0.9.1rc15-arduino_giga_display_shield"
         wifi = f"dfu-util -a 1 -d 2341:0366 -s 0x90F00000 -D {stem}.firmware1-at-0x90F00000.bin"
         romfs = f"dfu-util -a 1 -d 2341:0366 -s 0x90B00000 -D {stem}.romfs-at-0x90B00000.img"
         main = f"dfu-util -a 0 -d 2341:0366 -s 0x08040000:leave -D {stem}.firmware0-at-0x08040000.bin"
@@ -913,8 +949,8 @@ class DraftRelease(unittest.TestCase):
                     "assets": [{"id": 7, "name": "firmware.json" if manifest else "x.bin"}]}
         drafts = [rel("staged-b", True), rel("staged-a", True)]
         self.assertEqual(rf.pick_previous(drafts)["tag_name"], "staged-b")
-        mixed = [rel("staged-c", True), rel("v1.30.0-20261101", False), rel("v1.29.0-20260901", False)]
-        self.assertEqual(rf.pick_previous(mixed)["tag_name"], "v1.30.0-20261101")
+        mixed = [rel("staged-c", True), rel("staged-20261101", False), rel("v1.29.0-20260901", False)]
+        self.assertEqual(rf.pick_previous(mixed)["tag_name"], "staged-20261101")
         self.assertIsNone(rf.pick_previous([rel("junk", False, manifest=False)]))
         self.assertIsNone(rf.pick_previous([]))
 
@@ -922,6 +958,8 @@ class DraftRelease(unittest.TestCase):
         j = self.root / "out" / "firmware.json"
         previous = json.loads(j.read_text())
         previous["tag"] = "staged-20261001"
+        for key in ("version", "prerelease"):
+            previous.pop(key)
         next(b for b in previous["builds"] if b["id"] == "mp-p4-panel")["fs_bytes"] = 1
         p = self.root / "previous.json"
         p.write_text(json.dumps(previous))
@@ -930,15 +968,15 @@ class DraftRelease(unittest.TestCase):
         self.assertIn("- ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3), MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
                       out.read_text())
 
-    def test_a_final_set_has_no_staged_banner(self):
-        self.doc.update(preview=False, preview_reasons=[], tag="v1.30.0-20261101")
-        self.assertNotIn("Staged", rf.notes(self.doc))
+    def test_a_set_on_final_pins_has_no_preview_banner(self):
+        self.doc.update(preview=False, preview_reasons=[], tag="firmware-1.0.0", version="1.0.0", prerelease=False)
+        self.assertNotIn("Built on preview interpreters", rf.notes(self.doc))
 
     def test_the_command_refuses_a_bad_tag_and_writes_notes_for_a_good_one(self):
         j = self.root / "out" / "firmware.json"
         out = self.root / "notes.md"
         self.assertEqual(rf.main(["notes", str(j), "--out", str(out)]), 0)
-        self.assertIn("OmniPython firmware staged-20261020", out.read_text())
+        self.assertIn("OmniPython firmware firmware-0.9.1rc15", out.read_text())
         bad = json.loads(j.read_text())
         bad["tag"] = "v1.30.0-20261020"
         j.write_text(json.dumps(bad))
