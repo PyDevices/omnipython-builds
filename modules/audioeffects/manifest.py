@@ -15,6 +15,7 @@ import os
 import sys
 
 include("../library.py")
+require("audiocomponent", library="omnipython-lib", opt=3)
 _picked = [n.strip() for n in os.environ.get("AUDIOEFFECTS", "").split(",") if n.strip()]
 if not _picked:
     require("audioeffects", library="omnipython-lib", opt=3)

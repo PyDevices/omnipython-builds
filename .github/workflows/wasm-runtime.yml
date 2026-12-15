@@ -68,7 +68,8 @@ jobs:
           import sys
           print(sys.implementation)
           for name in ("displaydev", "lvgl",
-                       "audioinstruments", "audioeffects", "pdwidgets", "palettes", "icons", "ulab", "svgio"):
+                       "audiocomponent", "audioinstruments", "audioeffects",
+                       "pdwidgets", "palettes", "icons", "ulab", "svgio"):
               __import__(name)
               print("imports", name)
           EOF
