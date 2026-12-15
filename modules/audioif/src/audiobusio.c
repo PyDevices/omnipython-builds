@@ -45,6 +45,7 @@
 #include "audiopump/audiopump.h"
 #include "cp_compat/objproperty.h"
 
+#include "audioif_args.h"
 #include "audiopump_i2s.h"
 
 // The pump is one global, so exactly one output can be alive. See
@@ -479,6 +480,8 @@ static void audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     self->src_left = 0;
 }
 
+extern const mp_obj_type_t audioif_i2sout_type;
+
 static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_bit_clock, ARG_word_select, ARG_data, ARG_main_clock,
@@ -527,8 +530,8 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
           { .u_obj = mp_const_none } },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
-    mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed),
-        allowed, args);
+    audioif_parse_args(n_args, n_kw, all_args, allowed, args,
+        MP_ARRAY_SIZE(allowed), ARG_port, type == &audioif_i2sout_type);
 
     #if defined(AUDIOIF_DRIVER_STM32)
     mp_raise_NotImplementedError(MP_ERROR_TEXT(
@@ -1049,13 +1052,14 @@ static const mp_rom_map_elem_t audiobusio_i2sout_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
     { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&audiobusio_i2sout_exit_obj) },
     { MP_ROM_QSTR(MP_QSTR_play), MP_ROM_PTR(&audiobusio_i2sout_play_obj) },
-    { MP_ROM_QSTR(MP_QSTR_retarget),
-      MP_ROM_PTR(&audiobusio_i2sout_retarget_obj) },
     { MP_ROM_QSTR(MP_QSTR_stop), MP_ROM_PTR(&audiobusio_i2sout_stop_obj) },
     { MP_ROM_QSTR(MP_QSTR_pause), MP_ROM_PTR(&audiobusio_i2sout_pause_obj) },
     { MP_ROM_QSTR(MP_QSTR_resume), MP_ROM_PTR(&audiobusio_i2sout_resume_obj) },
     { MP_ROM_QSTR(MP_QSTR_playing), MP_ROM_PTR(&audiobusio_i2sout_playing_obj) },
     { MP_ROM_QSTR(MP_QSTR_paused), MP_ROM_PTR(&audiobusio_i2sout_paused_obj) },
+    // Only the audioutility outputs expose these five entries.
+    { MP_ROM_QSTR(MP_QSTR_retarget),
+      MP_ROM_PTR(&audiobusio_i2sout_retarget_obj) },
     { MP_ROM_QSTR(MP_QSTR_starved), MP_ROM_PTR(&audiobusio_i2sout_starved_obj) },
     { MP_ROM_QSTR(MP_QSTR_sink_timeouts),
       MP_ROM_PTR(&audiobusio_i2sout_sink_timeouts_obj) },
@@ -1063,7 +1067,9 @@ static const mp_rom_map_elem_t audiobusio_i2sout_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_pump_frame_bytes),
       MP_ROM_PTR(&audiobusio_i2sout_pump_frame_bytes_obj) },
 };
-static MP_DEFINE_CONST_DICT(audiobusio_i2sout_locals,
+static MP_DEFINE_CONST_DICT_WITH_SIZE(audiobusio_i2sout_locals,
+    audiobusio_i2sout_locals_table, MP_ARRAY_SIZE(audiobusio_i2sout_locals_table) - 5);
+static MP_DEFINE_CONST_DICT(audioif_output_locals,
     audiobusio_i2sout_locals_table);
 
 MP_DEFINE_CONST_OBJ_TYPE(
@@ -1081,7 +1087,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     MP_TYPE_FLAG_NONE,
     make_new, audiobusio_i2sout_make_new,
     attr, cp_compat_attr,
-    locals_dict, &audiobusio_i2sout_locals
+    locals_dict, &audioif_output_locals
     );
 
 // --- the input half --------------------------------------------------------
@@ -1148,6 +1154,8 @@ static int audioio_dac_pin(mp_obj_t obj) {
     return (int)(pin->port * 16 + pin->pin);
 }
 
+extern const mp_obj_type_t audioif_audioout_type;
+
 static mp_obj_t audioio_audioout_make_new(const mp_obj_type_t *type,
     size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_left_channel, ARG_right_channel, ARG_quiescent_value,
@@ -1171,8 +1179,8 @@ static mp_obj_t audioio_audioout_make_new(const mp_obj_type_t *type,
           { .u_int = 0 } },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
-    mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed),
-        allowed, args);
+    audioif_parse_args(n_args, n_kw, all_args, allowed, args,
+        MP_ARRAY_SIZE(allowed), ARG_sample_rate, type == &audioif_audioout_type);
     if (args[ARG_buffer_ms].u_int < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("buffer_ms"));
     }
@@ -1230,7 +1238,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     MP_TYPE_FLAG_NONE,
     make_new, audioio_audioout_make_new,
     attr, cp_compat_attr,
-    locals_dict, &audiobusio_i2sout_locals
+    locals_dict, &audioif_output_locals
     );
 
 static const mp_rom_map_elem_t audioio_globals_table[] = {

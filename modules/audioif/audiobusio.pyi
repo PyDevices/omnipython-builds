@@ -27,19 +27,6 @@ class I2SOut:
     sample ends."""
     paused: bool
     """True after `pause()` and before `resume()`."""
-    status: bytearray
-    """The audio pump's status words, which say why it stopped. The same object
-    every time."""
-
-    @property
-    def pump_frame_bytes(self) -> int:
-        """Bytes one frame takes in the pump's byte count, for the latest `play()`.
-
-        2 for a mono signed 16-bit sample played as it is. 4 when the output
-        plays stereo: a stereo sample, and a sample it widens to signed 16-bit
-        stereo (8-bit or unsigned, read from a file, or mono on a port that
-        shares its clocks with a microphone). 0 before anything has played.
-        """
 
     def __init__(
         self,
@@ -50,11 +37,6 @@ class I2SOut:
         main_clock: Any = None,
         left_justified: bool = False,
         external_clock: bool = False,
-        port: int = -1,
-        sample_rate: int = 48000,
-        main_clock_fs: int = 256,
-        sink: str | None = None,
-        data_in: Any = None,
     ) -> None:
         """Open the bus.
 
@@ -66,17 +48,6 @@ class I2SOut:
             left_justified: Raises `NotImplementedError` when True; the bus is
                 Philips-mode.
             external_clock: Raises `NotImplementedError` when True.
-            port: Which I2S peripheral; -1 lets the driver pick. Needed when a
-                board's codec and microphone are on different ones.
-            sample_rate: The rate the bus opens at, before the first `play()`
-                retunes it to the sample's.
-            main_clock_fs: Bit clocks of master clock per frame.
-            sink: Desktop only: the file the blocks are written to, or a
-                "wasapi" speaker on Windows.
-            data_in: The microphone's data pin on a board whose microphone
-                shares this output's clocks. The channel then opens as a
-                transmit and receive pair, so `_audioif.rx_open` can record
-                while this plays.
 
         Raises:
             NotImplementedError: `left_justified` or `external_clock`, or the
@@ -98,14 +69,6 @@ class I2SOut:
         Raises:
             ValueError: The sample has no frames, or its format can't be played.
         """
-    def retarget(self, sample: Any, *, loop: bool = False) -> None:
-        """Swap what's playing for another sample without a gap: no stop, and
-        no channel close and reopen.
-
-        Raises:
-            RuntimeError: Nothing is playing.
-            ValueError: The new sample's format differs from what's playing.
-        """
     def stop(self) -> None:
         """Stop playing."""
     def pause(self) -> None:
@@ -116,21 +79,14 @@ class I2SOut:
         """
     def resume(self) -> None:
         """Carry on from where `pause()` stopped."""
-    def starved(self) -> int:
-        """Return the bytes of silence the DMA played because the pump hadn't
-        written them in time, since `play()`. It never goes down, and is 0 on a
-        clean playback."""
-    def sink_timeouts(self) -> int:
-        """Return how many blocks the sink refused because the DMA had no room: the
-        pump is ahead, the opposite of `starved()`."""
 
 class PDMIn:
     """A PDM microphone: recorded through the STM32H7's DFSDM filter, or on an
     ESP32 through the I2S peripheral's PDM receive mode.
 
     On the ESP32 the PDM-to-PCM filter is on I2S0 only, so an output playing
-    through `I2SOut` has to be on port 1. A chip without PDM receive, and every
-    other build, raises `NotImplementedError` when you make one.
+    beside it needs `audioutility.I2SOut` with `port=1`. A chip without PDM
+    receive, and every other build, raises `NotImplementedError` when you make one.
     """
 
     sample_rate: int
