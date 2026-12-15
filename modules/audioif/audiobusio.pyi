@@ -33,10 +33,12 @@ class I2SOut:
 
     @property
     def pump_frame_bytes(self) -> int:
-        """Bytes per frame in the pump's byte counter for the latest playback.
+        """Bytes one frame takes in the pump's byte count, for the latest `play()`.
 
-        Converted and file-fed frames are signed 16-bit stereo (4 bytes).
-        Returns 0 before the first playback.
+        2 for a mono signed 16-bit sample played as it is. 4 when the output
+        plays stereo: a stereo sample, and a sample it widens to signed 16-bit
+        stereo (8-bit or unsigned, read from a file, or mono on a port that
+        shares its clocks with a microphone). 0 before anything has played.
         """
 
     def __init__(

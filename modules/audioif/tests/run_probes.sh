@@ -56,6 +56,7 @@ run() { "$mp" -X heapsize=256M "$here/$1" "${@:2}"; }
 # from one that reports success whatever happens.
 echo "--- planted faults, each of which must fail ---"
 for planted in "busio_probe.py $tmp --fault deaf" \
+               "busio_probe.py $tmp --fault frame" \
                "sink_probe.py $tmp --fault flip" \
                "sink_probe.py $tmp --fault truncate" \
                "i2sin_probe.py --fault rate" \
