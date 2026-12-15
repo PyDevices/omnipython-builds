@@ -1,0 +1,18 @@
+{
+    "deploy": [],
+    "docs": "",
+    "features": [
+        "BLE",
+        "Dual-core",
+        "External Flash",
+        "External RAM",
+        "USB",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "rp2350",
+    "product": "Pico Plus 2 W",
+    "thumbnail": "",
+    "url": "https://shop.pimoroni.com/products/pimoroni-pico-plus-2-w",
+    "vendor": "Pimoroni"
+}

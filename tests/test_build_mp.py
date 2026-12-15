@@ -1271,6 +1271,96 @@ class Rp2BoardDir(unittest.TestCase):
             build_mp.rp2_board_dir(self.gen, self.base, "BOARD", "NOPE")
 
 
+class PicoPlus2WBoard(unittest.TestCase):
+    BOARD = "RPI_PICO2_W"
+    VARIANT = "PIMORONI_PICO_PLUS2_W"
+    PRODUCT = REPO / "boards" / "micropython" / "rp2" / VARIANT
+
+    def test_legacy_variant_is_listed_with_upstream_variants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mp = Path(tmp) / "micropython"
+            port = mp / "ports" / "rp2"
+            base = port / "boards" / self.BOARD
+            base.mkdir(parents=True)
+            for path in (port / "Makefile", base / "board.json", base / "mpconfigvariant_RISCV.cmake"):
+                path.touch()
+            with mock.patch.object(build_mp, "MP", mp):
+                self.assertEqual(build_mp.variants("rp2", self.BOARD), [self.VARIANT, "RISCV"])
+
+    def test_external_variant_still_uses_the_upstream_board(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / self.BOARD
+            base.mkdir()
+            external = root / "variants"
+            variant_dir = external / "rp2" / self.BOARD / self.VARIANT
+            variant_dir.mkdir(parents=True)
+            hook = variant_dir / "mpconfigvariant.cmake"
+            hook.touch()
+            gen = root / "product"
+            with mock.patch.object(build_mp, "VARIANTS_DIR", external):
+                build_mp.rp2_board_dir(gen, base, self.BOARD, self.VARIANT)
+            self.assertIn(f"include({base / 'mpconfigboard.cmake'})", (gen / "mpconfigboard.cmake").read_text())
+            self.assertIn(f"include({hook})", (gen / f"mpconfigvariant_{self.VARIANT}.cmake").read_text())
+
+    def test_all_gpio_names_and_peripheral_aliases_are_in_the_stock_table(self):
+        pins = dict(line.split(",") for line in (self.PRODUCT / "pins.csv").read_text().splitlines()
+                    if line and not line.startswith("#"))
+        gpios = {f"GP{pin}": f"GPIO{pin}" for pin in range(48)}
+        aliases = dict(
+            USER_SW="GPIO45", BUTTON="GPIO45", A0="GPIO40", A1="GPIO41", A2="GPIO42", A3="GPIO43",
+            VOLTAGE_MONITOR="GPIO43", I2C_SDA="GPIO4", I2C_SCL="GPIO5", WL_REG_ON="GPIO23",
+            WL_DATA="GPIO24", WL_CS="GPIO25", WL_CLK="GPIO29", WL_GPIO0="EXT_GPIO0",
+            WL_GPIO1="EXT_GPIO1", WL_GPIO2="EXT_GPIO2", LED="EXT_GPIO0", VBUS_SENSE="EXT_GPIO2",
+        )
+        self.assertEqual(pins, gpios | aliases)
+
+    def test_legacy_release_wraps_product_with_clock_and_romfs(self):
+        cell = rf.cell("mp-pico-plus2-w")
+        self.assertEqual((cell["board"], cell["variant"]), (self.BOARD, self.VARIANT))
+        self.assertEqual(rf.asset_stem(cell), "rpi_pico2_w-pimoroni_pico_plus2_w")
+        storage = build_mp.release_romfs_fs("rp2", self.BOARD, self.VARIANT)
+        self.assertEqual(16 * rf.MB - storage, 0x4B0000)
+        self.assertEqual(build_mp.frozen_manifest("rp2", self.BOARD, self.VARIANT),
+                         build_mp.MODULES_DIR / "manifest.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = Path(tmp) / self.BOARD
+            upstream = build_mp.board_dir("rp2", self.BOARD)
+            for romfs_bytes in (0x1000, 0x112000):
+                build_mp.rp2_board_dir(gen, upstream, self.BOARD, self.VARIANT, romfs_bytes=romfs_bytes)
+                cmake = (gen / "mpconfigboard.cmake").read_text()
+                self.assertLess(cmake.index(str(self.PRODUCT / "mpconfigboard.cmake")),
+                                cmake.index(str(build_mp.VARIANTS_DIR / "rp2" / "board.cmake")))
+                self.assertIn(f"set(MICROPY_HW_ROMFS_BYTES {romfs_bytes})", cmake)
+                self.assertTrue((gen / f"mpconfigvariant_{self.VARIANT}.cmake").is_file())
+                for name in ("mpconfigboard.h", "pins.csv", "manifest.py", "board.json"):
+                    self.assertEqual((gen / name).resolve(), self.PRODUCT / name)
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake is needed to evaluate the board settings")
+    def test_stock_cmake_defaults_and_explicit_filesystem_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            check = Path(tmp) / "check.cmake"
+            check.write_text(
+                'cmake_policy(SET CMP0057 NEW)\n'
+                f'include("{(self.PRODUCT / "mpconfigboard.cmake").as_posix()}")\n'
+                'if(NOT MICROPY_HW_FLASH_STORAGE_BYTES EQUAL expected)\n'
+                '    message(FATAL_ERROR "Unexpected filesystem size: ${MICROPY_HW_FLASH_STORAGE_BYTES}")\n'
+                'endif()\n'
+                'if(NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350" OR\n'
+                '   NOT PICO_PLATFORM STREQUAL "rp2350" OR NOT PICO_NUM_GPIOS EQUAL 48 OR\n'
+                '   NOT MICROPY_HW_ENABLE_PSRAM OR NOT MICROPY_HW_PSRAM_CS_PIN EQUAL 47 OR\n'
+                '   NOT MICROPY_PY_NETWORK_CYW43 OR NOT MICROPY_BLUETOOTH_BTSTACK OR\n'
+                '   NOT "CYW43_PIO_CLOCK_DIV_INT=2" IN_LIST MICROPY_DEF_BOARD OR\n'
+                '   NOT "CYW43_PIO_CLOCK_DIV_FRAC8=0" IN_LIST MICROPY_DEF_BOARD)\n'
+                '    message(FATAL_ERROR "Unexpected board hardware settings")\n'
+                'endif()\n'
+            )
+            for storage, args in ((13631488, []), (11862016, ["-DMICROPY_HW_FLASH_STORAGE_BYTES=11862016"])):
+                with self.subTest(storage=storage):
+                    subprocess.run(["cmake", f"-Dexpected={storage}", *args, "-P", str(check)],
+                                   check=True, timeout=10)
+
+
 class Rp2KeepFs(unittest.TestCase):
     """A Pico's filesystem moves when autosize works its size out again for a
     bigger image; --keep-fs holds it where a board already has it."""

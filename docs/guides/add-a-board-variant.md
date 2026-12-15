@@ -73,7 +73,7 @@ says so when it finishes, with the lines to set.
 
 ## An rp2 board
 
-An rp2 board of ours is a variant of one of upstream's, in
+An rp2 variant can extend an upstream board from
 `variants/rp2/<BOARD>/<VARIANT>/`. The port only knows variants that sit in the
 board's own folder, so `build.py` makes a folder of its own for every rp2
 build, `builds/rp2/<BOARD>/<VARIANT>/<BOARD>/`, links upstream's board into it
@@ -88,9 +88,9 @@ after the board's own settings, and adds what the variant holds:
   can `#undef` what the board sets, such as its name.
 - `pins.csv`: the pin names, in place of the board's.
 
-`PIMORONI_PICO_PLUS2_W` is the one rp2 variant of ours. It builds the Pico 2 W for the
-Pimoroni board's 16 MB flash, 8 MB PSRAM, 48 GPIOs and its own pin names, and
-its files say why each setting is there.
+The Pimoroni Pico Plus 2 W has a [stock board folder](build-for-a-board.md#build-stock-micropython-for-the-pimoroni-pico-plus-2-w).
+The `RPI_PICO2_W` board with the `PIMORONI_PICO_PLUS2_W` variant selects
+that folder in `build.py`.
 
 Every rp2 build runs the CPU at its chip's rated clock: 200 MHz on an RP2040,
 which `board.cmake` sets where the SDK's default is still 125, and 150 on an
