@@ -111,6 +111,7 @@ FIRMWARE_BOARD_CELLS = {
     "boards/micropython/esp32/LILYGO_T_EMBED_S3/": "mp-s3-tembed",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/": "mp-s3-lcd43",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/": "mp-s3-lcd7",
+    "boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/": "mp-giga-shield",
 }
 
 

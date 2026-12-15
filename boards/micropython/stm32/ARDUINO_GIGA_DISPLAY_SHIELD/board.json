@@ -1,0 +1,18 @@
+{
+    "deploy": [],
+    "docs": "",
+    "features": [
+        "BLE",
+        "Dual-core",
+        "External Flash",
+        "External RAM",
+        "USB",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "stm32h7",
+    "product": "GIGA R1 WiFi with GIGA Display Shield",
+    "thumbnail": "",
+    "url": "https://store.arduino.cc/products/giga-display-shield",
+    "vendor": "Arduino"
+}

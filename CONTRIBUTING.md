@@ -14,7 +14,7 @@ fix is a good first contribution.
 | [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pngio`, `pixelops`, `svgio`, `tsmux`, `ttfio`, `usbhost`. Each has its own README and tests. |
 | `modules/.omnipython-lvgl` | LVGL, its bindings and its ports, which `--modules lvgl` compiles: the sibling checkout, linked, or its `DEPENDENCIES.lock` commit, fetched. |
 | [`patches/`](patches) | The patch series and `apply_patches.py`. |
-| [`variants/`](variants), [`boards/`](boards) | Our variants and CircuitPython boards. |
+| [`variants/`](variants), [`boards/`](boards) | Our variants and board folders for MicroPython and CircuitPython. |
 | [`scripts/`](scripts) | `pins.py`, `exercise_build.sh`, `release_firmware.py`, `stage_firmware_page.py`, `serve_workbench.sh`, `freeze_list.py`, `update_provenance.py`, `ci_scope.py`, `wasm_provenance.py`. |
 | [`tests/`](tests) | The unit tests for `build_mp.py` and `build.py`, the scripts, the provenance record and `lib-overrides`. |
 | [`.devcontainer/`](.devcontainer) | One dev container per port. |

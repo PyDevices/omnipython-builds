@@ -58,6 +58,33 @@ Audio Kit and `0x610000` on the QT Py ESP32 Pico.
 The Audio Kit's codec uses the RMII pins. The OmniPython variant disables the
 Ethernet MAC, while stock MicroPython needs it enabled to build `network.LAN`.
 
+## Build stock MicroPython for the Arduino GIGA Display Shield
+
+Start in a clean MicroPython checkout at the revision in
+[`DEPENDENCIES.lock`](../../DEPENDENCIES.lock). Put the Arm GNU toolchain on
+your `PATH` and use an absolute path to the board folder.
+
+```bash
+board_dir=/path/to/omnipython-builds/boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD
+git submodule update --init lib/berkeley-db-1.xx
+make -C mpy-cross
+make -C ports/stm32 BOARD_DIR="$board_dir" submodules
+make -C ports/stm32 BOARD_DIR="$board_dir"
+```
+
+The build freezes the stock GIGA packages and puts `firmware0.bin` and
+`firmware1.bin` in `ports/stm32/build-ARDUINO_GIGA_DISPLAY_SHIELD/`. The
+USB-C port provides the serial REPL.
+
+Before you flash, check the [M4 boot vectors](flash-a-board.md#the-m4-starts-on-its-own)
+at `0x08100000`. The stock Make build leaves this check to you. Back up the
+installed images. The stock binaries go to `0x90F00000` (radio, alt 1) and
+`0x08040000` (M7, alt 0), in that order. Leave the writable filesystem and
+ROMFS partitions intact. If your startup scripts import modules from the
+OmniPython image, back them up and move `/flash/boot.py` and
+`/flash/main.py` aside before starting the stock image. Restore both scripts
+when you return to the OmniPython image.
+
 ## A board that isn't in the table
 
 A new board usually needs no file at all. Pick the upstream board and variant

@@ -30,7 +30,7 @@ choose which modules to build:
 | Pimoroni Pico Plus 2 W (16 MB flash, 8 MB PSRAM, 48 GPIOs) | `--port rp2 --board RPI_PICO2_W --variant PIMORONI_PICO_PLUS2_W`; the merged UF2 carries its [Python ROMFS](../guides/run-packages-from-romfs.md) and keeps an 11,584 KB filesystem at `0x4b0000` |
 | Arduino GIGA R1 WiFi | `--port stm32 --board ARDUINO_GIGA` (past 1,280 KB it [takes the M4 core's flash](../guides/fit-firmware-on-a-small-flash.md)) |
 | Arduino GIGA R1 WiFi, playing through its headphone jack ([`audioio.AudioOut`](https://github.com/PyDevices/omnipython-builds/blob/main/modules/audioif/README.md#audioioaudioout--the-same-output-on-a-dac)) | `--port stm32 --board ARDUINO_GIGA --modules audiodsp,audioif` |
-| Arduino GIGA R1 WiFi with the GIGA Display Shield | `--port stm32 --board ARDUINO_GIGA --variant DISPLAY_SHIELD --modules displayif,lvgl` ([three images to flash](../guides/flash-a-board.md#stm32-arduino-giga-r1-wifi)) |
+| Arduino GIGA R1 WiFi with the GIGA Display Shield | `--port stm32 --board ARDUINO_GIGA --variant DISPLAY_SHIELD --modules displayif,lvgl` ([three images to flash](../guides/flash-a-board.md#stm32-arduino-giga-r1-wifi)), or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-arduino-giga-display-shield) |
 
 The MicroPython ESP32 release images for boards with PSRAM load their Python libraries from
 [ROMFS](../guides/run-packages-from-romfs.md). Use the merged `firmware.bin`

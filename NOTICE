@@ -9,6 +9,11 @@ list it in a NOTICE of their own:
   modules/jpegio/NOTICE   TJpgDec (ChaN) and stb_image_write's JPEG writer
   modules/picotts/NOTICE  the SVOX Pico text-to-speech engine (Apache-2.0)
 
+The Arduino GIGA Display Shield board definition adapts MicroPython's
+`ports/stm32/boards/ARDUINO_GIGA` at the commit pinned in DEPENDENCIES.lock.
+The upstream board files are MIT licensed (see LICENSE).
+Copyright (c) 2013-2026 Damien P. George and (c) 2023 Arduino SA.
+
 The tflite and vision modules compile code fetched at build time from
 esp-vision, at the commit pinned in DEPENDENCIES.lock.
 Nothing from it is stored in this repository, but firmware built with

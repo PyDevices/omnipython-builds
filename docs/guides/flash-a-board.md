@@ -139,8 +139,9 @@ print(machine.mem32[0x5200201C] >> 22 & 1)
 Any GIGA firmware longer than 768 KB covers that address, upstream's included,
 so the M4 starts from whatever bytes of it are there. Usually they point
 nowhere it can reach, so it faults and stops. When they point at memory, the M4
-can hang the board, so every GIGA build checks them and, if it must, moves the
-code a few bytes and links again, saying so in an `m4 pad:` line.
+can hang the board. For a GIGA build through `build.py`, the driver checks
+them and, if needed, moves the code a few bytes and links again, reporting
+the change in an `m4 pad:` line.
 
 To stop the M4 starting at all, clear BCM4: ST's
 [STM32CubeProgrammer](https://www.st.com/en/development-tools/stm32cubeprog.html)
