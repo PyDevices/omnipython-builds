@@ -9,7 +9,7 @@ fix is a good first contribution.
 
 | Path | What's there |
 |---|---|
-| [`build.py`](build.py) | The build command. For now it runs [`build_mp.py`](build_mp.py), where the code is. |
+| [`build.py`](build.py) | The build command. [`build_mp.py`](build_mp.py) runs it with the same arguments and output. |
 | [`DEPENDENCIES.lock`](DEPENDENCIES.lock) | Everything a build fetches when it's missing, one pin per line: the MicroPython commit the patches apply to, the modules, omnipython-lvgl, esp-vision and the toolchains. [`scripts/pins.py`](scripts/pins.py) reads it for every script and workflow. |
 | [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pngio`, `pixelops`, `svgio`, `tsmux`, `ttfio`, `usbhost`. Each has its own README and tests. |
 | `modules/.omnipython-lvgl` | LVGL, its bindings and its ports, which `--modules lvgl` compiles: the sibling checkout, linked, or its `DEPENDENCIES.lock` commit, fetched. |
@@ -28,7 +28,7 @@ describe what each of these does.
 - Upstream is pinned. Moving the `micropython` line of `DEPENDENCIES.lock` re-validates every patch.
 - Never hand-edit a patched tree. Change the patch and prepare again.
 - Patches are justified in their headers.
-- The build code (`build_mp.py`, run through `build.py`) names no version and no setting. Pins move in `DEPENDENCIES.lock`, and
+- The build code in `build.py` names no version and no setting. Pins move in `DEPENDENCIES.lock`, and
   esp32 settings live in sdkconfig fragments it finds by convention.
 - Publishing binaries is a separate decision from this source repository.
 

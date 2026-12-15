@@ -52,7 +52,10 @@ class CircuitPythonJobs(unittest.TestCase):
 
     def test_the_pins_the_builder_and_circuitpythons_patches_reach_all(self):
         everything = set(ci_scope.CP_JOBS)
-        for path in ("build_mp.py", "DEPENDENCIES.lock", "scripts/pins.py", "patches/circuitpython/0001-x.patch",
+        for path in ("build.py", "build_mp.py"):
+            self.assertIn(path, ci_scope.CP_COMMON)
+            self.assertEqual(self.reach(path), everything, path)
+        for path in ("DEPENDENCIES.lock", "scripts/pins.py", "patches/circuitpython/0001-x.patch",
                      "modules/library.py", "modules/manifest.py", "a_path_no_rule_names.txt"):
             self.assertEqual(self.reach(path), everything, path)
 
@@ -82,12 +85,13 @@ class FirmwareCells(unittest.TestCase):
         self.assertEqual(self.scope(["DEPENDENCIES.lock"]), (True, True, []))
         self.assertEqual(self.scope(["scripts/pins.py"]), (True, True, []))
 
-    def test_build_mp_builds_the_stm32_cells(self):
+    def test_either_build_entry_point_builds_the_giga_and_pico_plus_2_w(self):
         self.assertEqual(self.scope(["scripts/rp2_uf2.py"]), (True, False, ["mp-pico-plus2-w"]))
-        self.assertEqual(self.scope(["build_mp.py"]), (True, False, ["mp-giga-shield", "mp-pico-plus2-w"]))
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
-        self.assertEqual(self.scope(["build_mp.py", ci_scope.FIRMWARE], head),
-                         (True, False, ["mp-giga-shield", "mp-pico-plus2-w", "mp-s3-lcd43"]))
+        for path in ("build.py", "build_mp.py"):
+            self.assertEqual(self.scope([path]), (True, False, ["mp-giga-shield", "mp-pico-plus2-w"]), path)
+            self.assertEqual(self.scope([path, ci_scope.FIRMWARE], head),
+                             (True, False, ["mp-giga-shield", "mp-pico-plus2-w", "mp-s3-lcd43"]), path)
 
     def test_one_cells_row_builds_that_cell(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')

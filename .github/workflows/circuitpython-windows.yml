@@ -11,6 +11,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'build.py'
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
@@ -19,6 +20,7 @@ on:
       - '.github/workflows/circuitpython-windows.yml'
   pull_request:
     paths:
+      - 'build.py'
       - 'build_mp.py'
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'

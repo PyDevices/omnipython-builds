@@ -55,6 +55,7 @@ on:
       - 'scripts/pin_lvgl_ref.sh'
       - 'scripts/stage_firmware_page.py'
       - 'scripts/ci_scope.py'
+      - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
