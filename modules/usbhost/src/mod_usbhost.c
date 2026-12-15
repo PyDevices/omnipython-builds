@@ -12,6 +12,7 @@
 #include "py/runtime.h"
 #include "py/obj.h"
 #include "py/objstr.h"
+#include "py/nlr.h"
 #include "py/gc.h"
 #include "py/mperrno.h"
 #include <stdio.h>
@@ -180,15 +181,6 @@ static mp_obj_t usbhost_device_row(const usbhost_event_t *event) {
     return mp_obj_new_tuple(7, items);
 }
 
-static mp_obj_t usbhost_computer_attached(void) {
-    #if USBHOST_ENGINE_IDF
-    return mp_obj_new_bool(usbhost_host_computer_attached());
-    #else
-    return mp_const_false;
-    #endif
-}
-static MP_DEFINE_CONST_FUN_OBJ_0(usbhost_computer_attached_obj, usbhost_computer_attached);
-
 // host_start(classes, *, full_speed=False). full_speed holds the root port
 // to full speed, so full- and low-speed devices work behind a hub on the
 // P4's high-speed host (usbif#15); see usbhost_host_set_full_speed(). Like the
@@ -224,6 +216,14 @@ static mp_obj_t usbhost_host_start(size_t n_args, const mp_obj_t *pos_args, mp_m
             // about the one thing that clears it.
             mp_raise_msg(&mp_type_OSError,
                 MP_ERROR_TEXT("USB host wedged: a device could not be released; reset the board"));
+        }
+        if (err == -MP_EBUSY) {
+            static const char msg[] = "a USB host is using this port";
+            mp_obj_t exc_args[] = {
+                MP_OBJ_NEW_SMALL_INT(MP_EBUSY),
+                mp_obj_new_str(msg, sizeof(msg) - 1),
+            };
+            nlr_raise(mp_obj_new_exception_args(&mp_type_OSError, MP_ARRAY_SIZE(exc_args), exc_args));
         }
         mp_raise_OSError(err > 0 ? err : MP_EIO);
     }
@@ -948,7 +948,6 @@ static const MP_DEFINE_STR_OBJ(_usbhost_revision_obj, USBHOST_REVISION);
 static const mp_rom_map_elem_t usbhost_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&_usbhost_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__usbhost) },
-    { MP_ROM_QSTR(MP_QSTR_computer_attached), MP_ROM_PTR(&usbhost_computer_attached_obj) },
     { MP_ROM_QSTR(MP_QSTR_host_start), MP_ROM_PTR(&usbhost_host_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_host_stop), MP_ROM_PTR(&usbhost_host_stop_obj) },
     { MP_ROM_QSTR(MP_QSTR_host_devices), MP_ROM_PTR(&usbhost_host_devices_obj) },

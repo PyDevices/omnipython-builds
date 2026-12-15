@@ -38,7 +38,7 @@ jobs:
         working-directory: modules/usbhost
     steps:
       - uses: actions/checkout@v7
-      - name: Computer attachment on shared and separate controllers
+      - name: USB device mounts on shared and separate controllers
         run: |
           check() {
             cc -std=c11 -Wall -Wextra -Werror -Isrc "$@" -o /tmp/test_device_port tests/test_device_port.c

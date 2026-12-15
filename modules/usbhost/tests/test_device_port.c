@@ -29,12 +29,19 @@ int main(void) {
     assert(!usbhost_device_port_mounted());
     assert(mount_reads == 0);
 
+    // Startup can proceed before a host configures the device and after it
+    // unmounts it. Only a mount on the controller being taken blocks startup.
     initialized = true;
     mounted = false;
     assert(!usbhost_device_port_mounted());
     mounted = true;
     assert(usbhost_device_port_mounted() == EXPECT_SHARED);
     mounted = false;
+    assert(!usbhost_device_port_mounted());
+    assert(mount_reads == (EXPECT_SHARED ? 3 : 0));
+
+    initialized = false;
+    mounted = true;
     assert(!usbhost_device_port_mounted());
     assert(mount_reads == (EXPECT_SHARED ? 3 : 0));
 

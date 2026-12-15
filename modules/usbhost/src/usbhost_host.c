@@ -31,6 +31,7 @@
 // host_devices() or as an ATTACH event.
 
 #include "py/mpconfig.h"
+#include "py/mperrno.h"
 #include "py/mphal.h"   // MP_TASK_COREID
 
 // Usermod sources build with MicroPython's define set, not the IDF's, so
@@ -1162,10 +1163,6 @@ int usbhost_host_desc_get(uint32_t dev_id, const uint8_t **out, uint16_t *len) {
     return r;
 }
 
-bool usbhost_host_computer_attached(void) {
-    return usbhost_device_port_mounted();
-}
-
 int usbhost_host_start_c(void) {
     if (usbhost_host_task_wedged) {
         // A previous host_stop() never actually finished -- the old task is
@@ -1183,6 +1180,10 @@ int usbhost_host_start_c(void) {
     }
     if (usbhost_host_task_handle != NULL) {
         return 0;
+    }
+
+    if (usbhost_device_port_mounted()) {
+        return -MP_EBUSY;
     }
 
     #if USBHOST_HOST_TAKES_DEVICE
