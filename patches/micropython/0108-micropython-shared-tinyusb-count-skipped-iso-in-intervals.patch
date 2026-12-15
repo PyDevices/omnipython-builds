@@ -1,0 +1,126 @@
+Subject: [PATCH] shared/tinyusb: report skipped isochronous IN intervals
+
+On the P4 a late USB interrupt can skip microphone polls with no
+transfer error, no ring underflow and no lost source bytes. Append a
+fifth field to stream_stats for missing service intervals between
+successful IN transfers. The first success starts the measurement.
+A host scheduling gap can also increase this count. Leave drops and
+failed completions unchanged. Other controllers report zero.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+
+diff --git a/extmod/machine_usb_device.c b/extmod/machine_usb_device.c
+--- a/extmod/machine_usb_device.c
++++ b/extmod/machine_usb_device.c
+@@ -352,20 +352,21 @@
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(usb_device_feedback_obj, usb_device_feedback);
+ 
+-// USBDevice.stream_stats(ep): (packets, bytes, drops, errors), or None if no stream.
++// USBDevice.stream_stats(ep): (packets, bytes, drops, errors, skipped), or None if no stream.
+ static mp_obj_t usb_device_stream_stats(mp_obj_t self_in, mp_obj_t ep_in) {
+     (void)self_in;
+-    uint32_t packets, bytes, drops, errors;
+-    if (!mp_usbd_stream_stats((uint8_t)mp_obj_get_int(ep_in), &packets, &bytes, &drops, &errors)) {
++    uint32_t packets, bytes, drops, errors, skipped;
++    if (!mp_usbd_stream_stats((uint8_t)mp_obj_get_int(ep_in), &packets, &bytes, &drops, &errors, &skipped)) {
+         return mp_const_none;
+     }
+-    mp_obj_t items[4] = {
++    mp_obj_t items[5] = {
+         mp_obj_new_int_from_uint(packets),
+         mp_obj_new_int_from_uint(bytes),
+         mp_obj_new_int_from_uint(drops),
+         mp_obj_new_int_from_uint(errors),
++        mp_obj_new_int_from_uint(skipped),
+     };
+-    return mp_obj_new_tuple(4, items);
++    return mp_obj_new_tuple(5, items);
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(usb_device_stream_stats_obj, usb_device_stream_stats);
+ 
+diff --git a/shared/tinyusb/mp_usbd.h b/shared/tinyusb/mp_usbd.h
+--- a/shared/tinyusb/mp_usbd.h
++++ b/shared/tinyusb/mp_usbd.h
+@@ -196,7 +196,7 @@
+ // Feed an OUT endpoint's packets to sink(ctx, ...) instead (sink NULL stops);
+ // owner is kept alive while the stream runs.
+ void mp_usbd_stream_sink(uint8_t ep_addr, mp_usbd_sink_fn sink, void *ctx, mp_obj_t owner, uint16_t packet);
+-bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors);
++bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors, uint32_t *skipped);
+ 
+ // A USBDevice.Ring from C, for a producer or consumer in another module (a
+ // USB host's isochronous streams). One producer and one consumer, on any
+diff --git a/shared/tinyusb/mp_usbd_runtime.c b/shared/tinyusb/mp_usbd_runtime.c
+--- a/shared/tinyusb/mp_usbd_runtime.c
++++ b/shared/tinyusb/mp_usbd_runtime.c
+@@ -746,7 +746,10 @@
+     uint8_t *queued;            // the buffer last queued on last_ep
+     uint8_t fb_len;
+     uint8_t fb[4];              // feedback streams: the value to send
+-    volatile uint32_t packets, bytes, drops, errors;
++    volatile uint32_t packets, bytes, drops, errors, skipped;
++    #if defined(CONFIG_IDF_TARGET_ESP32P4)
++    uint16_t last_iso_frame;
++    #endif
+ } mp_usbd_stream_t;
+ 
+ static mp_usbd_stream_t mp_usbd_streams[MP_USBD_STREAMS];
+@@ -835,6 +838,11 @@
+         return false;
+     }
+     if (result == XFER_RESULT_SUCCESS) {
++        #if defined(CONFIG_IDF_TARGET_ESP32P4)
++        if (s->active && s->armed && !s->feedback && tu_edpt_dir(ep_addr) == TUSB_DIR_IN) {
++            s->skipped += dcd_edpt_iso_in_gap(rhport, ep_addr, &s->last_iso_frame);
++        }
++        #endif
+         s->packets++;
+         s->bytes += xferred_bytes;
+         s->armed = false;
+@@ -1028,8 +1036,11 @@
+     s->frame_len = 0;
+     s->frame_pos = 0;
+     s->fid = 0;
++    #if defined(CONFIG_IDF_TARGET_ESP32P4)
++    s->last_iso_frame = UINT16_MAX;
++    #endif
+     s->feedback = false;
+-    s->packets = s->bytes = s->drops = s->errors = 0;
++    s->packets = s->bytes = s->drops = s->errors = s->skipped = 0;
+     s->ep = ep_addr;
+     s->active = true;
+     stream_arm(s, false);
+@@ -1060,7 +1071,7 @@
+         usbd->stream_objs[i][0] = mp_const_none;
+         s->feedback = true;
+         s->frame = 0;
+-        s->packets = s->bytes = s->drops = s->errors = 0;
++        s->packets = s->bytes = s->drops = s->errors = s->skipped = 0;
+         s->ep = ep_addr;
+         s->active = true;
+         stream_arm(s, false);
+@@ -1094,13 +1105,13 @@
+     s->packet = packet;
+     s->frame = 0;
+     s->feedback = false;
+-    s->packets = s->bytes = s->drops = s->errors = 0;
++    s->packets = s->bytes = s->drops = s->errors = s->skipped = 0;
+     s->ep = ep_addr;
+     s->active = true;
+     stream_arm(s, false);
+ }
+ 
+-bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors) {
++bool mp_usbd_stream_stats(uint8_t ep_addr, uint32_t *packets, uint32_t *bytes, uint32_t *drops, uint32_t *errors, uint32_t *skipped) {
+     mp_usbd_stream_t *s = stream_find(ep_addr);
+     if (s == NULL) {
+         return false;
+@@ -1109,6 +1120,7 @@
+     *bytes = s->bytes;
+     *drops = s->drops;
+     *errors = s->errors;
++    *skipped = s->skipped;
+     return true;
+ }
+ 
