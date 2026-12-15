@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_gen_init.py'
       - 'modules/pngio/**'
       - '!modules/pngio/*.md'
       - '!modules/pngio/examples/**'
@@ -17,6 +19,8 @@ on:
       - '.github/workflows/pngio.yml'
   pull_request:
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_gen_init.py'
       - 'modules/pngio/**'
       - '!modules/pngio/*.md'
       - '!modules/pngio/examples/**'
@@ -156,9 +160,13 @@ jobs:
               echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
           esac
 
+      - name: Check generated binding tables
+        if: matrix.arch == 'x64'
+        run: python3 -m unittest discover -s tests -p test_natmod_gen_init.py
+
       - name: Build pngio.mpy
         run: |
-          make -C modules/pngio/natmod MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }}
+          make -C modules/pngio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }}
           mkdir -p dist
           cp modules/pngio/natmod/pngio.mpy dist/pngio-${{ matrix.arch }}.mpy
           ls -l dist
