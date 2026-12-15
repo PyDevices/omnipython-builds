@@ -123,6 +123,13 @@ class FirmwareCells(unittest.TestCase):
         head = with_cell(head, "cp-twatch", 'flash="16MB"', 'flash="8MB"')
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["cp-twatch", "mp-s3-lcd43"]))
 
+    def test_giga_board_folder_builds_the_shield_cell(self):
+        root = "boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/"
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        self.assertIn(f"'{root}**'", workflow)
+        self.assertEqual(self.scope([f"{root}pins.csv", f"{root}stm32h747.ld"]),
+                         (True, False, ["mp-giga-shield"]))
+
     def test_code_outside_cells_builds_the_whole_set(self):
         head = SOURCE.replace("class Failed(Exception):", "MORE = 1\n\n\nclass Failed(Exception):", 1)
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, True, []))

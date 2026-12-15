@@ -1807,7 +1807,7 @@ class Stm32M4Slot(unittest.TestCase):
         mk = (self.build / build_mp.M4_SLOT_MK).read_text()
         self.assertIn("MICROPY_PY_OPENAMP = 0", mk)
         self.assertIn("MICROPY_PY_OPENAMP_REMOTEPROC = 0", mk)
-        self.assertIn("$(patsubst boards/ARDUINO_GIGA/stm32h747.ld,", mk)
+        self.assertIn("$(patsubst %/stm32h747.ld,", mk)
         self.assertIn(f"include {(self.build / build_mp.M4_SLOT_MK).as_posix()}",
                       (self.gen / "mpconfigvariant.mk").read_text())
         self.assertEqual((self.base / "stm32h747.ld").read_text(), self.LD)  # upstream untouched
@@ -2111,6 +2111,85 @@ class Stm32BoardDir(unittest.TestCase):
     def test_a_variant_that_is_not_ours_is_refused(self):
         with self.assertRaises(SystemExit):
             build_mp.stm32_board_dir(self.gen, self.base, "BOARD", "NOPE")
+
+
+class Stm32GigaShieldBoard(unittest.TestCase):
+    """The legacy GIGA build uses the stock board with its own manifest and options."""
+
+    def setUp(self):
+        c = rf.cell("mp-giga-shield")
+        self.board, self.variant = c["board"], c["variant"]
+        self.product = build_mp.stm32_product_board(self.board, self.variant)
+
+    def test_legacy_variant_uses_the_product_but_keeps_its_manifest(self):
+        self.assertEqual((self.board, self.variant), ("ARDUINO_GIGA", "DISPLAY_SHIELD"))
+        self.assertEqual(self.product.name, "ARDUINO_GIGA_DISPLAY_SHIELD")
+        self.assertIsNone(build_mp.stm32_product_board(self.board, None))
+        with mock.patch.object(build_mp, "VARIANTS_DIR", REPO / "custom-variants"):
+            self.assertIsNone(build_mp.stm32_product_board(self.board, self.variant))
+        self.assertIn(self.variant, build_mp.variants("stm32", self.board))
+        variant = build_mp.board_variant_dir("stm32", self.board, self.variant)
+        manifest = build_mp.frozen_manifest("stm32", self.board, self.variant)
+        self.assertEqual(manifest, variant / "manifest.py")
+        self.assertIn('include("../../../../modules/romfs_manifest.py")', manifest.read_text())
+        self.assertIn('require("msgpackrpc", library="arduino-lib")',
+                      (self.product / "manifest.py").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = Path(tmp) / self.board
+            build_mp.stm32_board_dir(gen, self.product, self.board, self.variant)
+            for name in ("pins.csv", "board_init.c", "bdev.c", "usb_a_power.c", "wifi_nvram_1dx.h",
+                         "mpconfigboard.mk", "stm32h7xx_hal_conf.h", "manifest.py", "ulab_config.h"):
+                source = variant if name == "ulab_config.h" else self.product
+                self.assertEqual((gen / name).resolve(), source / name)
+            self.assertIn(str(self.product / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
+            self.assertIn(str(variant / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
+
+    @unittest.skipUnless(shutil.which("make"), "needs GNU Make to evaluate board settings")
+    def test_stock_linker_layout_and_driver_m4_slot(self):
+        # Evaluate the board makefiles in the port's include order without building.
+        makefile = """
+include $(BOARD_DIR)/mpconfigboard.mk
+ifneq ($(BOARD_VARIANT),)
+include $(BOARD_DIR)/mpconfigvariant_$(BOARD_VARIANT).mk
+endif
+$(info $(LD_FILES))
+$(info $(TEXT0_ADDR) $(TEXT1_ADDR))
+$(info $(MICROPY_PY_OPENAMP) $(MICROPY_PY_OPENAMP_REMOTEPROC))
+$(info $(FROZEN_MANIFEST))
+.PHONY: settings
+settings:
+"""
+
+        def settings(directory, *args):
+            return subprocess.run(
+                ["make", "-s", "-f", "-", f"BOARD_DIR={directory.as_posix()}", *args, "settings"],
+                input=makefile, text=True, capture_output=True, check=True, timeout=10,
+            ).stdout.splitlines()
+
+        stock = settings(self.product)
+        self.assertEqual(stock, [
+            f"{self.product.as_posix()}/stm32h747.ld {self.product.as_posix()}/cyw43_qspi.ld",
+            "0x08040000 0x90F00000", "1 1", (self.product / "manifest.py").as_posix(),
+        ])
+        self.assertIn("LENGTH = 1280K", (self.product / "stm32h747.ld").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp).resolve()
+            gen = build / self.board
+            build_mp.stm32_board_dir(gen, self.product, self.board, self.variant)
+            manifest = build_mp.frozen_manifest("stm32", self.board, self.variant)
+            args = (f"BOARD_VARIANT={self.variant}", f"FROZEN_MANIFEST={manifest.as_posix()}")
+            self.assertEqual(settings(gen, *args), [
+                f"{gen.as_posix()}/stm32h747.ld {gen.as_posix()}/cyw43_qspi.ld",
+                "0x08040000 0x90F00000", "1 1", manifest.as_posix(),
+            ])
+            build_mp.stm32_m4_slot(build, gen, self.product, self.board, self.variant)
+            grown = build / "stm32h747_m4_slot.ld"
+            self.assertEqual(settings(gen, *args), [
+                f"{grown.as_posix()} {gen.as_posix()}/cyw43_qspi.ld",
+                "0x08040000 0x90F00000", "0 0", manifest.as_posix(),
+            ])
+            self.assertIn("LENGTH = 1792K", grown.read_text())
+            self.assertNotIn("FLASH_CM4", grown.read_text())
 
 
 class CircuitPythonFrozenLibraries(unittest.TestCase):

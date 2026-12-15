@@ -103,8 +103,8 @@ runs below its chip's rating says so when it finishes.
 
 An stm32 variant of ours works the same way, in
 `variants/stm32/<BOARD>/<VARIANT>/`, with `make` files instead of cmake ones.
-`build.py` makes `builds/stm32/<BOARD>/<VARIANT>/<BOARD>/` from upstream's
-board, unchanged, and adds:
+`build.py` makes `builds/stm32/<BOARD>/<VARIANT>/<BOARD>/` from the base board
+and adds:
 
 - `mpconfigvariant.mk` (required): make settings, included after the board's
   `mpconfigboard.mk`, so it can change what the board sets.
@@ -113,13 +113,11 @@ board, unchanged, and adds:
 - Any other file, such as a linker script fragment: put beside the board's
   files, where the variant's settings reach it as `$(BOARD_DIR)/<name>`.
 
-`ARDUINO_GIGA`'s `DISPLAY_SHIELD` is the one stm32 variant of ours. It moves
-the Wi-Fi chip's firmware into QSPI flash with a linker script fragment and
-turns on the HAL's DSI driver for displayif's `mipidsi`. Its `manifest.py`
-freezes no Python: it hands its modules to `build.py`, which compiles them
-into `romfs.img` for the board's ROMFS partition. Its
-`mpconfigboard.h` also switches USB to TinyUSB, which is one line:
-`#define MICROPY_HW_TINYUSB_STACK (1)`.
+`ARDUINO_GIGA`'s `DISPLAY_SHIELD` uses the
+[GIGA Display Shield board folder](build-for-a-board.md#build-stock-micropython-for-the-arduino-giga-display-shield).
+The board folder sets up DSI, TinyUSB CDC and the QSPI radio firmware. The
+variant's manifest gives its Python modules to `build.py` to compile into
+`romfs.img` for the board's ROMFS partition.
 
 On `ARDUINO_GIGA`, with a variant or without one, a firmware too big for its
 1,280 KB grows over the M4 core's flash instead of failing, and the build adds

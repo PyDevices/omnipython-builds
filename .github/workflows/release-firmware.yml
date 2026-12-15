@@ -62,6 +62,7 @@ on:
       - 'boards/micropython/esp32/LILYGO_T_EMBED_S3/**'
       - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/**'
       - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/**'
+      - 'boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/**'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'tests/test_release_firmware.py'
