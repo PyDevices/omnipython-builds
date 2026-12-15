@@ -31,6 +31,7 @@
 // host_devices() or as an ATTACH event.
 
 #include "py/mpconfig.h"
+#include "py/mperrno.h"
 #include "py/mphal.h"   // MP_TASK_COREID
 
 // Usermod sources build with MicroPython's define set, not the IDF's, so
@@ -102,21 +103,9 @@
 // around host duty, and restore it afterwards.
 extern void usb_phy_otg_release(void);
 extern void usb_phy_otg_device_mode(void);
+#endif
 
-// Whether starting the host takes the controller the device stack runs on.
-// The host runs on the P4's high-speed controller (peripheral_map BIT0 in
-// usbhost_host_task), which TinyUSB numbers port 1, and on the one controller
-// every other chip has. A P4 board built with MICROPY_HW_USB_HS (0) runs its
-// device on the full-speed controller, TinyUSB's port 0, which the host
-// never touches.
-#if defined(CONFIG_IDF_TARGET_ESP32P4) && TUD_OPT_RHPORT == 0
-#define USBHOST_HOST_TAKES_DEVICE (0)
-#else
-#define USBHOST_HOST_TAKES_DEVICE (1)
-#endif
-#else
-#define USBHOST_HOST_TAKES_DEVICE (0)
-#endif
+#include "usbhost_device_port.h"
 
 // mod_usbhost.c owns the event ring; usbhost_host_emit() is its producer
 // hook. Single producer holds: only the host's tasks below ever call it,
@@ -1191,6 +1180,10 @@ int usbhost_host_start_c(void) {
     }
     if (usbhost_host_task_handle != NULL) {
         return 0;
+    }
+
+    if (usbhost_device_port_mounted()) {
+        return -MP_EBUSY;
     }
 
     #if USBHOST_HOST_TAKES_DEVICE

@@ -70,8 +70,9 @@ def host_start(classes: Iterable[str], *, full_speed: bool = False) -> set[str]:
         The set of classes actually started.
 
     Raises:
-        OSError: The host wouldn't start, or is wedged by a device that
-            couldn't be released and needs a board reset.
+        OSError: EBUSY if a USB host is using the same controller. Other
+            errors mean the host couldn't start, or a device couldn't be
+            released and the board needs a reset.
     """
 
 def host_stop() -> None:

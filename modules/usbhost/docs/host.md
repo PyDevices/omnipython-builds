@@ -220,7 +220,16 @@ with traffic on both at once. The P4 has two USB controllers. The host runs
 on the high-speed one, and a board built with `MICROPY_HW_USB_HS (0)` puts
 TinyUSB's device on the full-speed one, which the host never touches. Starting
 and stopping the host leaves the device attached, so the REPL, a MIDI port or
-a sound card stays up on the computer.
+a sound card stays up on the connected USB host.
+
+On a shared controller, such as the native USB connector on the
+ESP32-P4-WIFI6-Touch-LCD-4B, `usb.core.start()` raises `USBError` with
+`errno.EBUSY` if a USB host has configured the board as a device. That host
+can be a computer, another board or any product that acts as a USB host.
+The board keeps its current USB connection. Try again after the host
+disconnects. The firmware may still see the device as configured after
+the cable is pulled, in which case you need to restart the board to use
+that port as a host.
 
 On the Waveshare ESP32-P4-WIFI6-DEV-KIT, the `WIFI6_DEV_KIT_H2` variant puts
 the device on the USB-C marked "USB1.1 Type-C", which is wired to GPIO24 and

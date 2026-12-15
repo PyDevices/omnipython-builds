@@ -12,6 +12,7 @@
 #include "py/runtime.h"
 #include "py/obj.h"
 #include "py/objstr.h"
+#include "py/nlr.h"
 #include "py/gc.h"
 #include "py/mperrno.h"
 #include <stdio.h>
@@ -215,6 +216,14 @@ static mp_obj_t usbhost_host_start(size_t n_args, const mp_obj_t *pos_args, mp_m
             // about the one thing that clears it.
             mp_raise_msg(&mp_type_OSError,
                 MP_ERROR_TEXT("USB host wedged: a device could not be released; reset the board"));
+        }
+        if (err == -MP_EBUSY) {
+            static const char msg[] = "a USB host is using this port";
+            mp_obj_t exc_args[] = {
+                MP_OBJ_NEW_SMALL_INT(MP_EBUSY),
+                mp_obj_new_str(msg, sizeof(msg) - 1),
+            };
+            nlr_raise(mp_obj_new_exception_args(&mp_type_OSError, MP_ARRAY_SIZE(exc_args), exc_args));
         }
         mp_raise_OSError(err > 0 ? err : MP_EIO);
     }
