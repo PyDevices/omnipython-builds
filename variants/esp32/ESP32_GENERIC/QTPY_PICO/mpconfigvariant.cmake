@@ -1,3 +1,3 @@
-# Upstream's PSRAM variant, unchanged. This board's own settings are the
-# sdkconfig beside this file, which build_mp.py appends last.
-include(${MICROPY_BOARD_DIR}/mpconfigvariant_SPIRAM.cmake)
+list(APPEND MICROPY_DEF_BOARD
+    MICROPY_HW_BOARD_NAME="Generic ESP32 module with SPIRAM"
+)

@@ -1,0 +1,19 @@
+{
+    "deploy": [],
+    "deploy_options": {
+        "flash_offset": "0x1000"
+    },
+    "docs": "",
+    "features": [
+        "BLE",
+        "External Flash",
+        "External RAM",
+        "WiFi"
+    ],
+    "images": [],
+    "mcu": "esp32",
+    "product": "ESP32-Audio-Kit",
+    "thumbnail": "",
+    "url": "https://nuttx.apache.org/docs/latest/platforms/xtensa/esp32/boards/esp32-audio-kit/index.html",
+    "vendor": "Ai-Thinker"
+}

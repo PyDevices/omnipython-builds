@@ -38,6 +38,26 @@ Stock MicroPython puts the filesystem at `0x200000` on all three boards.
 The OmniPython releases put it at `0x5e0000` on the Waveshare boards and
 `0x8a0000` on the T-Embed S3.
 
+## Build stock MicroPython for the Audio Kit or QT Py ESP32 Pico
+
+Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
+`ports/esp32` directory, run the command for your board:
+
+```bash
+# Ai-Thinker ESP32-Audio-Kit
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT
+# Adafruit QT Py ESP32 Pico
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO
+```
+
+Write the merged `firmware.bin` at `0x1000`. Back up your files before switching
+from an OmniPython release image. Stock MicroPython starts its filesystem at
+`0x200000` on both boards. The OmniPython releases start it at `0x3da000` on the
+Audio Kit and `0x610000` on the QT Py ESP32 Pico.
+
+The Audio Kit's codec uses the RMII pins. The OmniPython variant disables the
+Ethernet MAC, while stock MicroPython needs it enabled to build `network.LAN`.
+
 ## A board that isn't in the table
 
 A new board usually needs no file at all. Pick the upstream board and variant
