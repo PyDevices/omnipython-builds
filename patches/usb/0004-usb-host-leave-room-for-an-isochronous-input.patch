@@ -1,0 +1,44 @@
+usb_host: leave the first start split free for a microphone
+
+A 48 kHz stereo speaker sends a 192-byte packet in two start splits,
+188 bytes and 4 bytes. With the speaker on first, the byte budget let
+a 96-byte microphone start in the same microframe as the 4-byte tail.
+Behind a high-speed hub an AB13X then lost most of its input packets.
+Opening the microphone first gave it slot zero and the speaker slots
+one and two. Both streams ran at their full rates.
+
+Prefer that layout in either order. Keep the existing bandwidth and
+frame limits, and still accept a speaker that can only start at zero.
+
+diff --git a/src/hcd_dwc.c b/src/hcd_dwc.c
+--- a/src/hcd_dwc.c
++++ b/src/hcd_dwc.c
+@@ -3294,6 +3294,12 @@
+ {
+     const uint32_t n = (bytes + TT_UFRAME_BYTES - 1) / TT_UFRAME_BYTES;
+     const uint32_t last = is_in ? 6 : 7;    // An IN's last complete split comes the microframe after its data
++    // An OUT larger than one start split sends its tail in the next
++    // microframe. Starting an IN there can lose the IN even if both
++    // payloads fit the byte budget. Leave the earliest slot for the IN,
++    // which also needs time for its complete splits. Keep slot zero as
++    // a fallback when it is the only place the OUT fits.
++    int fallback = -1;
+     for (uint32_t ss = 0; ss + (n ? n : 1) <= last; ss++) {
+         uint32_t trial[8];
+         memcpy(trial, used, sizeof(trial));
+@@ -3303,10 +3309,14 @@
+             fits &= trial[f] <= TT_UFRAME_BYTES;
+         }
+         if (fits) {
++            if (!is_in && n > 1 && ss == 0) {
++                fallback = 0;
++                continue;
++            }
+             return (int)ss;
+         }
+     }
+-    return -1;
++    return fallback;
+ }
+
+ esp_err_t hcd_pipe_alloc(hcd_port_handle_t port_hdl, const hcd_pipe_config_t *pipe_config, hcd_pipe_handle_t *pipe_hdl)
