@@ -10,8 +10,7 @@ the I2S calls, Windows has the endpoint calls, the STM32H7 has the DAC and
 capture calls, and every port has `driver()`. A port with no audio driver has no
 `_audioif` at all.
 
-The engine's own counters (`lock_stats`, `lock_reset`, `fault`) are on
-`audiopump`.
+Use `audiodev.pump.lock_stats` for the engine’s lock counters.
 """
 
 from typing import Any
@@ -23,7 +22,7 @@ Not on the STM32H7 build."""
 
 def driver() -> str:
     """Return the name of the driver this firmware bound: "esp32", "win32",
-    "pthread" or "stm32". `audiopump.driver()` says the same."""
+    "pthread" or "stm32". `audiodev.pump.driver_name()` says the same."""
 
 # --- ESP32 ---------------------------------------------------------------
 
@@ -193,7 +192,7 @@ class Input:
                 the default one.
             buffer_ms: Windows only: the WASAPI buffer, in milliseconds.
             keep_ms: Windows only: milliseconds of audio kept ahead.
-            ring: Windows only: an `audiopump.Ring` that a reader thread fills
+            ring: Windows only: an `audiodev.pump.Ring` that a reader thread fills
                 instead of the pump pulling blocks.
 
         Raises:

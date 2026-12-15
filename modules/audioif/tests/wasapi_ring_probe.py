@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""A WASAPI microphone feeding an audiopump.Ring on its own thread holds pace.
+"""A WASAPI microphone feeding a pump.Ring on its own thread holds pace.
 
     micropython.exe tests/wasapi_ring_probe.py [secs=30] [in=ID] [out=ID]
         [target=1024] [--fault starve]
 
 Windows only, with real devices: the default ones unless IDs are given. The
-microphone writes into a Ring at its own pace (`Input(..., ring=)`), an
-`audiopump.DriftResampler` plays it to the speaker at the speaker's pace, and
+microphone writes into a Ring at its own pace (`Input(..., ring=)`), a
+`pump.DriftResampler` plays it to the speaker at the speaker's pace, and
 after the loop has had ten seconds to lock this checks three things:
 
 - the reader thread delivered the microphone's rate (within 0.5% of the
@@ -27,7 +27,7 @@ import time
 
 import _audioif
 import audiobusio
-import audiopump
+from audiodev import pump
 
 RATE = 48000
 opt = {"secs": "30", "in": "", "out": "", "target": "1024"}
@@ -46,11 +46,11 @@ print("speaker:", _audioif.endpoint(opt["out"] or None, False)[1])
 print("mic:    ", _audioif.endpoint(opt["in"] or None, True)[1])
 print("same clock:", _audioif.same_clock(opt["out"] or None, opt["in"] or None))
 
-ring = audiopump.Ring(sample_rate=RATE, channel_count=2, frames=128,
-                      capacity=64)
+ring = pump.Ring(sample_rate=RATE, channel_count=2, frames=128,
+                 capacity=64)
 mic = _audioif.Input(sample_rate=RATE, channel_count=2, frames=128,
                      device=opt["in"] or None, ring=ring)
-drift = audiopump.DriftResampler(ring, target=int(opt["target"]))
+drift = pump.DriftResampler(ring, target=int(opt["target"]))
 sink = "wasapi" + ("@" + opt["out"] if opt["out"] else "")
 out = audiobusio.I2SOut(0, 1, 2, sample_rate=RATE, sink=sink)
 out.play(drift, loop=False)

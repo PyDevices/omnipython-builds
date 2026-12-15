@@ -1,6 +1,6 @@
 # Newcomer's guide to audioif
 
-`audioif` is the hardware half of OmniPython audio. It supplies the platform driver beneath audiodsp's portable `audiopump`: threads, locks, clocks, and I2S output. Its normal public API is CircuitPython-shaped `audiobusio.I2SOut`; `_audioif` is the lower-level native module.
+`audioif` is the hardware half of OmniPython audio. It supplies the platform driver beneath audiodsp's portable audio pump: threads, locks, clocks, and I2S output. Its normal public API is CircuitPython-shaped `audiobusio.I2SOut`; `_audioif` is the lower-level native module.
 
 It is firmware source, not a pip package. Build it alongside `audiodsp` when a target needs an actual audio driver.
 
@@ -17,8 +17,8 @@ out.play(sample, loop=True)
 Only one output may own a peripheral, a new `play()` replaces the current sample, and `playing` becomes false when a finite sample ends. `retarget()` is an OmniPython extension for replacing a graph tail without closing the active channel.
 
 ```python
-import audiopump
-print(audiopump.driver())  # esp32, pthread, win32, or none
+from audiodev import pump
+print(pump.driver_name())  # esp32, stm32, pthread, win32, or none
 ```
 
 `none` is intentional for WebAssembly and one-thread/no-sink targets. On firmware expected to drive I2S, it means the platform driver did not link.
@@ -26,7 +26,7 @@ print(audiopump.driver())  # esp32, pthread, win32, or none
 ## The mental model
 
 ```text
-sample or audiodsp graph -> audiopump -> audioif driver hooks -> I2S DMA
+sample or audiodsp graph -> pump -> audioif driver hooks -> I2S DMA
                             |              (thread, mutex, clock, sink)
                             `-- portable rings, events, and status
 ```

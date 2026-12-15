@@ -251,7 +251,7 @@ class Cast:
     `audio=True`, 48 kHz stereo LPCM.
 
     With audio, the track rides the video's clock. Feed it 10 ms blocks with
-    `feed_audio`, or give it an audiodsp `audiopump.Tap` with `set_tap` and the
+    `feed_audio`, or give it an `audiodev.pump.Tap` with `set_tap` and the
     task reads the pump itself. The task keeps the track on the wall clock by
     dropping or inserting one 10 ms block at a time, never by jumping.
 
@@ -392,7 +392,7 @@ class Cast:
             ms: Milliseconds; 0 measures the drift and never corrects it.
         """
     def set_tap(self, tap: object | None, rate: int = 48000, channels: int = 2) -> None:
-        """Take the audio from an audiodsp `audiopump.Tap`, read by the task.
+        """Take the audio from an `audiodev.pump.Tap`, read by the task.
 
         Args:
             tap: The tap, or None to go back to `feed_audio`. Removing it

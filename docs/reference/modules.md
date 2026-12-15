@@ -61,7 +61,7 @@ and the windows port builds the same set, run in
 | Module | Unix | Boards | Notes |
 |---|---|---|---|
 | pygraphics | yes | all five | |
-| audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiopump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
+| audiodsp | yes | the four ESP32 cells | The modules CircuitPython lacks, `audiograph` and `audiodev.pump.Ring` (Python-made audio that `audiobusio.I2SOut` plays) among them; its audiocore, synthio and the rest stay CircuitPython's. With all of it, a LilyGO T-Embed S3 build fits that board's 2 MB app slot only with `CIRCUITPY_ULAB=0` on the make line. |
 | audiovorbis | yes | the four ESP32 cells | `audiodsp` builds it in, so naming it adds nothing. `MICROPYTHON_ONLY`. |
 | displayif | yes (`_sdl2`, SDL2 linked in statically on windows) | no, on purpose | Boards have CircuitPython's own `displayio` and display buses. `omnipython`'s `SDLDisplay` runs on top of `_sdl2`. |
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
