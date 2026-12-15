@@ -184,6 +184,9 @@ def wanted_versions(lock, apps, omnipython):
         # a computer or a page its Python stand-in comes with omnipython-desktop.
         if entry.get("native"):
             continue
+        # The audiodsp wheel already includes audiocomponent.
+        if name == "audiocomponent":
+            continue
         got.append(("omnipython-" + name, version_of(entry["ref"], entry["repository"])))
     for name in OMNIPYTHON_PACKAGES:
         version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
