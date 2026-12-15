@@ -1232,6 +1232,12 @@ def esp32_product_board(board, variant):
             "AUDIO_KIT": "AI_THINKER_ESP32_AUDIO_KIT",
             "QTPY_PICO": "ADAFRUIT_QTPY_ESP32_PICO",
         },
+        "ESP32_GENERIC_P4": {
+            "WIFI6_DEV_KIT": "WAVESHARE_ESP32_P4_WIFI6_DEV_KIT",
+            "WIFI6_DEV_KIT_H2": "WAVESHARE_ESP32_P4_WIFI6_DEV_KIT",
+            "P4X_EYE": "ESPRESSIF_ESP32_P4X_EYE",
+            "PRE_REV3_C6_WIFI": "WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3",
+        },
         "ESP32_GENERIC_S3": {
             "LCD_7": "WAVESHARE_ESP32_S3_TOUCH_LCD_7",
             "LCD_4_3": "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",

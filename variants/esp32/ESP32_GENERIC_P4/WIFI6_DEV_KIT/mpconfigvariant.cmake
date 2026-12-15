@@ -13,7 +13,7 @@
 #
 # The USB setting is in the mpconfigboard.h beside this file, not here: the
 # TinyUSB component reads the board header but not MICROPY_DEF_BOARD.
-include(${MICROPY_BOARD_DIR}/mpconfigvariant_C6_WIFI.cmake)
+include(boards/ESP32_GENERIC_P4/mpconfigvariant_C6_WIFI.cmake)
 
 list(FILTER MICROPY_DEF_BOARD EXCLUDE REGEX "^MICROPY_HW_BOARD_NAME=")
 list(APPEND MICROPY_DEF_BOARD

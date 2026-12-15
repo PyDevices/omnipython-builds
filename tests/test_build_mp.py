@@ -1705,6 +1705,71 @@ class Esp32ClassicProductBoards(unittest.TestCase):
                     self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
 
 
+class Esp32P4ProductBoards(unittest.TestCase):
+    """Stock P4 board folders also supply the legacy release builds."""
+
+    def test_release_variants_keep_their_selectors_and_board_defaults(self):
+        for cell_id, variant, flash, seed, override in (
+            ("mp-p4-devkit", "WIFI6_DEV_KIT_H2", "16MB", "partitions.csv", None),
+            ("mp-p4-eye", "P4X_EYE", "16MB", "partitions.csv", "CONFIG_SPIRAM_XIP_FROM_PSRAM=n"),
+            ("mp-p4-panel", "PRE_REV3_C6_WIFI", "32MB", "partitions.esp32p4.csv",
+             "CONFIG_CACHE_L2_CACHE_256KB=y"),
+        ):
+            with self.subTest(cell=cell_id), tempfile.TemporaryDirectory() as tmp:
+                c = rf.cell(cell_id)
+                board = "ESP32_GENERIC_P4"
+                self.assertEqual((c["board"], c["variant"], c["flash"]), (board, variant, flash))
+                self.assertEqual(rf.asset_stem(c), f"esp32_generic_p4-{variant.lower()}")
+                product = build_mp.esp32_product_board(board, variant)
+                self.assertEqual(build_mp.esp32_chip(product), "esp32p4")
+                self.assertIsNone(build_mp.esp32_product_board(board, "C6_WIFI"))
+
+                root = Path(tmp)
+                module_config = root / "sdkconfig"
+                module_config.write_text("CONFIG_SPIRAM_XIP_FROM_PSRAM=y\nCONFIG_CACHE_L2_CACHE_256KB=n\n")
+                table = build_mp.esp32_table(c["chip"], board, variant)
+                self.assertEqual(table.name, seed)
+                fragment, sources = build_mp.esp32_fragment(c["chip"], [root], board, variant, flash, table)
+                self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
+                self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
+                if override:
+                    self.assertEqual(sources[-2:], [module_config, product / "sdkconfig.board"])
+                    self.assertIn(override, fragment[fragment.index(f"# from {product / 'sdkconfig.board'}"):])
+                else:
+                    self.assertEqual(sources[-1], module_config)
+
+                frag = root / "sdkconfig.pydevices"
+                frag.write_text(fragment)
+                gen = root / board
+                build_mp.esp32_board_dir(gen, product, board, variant, frag, [], romfs=True)
+                self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
+                              (gen / "mpconfigboard.cmake").read_text())
+                hook = product / f"mpconfigvariant_{variant}.cmake"
+                legacy = build_mp.board_variant_dir("esp32", board, variant)
+                if legacy:
+                    hook = legacy / "mpconfigvariant.cmake"
+                self.assertIn(f"include({hook})\nlist(APPEND SDKCONFIG_DEFAULTS {frag})",
+                              (gen / f"mpconfigvariant_{variant}.cmake").read_text())
+                if variant == "WIFI6_DEV_KIT_H2":
+                    self.assertIn("board_init.c", hook.read_text())
+                    self.assertIn(str(legacy / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
+                    self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), legacy / "manifest.py")
+                else:
+                    self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
+                                     build_mp.MODULES_DIR / "manifest.py")
+
+    def test_devkit_full_speed_selectors_share_the_stock_board(self):
+        board = "ESP32_GENERIC_P4"
+        h2 = build_mp.esp32_product_board(board, "WIFI6_DEV_KIT_H2")
+        self.assertEqual(build_mp.esp32_product_board(board, "WIFI6_DEV_KIT"), h2)
+        self.assertIn("WIFI6_DEV_KIT", build_mp.variants("esp32", board))
+        self.assertIn("WIFI6_DEV_KIT_H2", build_mp.variants("esp32", board))
+        self.assertNotIn("MICROPY_HW_USB_HS", (h2 / "mpconfigboard.h").read_text())
+        self.assertNotIn("MICROPY_BOARD_STARTUP", (h2 / "mpconfigboard.h").read_text())
+        self.assertEqual(build_mp.frozen_manifest("esp32", board, "WIFI6_DEV_KIT"),
+                         build_mp.MODULES_DIR / "manifest.py")
+
+
 class Esp32ReleaseRomfs(unittest.TestCase):
     """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
 

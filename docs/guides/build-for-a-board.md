@@ -19,6 +19,25 @@ Output lands in `builds/<port>/[<board>/]<variant>/`, beside
 on the desktop ports. [Flash a board](flash-a-board.md) says where
 `firmware.bin` goes.
 
+## Build stock MicroPython for an ESP32-P4 product
+
+Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
+`ports/esp32` directory, run the command for your board.
+
+```bash
+# Waveshare ESP32-P4-WIFI6-DEV-KIT
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT
+# Espressif ESP32-P4X-EYE
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/ESPRESSIF_ESP32_P4X_EYE
+# Waveshare ESP32-P4-WIFI6-Touch-LCD-4B with a pre-revision-3 chip
+make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3
+```
+
+Open the UART console on the DEV-KIT or Touch-LCD-4B. On the ESP32-P4X-EYE,
+use the USB port marked `Debug`. Back up your files before you switch images.
+Stock MicroPython starts the filesystem at `0x200000`. The OmniPython releases
+start it at `0x9c0000`.
+
 ## Build stock MicroPython for an ESP32-S3 product
 
 Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
