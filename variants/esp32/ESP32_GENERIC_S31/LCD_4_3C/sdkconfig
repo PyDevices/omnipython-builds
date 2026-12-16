@@ -8,3 +8,6 @@
 # lists as one that suspends.
 CONFIG_SPI_FLASH_AUTO_SUSPEND=y
 CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y
+
+# Keep Synth Station render pulls on core 0 while Bluedroid encodes on core 1.
+CONFIG_BT_BLUEDROID_PINNED_TO_CORE_1=y
