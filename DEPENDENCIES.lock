@@ -29,7 +29,7 @@ ulab              https://github.com/v923z/micropython-ulab.git       15e9997470
 # sibling checkout is linked there instead) and compiles the port for its
 # interpreter. Move the commit here to move every LVGL build, MicroPython's and
 # CircuitPython's.
-omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    ac7fbf94b19e9211b4a4d62b337f886ce5aeb600  # tag v9.6.4.dev2
+omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    ef29286efe50574f507f956ad7ac39fafe3a5bcd  # tag v9.6.4.dev3
 
 # omnipython-lib is not a module either: it is the repository of our
 # Python-only packages (omnipython, palettes, pdwidgets, audioinstruments,
