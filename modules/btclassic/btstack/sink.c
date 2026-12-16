@@ -921,7 +921,8 @@ int btc_sink_disconnect(void) {
 
 void btc_sink_radio_lost(void) {
     started = false;
-    call_back_stop();
+    // BTstack already shut down the run loop and will reset its timers on start.
+    calling_back = false;
     link_con = HCI_CON_HANDLE_INVALID;
     local_ep = NULL;
     sbc_ready = false;
