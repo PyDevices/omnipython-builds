@@ -34,8 +34,12 @@ SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/audioif_wasapi.c
 # for those, audiobusio.PDMIn and analogbufio.BufferedIn.
 ifeq ($(MCU_SERIES),h7)
 CFLAGS_USERMOD += -DAUDIOIF_DRIVER_STM32
+CFLAGS_USERMOD += -DAUDIODSP_AUDIOOUT_TYPE=audioif_audioout_type
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/audioif_stm32.c
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/audioin_stm32.c
+else
+CFLAGS_USERMOD += -DAUDIODSP_I2SOUT_TYPE=audioif_i2sout_type
+CFLAGS_USERMOD += -DAUDIODSP_I2SIN_TYPE=audioif_i2sin_type
 endif
 
 # --- which audioif this firmware was built from ----------------------

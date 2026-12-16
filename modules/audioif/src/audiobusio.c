@@ -101,8 +101,6 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool feed_done;           // the file has ended and will not be reset
 } audiobusio_i2sout_obj_t;
 
-extern const mp_obj_type_t audiobusio_i2sout_type;
-
 // The live output, rooted because the pump and the scheduler both reach it
 // from outside anything the collector can see, and because a script that
 // does `audiobusio.I2SOut(...).play(sample)` without keeping the object has
@@ -550,7 +548,7 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     }
 
     audiobusio_i2sout_obj_t *self = mp_obj_malloc_with_finaliser(
-        audiobusio_i2sout_obj_t, &audiobusio_i2sout_type);
+        audiobusio_i2sout_obj_t, type);
     memset((char *)self + sizeof(mp_obj_base_t), 0,
         sizeof(*self) - sizeof(mp_obj_base_t));
 
@@ -1077,6 +1075,15 @@ MP_DEFINE_CONST_OBJ_TYPE(
     locals_dict, &audiobusio_i2sout_locals
     );
 
+MP_DEFINE_CONST_OBJ_TYPE(
+    audioif_i2sout_type,
+    MP_QSTR_I2SOut,
+    MP_TYPE_FLAG_NONE,
+    make_new, audiobusio_i2sout_make_new,
+    attr, cp_compat_attr,
+    locals_dict, &audiobusio_i2sout_locals
+    );
+
 // --- the input half --------------------------------------------------------
 //
 // CircuitPython puts PDM microphones in `audiobusio.PDMIn` and I2S capture in
@@ -1210,6 +1217,15 @@ static mp_obj_t audioio_audioout_make_new(const mp_obj_type_t *type,
 
 static MP_DEFINE_CONST_OBJ_TYPE(
     audioio_audioout_type,
+    MP_QSTR_AudioOut,
+    MP_TYPE_FLAG_NONE,
+    make_new, audioio_audioout_make_new,
+    attr, cp_compat_attr,
+    locals_dict, &audiobusio_i2sout_locals
+    );
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    audioif_audioout_type,
     MP_QSTR_AudioOut,
     MP_TYPE_FLAG_NONE,
     make_new, audioio_audioout_make_new,

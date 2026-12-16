@@ -26,7 +26,7 @@ import sys
 import time
 
 import _audioif
-import audiobusio
+import audioutility
 from audiodev import pump
 
 RATE = 48000
@@ -52,7 +52,7 @@ mic = _audioif.Input(sample_rate=RATE, channel_count=2, frames=128,
                      device=opt["in"] or None, ring=ring)
 drift = pump.DriftResampler(ring, target=int(opt["target"]))
 sink = "wasapi" + ("@" + opt["out"] if opt["out"] else "")
-out = audiobusio.I2SOut(0, 1, 2, sample_rate=RATE, sink=sink)
+out = audioutility.I2SOut(0, 1, 2, sample_rate=RATE, sink=sink)
 out.play(drift, loop=False)
 
 t0 = time.ticks_ms()

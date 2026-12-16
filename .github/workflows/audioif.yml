@@ -99,7 +99,7 @@ jobs:
           run i2sin_probe.py
           run i2sin_play_probe.py "$TMP"
 
-      - name: CircuitPython's documented example, unmodified
+      - name: CircuitPython's example with a file sink
         run: |
           OUT="${RUNNER_TEMP:-/tmp}/cp_example.raw"
           ./builds/unix/standard/micropython -X heapsize=256M modules/audioif/tests/cp_example_probe.py "$OUT"

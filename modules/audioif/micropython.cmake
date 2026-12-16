@@ -90,7 +90,11 @@ target_include_directories(usermod_audiopump INTERFACE
 #
 # What is new is that getting it wrong is now VISIBLE: audiopump.driver() says
 # "pthread" on a board that should say "esp32".
-target_compile_definitions(usermod_audiopump INTERFACE AUDIOIF_DRIVER_ESP32=1)
+target_compile_definitions(usermod_audiopump INTERFACE
+    AUDIOIF_DRIVER_ESP32=1
+    AUDIODSP_I2SOUT_TYPE=audioif_i2sout_type
+    AUDIODSP_I2SIN_TYPE=audioif_i2sin_type
+)
 
 target_link_libraries(usermod INTERFACE usermod_audiopump)
 

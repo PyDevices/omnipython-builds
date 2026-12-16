@@ -27,7 +27,7 @@ import math
 import time
 
 import _audioif
-import audiobusio
+import audioutility
 import audiocore
 import audiopump
 
@@ -67,7 +67,7 @@ def watch(out, seconds, step_ms=100, between=None):
 
 def run(bclk=12, ws=10, data=9, mclk=13, din=11):
     # No port named: the driver picks a free one, as CircuitPython's does.
-    out = audiobusio.I2SOut(bclk, ws, data, main_clock=mclk)
+    out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     try:
         out.play(tone(), loop=True)
         seen, fell = watch(out, 3.0)
@@ -111,7 +111,7 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         # count read tens to hundreds of bytes here on a clean playback.
         out.stop()
         out.deinit()
-        out = audiobusio.I2SOut(bclk, ws, data, main_clock=mclk, data_in=din)
+        out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk, data_in=din)
         out.play(tone(), loop=True)
         _audioif.rx_open(0, bclk, ws, data, din, RATE, mclk=mclk, ring=20000,
                          take=2)

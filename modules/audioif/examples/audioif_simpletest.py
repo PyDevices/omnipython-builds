@@ -28,6 +28,7 @@ import math
 import time
 
 import audiobusio
+import audioutility
 import audiocore
 
 # Change these to match your setup.
@@ -49,11 +50,13 @@ tone = audiocore.RawSample(sine_wave, sample_rate=SAMPLE_RATE)
 
 # Open the I2S bus and loop the cycle.
 options = {}
+output = audiobusio.I2SOut
 if MAIN_CLOCK is not None:
     options["main_clock"] = MAIN_CLOCK
 if SINK:
+    output = audioutility.I2SOut
     options["sink"] = SINK
-i2s = audiobusio.I2SOut(BIT_CLOCK, WORD_SELECT, DATA, **options)
+i2s = output(BIT_CLOCK, WORD_SELECT, DATA, **options)
 i2s.play(tone, loop=True)
 print("Playing %d Hz for %d seconds" % (SAMPLE_RATE // length, SECONDS))
 time.sleep(SECONDS)
