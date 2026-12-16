@@ -23,9 +23,9 @@ or missing for you, open an
   as the ESP32-S3 builds do, would keep the sound going and free that PSRAM.
 - **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
   an LVGL image has no use for it; code that imports it installs it first.
-- **One P4 image for every P4 board with an ESP32-C6 radio.** The WIFI6
-  DEV-KIT build's only extras, a 32 KB task stack and the SD card's power pin
-  and drive strength, move into its board config, and a generic image replaces it.
+- **One P4 image for revision 3 boards with an ESP32-C6 radio.** It replaces
+  the WIFI6 DEV-KIT build, whose 32 KB task stack and SD card power pin and
+  drive strength become settings the image takes at run time.
 - **One image for the P4 boards before chip revision 3.** A generic pre-rev3
   P4 build replaces the Touch-LCD-4B build; the board's screen and pins come
   from its board config.
@@ -33,8 +33,9 @@ or missing for you, open an
   Touch-LCD-7 and T-Embed builds give way to generic octal S3 images, with
   each board's parts in its board config.
 - **One classic ESP32 image with PSRAM, at rated clocks.** It replaces the
-  QT Py ESP32 Pico and Audio Kit builds. The P4 EYE, Pico Plus 2 W and Giga
-  keep builds of their own.
+  QT Py ESP32 Pico and Audio Kit builds.
+- **Builds that stay.** The P4 EYE, Pico Plus 2 W and Giga keep builds of
+  their own.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
 
