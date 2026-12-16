@@ -4,6 +4,10 @@
 # because the port's mpconfigport.mk assigns these with a plain `=` after this
 # file is read.
 PROG ?= mpvst-engine
+# Frozen Viper code must use the same architecture as the engine's emitter.
+ifneq ($(filter x86_64%,$(shell $(CC) -dumpmachine)),)
+MPY_CROSS_FLAGS ?= -march=x64
+endif
 override MICROPY_PY_SOCKET = 0
 override MICROPY_PY_SSL = 0
 override MICROPY_PY_FFI = 0
