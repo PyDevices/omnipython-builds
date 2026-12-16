@@ -145,7 +145,7 @@ jobs:
           # Watch shares the bundle with an older Clock. Check Watch when present.
           face = "watch" if any(entry == "watch" for entry, _ in APPS) else "clock"
           print(sys.implementation)
-          for name in ("applibs.app", "applibs.app.boardshell", "applibs.time", "vtterm", "frozen_apps", "frozen_apps.home", "frozen_apps." + face, "midiports.endpoints", "midiports.webble", "bledev.webble"):
+          for name in ("applibs.app", "applibs.app.boardshell", "applibs.time", "vtterm", "frozen_apps", "frozen_apps.home", "frozen_apps." + face, "midiports.endpoints", "midiports.webble", "midiports.webmidi", "bledev.webble"):
               __import__(name)
               print("imports", name)
           assert hasattr(os, "dupterm"), "no os.dupterm"

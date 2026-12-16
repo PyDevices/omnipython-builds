@@ -1,24 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Encode a picture as a JPEG, then decode it back.
+"""Decode a JPEG at full size and as a thumbnail.
 
-Draws a colour gradient into an RGB565 buffer, compresses it with
-``jpegio.JpegEncoder``, writes the JPEG to a file, and decodes the file
-again with ``jpegio.JpegDecoder``, at full size and at one eighth. It
-prints the sizes and one pixel from each decode, so you can see the
-picture survived the trip.
+With an encoder, save a colour gradient as a JPEG and read it back.
+CircuitPython decodes a small red square included below.
 
-Needs: a MicroPython firmware built with jpegio (``--modules jpegio`` or
-``all``). No display or camera. CircuitPython's own jpegio decodes but
-doesn't encode, so this example is for MicroPython.
+Needs: jpegio on MicroPython or CircuitPython, or CPython 3.12.3 with
+omnipython-desktop and Pillow.
 
 Run it:
 
     mpremote run jpegio_simpletest.py
     mpremote cp :gradient.jpg .
+    python jpegio_simpletest.py
 
-Tested on: the MicroPython unix port, built with ``--modules all``.
+Tested on: CPython 3.12.3, unix MicroPython v1.30.0-preview.395 and
+CircuitPython 11.0.0.
 """
 
 import jpegio
@@ -26,39 +24,53 @@ import jpegio
 # Change these to match your setup.
 WIDTH = 64
 HEIGHT = 48
-QUALITY = 80  # 1 to 100; higher is sharper and larger
+QUALITY = 80  # 1 to 100
 FILENAME = "gradient.jpg"
 
 
-def rgb565(r, g, b):
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+def rgb565(red, green, blue):
+    return ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3)
 
 
-# Draw a gradient: red across, green down, a little blue everywhere.
-picture = bytearray(WIDTH * HEIGHT * 2)
-for y in range(HEIGHT):
-    for x in range(WIDTH):
-        color = rgb565(x * 255 // WIDTH, y * 255 // HEIGHT, 64)
-        i = (y * WIDTH + x) * 2
-        picture[i] = color & 0xFF
-        picture[i + 1] = color >> 8
+if hasattr(jpegio, "JpegEncoder"):
+    # Draw a red and green gradient in little-endian RGB565.
+    picture = bytearray(WIDTH * HEIGHT * 2)
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            color = rgb565(x * 255 // WIDTH, y * 255 // HEIGHT, 64)
+            offset = (y * WIDTH + x) * 2
+            picture[offset] = color & 255
+            picture[offset + 1] = color >> 8
+    jpeg = jpegio.JpegEncoder(quality=QUALITY).encode(picture, WIDTH, HEIGHT)
+    with open(FILENAME, "wb") as file:
+        file.write(jpeg)
+    print("Saved", len(jpeg), "bytes to", FILENAME)
+    source = FILENAME
+else:
+    # CircuitPython decodes into a displayio bitmap.
+    import binascii
+    import displayio
 
-# Compress it to JPEG and save the file.
-jpeg = jpegio.JpegEncoder(quality=QUALITY).encode(picture, WIDTH, HEIGHT)
-with open(FILENAME, "wb") as f:
-    f.write(jpeg)
-print("Encoded %dx%d to %d bytes, saved as %s" % (WIDTH, HEIGHT, len(jpeg), FILENAME))
+    source = binascii.a2b_base64(
+        b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof"
+        b"Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwh"
+        b"MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAAR"
+        b"CAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAA"
+        b"AAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oA"
+        b"DAMBAAIRAxEAPwCLAGVxf//Z"
+    )
 
-# Open the file and decode it at full size into a new buffer.
+# Reopen the JPEG for each decode. Scale 3 divides each dimension by eight.
 decoder = jpegio.JpegDecoder()
-width, height = decoder.open(FILENAME)
-decoded = bytearray(width * height * 2)
-decoder.decode(decoded)
-corner = decoded[-2] | (decoded[-1] << 8)
-print("Decoded %dx%d; bottom-right pixel is 0x%04X" % (width, height, corner))
-
-# Decode it again at one eighth of the size, the fastest way to get a preview.
-decoder.open(FILENAME)
-small = bytearray((width >> 3) * (height >> 3) * 2)
-decoder.decode(small, 3)
-print("Decoded a %dx%d preview" % (width >> 3, height >> 3))
+for scale in (0, 3):
+    width, height = decoder.open(source)
+    width, height = width >> scale, height >> scale
+    if hasattr(jpegio, "JpegEncoder"):
+        pixels = bytearray(width * height * 2)
+        decoder.decode(pixels, scale)
+        corner = pixels[-2] | (pixels[-1] << 8)
+    else:
+        pixels = displayio.Bitmap(width, height, 65536)
+        decoder.decode(pixels, scale)
+        corner = pixels[width - 1, height - 1]
+    print("Decoded %dx%d, bottom-right pixel 0x%04X" % (width, height, corner))
