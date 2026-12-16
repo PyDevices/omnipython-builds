@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 // btclassic.PhoneBook (PBAP client), btclassic.AudioGateway (HFP audio
-// gateway) and btclassic.Messages (MAP client): the phone's data, and the
+// gateway), btclassic.Messages (MAP client) and btclassic.FileTransfer
+// (OBEX FTP client): the phone's data, and the
 // board as a phone. They wrap those parts of btclassic.h and nothing else;
 // mod_btclassic.c registers the types. PhoneBook is here wherever this file
 // is built (BTC_HAS_PHONEBOOK); the gateway and messages where the backend
@@ -20,6 +21,7 @@
 #include "py/obj.h"
 #include "py/objstr.h"
 #include "py/runtime.h"
+#include "py/stream.h"
 
 #include "btclassic.h"
 
@@ -1839,3 +1841,224 @@ MP_DEFINE_CONST_OBJ_TYPE(
     );
 
 #endif // BTC_HAS_MESSAGES
+
+#if BTC_HAS_FTP
+
+// Keep the single FTP session claimed while waiting or writing. A scheduled
+// callback can run Python during the wait and try to make another request.
+static bool ftp_busy;
+
+static void ftp_done(int result) {
+    if (result == BTC_FTP_NO_SERVICE) {
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("btclassic: the phone has no OBEX File Transfer service"));
+    }
+    if (result == BTC_ERR_ARG) {
+        mp_raise_ValueError(MP_ERROR_TEXT("btclassic: the name does not fit in the OBEX packet"));
+    }
+    ph_done(result);
+}
+
+static size_t ftp_name(mp_obj_t obj, uint8_t *name) {
+    size_t length;
+    const byte *text = (const byte *)mp_obj_str_get_data(obj, &length);
+    size_t out = 0;
+    for (const byte *end = text + length; text < end; text = utf8_next_char(text)) {
+        unichar c = utf8_get_char(text);
+        if (c == 0 || c == '/' || (c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff) {
+            mp_raise_ValueError(MP_ERROR_TEXT("expected one file or folder name"));
+        }
+        if (out + (c > 0xffff ? 6 : 4) > BTC_FTP_NAME_MAX) {
+            mp_raise_ValueError(MP_ERROR_TEXT("btclassic: the name does not fit in the OBEX packet"));
+        }
+        if (c > 0xffff) {
+            c -= 0x10000;
+            uint16_t high = 0xd800 | (c >> 10);
+            name[out++] = high >> 8;
+            name[out++] = high;
+            c = 0xdc00 | (c & 0x3ff);
+        }
+        name[out++] = c >> 8;
+        name[out++] = c;
+    }
+    if (out == 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("expected one file or folder name"));
+    }
+    name[out++] = 0;
+    name[out++] = 0;
+    return out;
+}
+
+static mp_obj_t ftp_run(btc_ftp_op_t op, mp_obj_t arg, mp_obj_t into, mp_int_t timeout) {
+    if (timeout <= 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("timeout must be positive"));
+    }
+    uint8_t name[BTC_FTP_NAME_MAX];
+    size_t name_len = 0;
+    const uint8_t *addr = NULL;
+    if (op == BTC_FTP_CONNECT) {
+        addr = addr_or_none(arg);
+    } else if (op == BTC_FTP_GET || op == BTC_FTP_CHDIR) {
+        size_t len;
+        const char *path = mp_obj_str_get_data(arg, &len);
+        if (op == BTC_FTP_CHDIR && len == 2 && memcmp(path, "..", 2) == 0) {
+            op = BTC_FTP_UP;
+        } else if (op != BTC_FTP_CHDIR || len != 1 || path[0] != '/') {
+            name_len = ftp_name(arg, name);
+        }
+    }
+    bool stream = into != mp_const_none;
+    if (stream) {
+        mp_get_stream_raise(into, MP_STREAM_OP_WRITE);
+    }
+    if (ftp_busy) {
+        mp_raise_OSError(MP_EBUSY);
+    }
+    ftp_busy = true;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) != 0) {
+        btc_ftp_cancel();
+        ftp_busy = false;
+        nlr_jump(nlr.ret_val);
+    }
+    mp_uint_t start = mp_hal_ticks_ms();
+    if (op == BTC_FTP_CONNECT) {
+        ftp_done(btc_ftp_connect(addr));
+    } else {
+        ftp_done(btc_ftp_request(op, name, name_len));
+    }
+    bool reading = op == BTC_FTP_GET || op == BTC_FTP_LIST;
+    vstr_t body;
+    if (reading && !stream) {
+        vstr_init(&body, 32);
+    }
+    size_t written = 0;
+    for (;;) {
+        const uint8_t *data;
+        size_t len;
+        int result;
+        while (!btc_ftp_poll(&result, &data, &len)) {
+            if (mp_hal_ticks_ms() - start >= (mp_uint_t)timeout) {
+                mp_raise_OSError(MP_ETIMEDOUT);
+            }
+            mp_event_wait_ms(5);
+        }
+        ftp_done(result);
+        if (!data) {
+            break;
+        }
+        if (stream) {
+            int err;
+            mp_uint_t count = mp_stream_write_exactly(into, data, len, &err);
+            if (count != len) {
+                mp_raise_OSError(err ? err : MP_EIO);
+            }
+            written += count;
+        } else {
+            vstr_add_strn(&body, (const char *)data, len);
+        }
+        int next = btc_ftp_advance();
+        if (next <= 0) {
+            ftp_done(next);
+            break;
+        }
+        if (mp_hal_ticks_ms() - start >= (mp_uint_t)timeout) {
+            mp_raise_OSError(MP_ETIMEDOUT);
+        }
+    }
+    mp_obj_t response = mp_const_none;
+    if (stream) {
+        response = mp_obj_new_int_from_uint(written);
+    } else if (reading) {
+        response = mp_obj_new_bytes_from_vstr(&body);
+    }
+    nlr_pop();
+    ftp_busy = false;
+    return response;
+}
+
+static mp_obj_t ftp_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
+    mp_arg_check_num(n_args, n_kw, 1, 1, false);
+    radio_arg(args[0]);
+    return MP_OBJ_FROM_PTR(mp_obj_malloc(phone_obj_t, type));
+}
+
+static mp_obj_t ftp_connect(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    static const mp_arg_t allowed[] = {
+        { MP_QSTR_addr, MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30000} },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed), allowed, args);
+    return ftp_run(BTC_FTP_CONNECT, args[0].u_obj, mp_const_none, args[1].u_int);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(ftp_connect_obj, 1, ftp_connect);
+
+static mp_obj_t ftp_chdir(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    static const mp_arg_t allowed[] = {
+        { MP_QSTR_folder, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30000} },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed), allowed, args);
+    return ftp_run(BTC_FTP_CHDIR, args[0].u_obj, mp_const_none, args[1].u_int);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(ftp_chdir_obj, 1, ftp_chdir);
+
+static mp_obj_t ftp_list(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    static const mp_arg_t allowed[] = {
+        { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30000} },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed), allowed, args);
+    return ftp_run(BTC_FTP_LIST, mp_const_none, mp_const_none, args[0].u_int);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(ftp_list_obj, 1, ftp_list);
+
+static mp_obj_t ftp_get(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    static const mp_arg_t allowed[] = {
+        { MP_QSTR_name, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_into, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_timeout, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 60000} },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args, MP_ARRAY_SIZE(allowed), allowed, args);
+    return ftp_run(BTC_FTP_GET, args[0].u_obj, args[1].u_obj, args[2].u_int);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(ftp_get_obj, 1, ftp_get);
+
+static mp_obj_t ftp_deinit(mp_obj_t self_in) {
+    return ftp_run(BTC_FTP_DISCONNECT, mp_const_none, mp_const_none, 3000);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(ftp_deinit_obj, ftp_deinit);
+
+static mp_obj_t ftp_exit(size_t n_args, const mp_obj_t *args) {
+    if (args[1] != mp_const_none) {
+        if (!ftp_busy) {
+            btc_ftp_deinit();
+        }
+        return mp_const_none;
+    }
+    return ftp_deinit(args[0]);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(ftp_exit_obj, 4, 4, ftp_exit);
+
+static const mp_rom_map_elem_t ftp_locals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR_connect), MP_ROM_PTR(&ftp_connect_obj) },
+    { MP_ROM_QSTR(MP_QSTR_chdir), MP_ROM_PTR(&ftp_chdir_obj) },
+    { MP_ROM_QSTR(MP_QSTR_list), MP_ROM_PTR(&ftp_list_obj) },
+    { MP_ROM_QSTR(MP_QSTR_get), MP_ROM_PTR(&ftp_get_obj) },
+    { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&ftp_deinit_obj) },
+    { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
+    { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&ftp_exit_obj) },
+};
+static MP_DEFINE_CONST_DICT(ftp_locals, ftp_locals_table);
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    btc_ftp_type,
+    MP_QSTR_FileTransfer,
+    MP_TYPE_FLAG_NONE,
+    make_new, ftp_make_new,
+    locals_dict, &ftp_locals
+    );
+
+#endif // BTC_HAS_FTP

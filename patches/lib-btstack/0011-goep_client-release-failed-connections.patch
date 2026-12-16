@@ -1,0 +1,44 @@
+Subject: [PATCH] goep_client: release failed connections
+
+Unlink failed clients before notifying them so the same client can
+retry when a peer has no service or a bearer fails to open. Report
+synchronous bearer errors through the same path.
+
+diff --git a/src/classic/goep_client.c b/src/classic/goep_client.c
+--- a/src/classic/goep_client.c
++++ b/src/classic/goep_client.c
+@@ -139,6 +139,7 @@
+ static void goep_client_handle_connection_opened(goep_client_t * goep_client, uint8_t status, uint16_t mtu){
+     if (status) {
+         goep_client->state = GOEP_CLIENT_INIT;
++        btstack_linked_list_remove(&goep_clients, (btstack_linked_item_t *) goep_client);
+         log_info("goep_client: open failed, status %u", status);
+     } else {
+         goep_client->bearer_mtu = mtu;
+@@ -390,8 +391,7 @@
+             status = sdp_event_query_complete_get_status(packet);
+             if (status != ERROR_CODE_SUCCESS){
+                 log_info("GOEP client, SDP query failed 0x%02x", status);
+-                goep_client->state = GOEP_CLIENT_INIT;
+-                goep_client_emit_connected_event(goep_client, status);
++                goep_client_handle_connection_opened(goep_client, status, 0);
+                 break;
+             }
+             goep_server_found = false;
+@@ -405,11 +405,13 @@
+ #endif
+             if (goep_server_found == false){
+                 log_info("No GOEP RFCOMM or L2CAP server found");
+-                goep_client->state = GOEP_CLIENT_INIT;
+-                goep_client_emit_connected_event(goep_client, SDP_SERVICE_NOT_FOUND);
++                goep_client_handle_connection_opened(goep_client, SDP_SERVICE_NOT_FOUND, 0);
+                 break;
+             }
+-            (void) goep_client_start_connect(goep_client);
++            status = goep_client_start_connect(goep_client);
++            if (status != ERROR_CODE_SUCCESS){
++                goep_client_handle_connection_opened(goep_client, status, 0);
++            }
+             break;
+ 
+         default:

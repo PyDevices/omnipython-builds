@@ -905,6 +905,32 @@ void btc_opp_take(void);
 void btc_opp_status(btc_opp_status_t *out);
 uint32_t btc_opp_changes(void);
 
+// ---- File Transfer Profile (OBEX FTP) --------------------------------------
+
+// Maximum Name payload, including its trailing UTF-16 zero. It fits in
+// OBEX's minimum packet size beside the SETPATH fields and Connection ID.
+#define BTC_FTP_NAME_MAX 240
+#define BTC_FTP_NO_SERVICE (-6)
+
+typedef enum {
+    BTC_FTP_CONNECT,
+    BTC_FTP_DISCONNECT,
+    BTC_FTP_CHDIR,
+    BTC_FTP_UP,
+    BTC_FTP_LIST,
+    BTC_FTP_GET,
+} btc_ftp_op_t;
+
+int btc_ftp_connect(const uint8_t *addr);
+int btc_ftp_request(btc_ftp_op_t op, const uint8_t *name, size_t name_len);
+// A completed GET packet stays here until the caller consumes it and
+// advances. No Bluetooth callback writes to the filesystem.
+bool btc_ftp_poll(int *result, const uint8_t **data, size_t *len);
+// Returns 1 when more data is on its way, BTC_OK at the end, or BTC_ERR_*.
+int btc_ftp_advance(void);
+void btc_ftp_cancel(void);
+void btc_ftp_deinit(void);
+
 // ---- the audio gateway: HFP AG, the board as the phone ----------------------
 //
 // A headset, a speaker or a car kit connects to the board as it would to a
