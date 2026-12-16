@@ -45,6 +45,7 @@ them.
 """
 
 import builtins
+from typing import BinaryIO, overload
 
 __revision__: str
 """Which source this firmware was built from, from `git describe`: a release
@@ -1235,6 +1236,42 @@ class Tether:
     def __enter__(self) -> Tether: ...
     def __exit__(self, *args: object) -> None:
         """`deinit`."""
+
+
+class FileTransfer:
+    """Pull files from a peer that serves Bluetooth OBEX File Transfer.
+
+    Available on BTstack builds for Pico W and Pico 2 W. All instances share
+    one FTP session. Use the context manager to close it after a transfer.
+    """
+
+    def __init__(self, bt: Bluetooth) -> None: ...
+
+    def connect(self, addr: bytes | None = None, *, timeout: int = 30000) -> None:
+        """Open the peer's FTP service. With no address, use the last peer or a paired device."""
+        ...
+
+    def chdir(self, folder: str, *, timeout: int = 30000) -> None:
+        """Enter a child folder, go up with `".."`, or go to the root with `"/"`."""
+        ...
+
+    def list(self, *, timeout: int = 30000) -> bytes:
+        """Return the current folder's XML listing as bytes."""
+        ...
+
+    @overload
+    def get(self, name: str, *, into: None = None, timeout: int = 60000) -> bytes: ...
+    @overload
+    def get(self, name: str, *, into: BinaryIO, timeout: int = 60000) -> int:
+        """Stream a file into an open binary file and return the byte count."""
+        ...
+
+    def deinit(self) -> None:
+        """Close the FTP session."""
+        ...
+
+    def __enter__(self) -> FileTransfer: ...
+    def __exit__(self, exc_type, exc, tb) -> None: ...
 
 
 class ObjectPush:

@@ -18,6 +18,7 @@ What `btclassic` implements on each chip, and what it can't. The
 | PBAP client: the phone's contacts and call lists | `PhoneBook` | Yes | Yes |
 | MAP client: texts, with notifications | `Messages` | Yes | Yes |
 | OPP: send and receive files and contact cards | `ObjectPush` | Yes | Yes |
+| OBEX FTP client: browse and pull files | `FileTransfer` | No | Yes |
 | SDP: publish a service, list a peer's | `Service`, `Bluetooth.services()` | Yes | Yes |
 | AVRCP browsing: a phone's media library | `Library` | No | Yes |
 | PAN: the internet through a phone | `Tether` | No | Yes |
@@ -26,6 +27,30 @@ What `btclassic` implements on each chip, and what it can't. The
 The A2DP codec is SBC. A board runs one A2DP role at a time, `AudioSink` or
 `AudioSource`, one of `HandsFree` and `AudioGateway`, and one of `HIDDevice`
 and `HIDHost`.
+
+## Pull a file over Bluetooth
+
+Pair the board with a phone or computer that runs an OBEX File Transfer
+server. Look for service UUID `0x1106` in `Bluetooth.services(addr)`. A share
+menu that sends files over Object Push advertises a separate service, `0x1105`.
+
+Use `FileTransfer.connect(addr)` to open the server and `list()` to get the
+current folder's XML listing as bytes. Pass one folder name to `chdir()`.
+Use `".."` to go up or `"/"` to return to the root.
+
+```python
+with btclassic.FileTransfer(btclassic.Bluetooth()) as ftp:
+    ftp.connect(addr)
+    ftp.chdir("Download")
+    print(ftp.list())
+    with open("received.bin", "wb") as output:
+        size = ftp.get("example.bin", into=output)
+```
+
+Leave out `into` to receive a small file as `bytes`. With an open binary file,
+`get()` writes one response packet at a time and returns the total bytes
+written. If a transfer raises, the file may contain bytes already written.
+Timeouts are in milliseconds.
 
 ## Not supported, and why
 
