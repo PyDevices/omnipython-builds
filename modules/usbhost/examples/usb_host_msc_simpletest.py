@@ -1,61 +1,60 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""List the files on a USB drive plugged into the board.
+"""Find a USB drive and list its files on MicroPython.
 
-The board is the USB host and the drive its device: a flash stick, a card
-reader, or another board running ``usb_device_msc_simpletest.py``.
-``usbdev.host.msc.Drive`` is a MicroPython block device, so MicroPython's FAT
-driver mounts it like any other. The program mounts the drive read-only,
-prints the files in its top folder with their sizes, and unmounts it. Nothing
-is written to the drive. ``usb_drive_read.py`` reads a file and times it, and
-``usb_drive_log.py`` writes.
+On a computer, identify the drive without taking it from the operating
+system. On MicroPython, print its size and list its files read-only.
 
-Needs: a board with USB host support (firmware built with usbhost), the
-``usbdev-host-msc`` package, and a FAT drive in the host port. The firmware's FAT
-driver has no exFAT, so a drive a computer formatted exFAT won't mount. Behind
-a hub on an ESP32-P4, leave ``FULL_SPEED = True``: a high-speed hub can't
-reach a full-speed drive otherwise.
+Needs: a USB drive and MicroPython with usbhost and usbdev-host-msc,
+or CPython with omnipython-desktop, PyUSB and libusb.
 
 Run it:
 
     mcuctl run --follow examples/usb_host_msc_simpletest.py
-
-Success is the drive's size and its files listed.
+    python examples/usb_host_msc_simpletest.py
 
 Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with FULL_SPEED = True, hosting an Arduino GIGA R1 WiFi serving a 128 KiB RAM disk
-(``usbdev.device.msc``): the drive's size and its two files were listed.
+v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
+v1.30.0-preview.395 (both without a device).
 """
 
 import os
 import time
 
 import usb.core
-import vfs
 from usbdev.host.msc import Drive
 
 # Change these to match your setup.
-FULL_SPEED = True
+FULL_SPEED = True  # For a full-speed device behind an ESP32-P4 hub.
 MOUNT = "/usb"
 
-# Start the host and wait for a drive to enumerate.
-usb.core.start(full_speed=FULL_SPEED, classes=("msc",))
+# A board needs time to enumerate devices. PyUSB uses the running host.
+board = hasattr(usb.core, "start")
+if board:
+    usb.core.start(full_speed=FULL_SPEED, classes=("msc",))
 try:
-    device = None
-    while device is None:
-        time.sleep_ms(250)
-        device = usb.core.find(custom_match=Drive.match)
-    drive = Drive(device)
-    print("Drive:", drive.blocks * drive.block_size // 1024, "KiB")
+    if board:
+        time.sleep(3)
+    device = usb.core.find(custom_match=Drive.match)
+    if device is None:
+        print("No USB drive found")
+    elif not board:
+        print("USB drive %04x:%04x found. Use your computer to browse its files." %
+              (device.idVendor, device.idProduct))
+    else:
+        import vfs
 
-    # Mount it read-only, list the top folder, and let it go.
-    vfs.mount(vfs.VfsFat(drive), MOUNT, readonly=True)
-    try:
-        for name, kind, _, size in os.ilistdir(MOUNT):
-            print(name, "(folder)" if kind == 0x4000 else "%d bytes" % size)
-    finally:
-        vfs.umount(MOUNT)
+        drive = Drive(device)
+        print("Drive:", drive.blocks * drive.block_size // 1024, "KiB")
+
+        # Mount it read-only, list the top folder, and let it go.
+        vfs.mount(vfs.VfsFat(drive), MOUNT, readonly=True)
+        try:
+            for name, kind, _, size in os.ilistdir(MOUNT):
+                print(name, "(folder)" if kind == 0x4000 else "%d bytes" % size)
+        finally:
+            vfs.umount(MOUNT)
 finally:
-    # Release the port for the next program.
-    usb.core.stop()
+    if board:
+        usb.core.stop()

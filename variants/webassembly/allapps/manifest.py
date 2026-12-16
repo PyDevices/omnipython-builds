@@ -120,9 +120,15 @@ for _name in sorted(_for_pages):
         continue
     _manifest = _packages[_name]
     _base = _manifest.files[_name + "/__init__.py"]
+    # Newer libraries put browser transports in a separate desktop package.
+    _desktop = _packages.get(_name + "-desktop")
     for _file in _for_pages[_name]:
         _path = _name + "/" + _file
-        if _path not in _manifest.files and (_base / _path).is_file():
+        if _path in _manifest.files:
+            continue
+        if _desktop and _path in _desktop.files:
+            module(_path, base_path=str(_desktop.files[_path]), opt=3)
+        elif (_base / _path).is_file():
             module(_path, base_path=str(_base), opt=3)
 for _name in sorted(_upstream):
     require(_name, opt=3)

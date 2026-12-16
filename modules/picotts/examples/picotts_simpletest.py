@@ -10,7 +10,8 @@ took to say.
 
 Needs: a board with PSRAM and a speaker or I2S amplifier, firmware built with
 the picotts module, a board config with an audio_out role, and the en-US voice
-files in /lib/picotts/ (see the module README).
+files in /lib/picotts/. On CPython, install omnipython-desktop and
+omnipython-audiodsp for the engine and voice.
 
 Run it:
     mcuctl run picotts_simpletest.py
@@ -23,6 +24,7 @@ import time
 import board_peripherals
 import picotts
 from audiodev import AudioFormat
+from multimer import ticks_diff, ticks_ms
 
 # Change these to match your setup.
 VOLUME = 0.6  # 0.0 to 1.0
@@ -41,9 +43,9 @@ tts.volume = VOLUME
 
 # Say each sentence and print how long it took.
 for text in SENTENCES:
-    start = time.ticks_ms()
+    start = ticks_ms()
     tts.say(text)
-    print("%s %.2f s" % (text, time.ticks_diff(time.ticks_ms(), start) / 1000))
+    print("%s %.2f s" % (text, ticks_diff(ticks_ms(), start) / 1000))
     time.sleep(0.5)
 
 tts.deinit()

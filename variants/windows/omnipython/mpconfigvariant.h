@@ -19,3 +19,5 @@
 // framebuf, as the unix build has: the windows port sits at the core ROM
 // level, where it is off.
 #define MICROPY_PY_FRAMEBUF (1)
+// Accept next(iterator, default) at the Windows port's core ROM level.
+#define MICROPY_PY_BUILTINS_NEXT2 (1)

@@ -58,6 +58,7 @@ jobs:
           "$exe" -c "import lvgl as lv; print('lvgl', lv.version_major(), lv.version_minor())"
           "$exe" -c "import ulab, synthio, audiopump, audiovoices; print('modules ok')"
           "$exe" -c "import tflite, os, framebuf; print('tflite', tflite.Model, 'dupterm', os.dupterm, 'framebuf', framebuf.FrameBuffer)"
+          "$exe" -c "assert next(iter([1]), None) == 1 and next(iter([]), None) is None"
           # A thread that allocates while the main thread collects: the
           # collector has to find the other thread's objects.
           "$exe" -c "

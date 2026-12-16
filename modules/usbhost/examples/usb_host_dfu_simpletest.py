@@ -3,29 +3,20 @@
 # SPDX-License-Identifier: MIT
 """Read the start of a board's flash through its DFU bootloader.
 
-The board is the USB host and the other board its device, waiting in its DFU
-bootloader. ``usbdev.host.dfu`` reads the flash a block at a time. The program
-reads 4 KB from the start of the application and prints its SHA-256 and the
-first bytes, so you can compare them with the firmware file the other board
-was flashed with. It only reads: nothing is downloaded or erased.
+Print the memory regions, first bytes and SHA-256 of the application.
+The example reads flash without erasing or programming it.
 
-Needs: a board with USB host support (firmware built with usbhost), the
-``usbdev-host-dfu`` package, and a board in its DFU bootloader in the host port.
-An Arduino GIGA R1 enters it when you double-tap its reset button. Behind a
-hub on an ESP32-P4, leave ``FULL_SPEED = True``: the bootloader is a
-full-speed device, and the P4's high-speed port can't reach one through a hub.
+Needs: a board in DFU mode and MicroPython with usbhost and usbdev-host-dfu,
+or CPython with omnipython-desktop, PyUSB and libusb.
 
 Run it:
 
     mcuctl run --follow examples/usb_host_dfu_simpletest.py
-
-Success is the bootloader's memory regions listed and the flash's hash. The
-board stays in its bootloader afterwards: reset it to run its program again.
+    python examples/usb_host_dfu_simpletest.py
 
 Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6 (built 2026-11-11), behind its onboard hub, with
-``usbdev-host-dfu`` copied onto the board, reading an Arduino GIGA R1 WiFi: the
-hash matched the first 4 KB of the firmware file the GIGA was flashed from.
+v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
+v1.30.0-preview.395 (both without a device).
 """
 
 import hashlib
@@ -35,25 +26,33 @@ import usb.core
 from usbdev.host.dfu import Dfu
 
 # Change these to match your setup.
-FULL_SPEED = True
+FULL_SPEED = True  # For a full-speed device behind an ESP32-P4 hub.
 ADDRESS = 0x08000000  # where to start reading; the GIGA's bootloader starts at its firmware
 LENGTH = 4096  # how many bytes to read
 
-# Start the host and wait for the bootloader to enumerate.
-usb.core.start(full_speed=FULL_SPEED)
+# A board needs time to enumerate devices. PyUSB uses the running host.
+board = hasattr(usb.core, "start")
+if board:
+    usb.core.start(full_speed=FULL_SPEED)
 try:
-    time.sleep_ms(3000)
-    bootloader = Dfu(usb.core.find(custom_match=Dfu.match))
-    print("Memory:", bootloader.alternates())
+    if board:
+        time.sleep(3)
+    device = usb.core.find(custom_match=Dfu.match)
+    if device is None:
+        print("No DFU bootloader found")
+    else:
+        bootloader = Dfu(device)
+        print("Memory:", bootloader.alternates())
 
-    # Read the flash a block at a time and hash it.
-    digest = hashlib.sha256()
-    first = b""
-    for block in bootloader.chunks(ADDRESS, LENGTH):
-        digest.update(block)
-        first = first or block[:16]
-    print("First bytes:", first.hex())
-    print("SHA-256:", digest.digest().hex())
+        # Read the flash a block at a time and hash it.
+        digest = hashlib.sha256()
+        first = b""
+        for block in bootloader.chunks(ADDRESS, LENGTH):
+            digest.update(block)
+            first = first or block[:16]
+        print("First bytes:", first.hex())
+        print("SHA-256:", digest.digest().hex())
+        bootloader.close()
 finally:
-    # Release the port for the next program.
-    usb.core.stop()
+    if board:
+        usb.core.stop()
