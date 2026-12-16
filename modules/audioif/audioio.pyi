@@ -11,10 +11,7 @@ GIGA R1's headphone jack. Elsewhere there is no `audioio`; use
 from typing import Any
 
 class AudioOut:
-    """The DAC output. It has everything `audiobusio.I2SOut` has after its
-    constructor: `play`, `retarget`, `stop`, `pause`, `resume`, `deinit`,
-    `starved` and `sink_timeouts`, and the properties `playing`, `paused`,
-    `status` and `pump_frame_bytes`.
+    """The DAC output. Use `audioutility.AudioOut` for pump controls.
 
     Only one output can exist at a time; a second raises
     `RuntimeError("Peripheral in use")`.
@@ -24,18 +21,6 @@ class AudioOut:
     """True while a sample plays, paused or not."""
     paused: bool
     """True after `pause()` and before `resume()`."""
-    status: bytearray
-    """The audio pump's status words, which say why it stopped."""
-
-    @property
-    def pump_frame_bytes(self) -> int:
-        """Bytes one frame takes in the pump's byte count, for the latest `play()`.
-
-        2 for a mono signed 16-bit sample played as it is. 4 when the output
-        plays stereo: a stereo sample, and a sample it widens to signed 16-bit
-        stereo (8-bit or unsigned, read from a file, or mono on a port that
-        shares its clocks with a microphone). 0 before anything has played.
-        """
 
     def __init__(
         self,
@@ -43,8 +28,6 @@ class AudioOut:
         *,
         right_channel: Any = None,
         quiescent_value: int = 0x8000,
-        sample_rate: int = 22050,
-        buffer_ms: int = 0,
     ) -> None:
         """Open the DAC.
 
@@ -54,14 +37,9 @@ class AudioOut:
                 one channel.
             quiescent_value: The level the output rests at. Only the default,
                 0x8000 (midscale), is supported.
-            sample_rate: The rate the DAC opens at, before the first `play()`.
-            buffer_ms: Milliseconds of audio the DAC's ring holds; 0 is about
-                93. More rides out longer stalls and puts the sound further
-                behind.
 
         Raises:
             NotImplementedError: `quiescent_value` isn't 0x8000.
-            ValueError: `buffer_ms` is negative.
             RuntimeError: An output already exists.
         """
     def __enter__(self) -> "AudioOut": ...
@@ -71,16 +49,9 @@ class AudioOut:
     def play(self, sample: Any, *, loop: bool = False) -> None:
         """Start playing a sample, stopping any that plays. Takes a `RawSample`
         or a `WaveFile`."""
-    def retarget(self, sample: Any, *, loop: bool = False) -> None:
-        """Swap what's playing for another sample without a gap."""
     def stop(self) -> None:
         """Stop playing."""
     def pause(self) -> None:
         """Pause playback."""
     def resume(self) -> None:
         """Carry on from where `pause()` stopped."""
-    def starved(self) -> int:
-        """Return the bytes of silence the DAC played because the pump hadn't
-        written them in time, since `play()`."""
-    def sink_timeouts(self) -> int:
-        """Return how many blocks the sink refused because the ring had no room."""

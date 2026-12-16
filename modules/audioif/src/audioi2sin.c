@@ -21,7 +21,7 @@
 // as it goes. Three ways the channel can come to be (audiopump_i2s.h has them
 // in full): a receive-only channel of its own, which is what CircuitPython's
 // constructor opens and what this one opens when nothing else is; the RX half
-// of an `audiobusio.I2SOut(..., data_in=)` on the same pins, which it joins, so
+// of an `audioutility.I2SOut(..., data_in=)` on the same pins, which it joins, so
 // a board whose codec and microphone share one port records while it plays;
 // or a receive-only channel on its own pins beside an output somewhere else.
 //
@@ -62,6 +62,7 @@
 #include "audiocore/__init__.h"
 #include "shared/audiodsp_pump_lock.h"
 
+#include "audioif_args.h"
 #include "audiopump_i2s.h"
 
 // How long `record()` waits for the microphone to deliver anything at all
@@ -218,6 +219,8 @@ static inline void audioi2sin_store(void *buffer, uint32_t idx, int32_t s,
 
 // --- the constructor -------------------------------------------------------
 
+extern const mp_obj_type_t audioif_i2sin_type;
+
 static mp_obj_t audioi2sin_i2sin_make_new(const mp_obj_type_t *type,
     size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_bit_clock, ARG_word_select, ARG_data, ARG_main_clock,
@@ -248,7 +251,7 @@ static mp_obj_t audioi2sin_i2sin_make_new(const mp_obj_type_t *type,
         { MP_QSTR_external_clock,   MP_ARG_KW_ONLY | MP_ARG_BOOL,
           { .u_bool = false } },
         // --- past here is ours, not CircuitPython's ----------------------
-        // Which I2S peripheral, as on audiobusio.I2SOut. CircuitPython picks
+        // Which I2S peripheral, as on audioutility.I2SOut. CircuitPython picks
         // the first free one and so do we by default.
         { MP_QSTR_port,             MP_ARG_KW_ONLY | MP_ARG_INT,
           { .u_int = -1 } },
@@ -269,8 +272,8 @@ static mp_obj_t audioi2sin_i2sin_make_new(const mp_obj_type_t *type,
           { .u_obj = mp_const_none } },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
-    mp_arg_parse_all_kw_array(n_args, n_kw, all_args, MP_ARRAY_SIZE(allowed),
-        allowed, args);
+    audioif_parse_args(n_args, n_kw, all_args, allowed, args,
+        MP_ARRAY_SIZE(allowed), ARG_port, type == &audioif_i2sin_type);
 
     if (args[ARG_external_clock].u_bool) {
         // CircuitPython's espressif port raises the same.

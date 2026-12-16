@@ -75,6 +75,12 @@ jobs:
           assert audiopump.threaded(), 'a bound driver with no thread'
           print('driver:', name, 'threaded:', audiopump.threaded())"
 
+      - name: Require the portable I2S bindings and extended Unix streams
+        run: |
+          export MICROPY_MICROPYTHON="$PWD/builds/unix/standard/micropython"
+          timeout 90 python3 modules/audiodsp/tests/run_bindings.py micropython --hardware-profile unix --raw
+          timeout 15 "$MICROPY_MICROPYTHON" modules/audioif/tests/portable_io.py
+
       # A probe whose failing mode is never exercised is not a gate.
       - name: The probes, and proof each one can fail
         run: |
