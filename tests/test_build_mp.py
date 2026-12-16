@@ -30,6 +30,22 @@ A = "a" * 40
 B = "b" * 40
 
 
+class Vst3EngineArch(unittest.TestCase):
+    """The unix engine freezes Viper for the compiler's target architecture."""
+
+    def flags(self, target, *args):
+        variant = REPO / "variants/unix/vst3-engine/mpconfigvariant.mk"
+        makefile = f"include {variant}\nall:;@printf '%s' '$(MPY_CROSS_FLAGS)'\n"
+        result = subprocess.run(["make", "-s", "-f", "-", f"CC=printf {target}", *args],
+                                input=makefile, capture_output=True, text=True, check=True, timeout=10)
+        return result.stdout
+
+    def test_x64_and_other_targets(self):
+        self.assertEqual(self.flags("x86_64-linux-gnu"), "-march=x64")
+        self.assertEqual(self.flags("aarch64-linux-gnu"), "")
+        self.assertEqual(self.flags("x86_64-linux-gnu", "MPY_CROSS_FLAGS=-march=x86"), "-march=x86")
+
+
 def row(commit=A, dirty=False, changes=None):
     return {"path": "/x", "revision": commit[:12], "commit": commit, "dirty": dirty, "changes": changes}
 
