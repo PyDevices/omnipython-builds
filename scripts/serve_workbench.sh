@@ -34,9 +34,15 @@ site=$repo/builds/workbench
     fail "no webassembly build in $build; build one with ./build_mp.py --port webassembly --variant omnipython --modules all"
 
 # The newest release's tag, or the newest one already downloaded when GitHub
-# can't be reached.
-tag=$(curl -fsSL --retry 2 https://api.github.com/repos/PyDevices/workbench/releases/latest 2>/dev/null |
-      python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null) || tag=
+# can't be reached. The release page's redirect names the tag; GitHub's API
+# would too, but it refuses after 60 unauthenticated calls an hour from one
+# address, which a shared CI runner reaches.
+url=$(curl -fsSLI --retry 2 -o /dev/null -w '%{url_effective}' \
+      https://github.com/PyDevices/workbench/releases/latest 2>/dev/null) || url=
+case "$url" in
+    */releases/tag/v*) tag=${url##*/} ;;
+    *) tag= ;;
+esac
 if [ -z "$tag" ]; then
     zip=$(ls -t "$cache"/workbench-v*.zip 2>/dev/null | head -n 1) ||
         zip=
