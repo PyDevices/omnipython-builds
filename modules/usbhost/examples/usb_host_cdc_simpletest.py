@@ -14,9 +14,8 @@ Run it:
     mcuctl run --follow examples/usb_host_cdc_simpletest.py
     python examples/usb_host_cdc_simpletest.py
 
-Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
-v1.30.0-preview.395 (both without a device).
+Tested on: CPython 3.12.3 with a Pimoroni Pico Plus 2 W,
+and unix MicroPython v1.30.0-preview.395 without a device.
 """
 
 import time

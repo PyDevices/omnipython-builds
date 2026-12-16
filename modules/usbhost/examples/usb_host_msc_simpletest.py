@@ -8,15 +8,18 @@ system. On MicroPython, print its size and list its files read-only.
 
 Needs: a USB drive and MicroPython with usbhost and usbdev-host-msc,
 or CPython with omnipython-desktop, PyUSB and libusb.
+Use a FAT drive on MicroPython. Its FAT driver can't mount exFAT.
 
 Run it:
 
     mcuctl run --follow examples/usb_host_msc_simpletest.py
     python examples/usb_host_msc_simpletest.py
 
-Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
-v1.30.0-preview.395 (both without a device).
+Success is the drive's size and its files listed on MicroPython, or the
+drive's vendor and product IDs on CPython.
+
+Tested on: CPython 3.12.3 with an Adafruit Qualia ESP32-S3,
+and unix MicroPython v1.30.0-preview.395 without a device.
 """
 
 import os

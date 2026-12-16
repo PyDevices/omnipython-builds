@@ -14,9 +14,11 @@ Run it:
     mcuctl run --follow examples/usb_host_hid_simpletest.py
     python examples/usb_host_hid_simpletest.py
 
-Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
-v1.30.0-preview.395 (both without a device).
+Type on the keyboard. Success is a line for each key going down and
+coming up.
+
+Tested on: CPython 3.12.3 with an Arduino GIGA R1 WiFi as a keyboard,
+and unix MicroPython v1.30.0-preview.395 without a device.
 """
 
 import time

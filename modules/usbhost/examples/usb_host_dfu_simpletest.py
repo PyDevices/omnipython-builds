@@ -8,15 +8,18 @@ The example reads flash without erasing or programming it.
 
 Needs: a board in DFU mode and MicroPython with usbhost and usbdev-host-dfu,
 or CPython with omnipython-desktop, PyUSB and libusb.
+Double-tap the reset button on an Arduino GIGA R1 to enter DFU mode.
 
 Run it:
 
     mcuctl run --follow examples/usb_host_dfu_simpletest.py
     python examples/usb_host_dfu_simpletest.py
 
-Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
-v1.30.0-preview.395 (both without a device).
+Success is a list of memory regions and the flash's SHA-256 hash. The
+board stays in its bootloader afterwards. Reset it to run its program again.
+
+Tested on: CPython 3.12.3 with an Arduino GIGA R1 WiFi in DFU mode,
+and unix MicroPython v1.30.0-preview.395 without a device.
 """
 
 import hashlib

@@ -8,15 +8,18 @@ phone, select File transfer and allow access before running.
 
 Needs: an Android phone and MicroPython with usbhost and usbdev-host-mtp,
 or CPython with omnipython-desktop, PyUSB and libusb.
+Tap Allow on the phone and run again if it said no storage was shared.
 
 Run it:
 
     mcuctl run --follow examples/usb_host_mtp_simpletest.py
+    mcuctl get /photo.jpg photo.jpg
     python examples/usb_host_mtp_simpletest.py
 
-Tested on: Waveshare ESP32-P4-WIFI6-DEV-KIT on MicroPython
-v1.30.0-preview.160.gb70ae1aca6, CPython 3.12.3 and unix MicroPython
-v1.30.0-preview.395 (both without a device).
+Success is a list of photos and a copy of the first one in photo.jpg.
+
+Tested on: CPython 3.12.3 and unix MicroPython v1.30.0-preview.395,
+both without a matching device.
 """
 
 import time
@@ -25,7 +28,7 @@ import usb.core
 from usbdev.host.mtp import MTP
 
 # Change these to match your setup.
-FILENAME = "photo.jpg"
+FILENAME = "/photo.jpg"
 
 # A board needs time to enumerate devices. PyUSB uses the running host.
 board = hasattr(usb.core, "start")
@@ -47,8 +50,10 @@ try:
             info = phone.info(handle)
             print(info.name, info.size, "bytes")
         if photos:
-            size = phone.get(photos[0], FILENAME)
-            print("Saved", size, "bytes to", FILENAME)
+            # A computer may not allow writes to its root directory.
+            filename = FILENAME if board else FILENAME.lstrip("/")
+            size = phone.get(photos[0], filename)
+            print("Saved", size, "bytes to", filename)
         phone.close()
 finally:
     if board:

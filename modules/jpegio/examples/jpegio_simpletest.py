@@ -6,31 +6,42 @@
 With an encoder, save a colour gradient as a JPEG and read it back.
 CircuitPython decodes a small red square included below.
 
-Needs: jpegio on MicroPython or CircuitPython.
+Needs: jpegio on MicroPython or CircuitPython, or CPython 3.12.3 with
+omnipython-desktop and Pillow.
 
 Run it:
 
     mpremote run jpegio_simpletest.py
+    mpremote cp :gradient.jpg .
+    python jpegio_simpletest.py
 
-Tested on: unix MicroPython v1.30.0-preview.395 and CircuitPython 11.0.0.
+Tested on: CPython 3.12.3, unix MicroPython v1.30.0-preview.395 and
+CircuitPython 11.0.0.
 """
 
 import jpegio
 
 # Change these to match your setup.
+WIDTH = 64
+HEIGHT = 48
 QUALITY = 80  # 1 to 100
 FILENAME = "gradient.jpg"
 
+
+def rgb565(red, green, blue):
+    return ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3)
+
+
 if hasattr(jpegio, "JpegEncoder"):
     # Draw a red and green gradient in little-endian RGB565.
-    picture = bytearray(64 * 48 * 2)
-    for y in range(48):
-        for x in range(64):
-            color = ((x >> 1) << 11) | (y << 5) | 8
-            offset = (y * 64 + x) * 2
+    picture = bytearray(WIDTH * HEIGHT * 2)
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            color = rgb565(x * 255 // WIDTH, y * 255 // HEIGHT, 64)
+            offset = (y * WIDTH + x) * 2
             picture[offset] = color & 255
             picture[offset + 1] = color >> 8
-    jpeg = jpegio.JpegEncoder(quality=QUALITY).encode(picture, 64, 48)
+    jpeg = jpegio.JpegEncoder(quality=QUALITY).encode(picture, WIDTH, HEIGHT)
     with open(FILENAME, "wb") as file:
         file.write(jpeg)
     print("Saved", len(jpeg), "bytes to", FILENAME)
