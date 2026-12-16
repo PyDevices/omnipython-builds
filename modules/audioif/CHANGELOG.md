@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`audiobusio.I2SOut`, `audioio.AudioOut` and `audioi2sin.I2SIn` take only
+  CircuitPython's keywords and methods.** Our extras moved to the same-named
+  classes in `audioutility`: the `port=`, `sample_rate=`, `main_clock_fs=`,
+  `sink=`, `data_in=`, `buffer_ms=`, `source=` and `take=` keywords, the
+  `retarget()`, `starved()` and `sink_timeouts()` methods, and the `.status`
+  and `pump_frame_bytes` attributes. Code that passes any of them to the
+  CircuitPython-named classes now raises `TypeError`: construct
+  `audioutility.I2SOut`, `audioutility.AudioOut` or `audioutility.I2SIn`
+  instead.
 - **The GIGA's audio no longer stops for the interpreter.** The pump renders
   from an interrupt of its own, on its own stack, so a garbage collection, a
   write to `/flash` or a Python callback that holds the interpreter longer
@@ -22,7 +31,7 @@
   engine's period and stream latency for the device.
 - **Windows plays and records live audio on the pump's thread.** A sink path
   starting with `wasapi` is a WASAPI speaker instead of a file
-  (`audiobusio.I2SOut(..., sink="wasapi")`, or `wasapi:RATE:CHANNELS@ID` for
+  (`audioutility.I2SOut(..., sink="wasapi")`, or `wasapi:RATE:CHANNELS@ID` for
   another device), and `_audioif.Input` reads a WASAPI microphone, with
   `device=`, `buffer_ms=` and `keep_ms=` keywords. A live input through an
   effect to the output then runs with no Python in the path: on a USB
@@ -35,7 +44,7 @@
   count)`, with its keywords, typecode rules and bit-depth conversions, so
   CircuitPython capture code runs unchanged apart from its pins. It opens a
   receive-only I2S channel when nothing else holds the pins, sits beside an
-  output on other pins, or joins an `audiobusio.I2SOut(..., data_in=)` on the
+  output on other pins, or joins an `audioutility.I2SOut(..., data_in=)` on the
   same ones. `record()` reads a quarter-second ring, so pauses between calls
   lose nothing, and `overflow` reports when it did drop samples. Proven on
   the ESP32-P4 panel and the LilyGO T-Embed with CircuitPython's docstring

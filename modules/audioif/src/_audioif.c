@@ -2100,7 +2100,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_i2s_rx_bytes_obj,
 
 // How far into the DMA's output stream the pump has accounted for -- bytes
 // it handed over, plus any silence already charged as starvation. Beside the
-// two counters above so that `audiobusio.I2SOut.starved()` is a number with
+// two counters above so that `audioutility.I2SOut.starved()` is a number with
 // its working attached rather than one you have to believe: in health this
 // leads `i2s_dma_bytes()` by the depth of the DMA ring and never falls behind
 // it.
@@ -2383,7 +2383,7 @@ bool audiopump_i2s_rx_held(void) {
 //     _audioif.rx_close()
 //
 // Opens the channel pair if nothing has (TX then clocks zeros until an output
-// joins), or joins the one `audiobusio.I2SOut(..., data_in=)` opened. Either
+// joins), or joins the one `audioutility.I2SOut(..., data_in=)` opened. Either
 // way the output and the recorder are the two halves of one channel and one
 // clock, so neither can take the port away from the other: closing the
 // output leaves the recording running, and closing the recorder leaves the
