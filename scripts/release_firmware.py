@@ -1066,13 +1066,14 @@ def notes(doc, previous=None):
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
                   "`staged-0.8.3.dev5-20261203` and `staged-final-20261204` put it at `0x3E0000`: coming from one of "
                   "those, or from your own build, copy your files off first, because the filesystem starts empty."]
-    lines += ["", "### Firmware file names", "",
-              "Find the stem of your old download below to see the new one.", "",
-              "| Previous stem | New stem |", "|---|---|"]
-    for b in doc["builds"]:
-        c = cell(b["id"])
-        interpreter = "mp" if c["interpreter"] == "micropython" else "cp"
-        lines.append(f"| `omnipython-{interpreter}-{asset_stem(c)}` | `{versioned_stem(doc['version'], c)}` |")
+    if (previous or {}).get("tag", "").startswith("staged-"):
+        lines += ["", "### Firmware file names", "",
+                  "Find the stem of your old download below to see the new one.", "",
+                  "| Previous stem | New stem |", "|---|---|"]
+        for b in doc["builds"]:
+            c = cell(b["id"])
+            interpreter = "mp" if c["interpreter"] == "micropython" else "cp"
+            lines.append(f"| `omnipython-{interpreter}-{asset_stem(c)}` | `{versioned_stem(doc['version'], c)}` |")
     lines += ["",
               "Each build also ships its `.elf` and `.map`, and the ESP32 builds their `.app.bin` (the application "
               "alone) and partition table. The `.elf` that matches a "

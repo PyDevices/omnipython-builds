@@ -876,8 +876,8 @@ class DraftRelease(unittest.TestCase):
                     rf.assemble(self.root / "in", self.root / "bad", False, tag, "")
                 self.assertFalse((self.root / "bad").exists())
 
-    def test_notes_map_each_previous_stem_to_the_new_one(self):
-        text = rf.notes(self.doc)
+    def test_notes_map_each_staged_stem_to_the_new_one(self):
+        text = rf.notes(self.doc, dict(self.doc, tag="staged-20261001"))
         self.assertIn("### Firmware file names", text)
         self.assertIn("| `omnipython-mp-esp32_generic_s3-lcd_7` | `omnipython-0.9.1rc15-waveshare_esp32_s3_touch_lcd_7` |", text)
         self.assertIn("| `omnipython-cp-waveshare_esp32s3_touch_lcd_7` | `omnipython-0.9.1rc15-cp-waveshare_esp32s3_touch_lcd_7` |", text)
@@ -886,6 +886,15 @@ class DraftRelease(unittest.TestCase):
         for row, build in zip(rows, self.doc["builds"]):
             new_stem = row.split("`")[3]
             self.assertTrue(all(f["name"].startswith(new_stem + ".") for f in build["files"]))
+
+    def test_notes_omit_the_names_table_without_a_staged_set(self):
+        for tag in ("firmware-0.10.0rc1", None):
+            with self.subTest(tag=tag):
+                previous = dict(self.doc, tag=tag) if tag else None
+                text = rf.notes(self.doc, previous)
+                self.assertNotIn("### Firmware file names", text)
+                self.assertIn("Each build also ships its `.elf` and `.map`", text)
+                self.assertIn("gh attestation verify", text)
 
     def test_the_notes_warn_name_every_board_and_say_how_to_verify(self):
         text = rf.notes(self.doc)
@@ -965,8 +974,10 @@ class DraftRelease(unittest.TestCase):
         p.write_text(json.dumps(previous))
         out = self.root / "notes.md"
         self.assertEqual(rf.main(["notes", str(j), "--previous", str(p), "--out", str(out)]), 0)
+        text = out.read_text()
+        self.assertIn("### Firmware file names", text)
         self.assertIn("- ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3), MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
-                      out.read_text())
+                      text)
 
     def test_a_set_on_final_pins_has_no_preview_banner(self):
         self.doc.update(preview=False, preview_reasons=[], tag="firmware-1.0.0", version="1.0.0", prerelease=False)
