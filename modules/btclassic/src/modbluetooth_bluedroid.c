@@ -46,7 +46,9 @@
 
 #include "btclassic.h"
 
-#define APP_ID 0x4d50
+// Bluedroid gives the client and server one shared GATT app registry.
+#define GATTS_APP_ID 0x4d50
+#define GATTC_APP_ID 0x4d51
 #define MAX_CONN 4
 #define MAX_SERVICES 16
 #define MAX_CCCD 32
@@ -484,7 +486,7 @@ static void on_write(struct gatts_write_evt_param *wr) {
 static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param) {
     switch (event) {
         case ESP_GATTS_REG_EVT:
-            if (param->reg.app_id == APP_ID) {
+            if (param->reg.app_id == GATTS_APP_ID) {
                 b.gatts_if = gatts_if;
                 b.reg_status = param->reg.status;
                 b.reg = param->reg.status == ESP_GATT_OK ? 1 : -1;
@@ -599,7 +601,7 @@ static void uuid_from_esp(mp_obj_bluetooth_uuid_t *u, const esp_bt_uuid_t *e) {
 
 static void gattc_cb(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) {
     if (event == ESP_GATTC_REG_EVT) {
-        if (param->reg.app_id == APP_ID) {
+        if (param->reg.app_id == GATTC_APP_ID) {
             b.gattc_if = gattc_if;
             b.creg_status = param->reg.status;
             b.creg = param->reg.status == ESP_GATT_OK ? 1 : -1;
@@ -750,10 +752,10 @@ static MP_NORETURN void start_failed(int err, const char *call, const char *why)
 }
 
 // Register a GATT app and wait for its REG_EVT. On failure, says why in `why`.
-static int app_register(esp_err_t (*reg)(uint16_t), volatile int8_t *flag, volatile int *status,
+static int app_register(esp_err_t (*reg)(uint16_t), uint16_t app_id, volatile int8_t *flag, volatile int *status,
     char *why, size_t size) {
     *flag = 0;
-    esp_err_t e = reg(APP_ID);
+    esp_err_t e = reg(app_id);
     if (e != ESP_OK) {
         snprintf(why, size, "%s", esp_err_to_name(e));
         return MP_EIO;
@@ -795,13 +797,13 @@ int mp_bluetooth_init(void) {
     b.gatts_if = ESP_GATT_IF_NONE;
     char why[48];
     const char *call = "esp_ble_gatts_app_register";
-    int err = app_register(esp_ble_gatts_app_register, &b.reg, &b.reg_status, why, sizeof(why));
+    int err = app_register(esp_ble_gatts_app_register, GATTS_APP_ID, &b.reg, &b.reg_status, why, sizeof(why));
     #if MICROPY_PY_BLUETOOTH_ENABLE_GATT_CLIENT
     if (!err) {
         esp_ble_gattc_register_callback(gattc_cb);
         b.gattc_if = ESP_GATT_IF_NONE;
         call = "esp_ble_gattc_app_register";
-        err = app_register(esp_ble_gattc_app_register, &b.creg, &b.creg_status, why, sizeof(why));
+        err = app_register(esp_ble_gattc_app_register, GATTC_APP_ID, &b.creg, &b.creg_status, why, sizeof(why));
         if (err && b.gatts_if != ESP_GATT_IF_NONE) {
             esp_ble_gatts_app_unregister(b.gatts_if);
         }
