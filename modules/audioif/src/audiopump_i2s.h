@@ -34,6 +34,7 @@ typedef struct {
     int mclk;
     int mclk_fs;
     int dma_desc;
+    bool flash_buffered;
     int dma_frame;
     int din;
     int in_port;

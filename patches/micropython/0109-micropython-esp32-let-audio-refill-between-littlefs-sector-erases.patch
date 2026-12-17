@@ -1,0 +1,27 @@
+diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
+--- a/ports/esp32/esp32_partition.c
++++ b/ports/esp32/esp32_partition.c
+@@ -289,9 +289,22 @@
+     return esp_partition_write(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
+ }
+ 
++#if CONFIG_IDF_TARGET_ESP32
++// A native audio output can give its DMA writer time to refill between sectors.
++extern void audioif_after_flash_erase(void) __attribute__((weak));
++#endif
++
+ static int esp32_partition_native_erase(void *ctx, uint32_t block) {
+     uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES;
+-    return esp_partition_erase_range(ctx, addr, NATIVE_BLOCK_SIZE_BYTES) == ESP_OK ? 0 : -MP_EIO;
++    if (esp_partition_erase_range(ctx, addr, NATIVE_BLOCK_SIZE_BYTES) != ESP_OK) {
++        return -MP_EIO;
++    }
++    #if CONFIG_IDF_TARGET_ESP32
++    if (audioif_after_flash_erase != NULL) {
++        audioif_after_flash_erase();
++    }
++    #endif
++    return 0;
+ }
+ 
+ static const mp_vfs_lfs2_native_t esp32_partition_native = {

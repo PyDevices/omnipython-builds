@@ -1045,6 +1045,16 @@ static uint64_t audiopump_starved_said;            // what starved() last return
 static uint8_t audiopump_i2s_holds;
 static audiopump_i2s_cfg_t audiopump_i2s_live;
 
+#if CONFIG_IDF_TARGET_ESP32
+void audioif_after_flash_erase(void) {
+    if (audiopump_i2s_tx != NULL && audiopump_starved_live
+        && audiopump_i2s_live.flash_buffered) {
+        // Two ticks give the pump at least one full tick to refill its DMA.
+        vTaskDelay(2);
+    }
+}
+#endif
+
 // A receive-only channel: RX opened by itself for a recorder, with no TX half
 // and no output's config describing it, so it keeps its own. `audioi2sin.
 // I2SIn(bclk, ws, data)` names no speaker pin, and CircuitPython opens exactly
@@ -1801,6 +1811,9 @@ uint32_t audiopump_i2s_open(const audiopump_i2s_cfg_t *cfg) {
         if (audiopump_i2s_holds & AUDIOPUMP_I2S_HOLD_OUT) {
             mp_raise_ValueError(MP_ERROR_TEXT("i2s already open"));
         }
+        if (cfg->flash_buffered) {
+            mp_raise_ValueError(MP_ERROR_TEXT("flash_buffered requires output-only I2S"));
+        }
         audiopump_i2s_check_join(cfg, false);
         audiopump_i2s_holds |= AUDIOPUMP_I2S_HOLD_OUT;
         return audiopump_i2s_depth();
@@ -1858,6 +1871,11 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
     if (audiopump_i2s_tx != NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("i2s already open"));
     }
+    #if !defined(I2S_HAS_CACHE_SAFE_TX)
+    if (cfg->flash_buffered) {
+        mp_raise_NotImplementedError(MP_ERROR_TEXT("flash_buffered requires cache-safe I2S"));
+    }
+    #endif
     audiopump_arm_guard();
 
     const bool duplex = cfg->din >= 0;
@@ -1880,6 +1898,9 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
     chan_config.dma_desc_num = (uint32_t)cfg->dma_desc;
     chan_config.dma_frame_num = (uint32_t)cfg->dma_frame;
     chan_config.auto_clear = true;   // zeros on underrun, never stale data
+    #if defined(I2S_HAS_CACHE_SAFE_TX)
+    chan_config.cache_safe_tx = cfg->flash_buffered;
+    #endif
     esp_err_t err = i2s_new_channel(&chan_config, &audiopump_i2s_tx,
         (duplex && !split) ? &audiopump_i2s_rx : NULL);
     if (err == ESP_OK && split) {

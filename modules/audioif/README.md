@@ -67,6 +67,7 @@ with `audiobusio.I2SOut`, so close one before opening the other.
 | `port=` | Which I2S peripheral. CircuitPython picks one itself and so do we by default, but a board can have its codec on one port and its microphone on another, and the LilyGO T-Embed S3 does. |
 | `sample_rate=` | The rate the bus is opened at, before anything plays. The first `play()` retunes it to whatever the sample asks for. |
 | `main_clock_fs=` | Bit clocks of MCLK per frame. The default is 256. Set 384 for a codec that needs it. |
+| `flash_buffered=True` | Keep more audio queued during LittleFS sector erases on a classic ESP32 with output-only I2S. At 44.1 kHz in 16-bit stereo, the extra DMA buffers use about 12 KiB of internal RAM and add about 70 ms of buffering. |
 | `sink=` | Desktop only: the file the blocks are written to, which is what makes the whole lifecycle testable with no board. |
 | `data_in=` | The microphone's data pin, on a board whose microphone shares this output's clocks. The channel opens as a TX/RX pair so `_audioif.rx_open()` can record while this plays (see below). The channel then stays stereo, so a mono sample is copied to both slots on the pump's thread, and while a recorder is open a sample at another rate is refused rather than retuning the bus under the recording. |
 | `retarget(sample, loop=…)` | Swap the tail **without a gap** — no `stop()`, no join, no channel close and re-open between two blocks a listener is in the middle of. |

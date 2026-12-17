@@ -1,0 +1,164 @@
+diff --git a/components/esp_driver_i2s/include/driver/i2s_common.h b/components/esp_driver_i2s/include/driver/i2s_common.h
+--- a/components/esp_driver_i2s/include/driver/i2s_common.h
++++ b/components/esp_driver_i2s/include/driver/i2s_common.h
+@@ -19,6 +19,10 @@
+ /**
+  * @brief get default I2S property
+  */
++#if CONFIG_IDF_TARGET_ESP32
++#define I2S_HAS_CACHE_SAFE_TX 1
++#endif
++
+ #define I2S_CHANNEL_DEFAULT_CONFIG(i2s_num, i2s_role) { \
+     .id = i2s_num, \
+     .role = i2s_role, \
+@@ -78,6 +82,9 @@
+                                              * By this approach, the system can power off I2S's power domain.
+                                              * This can save power, but at the expense of more RAM being consumed.
+                                              */
++#if CONFIG_IDF_TARGET_ESP32
++    bool                cache_safe_tx;      /*!< Keep the TX interrupt running with the flash cache disabled. */
++#endif
+     int                 intr_priority;      /*!< I2S interrupt priority, range [0, 7], if set to 0, the driver will try to allocate an interrupt with a relative low priority (1,2,3) */
+ } i2s_chan_config_t;
+ 
+diff --git a/components/esp_driver_i2s/i2s_common.c b/components/esp_driver_i2s/i2s_common.c
+--- a/components/esp_driver_i2s/i2s_common.c
++++ b/components/esp_driver_i2s/i2s_common.c
+@@ -352,7 +352,13 @@
+         return NULL;
+     }
+     /* pre-alloc controller object */
+-    i2s_controller_t *pre_alloc = (i2s_controller_t *)heap_caps_calloc(1, sizeof(i2s_controller_t), I2S_MEM_ALLOC_CAPS);
++#if CONFIG_IDF_TARGET_ESP32
++    // TX can opt in to a cache-safe interrupt even if RX opens the controller first.
++    const uint32_t controller_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
++#else
++    const uint32_t controller_caps = I2S_MEM_ALLOC_CAPS;
++#endif
++    i2s_controller_t *pre_alloc = (i2s_controller_t *)heap_caps_calloc(1, sizeof(i2s_controller_t), controller_caps);
+     if (pre_alloc == NULL) {
+         return NULL;
+     }
+@@ -422,13 +428,13 @@
+     return is_available;
+ }
+ 
+-static esp_err_t i2s_register_channel(i2s_controller_t *i2s_obj, i2s_dir_t dir, uint32_t desc_num)
++static esp_err_t i2s_register_channel(i2s_controller_t *i2s_obj, i2s_dir_t dir, uint32_t desc_num, uint32_t caps)
+ {
+     I2S_NULL_POINTER_CHECK(TAG, i2s_obj);
+ 
+     esp_err_t ret = ESP_OK;
+ 
+-    i2s_chan_handle_t new_chan = (i2s_chan_handle_t)heap_caps_calloc(1, sizeof(struct i2s_channel_obj_t), I2S_MEM_ALLOC_CAPS);
++    i2s_chan_handle_t new_chan = (i2s_chan_handle_t)heap_caps_calloc(1, sizeof(struct i2s_channel_obj_t), caps);
+     ESP_RETURN_ON_FALSE(new_chan, ESP_ERR_NO_MEM, TAG, "No memory for new channel");
+     new_chan->mode = I2S_COMM_MODE_NONE;
+     new_chan->role = I2S_ROLE_MASTER; // Set default role to master
+@@ -442,11 +448,11 @@
+ #if CONFIG_PM_ENABLE
+     new_chan->pm_lock = NULL; // Init in i2s_set_clock according to clock source
+ #endif
+-    new_chan->msg_queue = xQueueCreateWithCaps(desc_num - 1, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
++    new_chan->msg_queue = xQueueCreateWithCaps(desc_num - 1, sizeof(uint8_t *), caps);
+     ESP_GOTO_ON_FALSE(new_chan->msg_queue, ESP_ERR_NO_MEM, err, TAG, "No memory for message queue");
+-    new_chan->mutex = xSemaphoreCreateMutexWithCaps(I2S_MEM_ALLOC_CAPS);
++    new_chan->mutex = xSemaphoreCreateMutexWithCaps(caps);
+     ESP_GOTO_ON_FALSE(new_chan->mutex, ESP_ERR_NO_MEM, err, TAG, "No memory for mutex semaphore");
+-    new_chan->binary = xSemaphoreCreateBinaryWithCaps(I2S_MEM_ALLOC_CAPS);
++    new_chan->binary = xSemaphoreCreateBinaryWithCaps(caps);
+     ESP_GOTO_ON_FALSE(new_chan->binary, ESP_ERR_NO_MEM, err, TAG, "No memory for binary semaphore");
+ 
+     new_chan->callbacks.on_recv = NULL;
+@@ -532,22 +538,27 @@
+     I2S_NULL_POINTER_CHECK(TAG, callbacks);
+     esp_err_t ret = ESP_OK;
+ #if CONFIG_I2S_ISR_IRAM_SAFE
+-    if (callbacks->on_recv) {
+-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_recv), ESP_ERR_INVALID_ARG, TAG, "on_recv callback not in IRAM");
+-    }
+-    if (callbacks->on_recv_q_ovf) {
+-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_recv_q_ovf), ESP_ERR_INVALID_ARG, TAG, "on_recv_q_ovf callback not in IRAM");
+-    }
+-    if (callbacks->on_sent) {
+-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_sent), ESP_ERR_INVALID_ARG, TAG, "on_sent callback not in IRAM");
+-    }
+-    if (callbacks->on_send_q_ovf) {
+-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_send_q_ovf), ESP_ERR_INVALID_ARG, TAG, "on_send_q_ovf callback not in IRAM");
+-    }
+-    if (user_data) {
+-        ESP_RETURN_ON_FALSE(esp_ptr_internal(user_data), ESP_ERR_INVALID_ARG, TAG, "user context not in internal RAM");
+-    }
+-#endif
++    const bool cache_safe = true;
++#else
++    const bool cache_safe = (handle->intr_prio_flags & ESP_INTR_FLAG_IRAM) != 0;
++#endif
++    if (cache_safe) {
++        if (callbacks->on_recv) {
++            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_recv), ESP_ERR_INVALID_ARG, TAG, "on_recv callback not in IRAM");
++        }
++        if (callbacks->on_recv_q_ovf) {
++            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_recv_q_ovf), ESP_ERR_INVALID_ARG, TAG, "on_recv_q_ovf callback not in IRAM");
++        }
++        if (callbacks->on_sent) {
++            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_sent), ESP_ERR_INVALID_ARG, TAG, "on_sent callback not in IRAM");
++        }
++        if (callbacks->on_send_q_ovf) {
++            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(callbacks->on_send_q_ovf), ESP_ERR_INVALID_ARG, TAG, "on_send_q_ovf callback not in IRAM");
++        }
++        if (user_data) {
++            ESP_RETURN_ON_FALSE(esp_ptr_internal(user_data), ESP_ERR_INVALID_ARG, TAG, "user context not in internal RAM");
++        }
++    }
+ 
+     xSemaphoreTake(handle->mutex, portMAX_DELAY);
+     ESP_GOTO_ON_FALSE(handle->state < I2S_CHAN_STATE_RUNNING, ESP_ERR_INVALID_STATE, err, TAG, "invalid state, I2S has enabled");
+@@ -638,10 +649,13 @@
+     uint32_t num = handle->dma.desc_num;
+     handle->dma.buf_size = bufsize;
+ 
++    /* The TX completion callback also indexes the buffer pointer array. */
++    const uint32_t array_caps = handle->intr_prio_flags & ESP_INTR_FLAG_IRAM
++        ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : I2S_MEM_ALLOC_CAPS;
+     /* Descriptors must be in the internal RAM */
+-    handle->dma.desc = (lldesc_t **)heap_caps_calloc(num, sizeof(lldesc_t *), I2S_MEM_ALLOC_CAPS);
++    handle->dma.desc = (lldesc_t **)heap_caps_calloc(num, sizeof(lldesc_t *), array_caps);
+     ESP_GOTO_ON_FALSE(handle->dma.desc, ESP_ERR_NO_MEM, err, TAG, "create I2S DMA descriptor array failed");
+-    handle->dma.bufs = (uint8_t **)heap_caps_calloc(num, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
++    handle->dma.bufs = (uint8_t **)heap_caps_calloc(num, sizeof(uint8_t *), array_caps);
+     ESP_GOTO_ON_FALSE(handle->dma.bufs, ESP_ERR_NO_MEM, err, TAG, "create I2S DMA buffer array failed");
+     for (int i = 0; i < num; i++) {
+         /* Allocate DMA descriptor */
+@@ -1148,11 +1162,19 @@
+     ESP_GOTO_ON_FALSE(channel_found, ESP_ERR_NOT_FOUND, err, TAG, "no available channel found");
+     /* Register and specify the tx handle */
+     if (tx_handle) {
+-        ESP_GOTO_ON_ERROR(i2s_register_channel(i2s_obj, I2S_DIR_TX, chan_cfg->dma_desc_num),
++        uint32_t tx_caps = I2S_MEM_ALLOC_CAPS;
++        int tx_intr_flags = chan_cfg->intr_priority ? BIT(chan_cfg->intr_priority) : ESP_INTR_FLAG_LOWMED;
++#if CONFIG_IDF_TARGET_ESP32
++        if (chan_cfg->cache_safe_tx) {
++            tx_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
++            tx_intr_flags |= ESP_INTR_FLAG_IRAM;
++        }
++#endif
++        ESP_GOTO_ON_ERROR(i2s_register_channel(i2s_obj, I2S_DIR_TX, chan_cfg->dma_desc_num, tx_caps),
+                           err, TAG, "register I2S tx channel failed");
+         i2s_obj->tx_chan->role = chan_cfg->role;
+         i2s_obj->tx_chan->is_port_auto = id == I2S_NUM_AUTO;
+-        i2s_obj->tx_chan->intr_prio_flags = chan_cfg->intr_priority ? BIT(chan_cfg->intr_priority) : ESP_INTR_FLAG_LOWMED;
++        i2s_obj->tx_chan->intr_prio_flags = tx_intr_flags;
+         i2s_obj->tx_chan->dma.auto_clear_after_cb = chan_cfg->auto_clear_after_cb;
+         i2s_obj->tx_chan->dma.auto_clear_before_cb = chan_cfg->auto_clear_before_cb;
+         i2s_obj->tx_chan->dma.desc_num = chan_cfg->dma_desc_num;
+@@ -1164,7 +1186,7 @@
+     }
+     /* Register and specify the rx handle */
+     if (rx_handle) {
+-        ESP_GOTO_ON_ERROR(i2s_register_channel(i2s_obj, I2S_DIR_RX, chan_cfg->dma_desc_num),
++        ESP_GOTO_ON_ERROR(i2s_register_channel(i2s_obj, I2S_DIR_RX, chan_cfg->dma_desc_num, I2S_MEM_ALLOC_CAPS),
+                           err, TAG, "register I2S rx channel failed");
+         i2s_obj->rx_chan->role = chan_cfg->role;
+         i2s_obj->rx_chan->is_port_auto = id == I2S_NUM_AUTO;
