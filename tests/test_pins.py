@@ -76,7 +76,8 @@ class TheFile(unittest.TestCase):
         # fetched by every build, and a toolchain moves the cache key.
         for name in pins.S31:
             self.assertEqual(self.lock[name].group, "s31", name)
-        self.assertTrue(self.lock["esp-idf6"].tag)
+        # esp-idf6 follows release/v6.1 by commit, so it names no tag.
+        self.assertFalse(self.lock["esp-idf6"].tag)
 
     def test_the_toolchains_fetched_by_tag_name_their_tag(self):
         for name in ("esp-idf", "emsdk", "espressif__tinyusb", "circuitpython"):

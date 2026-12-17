@@ -111,9 +111,11 @@ circuitpython     https://github.com/adafruit/circuitpython.git       490c2d0460
 # above. The build doesn't fetch it: the S31's tree is the micropython pin
 # above with every patch the others get, then patches/micropython-s31/. When
 # upstream merges #19726, both lines and that series go, and the S31 builds
-# from the pin like the rest.
+# from the pin like the rest. esp-idf6 is a commit on ESP-IDF's release/v6.1
+# branch, not the v6.1.0 tag: the branch has the ESP32-S31's newer Bluetooth
+# controller and its ADC calibration, which patches/micropython-s31/ uses.
 micropython-s31   https://github.com/micropython/micropython          0b9512f475bdd42e2583ae8cfa68aac04063eba2
-esp-idf6          https://github.com/espressif/esp-idf.git            fff9895c82d744c7237be8847347bdd1b07c6643  # tag v6.1
+esp-idf6          https://github.com/espressif/esp-idf.git            f055aa2808c74600d73215977dc53365f2b4010d  # release/v6.1
 
 # Downloads: <name> <archive-url> <version>. A build unpacks one into deps/
 # and refuses it if its files say another version.

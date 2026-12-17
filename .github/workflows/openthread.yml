@@ -71,7 +71,7 @@ jobs:
 
       - name: The toolchain pins, which the cached deps/ is tied to
         id: toolchains
-        run: echo "key=$(python3 scripts/pins.py --key toolchains)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(python3 scripts/pins.py --key toolchains)-$(python3 scripts/pins.py --key s31)" >> "$GITHUB_OUTPUT"
 
       - name: Cache ESP-IDF 6.1
         uses: actions/cache@v6
