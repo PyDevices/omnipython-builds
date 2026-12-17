@@ -319,6 +319,9 @@
   },
   "0108-micropython-shared-tinyusb-count-skipped-iso-in-intervals.patch": {
    "sha256": "6e3552ef9930af371217659af7de8dec428f18be7ba8a952f45e17a2afa599b1"
+  },
+  "0109-micropython-esp32-let-audio-refill-between-littlefs-sector-erases.patch": {
+   "sha256": "bbb7ad406cf6220fcc9be6b871724ef20ebd8a4fe51f9af48ebba9a687040c6a"
   }
  },
  "tinyusb_patches": {
