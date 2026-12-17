@@ -1,17 +1,17 @@
 diff --git a/components/esp_driver_i2s/include/driver/i2s_common.h b/components/esp_driver_i2s/include/driver/i2s_common.h
 --- a/components/esp_driver_i2s/include/driver/i2s_common.h
 +++ b/components/esp_driver_i2s/include/driver/i2s_common.h
-@@ -19,6 +19,10 @@
- /**
-  * @brief get default I2S property
-  */
+@@ -16,6 +16,10 @@
+ extern "C" {
+ #endif
+ 
 +#if CONFIG_IDF_TARGET_ESP32
 +#define I2S_HAS_CACHE_SAFE_TX 1
 +#endif
 +
- #define I2S_CHANNEL_DEFAULT_CONFIG(i2s_num, i2s_role) { \
-     .id = i2s_num, \
-     .role = i2s_role, \
+ /**
+  * @brief get default I2S property
+  */
 @@ -78,6 +82,9 @@
                                               * By this approach, the system can power off I2S's power domain.
                                               * This can save power, but at the expense of more RAM being consumed.
