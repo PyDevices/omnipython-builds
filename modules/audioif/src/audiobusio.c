@@ -487,7 +487,7 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     enum { ARG_bit_clock, ARG_word_select, ARG_data, ARG_main_clock,
            ARG_left_justified, ARG_external_clock,
            ARG_port, ARG_sample_rate, ARG_main_clock_fs, ARG_sink,
-           ARG_data_in };
+           ARG_data_in, ARG_flash_buffered };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_bit_clock,      MP_ARG_OBJ | MP_ARG_REQUIRED,
           { .u_obj = MP_OBJ_NULL } },
@@ -528,6 +528,8 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
         // "sharing the wire with a microphone" below.
         { MP_QSTR_data_in,        MP_ARG_OBJ | MP_ARG_KW_ONLY,
           { .u_obj = mp_const_none } },
+        { MP_QSTR_flash_buffered, MP_ARG_BOOL | MP_ARG_KW_ONLY,
+          { .u_bool = false } },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
     audioif_parse_args(n_args, n_kw, all_args, allowed, args,
@@ -567,10 +569,20 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     self->wire.bits = 16;
     self->wire.channels = 2;
     self->wire.mclk_fs = args[ARG_main_clock_fs].u_int;
-    self->wire.dma_desc = 6;
+    self->wire.flash_buffered = args[ARG_flash_buffered].u_bool;
+    self->wire.dma_desc = self->wire.flash_buffered ? 20 : 6;
     self->wire.dma_frame = audiobusio_dma_frame(self->wire.rate);
     self->wire.din = audiobusio_pin_gpio(args[ARG_data_in].u_obj,
         MP_QSTR_data_in);
+    if (self->wire.flash_buffered) {
+        #if !(defined(CONFIG_IDF_TARGET_ESP32) && defined(AUDIOIF_DRIVER_ESP32))
+        mp_raise_NotImplementedError(MP_ERROR_TEXT("flash_buffered requires classic ESP32"));
+        #else
+        if (self->wire.din >= 0) {
+            mp_raise_ValueError(MP_ERROR_TEXT("flash_buffered requires output-only I2S"));
+        }
+        #endif
+    }
     self->wire.in_port = -1;
     self->wire.in_bclk = -1;
     self->wire.in_ws = -1;
