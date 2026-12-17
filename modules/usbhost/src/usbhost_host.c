@@ -136,6 +136,8 @@ extern void usb_phy_otg_device_mode(void);
 
 typedef struct {
     bool in_use;
+    bool gone;
+    int64_t retry_close_at;
     uint8_t addr;
     uint8_t speed;      // usbhost encoding: 1 low, 2 full, 3 high
     uint16_t vid, pid, classes;
@@ -257,10 +259,8 @@ static int usbhost_api_lock_depth;
 volatile uint32_t usbhost_host_pump_count;
 volatile int usbhost_host_stage;
 
-// A board reset (machine.reset(), a WebREPL reset) with a camera streaming
-// leaves the camera wedged, because its 5 V stays on: it never leaves the
-// streaming alternate setting. Stop the streams and put every interface back
-// to alternate 0 on the way down.
+// Return claimed streaming interfaces to alternate 0 before a board reset,
+// which may leave USB VBUS on.
 static bool usbhost_host_shutdown_registered;
 static void usbhost_host_shutdown(void) {
     if (usbhost_host_task_handle != NULL) {
@@ -446,12 +446,14 @@ static bool usbhost_host_any_slot_in_use(void) {
     return false;
 }
 
+static void usbhost_host_reap_devices(bool close_live);
+
 // Power the root port off and pump until every abandoned control transfer has
 // been retired and the devices it took with it are closed. Teardown calls it
 // before it closes anything itself, while the devices are still open, because
 // a device whose last client closes it is freed at once, EP0 transfer or not.
 #if USBHOST_HOST_RELEASE_ABANDONED_CTRL
-static void usbhost_host_release_abandoned_ctrl(void) {
+static void usbhost_host_power_off_and_drain(void) {
     printf("usbhost_host: %d abandoned control transfer(s) -- powering the root port "
         "off at %d ms\n", usbhost_host_ctrl_abandoned, usbhost_host_teardown_ms());
     esp_err_t power_err = usb_host_lib_set_root_port_power(false);
@@ -462,6 +464,7 @@ static void usbhost_host_release_abandoned_ctrl(void) {
         usbhost_host_lock();
         usb_host_lib_handle_events(0, &flags);
         usb_host_client_handle_events(usbhost_host_client, 0);
+        usbhost_host_reap_devices(false);
         usbhost_host_unlock();
         polls = i + 1;
         if (usbhost_host_ctrl_abandoned == 0 && !usbhost_host_any_slot_in_use()) {
@@ -630,7 +633,6 @@ static void usbhost_host_on_new_dev(uint8_t addr) {
         return;
     }
 
-    slot->in_use = true;
     slot->addr = addr;
     slot->hdl = hdl;
     slot->vid = dev_desc->idVendor;
@@ -639,6 +641,9 @@ static void usbhost_host_on_new_dev(uint8_t addr) {
     // usb_speed_t counts low/full/high from zero; usbhost reserves zero for
     // "unknown", so shift by one.
     slot->speed = (uint8_t)(info.speed + 1);
+    slot->gone = false;
+    slot->retry_close_at = 0;
+    slot->in_use = true;
 
     usbhost_event_t event = {
         .kind = USBHOST_EV_ATTACH,
@@ -654,10 +659,10 @@ static void usbhost_host_on_new_dev(uint8_t addr) {
 
 static void usbhost_host_on_dev_gone(usb_device_handle_t hdl) {
     usbhost_net_on_dev_gone(hdl);
-    usbhost_xfer_on_dev_gone(hdl);
     for (int i = 0; i < USBHOST_HOST_MAX_DEVS; i++) {
         usbhost_host_slot_t *slot = &usbhost_host_devs[i];
-        if (slot->in_use && slot->hdl == hdl) {
+        if (slot->in_use && !slot->gone && slot->hdl == hdl) {
+            slot->gone = true;
             usbhost_event_t event = {
                 .kind = USBHOST_EV_DETACH,
                 .speed = slot->speed,
@@ -668,12 +673,35 @@ static void usbhost_host_on_dev_gone(usb_device_handle_t hdl) {
             };
             usbhost_host_emit(&event);
             usbhost_host_detaches++;
-            usb_host_device_close(usbhost_host_client, hdl);
-            slot->in_use = false;
             return;
         }
     }
     usbhost_host_errors++;
+}
+
+// Retry device closes after the client pump has accounted for completed
+// URBs. During teardown, close attached devices here too.
+static void usbhost_host_reap_devices(bool close_live) {
+    for (int i = 0; i < USBHOST_HOST_MAX_DEVS; i++) {
+        usbhost_host_slot_t *slot = &usbhost_host_devs[i];
+        if (!slot->in_use || slot->retry_close_at > esp_timer_get_time()
+            || (!slot->gone && (!close_live || usbhost_host_ctrl_abandoned > 0))) {
+            continue;
+        }
+        esp_err_t err = usbhost_xfer_close_device(slot->hdl, slot->gone);
+        if (err == ESP_OK) {
+            err = usb_host_device_close(usbhost_host_client, slot->hdl);
+        }
+        if (err == ESP_OK || err == ESP_ERR_NOT_FOUND) {
+            slot->in_use = false;
+        } else {
+            if (slot->retry_close_at == 0) {
+                printf("usbhost_host: device %u close -> 0x%x, retrying\n",
+                    slot->addr, (unsigned)err);
+            }
+            slot->retry_close_at = esp_timer_get_time() + 20000;
+        }
+    }
 }
 
 static void usbhost_host_client_cb(const usb_host_client_event_msg_t *msg, void *arg) {
@@ -820,6 +848,7 @@ static void usbhost_host_serve(void) {
         #endif
         usbhost_host_stage = 3;
         usb_host_client_handle_events(usbhost_host_client, 0);
+        usbhost_host_reap_devices(false);
         usbhost_host_stage = 4;
         usbhost_host_pump_count++;
         usbhost_host_unlock();
@@ -938,71 +967,37 @@ static void usbhost_host_task(void *arg) {
     usbhost_host_tearing_down = true;
     usbhost_host_teardown_t0 = esp_timer_get_time();
     printf("usbhost_host: teardown starting (new devices now declined)\n");
-    for (int i = 0; i < USBHOST_HOST_MAX_DEVS; i++) {
-        if (usbhost_host_devs[i].in_use) {
-            // An isochronous stream left open still has transfers in flight,
-            // and interface_release() refuses (ESP_ERR_INVALID_STATE) until
-            // they retire, which only happens when something pumps
-            // usb_host_client_handle_events(). The host task's loop has
-            // exited by now, so the stream close pumps for itself -- safe
-            // here because nothing else services this client any more. The
-            // generic transfers' claims were released by usbhost_xfer_close()
-            // before the loop ended.
-            printf("usbhost_host: closing streams\n");
-            usbhost_stream_close_all();
-            #if USBHOST_HOST_RELEASE_ABANDONED_CTRL
-            // A control transfer a driver gave up on is still queued on EP0.
-            // Closing the device now would free it with that transfer on the
-            // pipe (usbif#73), so retire it first, while the device is open.
-            if (usbhost_host_ctrl_abandoned > 0) {
-                usbhost_host_release_abandoned_ctrl();
-            }
-            if (!usbhost_host_devs[i].in_use) {
-                // The hub reported it gone once the port was off, and
-                // usbhost_host_on_dev_gone() closed it.
-                continue;
-            }
-            #endif
-            printf("usbhost_host: device_close\n");
-            usb_host_device_close(usbhost_host_client, usbhost_host_devs[i].hdl);
-            printf("usbhost_host: device_close returned at %d ms\n", usbhost_host_teardown_ms());
-            usbhost_host_devs[i].in_use = false;
-        }
+    usbhost_stream_close_all();
+    #if USBHOST_HOST_RELEASE_ABANDONED_CTRL
+    if (usbhost_host_ctrl_abandoned > 0) {
+        usbhost_host_power_off_and_drain();
     }
-    // usb_host_client_deregister() requires the client to have closed every
-    // device it opened (usb_host.h's own doc comment), and a class driver's
-    // close() (or usbhost_host_on_new_dev()'s open-then-immediately-close of a
-    // class-filter reject) issues endpoint halt/flush/clear and interface
-    // release calls whose completions are asynchronous -- retired only when
-    // usb_host_lib_handle_events()/usb_host_client_handle_events() are
-    // pumped. The outer `while (usbhost_host_task_running)` loop above has
-    // already exited by this point, so nothing pumps them otherwise.
-    //
-    // This drain's first version used timeout=0 on every call -- a
-    // non-blocking poll, 20 times with no delay between them, done in
-    // microseconds. That is fast enough to catch a completion already
-    // sitting in the queue (the class-filter-reject case, fixed by this
-    // version), but gives the hardware no wall-clock time to actually
-    // finish halting/flushing/clearing a live, previously-open endpoint --
-    // caught by testing with a genuinely-open device, where deregister and
-    // device_free_all both came back ESP_ERR_INVALID_STATE (0x103) even
-    // after routing through the correct close() calls above. Real waits,
-    // not a zero-timeout spin, up to 200 ms total -- generous next to the
-    // ALL_FREE wait below, cheap next to a wedge.
+    #endif
+    // Pump cancellations and retry closes before deregistering. Endpoint
+    // completions need wall-clock time to arrive after halt and flush.
     for (int i = 0; i < 20; i++) {
         uint32_t flags = 0;
         usbhost_host_lock();
         usb_host_lib_handle_events(0, &flags);
         usb_host_client_handle_events(usbhost_host_client, 0);
+        usbhost_host_reap_devices(true);
         usbhost_host_unlock();
-        // The real wait the drain needs, kept outside the lock. See the
-        // note above this loop: the wall-clock time matters, holding the
-        // mutex through it does not.
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+    #if USBHOST_HOST_RELEASE_ABANDONED_CTRL
+    if (usbhost_host_any_slot_in_use()) {
+        usbhost_host_power_off_and_drain();
+    }
+    #endif
     printf("usbhost_host: pre-deregister drain done at %d ms\n", usbhost_host_teardown_ms());
     esp_err_t dereg_err = usb_host_client_deregister(usbhost_host_client);
     printf("usbhost_host: deregister -> 0x%x\n", (unsigned)dereg_err);
+    if (dereg_err != ESP_OK) {
+        usbhost_host_task_wedged = true;
+        usbhost_host_task_handle = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
     usbhost_host_client = NULL;
     esp_err_t free_all_err = usb_host_device_free_all();
     printf("usbhost_host: device_free_all -> 0x%x\n", (unsigned)free_all_err);
@@ -1324,8 +1319,11 @@ usb_host_client_handle_t usbhost_host_client_get(void) {
 }
 
 int usbhost_host_dev_lookup(uint32_t dev_id, usb_device_handle_t *out) {
+    if (usbhost_host_tearing_down) {
+        return -1;
+    }
     for (int i = 0; i < USBHOST_HOST_MAX_DEVS; i++) {
-        if (usbhost_host_devs[i].in_use && usbhost_host_devs[i].addr == dev_id) {
+        if (usbhost_host_devs[i].in_use && !usbhost_host_devs[i].gone && usbhost_host_devs[i].addr == dev_id) {
             *out = usbhost_host_devs[i].hdl;
             return 0;
         }
@@ -1361,15 +1359,13 @@ int usbhost_host_port_cycle(void) {
 }
 
 // Snapshot of currently attached devices, as ATTACH-shaped records. Read
-// from the VM task while the host task may write a slot; each field is
-// written before in_use is set and after it is cleared, so a torn row is
-// bounded to a device changing state mid-snapshot -- which the next
-// poll()'s events describe anyway.
+// from the VM task. Keep the device slots stable while copying the rows.
 int usbhost_host_snapshot(usbhost_event_t *out, int max) {
+    usbhost_host_lock();
     int n = 0;
     for (int i = 0; i < USBHOST_HOST_MAX_DEVS && n < max; i++) {
         const usbhost_host_slot_t *slot = &usbhost_host_devs[i];
-        if (slot->in_use) {
+        if (slot->in_use && !slot->gone) {
             out[n].kind = USBHOST_EV_ATTACH;
             out[n].speed = slot->speed;
             out[n].vid = slot->vid;
@@ -1379,6 +1375,7 @@ int usbhost_host_snapshot(usbhost_event_t *out, int max) {
             n++;
         }
     }
+    usbhost_host_unlock();
     return n;
 }
 
