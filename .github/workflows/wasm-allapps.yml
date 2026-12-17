@@ -1,18 +1,16 @@
 # The all-apps browser page: Home and every app of the apps repository frozen
 # into one WebAssembly runtime (scripts/build_wasm_allapps.py,
-# docs/guides/build-the-all-apps-page.md). It builds released code unless a
-# run by hand names other refs: omnipython at the tag DEPENDENCIES.lock pins,
-# and apps at its newest release. It builds, checks the runtime starts and imports what Home needs and
+# docs/guides/build-the-all-apps-page.md). By default it builds the omnipython
+# tag in DEPENDENCIES.lock and the apps tag in that release's lib-lock.json.
+# It builds, checks the runtime starts and imports what Home needs and
 # that Object detection's page side works, runs Wake word's model, and uploads
 # the page as the allapps-page artifact, with the same apps on Pyodide in its
 # pyodide/ folder (scripts/build_pyodide_allapps.py). From main it then asks
 # PyDevices/apps.omnipython.org to publish that artifact at
-# https://apps.omnipython.org/, unless you untick "publish". A release of the
-# apps repository sends an apps-release event naming its tag, and a release of
-# omnipython sends an omnipython-release event naming its own; either builds
-# that tag with the other side's released ref and publishes it. A pull request
-# that changes the page's build, its variant, its tests, the lock or tflite runs
-# it too, on the released refs, and publishes nothing.
+# https://apps.omnipython.org/, unless you untick "publish". An omnipython
+# release builds its own tag with the apps it pins and publishes the page.
+# Pull requests that change the page's build, its variant, its tests, the lock
+# or tflite also build from the pins.
 name: All-apps browser page
 
 on:
@@ -34,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       apps_ref:
-        description: PyDevices/apps branch, tag or commit (empty for its newest release)
+        description: PyDevices/apps branch, tag or commit (empty for the selected omnipython release's apps pin)
         default: ''
       omnipython_ref:
         description: PyDevices/omnipython branch, tag or commit (empty for the tag DEPENDENCIES.lock pins)
@@ -44,7 +42,7 @@ on:
         type: boolean
         default: true
   repository_dispatch:
-    types: [apps-release, omnipython-release]
+    types: [omnipython-release]
 
 permissions:
   contents: read
@@ -60,17 +58,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A ref the run names wins; otherwise the released ones. The lock's
-      # omnipython line carries its tag as a comment, checked here against
-      # the commit it pins.
+      # Check the default omnipython tag against the commit DEPENDENCIES.lock
+      # pins. Read the apps pin from the same library the runtime will build.
       - name: Choose the refs
         id: refs
         env:
           GH_TOKEN: ${{ github.token }}
-          APPS_REF: ${{ inputs.apps_ref || github.event.client_payload.apps_ref }}
+          APPS_REF: ${{ inputs.apps_ref }}
           OMNIPYTHON_REF: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
         run: |
           set -euo pipefail
+          library_ref="$OMNIPYTHON_REF"
           if [ -z "$OMNIPYTHON_REF" ]; then
             read -r pin OMNIPYTHON_REF < <(awk '$1 == "omnipython-lib" && $5 == "tag" {print $3, $6}' DEPENDENCIES.lock) || true
             if [ -z "$OMNIPYTHON_REF" ]; then
@@ -82,11 +80,17 @@ jobs:
               echo "::error::omnipython $OMNIPYTHON_REF is ${tagged:-missing}, but DEPENDENCIES.lock pins $pin"
               exit 1
             fi
+            library_ref="$pin"
           fi
           if [ -z "$APPS_REF" ]; then
-            APPS_REF=$(gh release list -R PyDevices/apps --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
-            if [ -z "$APPS_REF" ]; then
-              echo "::error::PyDevices/apps has no release"
+            if ! APPS_REF=$(gh api --method GET repos/PyDevices/omnipython/contents/lib-lock.json \
+                -f "ref=$library_ref" -H 'Accept: application/vnd.github.raw+json' \
+                | jq -er '.pinned.applibs | select(.repository == "PyDevices/apps") | .ref | strings | select(length > 0)'); then
+              echo "::error::Could not read the PyDevices/apps tag from omnipython $OMNIPYTHON_REF's lib-lock.json"
+              exit 1
+            fi
+            if ! git ls-remote --exit-code https://github.com/PyDevices/apps.git "refs/tags/$APPS_REF" >/dev/null; then
+              echo "::error::Could not find the apps tag $APPS_REF pinned by omnipython $OMNIPYTHON_REF"
               exit 1
             fi
           fi
@@ -120,12 +124,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ steps.refs.outputs.apps }}
+          APPS_OVERRIDE: ${{ inputs.apps_ref }}
           OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
         run: |
           set -euo pipefail
           sudo chown -R "$(id -u):$(id -g)" builds
           release='^v[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$'
-          if ! [[ "$APPS_REF" =~ $release ]]; then
+          if [ -n "$APPS_OVERRIDE" ] && ! [[ "$APPS_REF" =~ $release ]]; then
             APPS_REF=$(gh release list -R PyDevices/apps --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
             echo "::notice::The Pyodide page installs apps $APPS_REF from PyPI: it takes releases only"
           fi

@@ -148,8 +148,9 @@ which each page writes its own program. It's rebuilt from the pins whenever
 they change, by the WebAssembly runtime workflow.
 
 The all-apps build is that runtime plus every app and app library, tflite
-and the wake word model, 2 MB more, and a page that starts Home. It's built from the apps and omnipython
-refs you choose, not from the pins, and only when someone asks for it.
+and the wake word model, 2 MB more, and a page that starts Home. You can
+choose the apps and omnipython refs for a local build. In CI, the apps
+version comes from the selected omnipython release's library lock.
 
 ## Use it from another site
 
@@ -253,21 +254,19 @@ repository to publish that artifact: its workflow downloads the page from
 this run and deploys it to its GitHub Pages site. No build output is
 committed anywhere.
 
-The page is built from released code unless you name other refs: omnipython
-at the tag `DEPENDENCIES.lock` pins, and apps at its newest release. The
-workflow runs:
+By default, the page uses the omnipython tag from `DEPENDENCIES.lock` and
+the apps tag that release pins in `lib-lock.json`. Both browser runtimes use
+that apps release. Publishing apps leaves the page on its current version
+until an omnipython release pins a newer one.
 
-- when the apps repository publishes a release, which sends an
-  `apps-release` event naming its tag; that tag is built with the lock's
-  omnipython;
-- when omnipython publishes a release, which sends an `omnipython-release`
-  event naming its tag; that tag is built with the newest apps release;
-- on a pull request that changes the page's build, its variant, its tests,
-  the lock or tflite, on the released refs; it never publishes;
-- by hand: open the workflow and choose **Run workflow**. Leave a ref empty
-  for the released one, or give any branch, tag or commit. Untick
-  **publish** to build without publishing; a run from any branch but `main`
-  never publishes.
+- An `omnipython-release` event builds from the release's tag and the apps
+  tag it pins.
+- A pull request that changes the page's build, variant, tests, lock or
+  tflite builds from the default pins for review.
+- To run it by hand, choose **Run workflow**. Leave a ref empty to use its
+  pin, or give any branch, tag or commit. The apps checkout must
+  satisfy the selected omnipython library lock. Untick **publish** to build
+  without publishing; a run from any branch but `main` never publishes.
 
 To put an earlier build back, run apps.omnipython.org's publish workflow by
 hand with the run id of the build you want: it deploys that run's artifact
