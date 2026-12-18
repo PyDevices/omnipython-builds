@@ -1762,6 +1762,15 @@ const audiodsp_port_ops_t *audiodsp_port_driver(void) {
 // beside every other board decision -- as the board configs do.
 
 #if AUDIOIF_DRV_ESP
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "esp_ipc.h"
+typedef struct { i2s_std_config_t *cfg; esp_err_t err; } audiopump_init_args_t;
+static void audiopump_init_tx_on_core(void *arg) {
+    audiopump_init_args_t *a = arg;
+    a->err = i2s_channel_init_std_mode(audiopump_i2s_tx, a->cfg);
+}
+#endif
+
 static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg);
 
 static uint32_t audiopump_i2s_depth(void) {
@@ -1958,7 +1967,23 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
     #endif
 
+    #if CONFIG_IDF_TARGET_ESP32S3
+    // The TX interrupt is allocated on the core that runs this call, which is
+    // the interpreter's core, and that is the core that writes files. While
+    // a flash erase runs, each cache miss that core takes suspends and resumes
+    // the erase, so the interrupt came 8-18 ms apart instead of 5 and a 128 KB
+    // write starved the output for 50-100 ms. Allocate it on the other core.
+    {
+        audiopump_init_args_t ia = { .cfg = &std_cfg, .err = ESP_FAIL };
+        // The core across from the interpreter, as the pump takes by default.
+        const uint32_t isr_core = xPortGetCoreID() == 0 ? 1 : 0;
+        esp_err_t ipc = esp_ipc_call_blocking(isr_core,
+            audiopump_init_tx_on_core, &ia);
+        err = ipc == ESP_OK ? ia.err : ipc;
+    }
+    #else
     err = i2s_channel_init_std_mode(audiopump_i2s_tx, &std_cfg);
+    #endif
     if (err == ESP_OK && duplex && !split) {
         // The same std config on both halves. On one port that is not a
         // convenience -- the IDF derives BCLK/WS once and the second channel
@@ -2307,9 +2332,15 @@ uint32_t audiopump_i2s_rx_begin(const audiopump_i2s_cfg_t *cfg, uint32_t ring,
     }
 
     // The ring before the channel, so a refusal for memory leaves nothing
-    // open. Internal RAM first: the interrupt copies into it.
+    // open. Internal RAM first: the interrupt copies into it. Where the I2S
+    // interrupt is IRAM-safe it runs with the cache off during a flash
+    // operation, and a ring in PSRAM would then fault, so internal RAM only.
+    #if CONFIG_I2S_ISR_IRAM_SAFE
+    uint8_t *buf = heap_caps_malloc(len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    #else
     uint8_t *buf = heap_caps_malloc_prefer(len, 2,
         MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);
+    #endif
     if (buf == NULL) {
         mp_raise_msg(&mp_type_MemoryError,
             MP_ERROR_TEXT("no memory for the capture ring"));
