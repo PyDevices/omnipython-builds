@@ -121,6 +121,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
   from the firmware page too, without building its own.
 - **Two Bluetooth speakers at once.** A classic ESP32 or ESP32-S31 plays the
   same sound through two speakers or headphones, as a phone's dual audio does.
+- **Wi-Fi or Bluetooth first, from Python.** Set which radio wins when both
+  are busy: favour Wi-Fi so a board streaming Bluetooth audio serves pages
+  faster, or favour Bluetooth to keep the audio smooth.
 
 ## Bluetooth LE Audio
 
