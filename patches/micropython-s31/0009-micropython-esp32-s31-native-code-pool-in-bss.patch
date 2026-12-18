@@ -21,7 +21,7 @@ diff --git a/ports/esp32/main.c b/ports/esp32/main.c
  static native_code_node_t *native_code_head = NULL;
  
 +#if CONFIG_IDF_TARGET_ESP32S31
-+// Bluetooth Classic, the USB speaker and the rest take every free byte of the
++// Bluetooth Classic, the Bluetooth speaker's audio and the rest take every free byte of the
 +// ESP32-S31's internal RAM (the only RAM it can run code from), and native
 +// code then fails with a MemoryError. Keep a pool for it in .bss, which the
 +// heap never sees, so it is there however much the heap is used.
