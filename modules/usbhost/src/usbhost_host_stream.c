@@ -197,7 +197,7 @@ static void usbhost_stream_arm_in(usbhost_stream_t *s, usb_transfer_t *x) {
 
 static void usbhost_stream_cb(usb_transfer_t *x) {
     usbhost_stream_t *s = (usbhost_stream_t *)x->context;
-    if (!s->open) {
+    if (!s->open || x->status == USB_TRANSFER_STATUS_NO_DEVICE) {
         s->inflight--;
         return;
     }
@@ -282,15 +282,16 @@ static void usbhost_stream_stop_locked(usbhost_stream_t *s) {
         // other core. This waits it out, so nothing else reaches the ring.
         usbhost_pcm_sink_close(&usbhost_stream_gates[usbhost_stream_index(s)]);
     }
+    if (s->gone && s->inflight) {
+        return;     // the host retries after pumping the detach completions
+    }
     usbhost_stream_wait_retired(s, USBHOST_STREAM_RETIRE_US);
-    if (s->inflight && !s->gone) {
+    if (s->inflight) {
         // Still out: take them back from the endpoint.
         usb_host_endpoint_halt(s->dev, s->ep);
         usb_host_endpoint_flush(s->dev, s->ep);
         usbhost_stream_wait_retired(s, USBHOST_STREAM_HALT_US);
         usb_host_endpoint_clear(s->dev, s->ep);
-    } else if (s->inflight) {
-        usbhost_stream_wait_retired(s, USBHOST_STREAM_HALT_US);
     }
     if (s->inflight) {
         printf("usbhost_stream: ep 0x%02x left %u transfers in flight; not freed\n",

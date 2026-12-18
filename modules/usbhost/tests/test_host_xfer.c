@@ -19,6 +19,8 @@
 #include "py/mperrno.h"
 
 int usbhost_xfer_claim(uint32_t dev_id, uint8_t itf, uint8_t alt);
+int usbhost_xfer_release(uint32_t dev_id, uint8_t itf);
+esp_err_t usbhost_xfer_close_device(usb_device_handle_t dev, bool gone);
 int usbhost_xfer_ep(uint32_t dev_id, uint8_t ep, uint8_t *data, size_t len, uint32_t timeout_ms, bool keep);
 int usbhost_xfer_poll(uint32_t dev_id, uint8_t ep, uint8_t *data, size_t len);
 
@@ -87,14 +89,19 @@ void vTaskDelay(TickType_t ticks) {
 // -- the rest of usbhost_host.c, as usbhost_host_xfer.c sees it
 
 static struct fake_dev {
-    int unused;
-} the_dev;
+    bool release_busy;
+    bool alt_zero_release_busy;
+    uint8_t claimed_alt;
+    unsigned alt_zero_claims;
+} the_dev, replacement;
+static usb_device_handle_t active_dev = &the_dev;
+static usb_device_handle_t channel_owner;
 
 int usbhost_host_dev_lookup(uint32_t dev_id, usb_device_handle_t *out) {
-    if (dev_id != 1) {
+    if (dev_id != 1 || active_dev == NULL) {
         return -1;
     }
-    *out = &the_dev;
+    *out = active_dev;
     return 0;
 }
 
@@ -173,6 +180,7 @@ static struct {
     int64_t landed_us;
     int landed_len;
     bool in_flushed;
+    bool detach_on_pump;
     // the OUT transfer; the device never takes it when out_stuck
     usb_transfer_t *out_xfer;
     bool out_stuck;
@@ -218,7 +226,15 @@ esp_err_t usb_host_client_handle_events(usb_host_client_handle_t client, uint32_
     (void)ticks;
     fake_bus();
     if (bus.in_xfer != NULL) {
-        if (bus.in_flushed) {
+        if (bus.detach_on_pump) {
+            bus.detach_on_pump = false;
+            active_dev = NULL;
+            complete(&bus.in_xfer, USB_TRANSFER_STATUS_NO_DEVICE, 0);
+            // Simulate the host task reaping the device before the reader
+            // has reacquired the host lock and consumed its completion.
+            CHECK(usbhost_xfer_close_device(&the_dev, true) == ESP_ERR_INVALID_STATE);
+            CHECK(channel_owner == &the_dev);
+        } else if (bus.in_flushed) {
             bus.in_flushed = false;
             bus.landed = false;
             complete(&bus.in_xfer, USB_TRANSFER_STATUS_CANCELED, 0);   // IDF's HCD: a halted transfer is empty
@@ -258,14 +274,30 @@ esp_err_t usb_host_get_active_config_descriptor(usb_device_handle_t dev, const u
 
 esp_err_t usb_host_interface_claim(usb_host_client_handle_t client, usb_device_handle_t dev, uint8_t itf, uint8_t alt) {
     (void)client;
-    (void)dev;
-    return itf == 0 && alt == 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
+    if (itf != 0 || alt > 1) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (channel_owner != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    channel_owner = dev;
+    dev->claimed_alt = alt;
+    if (alt == 0) {
+        dev->alt_zero_claims++;
+    }
+    return ESP_OK;
 }
 
 esp_err_t usb_host_interface_release(usb_host_client_handle_t client, usb_device_handle_t dev, uint8_t itf) {
     (void)client;
-    (void)dev;
     (void)itf;
+    if (channel_owner != dev) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (dev->release_busy || (dev->claimed_alt == 0 && dev->alt_zero_release_busy)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    channel_owner = NULL;
     return ESP_OK;
 }
 
@@ -428,7 +460,69 @@ static void a_transaction_error_leaves_the_endpoint_usable(void) {
     CHECK(memcmp(buf, packet, 64) == 0);
 }
 
+static void a_refused_release_keeps_its_claim(void) {
+    CHECK(usbhost_xfer_claim(1, 0, 0) == 1);
+    the_dev.release_busy = true;
+    CHECK(usbhost_xfer_claim(1, 0, 1) == -MP_EBUSY);
+    CHECK(usbhost_xfer_claim(1, 0, 0) == 0);
+    CHECK(usbhost_xfer_release(1, 0) == -MP_EBUSY);
+    the_dev.release_busy = false;
+    CHECK(usbhost_xfer_claim(1, 0, 1) == 1);
+    CHECK(usbhost_xfer_release(1, 0) == 0);
+}
+
+static void release_restores_alternate_zero_and_keeps_it_if_busy(void) {
+    unsigned alt_zero_claims = the_dev.alt_zero_claims;
+    CHECK(usbhost_xfer_claim(1, 0, 1) == 1);
+    CHECK(usbhost_xfer_release(1, 0) == 0);
+    CHECK(the_dev.alt_zero_claims == alt_zero_claims + 1);
+    CHECK(channel_owner == NULL);
+
+    CHECK(usbhost_xfer_claim(1, 0, 1) == 1);
+    the_dev.alt_zero_release_busy = true;
+    CHECK(usbhost_xfer_release(1, 0) == -MP_EBUSY);
+    CHECK(the_dev.alt_zero_claims == alt_zero_claims + 2);
+    CHECK(channel_owner == &the_dev);
+    if (channel_owner == &the_dev) {
+        CHECK(usbhost_xfer_claim(1, 0, 0) == 0);
+    }
+    the_dev.alt_zero_release_busy = false;
+    CHECK(usbhost_xfer_release(1, 0) == 0);
+    CHECK(the_dev.alt_zero_claims == alt_zero_claims + 2);
+    CHECK(channel_owner == NULL);
+}
+
+static void a_detached_claim_can_be_retried_before_address_reuse(void) {
+    CHECK(usbhost_xfer_claim(1, 0, 1) == 1);
+    the_dev.release_busy = true;
+    CHECK(usbhost_xfer_close_device(&the_dev, true) == ESP_ERR_INVALID_STATE);
+    CHECK(channel_owner == &the_dev);
+    the_dev.release_busy = false;
+    CHECK(usbhost_xfer_close_device(&the_dev, true) == ESP_OK);
+    CHECK(channel_owner == NULL);
+    active_dev = &replacement;
+    CHECK(usbhost_xfer_claim(1, 0, 1) == 1);
+    CHECK(channel_owner == &replacement);
+    CHECK(usbhost_xfer_release(1, 0) == 0);
+    active_dev = &the_dev;
+}
+
+static void detach_waits_for_the_reader_to_collect_its_completion(void) {
+    fake_reset();
+    CHECK(usbhost_xfer_claim(1, 0, 0) == 1);
+    bus.detach_on_pump = true;
+    uint8_t buf[64];
+    CHECK(usbhost_xfer_ep(1, 0x81, buf, sizeof(buf), 50, false) == -MP_ENODEV);
+    CHECK(usbhost_xfer_close_device(&the_dev, true) == ESP_OK);
+    CHECK(channel_owner == NULL);
+    active_dev = &the_dev;
+}
+
 int main(void) {
+    a_refused_release_keeps_its_claim();
+    release_restores_alternate_zero_and_keeps_it_if_busy();
+    a_detached_claim_can_be_retried_before_address_reuse();
+    detach_waits_for_the_reader_to_collect_its_completion();
     for (int i = 0; i < 64; i++) {
         packet[i] = (uint8_t)(i * 7 + 3);
     }

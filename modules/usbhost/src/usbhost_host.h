@@ -42,7 +42,7 @@ esp_err_t usbhost_host_stream_transfer_alloc(size_t size, int num_isoc_packets, 
 
 // usbhost_host_xfer.c: what the host core and the streams need of it.
 int usbhost_xfer_iso_ep(usb_device_handle_t dev, uint8_t ep, uint16_t *wmax, uint8_t *interval, uint8_t *itf_out);
-void usbhost_xfer_on_dev_gone(usb_device_handle_t dev);
+esp_err_t usbhost_xfer_close_device(usb_device_handle_t dev, bool gone);
 void usbhost_xfer_close(void);
 
 // usbhost_host_net.c: a tethering adapter as an ESP-IDF network interface.

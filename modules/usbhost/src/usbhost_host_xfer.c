@@ -59,6 +59,7 @@ typedef struct {
     usb_device_handle_t dev;
     uint8_t itf;
     uint8_t alt;
+    bool releasing;
 } usbhost_xfer_claim_t;
 
 // One cached transfer per (device, endpoint), reused call to call. A pipe
@@ -72,6 +73,7 @@ typedef struct {
     usb_transfer_t *xfer;
     SemaphoreHandle_t done;
     volatile bool busy;
+    bool waiting;       // a caller owns the transfer and semaphore across an unlocked wait
     // An IN read that timed out leaves its transfer armed rather than
     // retiring it: the next read of this endpoint collects it, so nothing the
     // device sends is lost to a cancel, and polling an interrupt endpoint
@@ -88,7 +90,7 @@ typedef struct {
 static usbhost_xfer_claim_t usbhost_xfer_claims[USBHOST_XFER_MAX_CLAIMS];
 static usbhost_xfer_pipe_t usbhost_xfer_pipes[USBHOST_XFER_MAX_PIPES];
 static SemaphoreHandle_t usbhost_xfer_ctrl_done;
-static volatile bool usbhost_xfer_ctrl_busy;
+static usb_device_handle_t usbhost_xfer_ctrl_wait_dev;
 
 static void usbhost_xfer_cb(usb_transfer_t *xfer) {
     usbhost_xfer_pipe_t *pipe = (usbhost_xfer_pipe_t *)xfer->context;
@@ -100,7 +102,6 @@ static void usbhost_xfer_ctrl_cb(usb_transfer_t *xfer) {
     if (usbhost_host_ctrl_reclaim(xfer)) {
         return;     // one we gave up on earlier; it frees itself
     }
-    usbhost_xfer_ctrl_busy = false;
     xSemaphoreGive(usbhost_xfer_ctrl_done);
 }
 
@@ -150,7 +151,15 @@ static bool usbhost_xfer_wait(SemaphoreHandle_t sem, uint32_t timeout_ms) {
         }
     }
     usbhost_host_lock_resume(held);
-    return got;
+    // A completion may have arrived between the timeout and relocking.
+    return got || xSemaphoreTake(sem, 0) == pdTRUE;
+}
+
+static bool usbhost_xfer_wait_pipe(usbhost_xfer_pipe_t *pipe, uint32_t timeout_ms) {
+    pipe->waiting = true;
+    bool done = usbhost_xfer_wait(pipe->done, timeout_ms);
+    pipe->waiting = false;
+    return done;
 }
 
 // Has the transfer on this semaphore finished? One pump of the client's
@@ -176,7 +185,7 @@ static usbhost_xfer_claim_t *usbhost_xfer_find_claim(usb_device_handle_t dev, ui
     return NULL;
 }
 
-static void usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool device_gone);
+static bool usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool device_gone, bool wait);
 
 // A full-speed audio stream is polled every frame, whatever its endpoint's
 // bInterval says (usbhost_audio_interval.h). IDF reads the interval from its
@@ -233,14 +242,34 @@ int usbhost_xfer_claim(uint32_t dev_id, uint8_t itf, uint8_t alt) {
         goto out;
     }
     usbhost_xfer_claim_t *c = usbhost_xfer_find_claim(dev, itf);
+    if (c != NULL && c->releasing) {
+        r = -MP_EBUSY;
+        goto out;
+    }
     if (c != NULL && c->alt == alt) {
         goto out;   // 0: already ours, pipes and toggles as they were
     }
     if (c != NULL) {
-        // Another alternate setting: release and claim again, which is how
-        // IDF's library sends SET_INTERFACE.
-        usbhost_xfer_drop_pipes(dev, itf, false);
-        usb_host_interface_release(usbhost_host_client_get(), dev, itf);
+        // Replace the host's endpoint pipes before Python sends SET_INTERFACE.
+        c->releasing = true;
+        bool dropped = usbhost_xfer_drop_pipes(dev, itf, false, true);
+        c->releasing = false;
+        if (!dropped) {
+            r = -MP_EBUSY;
+            goto out;
+        }
+        usb_device_handle_t current;
+        if (usbhost_host_dev_lookup(dev_id, &current) != 0 || current != dev) {
+            r = -MP_ENODEV;
+            goto out;
+        }
+        esp_err_t err = usb_host_interface_release(usbhost_host_client_get(), dev, itf);
+        if (err != ESP_OK) {
+            printf("usbhost_xfer: device %u interface %u release before alternate %u -> 0x%x\n",
+                (unsigned)dev_id, itf, alt, (unsigned)err);
+            r = -MP_EBUSY;
+            goto out;
+        }
         c->in_use = false;
     } else {
         for (int i = 0; i < USBHOST_XFER_MAX_CLAIMS && c == NULL; i++) {
@@ -255,6 +284,10 @@ int usbhost_xfer_claim(uint32_t dev_id, uint8_t itf, uint8_t alt) {
     }
     usbhost_xfer_audio_fs_interval(dev, itf, alt);
     esp_err_t err = usb_host_interface_claim(usbhost_host_client_get(), dev, itf, alt);
+    if (err != ESP_OK) {
+        printf("usbhost_xfer: device %u interface %u alternate %u claim -> 0x%x\n",
+            (unsigned)dev_id, itf, alt, (unsigned)err);
+    }
     if (err == ESP_ERR_NOT_SUPPORTED) {
         // IDF refuses an endpoint whose declared packet is bigger than the
         // controller's FIFO for it. Say so with the sizes, and raise E2BIG
@@ -296,41 +329,49 @@ out:
     return r;
 }
 
-// Give the interface up, retrying while the client pump retires the
-// cancellations.
-static esp_err_t usbhost_xfer_give_up(usbhost_xfer_claim_t *c) {
-    esp_err_t err = ESP_FAIL;
-    const TickType_t limit = USBHOST_MS_TICKS(250);
-    for (TickType_t i = 0; i < limit; i++) {
-        err = usb_host_interface_release(usbhost_host_client_get(), c->dev, c->itf);
-        if (err == ESP_OK) {
-            break;
+// Release the current alternate. On an attached device, give alternate 0
+// the same brief claim used when stopping a streaming interface before reset.
+// If its release fails, c still tracks the alternate-0 claim for the retry.
+static esp_err_t usbhost_xfer_release_claim(usbhost_xfer_claim_t *c, bool restore_alt_zero) {
+    usb_host_client_handle_t client = usbhost_host_client_get();
+    esp_err_t err = usb_host_interface_release(client, c->dev, c->itf);
+    if (err == ESP_OK && restore_alt_zero && c->alt != 0) {
+        esp_err_t back = usb_host_interface_claim(client, c->dev, c->itf, 0);
+        printf("usbhost_xfer: interface %u back to alternate 0 -> 0x%x\n", c->itf, (unsigned)back);
+        if (back == ESP_OK) {
+            c->alt = 0;
+            err = usb_host_interface_release(client, c->dev, c->itf);
         }
-        int held = usbhost_host_lock_suspend();
-        vTaskDelay(1);
-        usbhost_host_lock_resume(held);
+    }
+    if (err == ESP_OK || err == ESP_ERR_NOT_FOUND) {
+        c->in_use = false;
+        return ESP_OK;
     }
     return err;
 }
 
-// Release with the lock held. An interface left at a streaming alternate
-// setting goes back to alternate 0 first (the library sends SET_INTERFACE when
-// an interface is claimed at another alternate): a camera still streaming when
-// the board resets, on a socket whose 5 V has no switch, was left wedged until
-// someone unplugged it.
+// Keep the claim reserved across waits. Detach cleanup can retry it after
+// this caller gives up.
 static int usbhost_xfer_release_locked(usbhost_xfer_claim_t *c) {
-    usbhost_xfer_drop_pipes(c->dev, c->itf, false);
-    esp_err_t err = usbhost_xfer_give_up(c);
-    if (err == ESP_OK && c->alt != 0) {
-        esp_err_t back = usb_host_interface_claim(usbhost_host_client_get(), c->dev, c->itf, 0);
-        printf("usbhost_xfer: interface %d back to alternate 0 -> 0x%x\n", c->itf, (unsigned)back);
-        if (back == ESP_OK) {
-            c->alt = 0;
-            usbhost_xfer_give_up(c);
+    if (c->releasing) {
+        return -MP_EBUSY;
+    }
+    c->releasing = true;
+    int result = -MP_EBUSY;
+    if (usbhost_xfer_drop_pipes(c->dev, c->itf, false, true)) {
+        const TickType_t limit = USBHOST_MS_TICKS(250);
+        for (TickType_t i = 0; i < limit; i++) {
+            if (usbhost_xfer_release_claim(c, true) == ESP_OK) {
+                result = 0;
+                break;
+            }
+            int held = usbhost_host_lock_suspend();
+            vTaskDelay(1);
+            usbhost_host_lock_resume(held);
         }
     }
-    c->in_use = false;
-    return err == ESP_OK ? 0 : -MP_EBUSY;
+    c->releasing = false;
+    return result;
 }
 
 int usbhost_xfer_release(uint32_t dev_id, uint8_t itf) {
@@ -406,6 +447,9 @@ int usbhost_xfer_iso_ep(usb_device_handle_t dev, uint8_t ep, uint16_t *wmax, uin
         } else if (p[1] == USB_B_DESCRIPTOR_TYPE_ENDPOINT && p[0] >= 7 && p[2] == ep && itf >= 0) {
             usbhost_xfer_claim_t *c = usbhost_xfer_find_claim(dev, (uint8_t)itf);
             if (c != NULL && c->alt == alt) {
+                if (c->releasing) {
+                    return -MP_EBUSY;
+                }
                 if ((p[3] & 0x03) != 0x01) {
                     return -MP_EINVAL;
                 }
@@ -433,12 +477,9 @@ static usbhost_xfer_pipe_t *usbhost_xfer_pipe(usb_device_handle_t dev, uint8_t e
             free_slot = p;
         }
     }
-    if (pipe != NULL && pipe->busy && !pipe->kept) {
-        *err = -MP_EBUSY;      // the last one timed out and hasn't retired yet
+    if (pipe != NULL && (pipe->waiting || (pipe->busy && !pipe->kept))) {
+        *err = -MP_EBUSY;      // another caller or the library still owns it
         return NULL;
-    }
-    if (pipe != NULL && (pipe->kept || pipe->rest_len)) {
-        return pipe;           // a kept read, armed or finished, or its rest: the caller collects it
     }
     int itf;
     uint16_t mps = usbhost_xfer_ep_mps(dev, ep, &itf);
@@ -446,9 +487,17 @@ static usbhost_xfer_pipe_t *usbhost_xfer_pipe(usb_device_handle_t dev, uint8_t e
         *err = -MP_ENOENT;
         return NULL;
     }
-    if (usbhost_xfer_find_claim(dev, (uint8_t)itf) == NULL) {
+    usbhost_xfer_claim_t *claim = usbhost_xfer_find_claim(dev, (uint8_t)itf);
+    if (claim != NULL && claim->releasing) {
+        *err = -MP_EBUSY;
+        return NULL;
+    }
+    if (claim == NULL) {
         *err = -MP_EACCES;     // claim the interface first
         return NULL;
+    }
+    if (pipe != NULL && (pipe->kept || pipe->rest_len)) {
+        return pipe;           // a kept read, armed or finished, or its rest: the caller collects it
     }
     // IN transfers must be whole packets; size the buffer up to them.
     size_t size = (len + mps - 1) / mps * mps;
@@ -495,7 +544,7 @@ static usbhost_xfer_pipe_t *usbhost_xfer_pipe(usb_device_handle_t dev, uint8_t e
 static void usbhost_xfer_retire(usbhost_xfer_pipe_t *pipe) {
     usb_host_endpoint_halt(pipe->dev, pipe->ep);
     usb_host_endpoint_flush(pipe->dev, pipe->ep);
-    usbhost_xfer_wait(pipe->done, 100);
+    usbhost_xfer_wait_pipe(pipe, 100);
     usb_host_endpoint_clear(pipe->dev, pipe->ep);
 }
 
@@ -554,7 +603,7 @@ static int usbhost_xfer_ep_(uint32_t dev_id, uint8_t ep, uint8_t *data, size_t l
         }
     }
     pipe->kept = false;
-    if (!(now ? usbhost_xfer_done_now(pipe->done) : usbhost_xfer_wait(pipe->done, timeout_ms))) {
+    if (!(now ? usbhost_xfer_done_now(pipe->done) : usbhost_xfer_wait_pipe(pipe, timeout_ms))) {
         #ifndef USBHOST_XFER_PLANT_RETIRE_IN
         if (in) {
         #else
@@ -614,10 +663,11 @@ int usbhost_xfer_poll(uint32_t dev_id, uint8_t ep, uint8_t *data, size_t len) {
 // still in flight are halted and flushed first, so their callbacks arrive
 // before the transfers are freed; a gone device has nothing to halt, and
 // its callbacks are already queued with NO_DEVICE.
-static void usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool device_gone) {
+static bool usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool device_gone, bool wait) {
     // A stream on these interfaces goes first: its transfers hold the
     // endpoints the release is about to give up.
     usbhost_stream_stop_itf(dev, itf, device_gone);
+    bool dropped = true;
     for (int i = 0; i < USBHOST_XFER_MAX_PIPES; i++) {
         usbhost_xfer_pipe_t *p = &usbhost_xfer_pipes[i];
         if (!p->in_use || p->dev != dev) {
@@ -630,18 +680,17 @@ static void usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool devic
                 continue;
             }
         }
-        if (p->busy) {
-            if (!device_gone) {
-                usb_host_endpoint_halt(dev, p->ep);
-                usb_host_endpoint_flush(dev, p->ep);
-            }
-            usbhost_xfer_wait(p->done, 100);
-            if (!device_gone) {
+        if (p->busy && !device_gone && (!p->waiting || !wait)) {
+            usb_host_endpoint_halt(dev, p->ep);
+            usb_host_endpoint_flush(dev, p->ep);
+            if (wait) {
+                usbhost_xfer_wait_pipe(p, 100);
                 usb_host_endpoint_clear(dev, p->ep);
             }
         }
-        if (p->busy) {
-            continue;   // never retired: leak it rather than free it under the library
+        if (p->busy || p->waiting) {
+            dropped = false;
+            continue;   // the library or a waiting caller still owns the transfer
         }
         if (p->xfer != NULL) {
             usb_host_transfer_free(p->xfer);
@@ -649,6 +698,7 @@ static void usbhost_xfer_drop_pipes(usb_device_handle_t dev, int itf, bool devic
         vSemaphoreDelete(p->done);
         p->in_use = false;
     }
+    return dropped;
 }
 
 // -- control
@@ -669,8 +719,8 @@ static void usbhost_xfer_reset_toggle(usb_device_handle_t dev, uint8_t ep) {
     for (int i = 0; i < USBHOST_XFER_MAX_PIPES; i++) {
         usbhost_xfer_pipe_t *p = &usbhost_xfer_pipes[i];
         if (p->in_use && p->dev == dev && p->ep == ep) {
-            if (p->busy) {
-                usbhost_xfer_wait(p->done, 100);
+            if (p->busy && !p->waiting) {
+                usbhost_xfer_wait_pipe(p, 100);
             }
             p->kept = false;
             p->rest_len = 0;
@@ -695,8 +745,16 @@ int usbhost_xfer_ctrl(uint32_t dev_id, const uint8_t setup[8], uint8_t *data, ui
     }
     if (usbhost_xfer_ctrl_done == NULL) {
         usbhost_xfer_ctrl_done = xSemaphoreCreateBinary();
+        if (usbhost_xfer_ctrl_done == NULL) {
+            r = -MP_ENOMEM;
+            goto out;
+        }
     }
-    if (usbhost_xfer_ctrl_busy) {
+    if (usbhost_xfer_ctrl_wait_dev != NULL) {
+        if (setup[0] == 0x01 && setup[1] == 0x0B) {
+            printf("usbhost_xfer: device %u interface %u SET_INTERFACE while EP0 is busy\n",
+                (unsigned)dev_id, (unsigned)setup[4]);
+        }
         r = -MP_EBUSY;
         goto out;
     }
@@ -718,16 +776,16 @@ int usbhost_xfer_ctrl(uint32_t dev_id, const uint8_t setup[8], uint8_t *data, ui
     x->context = NULL;
     x->timeout_ms = timeout_ms;
     xSemaphoreTake(usbhost_xfer_ctrl_done, 0);
-    usbhost_xfer_ctrl_busy = true;
+    usbhost_xfer_ctrl_wait_dev = dev;
     if (usb_host_transfer_submit_control(usbhost_host_client_get(), x) != ESP_OK) {
-        usbhost_xfer_ctrl_busy = false;
+        usbhost_xfer_ctrl_wait_dev = NULL;
         usb_host_transfer_free(x);
         r = -MP_EIO;
         goto out;
     }
     if (!usbhost_xfer_wait(usbhost_xfer_ctrl_done, timeout_ms)) {
         usbhost_host_ctrl_abandon(x);
-        usbhost_xfer_ctrl_busy = false;
+        usbhost_xfer_ctrl_wait_dev = NULL;
         r = -MP_ETIMEDOUT;
         goto out;
     }
@@ -744,6 +802,7 @@ int usbhost_xfer_ctrl(uint32_t dev_id, const uint8_t setup[8], uint8_t *data, ui
         }
     }
     usb_host_transfer_free(x);
+    usbhost_xfer_ctrl_wait_dev = NULL;
 out:
     usbhost_host_unlock();
     return r;
@@ -751,16 +810,27 @@ out:
 
 // -- teardown
 
-// Called by usbhost_host.c with the host lock held, as a device disappears.
-void usbhost_xfer_on_dev_gone(usb_device_handle_t dev) {
-    usbhost_xfer_drop_pipes(dev, -1, true);
+// Called after the client event pump. Keep any claim the library still holds
+// so a later pump can retire the outstanding transfers before we retry it.
+esp_err_t usbhost_xfer_close_device(usb_device_handle_t dev, bool gone) {
+    if (!usbhost_xfer_drop_pipes(dev, -1, gone, false) || usbhost_xfer_ctrl_wait_dev == dev) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t result = ESP_OK;
     for (int i = 0; i < USBHOST_XFER_MAX_CLAIMS; i++) {
         usbhost_xfer_claim_t *c = &usbhost_xfer_claims[i];
         if (c->in_use && c->dev == dev) {
-            usb_host_interface_release(usbhost_host_client_get(), dev, c->itf);
-            c->in_use = false;
+            if (c->releasing) {
+                result = ESP_ERR_INVALID_STATE;
+                continue;
+            }
+            esp_err_t err = usbhost_xfer_release_claim(c, !gone);
+            if (err != ESP_OK) {
+                result = err;
+            }
         }
     }
+    return result;
 }
 
 // Release everything, while the host task still pumps (host_stop()).
