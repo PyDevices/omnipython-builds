@@ -575,8 +575,9 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     self->wire.din = audiobusio_pin_gpio(args[ARG_data_in].u_obj,
         MP_QSTR_data_in);
     if (self->wire.flash_buffered) {
-        #if !(defined(CONFIG_IDF_TARGET_ESP32) && defined(AUDIOIF_DRIVER_ESP32))
-        mp_raise_NotImplementedError(MP_ERROR_TEXT("flash_buffered requires classic ESP32"));
+        #if !((defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S3)) \
+        && defined(AUDIOIF_DRIVER_ESP32))
+        mp_raise_NotImplementedError(MP_ERROR_TEXT("flash_buffered requires ESP32 or ESP32-S3"));
         #else
         if (self->wire.din >= 0) {
             mp_raise_ValueError(MP_ERROR_TEXT("flash_buffered requires output-only I2S"));

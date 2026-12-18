@@ -1880,7 +1880,7 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
     if (audiopump_i2s_tx != NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("i2s already open"));
     }
-    #if !defined(I2S_HAS_CACHE_SAFE_TX)
+    #if !defined(I2S_HAS_CACHE_SAFE_TX) && !CONFIG_IDF_TARGET_ESP32S3
     if (cfg->flash_buffered) {
         mp_raise_NotImplementedError(MP_ERROR_TEXT("flash_buffered requires cache-safe I2S"));
     }
