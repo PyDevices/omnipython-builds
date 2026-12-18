@@ -2311,9 +2311,15 @@ uint32_t audiopump_i2s_rx_begin(const audiopump_i2s_cfg_t *cfg, uint32_t ring,
     }
 
     // The ring before the channel, so a refusal for memory leaves nothing
-    // open. Internal RAM first: the interrupt copies into it.
+    // open. Internal RAM first: the interrupt copies into it. Where the I2S
+    // interrupt is IRAM-safe it runs with the cache off during a flash
+    // operation, and a ring in PSRAM would then fault, so internal RAM only.
+    #if CONFIG_I2S_ISR_IRAM_SAFE
+    uint8_t *buf = heap_caps_malloc(len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    #else
     uint8_t *buf = heap_caps_malloc_prefer(len, 2,
         MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);
+    #endif
     if (buf == NULL) {
         mp_raise_msg(&mp_type_MemoryError,
             MP_ERROR_TEXT("no memory for the capture ring"));

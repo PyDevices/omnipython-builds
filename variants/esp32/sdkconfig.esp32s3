@@ -104,11 +104,12 @@ CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_SPI_FLASH_AUTO_SUSPEND=y
 CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y
 
-# The I2S interrupt runs from IRAM, on the pump's core. While a Wi-Fi scan
-# keeps the cache cold and a file write erases flash, each cache miss on the
-# writing core suspends and resumes the erase, and descriptor interrupts on
-# that core came 8-18 ms apart instead of 5 (#882). audioif allocates the
-# interrupt on core 0 from an IPC call, and the IPC task needs room for the
-# I2S init.
+# The I2S interrupt runs from IRAM, on the core across from the interpreter
+# (core 0 on these builds). While a Wi-Fi scan keeps the cache cold and a
+# file write erases flash, each cache miss on the writing core suspends and
+# resumes the erase, and descriptor interrupts on that core came 8-18 ms
+# apart instead of 5 (#882). audioif allocates the TX interrupt there from
+# an IPC call, and the IPC task needs room for the I2S init. Anything an I2S
+# interrupt touches must be in internal RAM: the capture ring is.
 CONFIG_I2S_ISR_IRAM_SAFE=y
 CONFIG_ESP_IPC_TASK_STACK_SIZE=4096
