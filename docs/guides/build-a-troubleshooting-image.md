@@ -20,11 +20,13 @@ troubleshooting image from the commit your board runs.
 
 ## Which boards can do it
 
-The dump needs a `coredump` partition, and only the ESP32-S3 table has one. A
-standard S3 build leaves it unused, which is why the filesystem sits where it
-always did, and a troubleshooting build uses the same table: you can flash its
-app image (`micropython.bin`, at the app offset) onto a board running a
-standard image and keep the files on it.
+The dump needs a `coredump` partition. The ESP32-S3 table has one, and so
+does the ESP32-S31-Touch-LCD-4.3C's (`ESP32_GENERIC_S31-LCD_4_3C`), where the
+slot comes out of the app and ROMFS space, not the filesystem. A standard build leaves
+it unused, which is why the filesystem sits where it always did, and a
+troubleshooting build uses the same table: you can flash its app image
+(`micropython.bin`, at the app offset) onto a board running a standard image
+and keep the files on it.
 
 On a board whose table has no such partition, such as the ESP32-P4,
 `--coredump` stops with "this board's table has no coredump partition yet"

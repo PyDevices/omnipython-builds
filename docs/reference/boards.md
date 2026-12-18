@@ -81,8 +81,9 @@ S31 support carries, so the USB device is off on every S31 build for now.
 `machine.ADC` works on GPIO42-57, the only pins with an ADC on the S31.
 The input range is 0 to 2 V, the only one the chip has, so the only
 attenuation is `ADC.ATTN_0DB`. `read()` and `read_u16()` give 0 at 0 V and
-full scale from 2 V up. `read_uv()` comes from the converter's nominal
-scale, because ESP-IDF 6.1 has no ADC calibration for the S31.
+full scale from 2 V up. All three go through ESP-IDF's line-fitting
+calibration, which uses the chip's eFuse values, or the nominal line on a
+chip without them.
 
 ## Variants
 

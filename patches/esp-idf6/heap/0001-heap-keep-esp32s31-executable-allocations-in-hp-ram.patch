@@ -1,6 +1,6 @@
 heap: keep ESP32-S31 executable allocations in HP RAM
 
-ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
+ESP-IDF release/v6.1 (f055aa2808c74600d73215977dc53365f2b4010d),
 components/heap/port/esp32s31/memory_layout.c.
 
 With memory protection off, RTC RAM inherits MALLOC_CAP_EXEC. Once HP
@@ -34,8 +34,8 @@ diff --git a/components/heap/port/esp32s31/memory_layout.c b/components/heap/por
   */
  const soc_memory_type_desc_t soc_memory_types[SOC_MEMORY_TYPE_NUM] = {
      /*                           Mem Type Name   High Priority Matching                      Medium Priority Matching    Low Priority Matching */
--    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_MEM_COMMON_CAPS | MALLOC_CAP_DMA, 0,                         0 }},
-+    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_HP_RAM_CAPS,                     0,                         0 }},
+-    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_MEM_COMMON_CAPS | MALLOC_CAP_DMA | MALLOC_CAP_SIMD, 0,         0 }},
++    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_HP_RAM_CAPS | MALLOC_CAP_SIMD, 0,                              0 }},
      [SOC_MEMORY_TYPE_RTCRAM] = { "RTCRAM",       { MALLOC_CAP_RTCRAM,                        ESP32S31_MEM_COMMON_CAPS,   0 }},
-     [SOC_MEMORY_TYPE_SPIRAM] = { "SPIRAM",       { MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0, MALLOC_CAP_8BIT | MALLOC_CAP_32BIT}},
+     [SOC_MEMORY_TYPE_SPIRAM] = { "SPIRAM",       { MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0, MALLOC_CAP_8BIT | MALLOC_CAP_32BIT | MALLOC_CAP_SIMD}},
  };

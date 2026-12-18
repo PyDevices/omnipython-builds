@@ -865,7 +865,10 @@ def ensure_dep(name, ws):
                 with zipfile.ZipFile(archive) as z:
                     z.extractall(Path(tmp) / name)
                 shutil.move(str(Path(tmp) / name), str(dest))
-    have = dep_version(name, dest.resolve())
+    if name in ESP_IDFS and not p.tag:
+        have = git_out(dest.resolve(), "rev-parse", "HEAD")
+    else:
+        have = dep_version(name, dest.resolve())
     # ESP-IDF tags its first release of a minor version v6.1, and records it as 6.1.0.
     if have != version and not (name in ESP_IDFS and have == version + ".0"):
         if linked:

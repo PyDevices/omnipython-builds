@@ -1929,10 +1929,11 @@ class Esp32ReleaseRomfs(unittest.TestCase):
                 self.assertGreaterEqual(app_slot, a_size)
                 self.assertGreaterEqual(slot, r_size)
                 end = at + slot
-                if c["chip"] == "esp32s3":
-                    self.assertEqual(rows["coredump"], (fs_start - 0x10000, 0x10000))
-                    self.assertEqual(end, fs_start - 0x10000)
-                    end += 0x10000
+                dump_size = 0x20000 if cell_id == "mp-s31-box" else (0x10000 if c["chip"] == "esp32s3" else 0)
+                if dump_size:
+                    self.assertEqual(rows["coredump"], (fs_start - dump_size, dump_size))
+                    self.assertEqual(end, fs_start - dump_size)
+                    end += dump_size
                 self.assertEqual(end, fs_start)
                 self.assertEqual(rows.get("vfs", (end, flash - end)), (fs_start, fs_size))
 
@@ -2574,15 +2575,13 @@ class Coredump(unittest.TestCase):
                 with self.subTest(str(f.relative_to(here))):
                     self.assertNotIn("COREDUMP", f.read_text())
 
-    def test_tables_are_the_same_with_or_without_the_flag_and_only_the_s3_has_the_slot(self):
-        # build_mp.py picks one table whatever the flag says; a standard S3 image
-        # and a troubleshooting one share it, so the filesystem doesn't move. A
-        # P4 table, where there is one, has no coredump slot, so --coredump
-        # refuses there.
+    def test_only_the_s3_and_s31_box_tables_have_the_slot(self):
+        # Standard and troubleshooting images share their board's partition
+        # table so that switching between them preserves the filesystem.
         for c in self.cells:
             table = build_mp.esp32_table(c["chip"], c["board"], c["variant"])
             with self.subTest(c["id"]):
-                if c["chip"] == "esp32s3":
+                if c["chip"] == "esp32s3" or c["id"] == "mp-s31-box":
                     self.assertTrue(build_mp.has_coredump_partition(table))
                 else:
                     self.assertFalse(table and build_mp.has_coredump_partition(table))
