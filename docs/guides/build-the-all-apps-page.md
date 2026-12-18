@@ -35,7 +35,10 @@ build does, and emsdk if `deps/` has none (see
 [Build for a board](build-for-a-board.md)). Since the page carries tflite
 and Object detection's runtime, a first build in a fresh clone, with emsdk
 already there, took about 25 minutes; a build from scratch after that, with
-the compiler cache warm, took about 6 minutes on 12 cores.
+the compiler cache warm, took about 6 minutes on 12 cores. Emscripten
+generates its sysroot libraries on a first build, and a run stopped at 12
+minutes was still doing that before linking, so a first build needs the full
+25 before anything calls it hung: give a script or CI job a timeout of at least 25 minutes.
 A new worktree's `deps/allapps/` has no copy of ONNX Runtime Web, so its
 first build fetches it from npm again; on a slow link that alone took
 16 minutes.

@@ -137,6 +137,12 @@ def lib_files(patches):
 
 def apply_lib(lib, patches, where=LIB):
     have = lib_applied(lib, patches)
+    if have and len(have) < len(patches):
+        # Some of the series is on and some isn't: a run that stopped between
+        # patches, or between restoring files. Put the files the series touches
+        # back to the commit, so every patch is judged and applied afresh.
+        git(lib, "checkout", "--quiet", "--", *lib_files(patches))
+        have = lib_applied(lib, patches)
     for patch in patches:
         name = patch.relative_to(REPO)
         if patch in have:
@@ -145,6 +151,8 @@ def apply_lib(lib, patches, where=LIB):
             sys.exit(f"apply_patches: {name} does not apply to {where}")
         else:
             print(f"applied {name}", flush=True)
+    if lib_applied(lib, patches) != set(patches):
+        sys.exit(f"apply_patches: {where} does not carry the whole series after applying it")
 
 
 def unprepare_submodules(mp):
