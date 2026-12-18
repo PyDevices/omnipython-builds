@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PyDevices <pydevices@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 20:00:00 -0600
+Subject: [PATCH] esp32: keep a pool of RAM for native code on the ESP32-S31.
+
+The S31 runs code only from internal RAM, and with Bluetooth Classic and the
+USB speaker up the heap has no executable byte left: a @micropython.native or
+@micropython.viper function raised MemoryError (or, before the heap patch,
+panicked). Native code now comes from a 16 KB array in .bss, which the heap
+never sees, and falls back to MALLOC_CAP_EXEC when the pool is full. A soft
+reset empties the pool.
+---
+ ports/esp32/main.c | 37 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -93,6 +93,22 @@
+ 
+ static native_code_node_t *native_code_head = NULL;
+ 
++#if CONFIG_IDF_TARGET_ESP32S31
++// Bluetooth Classic, the USB speaker and the rest take every free byte of the
++// ESP32-S31's internal RAM (the only RAM it can run code from), and native
++// code then fails with a MemoryError. Keep a pool for it in .bss, which the
++// heap never sees, so it is there however much the heap is used.
++#ifndef MICROPY_ESP32_S31_NATIVE_POOL_SIZE
++#define MICROPY_ESP32_S31_NATIVE_POOL_SIZE (16 * 1024)
++#endif
++static uint8_t native_code_pool[MICROPY_ESP32_S31_NATIVE_POOL_SIZE] __attribute__((aligned(16)));
++static size_t native_code_pool_used = 0;
++
++static bool native_code_in_pool(void *p) {
++    return (uint8_t *)p >= native_code_pool && (uint8_t *)p < native_code_pool + sizeof(native_code_pool);
++}
++#endif
++
+ static void esp_native_code_free_all(void);
+ 
+ int vprintf_null(const char *format, va_list ap) {
+@@ -342,15 +358,34 @@
+ static void esp_native_code_free_all(void) {
+     while (native_code_head != NULL) {
+         native_code_node_t *next = native_code_head->next;
++        #if CONFIG_IDF_TARGET_ESP32S31
++        if (!native_code_in_pool(native_code_head)) {
++            heap_caps_free(native_code_head);
++        }
++        #else
+         heap_caps_free(native_code_head);
++        #endif
+         native_code_head = next;
+     }
++    #if CONFIG_IDF_TARGET_ESP32S31
++    native_code_pool_used = 0;
++    #endif
+ }
+ 
+ void *esp_native_code_commit(void *buf, size_t len, void *reloc) {
+     len = (len + 3) & ~3;
+     size_t len_node = sizeof(native_code_node_t) + len;
+-    native_code_node_t *node = heap_caps_malloc(len_node, MALLOC_CAP_EXEC);
++    native_code_node_t *node = NULL;
++    #if CONFIG_IDF_TARGET_ESP32S31
++    size_t pool_len = (len_node + 15) & ~15;
++    if (pool_len <= sizeof(native_code_pool) - native_code_pool_used) {
++        node = (native_code_node_t *)(native_code_pool + native_code_pool_used);
++        native_code_pool_used += pool_len;
++    }
++    #endif
++    if (node == NULL) {
++        node = heap_caps_malloc(len_node, MALLOC_CAP_EXEC);
++    }
+     #if CONFIG_IDF_TARGET_ESP32S2
+     // Workaround for ESP-IDF bug https://github.com/espressif/esp-idf/issues/14835
+     if (node != NULL && !esp_ptr_executable(node)) {
