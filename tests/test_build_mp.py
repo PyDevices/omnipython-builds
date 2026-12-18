@@ -2524,6 +2524,13 @@ class MicropythonLibPatches(unittest.TestCase):
                 apply_patches.apply_lib(lib, patches)
             self.assertEqual(out.getvalue().count("already in micropython-lib"), len(patches))
             self.assertEqual((lib / "micropython/net/webrepl/webrepl.py").read_text(), webrepl)
+            # A run that stopped with some files restored and others patched is put right.
+            git("checkout", "--", "micropython/usb/usb-device/usb/device/core.py")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                apply_patches.apply_lib(lib, patches)
+            self.assertEqual(apply_patches.lib_applied(lib, patches), set(patches))
+            self.assertIn('version="0.2.3"', (lib / "micropython/usb/usb-device/manifest.py").read_text())
 
 
 class Coredump(unittest.TestCase):
