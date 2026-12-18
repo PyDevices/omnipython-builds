@@ -19,7 +19,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository.
-audiodsp          https://github.com/PyDevices/audiodsp.git           4a64f6436fb53f0935af93a073035d28e4c610cc  # tag v0.6.21rc9
+audiodsp          https://github.com/PyDevices/audiodsp.git           f90ff08b6bb8775ea74f356b13f113575c059b4c  # tag v0.6.21rc10
 pygraphics        https://github.com/PyDevices/pygraphics.git         60a110262224bb5d03c3cf2bce1d2be9432e5e79  # tag v0.3.1rc2
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    ef29286efe
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          d2cd12ac29704bc8505b8d82905b26f67c4bf1dc  # tag v0.10.0rc8
+omnipython-lib    https://github.com/PyDevices/omnipython.git          effe7e7b208fc3bea6cff89d04e6ca1fc27e43d8  # tag v0.10.0rc9
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at
