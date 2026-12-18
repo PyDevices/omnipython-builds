@@ -113,6 +113,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **USB device mode on the ESP32-S31.** `machine.USBDevice`, the USB network
   adapter and USB audio come back to the S31 once the TinyUSB release they need
   (0.21) builds on ESP-IDF 6; today's S31 firmware leaves them out.
+- **One firmware image for every ESP32-S31 board.** The Touch-LCD-4.3C and the
+  Zero take the same download, which sets its flash size, filesystem and REPL
+  port (UART or USB) from the board it boots on, in place of two variants today.
 
 ## Bluetooth Classic
 
