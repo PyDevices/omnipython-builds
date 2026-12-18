@@ -4,7 +4,7 @@ Date: Thu, 17 Dec 2026 20:00:00 -0600
 Subject: [PATCH] esp32: keep a pool of RAM for native code on the ESP32-S31.
 
 The S31 runs code only from internal RAM, and with Bluetooth Classic and the
-USB speaker up the heap has no executable byte left: a @micropython.native or
+Bluetooth speaker up the heap has no executable byte left: a @micropython.native or
 @micropython.viper function raised MemoryError (or, before the heap patch,
 panicked). Native code now comes from a 16 KB array in .bss, which the heap
 never sees, and falls back to MALLOC_CAP_EXEC when the pool is full. A soft
@@ -21,8 +21,8 @@ diff --git a/ports/esp32/main.c b/ports/esp32/main.c
  static native_code_node_t *native_code_head = NULL;
  
 +#if CONFIG_IDF_TARGET_ESP32S31
-+// Bluetooth Classic, the Bluetooth speaker's audio and the rest take every free byte of the
-+// ESP32-S31's internal RAM (the only RAM it can run code from), and native
++// Bluetooth Classic, the Bluetooth speaker and the rest take every free byte of
++// the ESP32-S31's internal RAM (the only RAM it can run code from), and native
 +// code then fails with a MemoryError. Keep a pool for it in .bss, which the
 +// heap never sees, so it is there however much the heap is used.
 +#ifndef MICROPY_ESP32_S31_NATIVE_POOL_SIZE
