@@ -152,8 +152,8 @@ def leg_construct():
     except NotImplementedError:
         check("construct: external_clock says NotImplemented", True)
 
-    # flash_buffered= exists for the classic ESP32's flash stalls, on the
-    # utility output only; anywhere else it says so rather than quietly
+    # flash_buffered= exists for the ESP32's and ESP32-S3's flash stalls, on
+    # the utility output only; anywhere else it says so rather than quietly
     # opening an ordinary output.
     try:
         audiobusio.I2SOut(1, 0, 9, flash_buffered=True)
@@ -162,10 +162,10 @@ def leg_construct():
         check("construct: audiobusio refuses flash_buffered", True)
     try:
         audioutility.I2SOut(1, 0, 9, flash_buffered=True)
-        check("construct: flash_buffered off classic ESP32 says NotImplemented", False)
+        check("construct: flash_buffered off ESP32 and ESP32-S3 says NotImplemented", False)
     except NotImplementedError as exc:
-        check("construct: flash_buffered off classic ESP32 says NotImplemented",
-              "classic ESP32" in str(exc), repr(str(exc)))
+        check("construct: flash_buffered off ESP32 and ESP32-S3 says NotImplemented",
+              "ESP32 or ESP32-S3" in str(exc), repr(str(exc)))
     plain = audioutility.I2SOut(1, 0, 9, flash_buffered=False)
     check("construct: flash_buffered=False is the default output", plain.playing is False)
     plain.deinit()
