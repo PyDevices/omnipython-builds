@@ -1,0 +1,36 @@
+esp_lcd: deleting an RGB panel stops its DMA channel
+
+ESP-IDF release/v6.1 (f055aa2808c74600d73215977dc53365f2b4010d),
+components/esp_lcd/rgb/esp_lcd_panel_rgb.c.
+
+lcd_rgb_panel_destroy() stops the LCD engine, then disconnects and frees
+the panel's DMA channel while that channel is still running. The next
+panel to be given the same channel starts with whatever the channel
+still held, ahead of its own first frame.
+
+Nothing shows while the panel is the only user of the DMA controller:
+freeing its channel turns the controller off, and the next panel resets
+it. On an ESP32-S31 the hardware SHA driver takes two channels on its
+first use and keeps them, so after the first TLS connection the
+controller is never reset again. From then on every panel made after
+another was deleted, which is every soft reset, drew its whole picture
+about 26 pixels to the right on an 800x480 RGB565 panel, wrapping at the
+left edge, until a hard reset.
+
+The channel is now stopped and reset before it is given up.
+
+diff --git a/components/esp_lcd/rgb/esp_lcd_panel_rgb.c b/components/esp_lcd/rgb/esp_lcd_panel_rgb.c
+--- a/components/esp_lcd/rgb/esp_lcd_panel_rgb.c
++++ b/components/esp_lcd/rgb/esp_lcd_panel_rgb.c
+@@ -275,6 +275,11 @@
+     // release the GPIOs
+     lcd_rgb_panel_release_gpio(rgb_panel);
+     if (rgb_panel->dma_chan) {
++        // Stop the channel and empty its FIFO before giving it up: it is still
++        // running here, and the next panel to get this channel would send
++        // what it holds ahead of its own first frame.
++        gdma_stop(rgb_panel->dma_chan);
++        gdma_reset(rgb_panel->dma_chan);
+         gdma_disconnect(rgb_panel->dma_chan);
+         gdma_del_channel(rgb_panel->dma_chan);
+     }
