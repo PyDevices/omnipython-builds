@@ -71,5 +71,8 @@ gif.c
 13. readFLASH is compiled out (#if 0, was #ifndef CIRCUITPY): gifio reads
     through its own callbacks.
 
-GIF_getInfo is kept as taken and not called: gifio counts frames and delays
+14. GIF_getInfo marks lFileOff used. It is counted and never read, which
+    clang refuses under -Werror (the webassembly port builds with clang).
+
+GIF_getInfo is otherwise kept as taken and not called: gifio counts frames and delays
 with its own pass over the file (gifio_reader_scan in src/gifio_core.c).

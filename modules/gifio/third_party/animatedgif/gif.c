@@ -657,6 +657,7 @@ int GIF_getInfo(GIFIMAGE *pPage, GIFINFO *pInfo)
     int iDataAvailable = 0;
     int iDataRemaining = 0;
     uint32_t lFileOff = 0;
+    (void)lFileOff; // counted and never read: clang warns of it
     int bDone = 0;
     int bExt;
     uint8_t c, *cBuf;
