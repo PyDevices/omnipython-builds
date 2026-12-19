@@ -37,6 +37,7 @@ def c_values(path, pattern):
 SOURCES = [
     ("pngio/src/pngio_core.h", "PNGIO_", {}),
     ("jpegio/src/jpegio.h", "JPEGIO_FORMAT_", {}),
+    ("gifio/src/gifio_core.h", "GIFIO_CS_", {}),
     ("pixelops/src/ppa_mod.h", "PPA_MOD_", {}),
     ("cameraio/src/mod_cameraio.c", "CAMERAIO_PF_", {"GRAYSCALE": "GS8"}),
 ]

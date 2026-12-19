@@ -65,9 +65,9 @@ jobs:
           make -C mpy/ports/unix -j4 CC="ccache gcc" CXX="ccache g++" \
             USER_C_MODULES="$PWD $PWD/deps/audiodsp $PWD/modules/ulab/code" \
             AUDIODSP_MODULES=audiopump \
-            OMNIPYTHON_MODULES="audioif btclassic displayif jpegio mdns offheap picotts pixelops pngio svgio tflite tsmux ttfio usbhost"
+            OMNIPYTHON_MODULES="audioif btclassic displayif gifio jpegio mdns offheap picotts pixelops pngio svgio tflite tsmux ttfio usbhost"
           mpy/ports/unix/build-standard/micropython -c '
-          for name in ("_audioif", "btclassic", "_sdl2", "jpegio", "mdns", "offheap", "_picotts", "pixelops", "pngio", "svgio", "tflite", "tsmux", "ttfio", "_usbhost"):
+          for name in ("_audioif", "btclassic", "_sdl2", "gifio", "jpegio", "mdns", "offheap", "_picotts", "pixelops", "pngio", "svgio", "tflite", "tsmux", "ttfio", "_usbhost"):
               revision = __import__(name).__revision__
               assert revision and revision != "unknown", name
               print(name, revision)
@@ -117,11 +117,11 @@ jobs:
             -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
             -DUSER_C_MODULES="$repo;$repo/deps/audiodsp;$repo/modules/ulab/code" \
             -DAUDIODSP_MODULES=audiopump \
-            -DOMNIPYTHON_MODULES="audioif;cameraio;castio;displayif;h264enc;jpegio;mdns;offheap;picotts;pixelops;pngio;svgio;tflite;tsmux;ttfio;usbhost;vision" \
+            -DOMNIPYTHON_MODULES="audioif;cameraio;castio;displayif;gifio;h264enc;jpegio;mdns;offheap;picotts;pixelops;pngio;svgio;tflite;tsmux;ttfio;usbhost;vision" \
             -DEXTRA_COMPONENT_DIRS="$repo/modules/cameraio/components;$repo/modules/h264enc/components;$repo/modules/tflite/components;$repo/modules/usbhost/components;$repo/modules/vision/components" \
             build
           test -s build-usermods/micropython.elf
-          for module in _audioif cameraio castio espdl h264 h264enc image jpegio mdns mipidsi offheap _picotts pixelops pngio spibus svgio tflite tsmux ttfio _usbhost; do
+          for module in _audioif cameraio castio espdl gifio h264 h264enc image jpegio mdns mipidsi offheap _picotts pixelops pngio spibus svgio tflite tsmux ttfio _usbhost; do
             grep -w "MP_QSTR_$module" build-usermods/genhdr/moduledefs.h
           done
 
@@ -166,9 +166,9 @@ jobs:
           cmake -S . -B build-usermods -G Ninja -DMICROPY_BOARD=RPI_PICO2_W \
             -DPICO_NO_PICOTOOL=1 -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DUSER_C_MODULES="$repo" \
-            -DOMNIPYTHON_MODULES="displayif;jpegio;mdns;picotts;pixelops;pngio;svgio;tsmux;ttfio"
+            -DOMNIPYTHON_MODULES="displayif;gifio;jpegio;mdns;picotts;pixelops;pngio;svgio;tsmux;ttfio"
           cmake --build build-usermods -j4
           test -s build-usermods/firmware.elf
-          for module in _picotts jpegio mdns pixelops pngio spibus svgio tsmux ttfio; do
+          for module in _picotts gifio jpegio mdns pixelops pngio spibus svgio tsmux ttfio; do
             grep -w "MP_QSTR_$module" build-usermods/genhdr/moduledefs.h
           done
