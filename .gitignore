@@ -32,6 +32,7 @@
 !/modules/h264enc/
 !/modules/tsmux/
 !/modules/pixelops/
+!/modules/gifio/
 !/modules/jpegio/
 !/modules/mdns/
 !/modules/openthread/

@@ -6,7 +6,7 @@ endif
 
 OMNIPYTHON_ROOT := $(USERMOD_DIR)
 OMNIPYTHON_PORT := $(notdir $(CURDIR))
-OMNIPYTHON_SUPPORTED := jpegio picotts pixelops pngio svgio tsmux ttfio usbhost
+OMNIPYTHON_SUPPORTED := gifio jpegio picotts pixelops pngio svgio tsmux ttfio usbhost
 ifneq ($(filter unix windows webassembly,$(OMNIPYTHON_PORT)),)
 OMNIPYTHON_SUPPORTED += offheap tflite
 endif
