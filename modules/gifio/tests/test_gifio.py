@@ -35,6 +35,10 @@ OUT = None
 _argv = getattr(sys, "argv", [])
 if "--out" in _argv:
     OUT = _argv[_argv.index("--out") + 1]
+    try:
+        os.mkdir(OUT)
+    except OSError:
+        pass    # it is there already
 SCRATCH = OUT if OUT else "."
 
 SPACES = {"RGB565": gifio.RGB565, "RGB565_SWAPPED": gifio.RGB565_SWAPPED, "BGR565": gifio.BGR565,
