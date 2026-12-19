@@ -52,13 +52,40 @@ background, or to what was there before it) is removed before the next is
 drawn. After the last frame it starts again from the first, on an empty
 canvas.
 
-A frame that names a delay of 0 or 0.01 s gets 0.1 s, as browsers give it. A
-frame that names no delay at all gets 0.
+Don't resize `bitmap`: `next_frame()` raises `ValueError` if you have.
 
-`bitmap` is all zeros until the first `next_frame()`, and pixels no frame has
-drawn stay zero. After `deinit()` a `bitmap` you kept still holds the last
-frame, and nothing writes to it again. Don't resize it: `next_frame()` raises
-`ValueError` if you have.
+### What `bitmap` holds and what `next_frame()` returns
+
+Exactly, for comparing against another decoder or writing a stand-in:
+
+- **Before the first `next_frame()`**, `bitmap` is all zeros.
+- **A pixel no frame has drawn is 0**, which is black. A GIF's transparent
+  pixels have no colour to give, and its background colour is not painted
+  first.
+- **A transparent pixel in a frame** leaves `bitmap` as it was there.
+- **The delay** is the frame's, in seconds: hundredths in the file, so 0.07
+  for 7. A frame whose delay is 0 returns 0.1. A frame with no graphic
+  control extension, the block that carries the delay, returns 0.0. A delay of
+  0.01 is returned as 0.01.
+- **`duration`, `min_delay` and `max_delay`** count those same numbers: a
+  delay of 0 counts as 0.1, and a frame with no extension as 0.0, so
+  `min_delay` is 0.0 for a file that has one.
+- **A frame that asks to be left in place**, or asks for nothing, stays, and
+  the next frame is drawn over it.
+- **A frame that asks to be removed to the background** has its rectangle
+  filled before the next frame is drawn. If the frame named a transparent
+  colour the fill is 0. If it named none, the fill is the file's background
+  colour, looked up in the palette that frame used.
+- **A frame that asks to be removed to what was there before** has its
+  rectangle put back to what `bitmap` held just before it was drawn.
+- **After the last frame**, the next `next_frame()` zeroes `bitmap` and draws
+  frame 0 on it, whatever the last frame asked for. A one-frame GIF does this
+  on every call. The first call after a `ValueError` from `next_frame()` does
+  the same.
+- **After `deinit()`**, every property and `next_frame()` raise `ValueError`,
+  "Object has been deinitialized and can no longer be used. Create a new
+  object." A second `deinit()` does nothing. A `bitmap` you kept still holds
+  the last frame, and nothing writes to it again.
 
 ### `gifio.GifWriter(file, width, height, colorspace, loop=True, dither=False)`
 
@@ -121,6 +148,8 @@ after `deinit()` raises `ValueError`.
 - `bitmap` is a `bytearray` of native-order RGB565, not a `displayio.Bitmap`.
   CircuitPython's default bitmap holds the same colours byte-swapped.
 - `palette` is always `None`, and there is no `use_palette` argument.
+- A CircuitPython build keeps CircuitPython's own `gifio`: this module is
+  left out of it, and nothing here describes that one.
 - `OnDiskGif` takes a path or an open file. Frames that ask to be removed to
   the background or restored are, which CircuitPython leaves in place, and
   each pass starts on an empty canvas.
@@ -139,7 +168,8 @@ after `deinit()` raises `ValueError`.
 [`tests/test_gifio.py`](tests/test_gifio.py) runs on any MicroPython with
 gifio: every colorspace written and read back, the delays and the wrap, paths
 and streams, `deinit()`, the errors, a file cut at every byte and 3000 damaged
-ones, and the memory an object holds.
+ones, the memory an object holds, and a small file with transparent frames
+and each way of removing one, checked against pixels worked out by hand.
 [`tests/check_gifio_pillow.py`](tests/check_gifio_pillow.py) checks both ways
 on the PC. gifio plays the 49 files [`tests/make_corpus.py`](tests/make_corpus.py)
 writes, which cover each disposal method, transparency, local palettes,

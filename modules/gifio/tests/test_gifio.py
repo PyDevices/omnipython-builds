@@ -16,7 +16,9 @@ Bars fixed before the first run:
 - a file cut short anywhere but after a whole frame raises ValueError, and a
   file with any one byte changed raises ValueError or plays: none crashes;
 - bad arguments raise, and a deinited object raises ValueError;
-- an OnDiskGif takes under 26 KB plus its bitmap.
+- an OnDiskGif takes under 26 KB plus its bitmap;
+- a file with transparent frames and each way of removing a frame, held in
+  this test as bytes, plays to the pixels worked out by hand beside it.
 
 With --out, the written files and their source pixels go there for
 check_gifio_pillow.py, which reads them with Pillow on the PC.
@@ -114,6 +116,29 @@ def write_case(cases, name, w, h, space, delays, loop=True, dither=False, stream
     cases.append({"name": name, "width": w, "height": h, "colorspace": space, "delays": delays,
                   "loop": loop, "dither": dither})
     return path, frames
+
+
+# A 4x4 file from make_corpus.py: red, green, blue and a transparent colour,
+# with blue as the background colour. Frame 0 covers the top three rows and is
+# removed to the background. Frame 1 has transparent pixels and is removed to
+# the background. Frame 2 has them and is put back to what was there. Frame 3
+# has no graphic control extension.
+TRANSPARENT_GIF = (
+    b"GIF89a\x04\x00\x04\x00\xf1\x02\x00\xff\x00\x00\x00\xff\x00\x00\x00\xff\xff\xff\xff"
+    b"!\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    b"!\xf9\x04\x08\x05\x00\x00\x00,\x00\x00\x00\x00\x04\x00\x03\x00\x00\x02\x05\x04\x12\x86\xc2R\x00"
+    b"!\xf9\x04\t\x00\x00\x03\x00,\x01\x00\x01\x00\x02\x00\x02\x00\x00\x02\x03\xcc\x06\x05\x00"
+    b"!\xf9\x04\r\x07\x00\x03\x00,\x02\x00\x00\x00\x02\x00\x02\x00\x00\x02\x03\x04\x06\x05\x00"
+    b",\x00\x00\x03\x00\x04\x00\x01\x00\x00\x02\x02\x8cS\x00;")
+# What bitmap holds after each next_frame(), and the delay it returns in
+# hundredths. R, G and B are the colours and "." is an empty pixel, 0.
+TRANSPARENT_PLAYS = (
+    (("RRGG", "RRGG", "BBBB", "...."), 5),     # the canvas starts empty
+    (("BBBB", "BGBB", "BBRB", "...."), 10),    # frame 0 gone to blue; a delay of 0 plays as 0.1 s
+    (("BBRR", "B..R", "B..B", "...."), 7),     # frame 1 gone to empty: it had transparent pixels
+    (("BBBB", "B..B", "B..B", "GGGG"), 0),     # frame 2 put back; no extension, no delay
+    (("RRGG", "RRGG", "BBBB", "...."), 5),     # round again, on an empty canvas
+)
 
 
 def small_gif():
@@ -305,7 +330,21 @@ def main():
     assert held < 2500, held
     writer.deinit()
 
-    print("== 9. time")
+    print("== 9. transparency and each way of removing a frame")
+    letters = {0xF800: "R", 0x07E0: "G", 0x001F: "B", 0: "."}
+    with gifio.OnDiskGif(io.BytesIO(TRANSPARENT_GIF)) as gif:
+        assert (gif.width, gif.height, gif.frame_count) == (4, 4, 4)
+        assert round(gif.duration * 100) == 22 and gif.min_delay == 0
+        assert round(gif.max_delay * 100) == 10
+        for n, (rows, delay) in enumerate(TRANSPARENT_PLAYS):
+            assert round(gif.next_frame() * 100) == delay, "play %d's delay" % n
+            bitmap = gif.bitmap
+            got = tuple("".join(letters.get(bitmap[i] | (bitmap[i + 1] << 8), "?")
+                                for i in range(y * 8, y * 8 + 8, 2)) for y in range(4))
+            assert got == rows, "play %d: %s, not %s" % (n, got, rows)
+    print("four frames and the first again, as worked out by hand")
+
+    print("== 10. time")
     w, h = 320, 240
     frame = picture(w, h, "RGB565", 3)
     path = SCRATCH + "/gifio_time.gif"

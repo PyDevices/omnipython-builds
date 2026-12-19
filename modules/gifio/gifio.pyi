@@ -89,9 +89,9 @@ class OnDiskGif:
         canvas.
 
         Returns:
-            Seconds to show this frame before the next. A frame that names
-            a delay of 0 or 0.01 s gets 0.1 s, as browsers give it; a frame
-            that names none gets 0.
+            Seconds to show this frame before the next. A frame whose
+            delay is 0 gets 0.1 s; a frame with no graphic control
+            extension gets 0.
 
         Raises:
             ValueError: The frame's data is cut short or corrupt. The next
