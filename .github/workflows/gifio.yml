@@ -1,0 +1,109 @@
+# gifio from a bare clone, the way a user builds it: build_mp.py fetches
+# MicroPython and the pinned modules itself. Its own tests, then Pillow as
+# the reference both ways, then the decoder under the address sanitizer.
+# Then beside LVGL, which carries the same GIF decoder under the same names.
+name: gifio
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/gifio/**'
+      - '!modules/gifio/*.md'
+      - '!modules/gifio/examples/**'
+      - 'build.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
+      - '.github/workflows/gifio.yml'
+  pull_request:
+    paths:
+      - 'modules/gifio/**'
+      - '!modules/gifio/*.md'
+      - '!modules/gifio/examples/**'
+      - 'build.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
+      - '.github/workflows/gifio.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '48 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with gifio
+        run: python3 build_mp.py --port unix --modules gifio
+
+      - name: Round trips, errors, damaged files and memory
+        run: ./builds/unix/standard/micropython -X heapsize=8M modules/gifio/tests/test_gifio.py --out played
+
+      - name: Pillow agrees on every frame gifio plays and every file it writes
+        run: |
+          python3 -m pip install --quiet pillow numpy
+          python3 modules/gifio/tests/check_gifio_pillow.py ./builds/unix/standard/micropython played
+
+      - name: The example runs
+        run: |
+          cd played
+          ../builds/unix/standard/micropython ../modules/gifio/examples/gifio_simpletest.py | tee example.out
+          grep -q 'every pixel matches' example.out
+
+      - name: Cut and damaged files under the address sanitizer
+        working-directory: modules/gifio/tests
+        run: |
+          gcc -g -O1 -fsanitize=address,undefined -fno-sanitize=shift -fno-sanitize-recover=all \
+            -I../src -I../third_party/animatedgif \
+            fuzz_decoder.c ../src/gifio_core.c ../third_party/animatedgif/gif.c -o "$RUNNER_TEMP/fuzz_decoder"
+          "$RUNNER_TEMP/fuzz_decoder" "$GITHUB_WORKSPACE"/played/corpus/*.gif "$GITHUB_WORKSPACE"/played/*.gif
+
+  unix-lvgl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with gifio and lvgl
+        run: python3 build_mp.py --port unix --modules gifio,lvgl
+
+      - name: gifio's decoder and LVGL's keep their own names
+        # LVGL's GIF widget carries AnimatedGIF too. gifio's copy is renamed
+        # in its header, so the link has one definition of each and gifio
+        # calls its own.
+        working-directory: builds/unix/standard
+        run: |
+          find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep -E ' T (gifio_)?GIF_playFrame$' | tee gif.txt
+          test "$(grep -c ' T gifio_GIF_playFrame$' gif.txt)" = 1
+          grep -q '^./gifio/third_party/animatedgif/gif.o:.* T gifio_GIF_playFrame$' gif.txt
+          nm gifio/src/gifio_core.o | grep -q ' U gifio_GIF_playFrame$'
+          ! nm gifio/src/gifio_core.o gifio/src/mod_gifio.o | grep -E ' U GIF_[A-Za-z]+$'
+
+      - name: The same tests, unchanged beside LVGL
+        run: ./builds/unix/standard/micropython -X heapsize=8M modules/gifio/tests/test_gifio.py

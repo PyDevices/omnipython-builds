@@ -299,6 +299,15 @@ class CpSupported(unittest.TestCase):
     def test_shipped_declarations(self):
         # micropython-lib is MicroPython's own, and says so itself.
         self.assertIsNotNone(build_mp.cp_skip_reason(REPO / "modules" / "micropython-lib", "unix"))
+        # gifio says so too. CircuitPython's ports turn their own gifio on with
+        # lines the port check doesn't read, such as "?= $(CIRCUITPY_DISPLAYIO)".
+        for port in ("espressif", "raspberrypi", "unix"):
+            self.assertIsNotNone(build_mp.cp_skip_reason(REPO / "modules" / "gifio", port))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            keep = build_mp.cp_supported([REPO / "modules" / n for n in ("gifio", "jpegio")], "espressif")
+        self.assertEqual([d.name for d in keep], ["jpegio"])
+        self.assertTrue(out.getvalue().startswith("gifio: left out of this CircuitPython build"))
 
 
 class BuildDirFor(unittest.TestCase):

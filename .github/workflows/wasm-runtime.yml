@@ -69,11 +69,15 @@ jobs:
           print(sys.implementation)
           for name in ("displaydev", "lvgl",
                        "audiocomponent", "audioinstruments", "audioeffects",
-                       "pdwidgets", "palettes", "icons", "ulab", "svgio"):
+                       "pdwidgets", "palettes", "icons", "ulab", "svgio",
+                       "gifio", "jpegio", "pngio"):
               __import__(name)
               print("imports", name)
+          print("imports: ok")
           EOF
-          node --no-concurrent-recompilation $b/micropython.mjs /tmp/check.py
+          # The runner exits 0 after a traceback, so the last line is the pass.
+          node --no-concurrent-recompilation $b/micropython.mjs /tmp/check.py | tee /tmp/check.out
+          grep -qx "imports: ok" /tmp/check.out
 
       # Without --no-concurrent-recompilation, Node can hang as it exits: V8's
       # compiler thread waits for a collection on a main thread that is joining it.
@@ -96,6 +100,9 @@ jobs:
 
       - name: Its speaker and microphone routing
         run: node --no-concurrent-recompilation variants/webassembly/tests/audio_route.mjs builds/webassembly/omnipython
+
+      - name: Its gifio writes a GIF and plays it back
+        run: node --no-concurrent-recompilation variants/webassembly/tests/gifio_roundtrip.mjs builds/webassembly/omnipython
 
       - name: Its camera
         run: node --no-concurrent-recompilation variants/webassembly/tests/camera_frames.mjs builds/webassembly/omnipython
