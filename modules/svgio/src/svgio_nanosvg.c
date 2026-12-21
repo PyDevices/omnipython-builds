@@ -627,6 +627,49 @@ svgio_image_t *svgio_parse(char *text, float *width, float *height) {
     return (svgio_image_t *)img;
 }
 
+// Every shape moved by m, a transform of the SVG's own units: the outlines
+// and the gradients that colour them. A Bezier curve is the same curve after
+// an affine transform of its control points, so the render turns the picture
+// without resampling it. Strokes, dashes and the miter limit are lengths a
+// turn leaves alone, so m must not scale.
+void svgio_transform(svgio_image_t *image, const float *m) {
+    float xf[6], inv[6];
+    memcpy(xf, m, sizeof xf);
+    nsvg__xformInverse(inv, xf);
+    for (NSVGshape *shape = ((NSVGimage *)image)->shapes; shape != NULL; shape = shape->next) {
+        shape->bounds[0] = shape->bounds[1] = 1e30f;
+        shape->bounds[2] = shape->bounds[3] = -1e30f;
+        for (NSVGpath *path = shape->paths; path != NULL; path = path->next) {
+            path->bounds[0] = path->bounds[1] = 1e30f;
+            path->bounds[2] = path->bounds[3] = -1e30f;
+            for (int i = 0; i < path->npts; i++) {
+                float *pt = &path->pts[i * 2];
+                nsvg__xformPoint(&pt[0], &pt[1], pt[0], pt[1], xf);
+                // The control points, which hold every point of the curve.
+                path->bounds[0] = nsvg__minf(path->bounds[0], pt[0]);
+                path->bounds[1] = nsvg__minf(path->bounds[1], pt[1]);
+                path->bounds[2] = nsvg__maxf(path->bounds[2], pt[0]);
+                path->bounds[3] = nsvg__maxf(path->bounds[3], pt[1]);
+            }
+            shape->bounds[0] = nsvg__minf(shape->bounds[0], path->bounds[0]);
+            shape->bounds[1] = nsvg__minf(shape->bounds[1], path->bounds[1]);
+            shape->bounds[2] = nsvg__maxf(shape->bounds[2], path->bounds[2]);
+            shape->bounds[3] = nsvg__maxf(shape->bounds[3], path->bounds[3]);
+        }
+        NSVGpaint *paints[2] = { &shape->fill, &shape->stroke };
+        for (int i = 0; i < 2; i++) {
+            if (paints[i]->type == NSVG_PAINT_LINEAR_GRADIENT || paints[i]->type == NSVG_PAINT_RADIAL_GRADIENT) {
+                // The gradient's transform takes a point to the gradient's
+                // own space, so the moved shape's points go back first.
+                float g[6];
+                memcpy(g, inv, sizeof g);
+                nsvg__xformMultiply(g, paints[i]->gradient->xform);
+                memcpy(paints[i]->gradient->xform, g, sizeof g);
+            }
+        }
+    }
+}
+
 void svgio_image_free(svgio_image_t *image) {
     if (image != NULL) {
         nsvgDelete((NSVGimage *)image);

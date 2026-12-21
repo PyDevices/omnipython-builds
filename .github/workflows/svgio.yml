@@ -64,8 +64,14 @@ jobs:
 
       - name: Every render matches resvg's
         run: |
-          python3 -m pip install numpy pillow
+          python3 -m pip install numpy pillow resvg-py
           python3 modules/svgio/tests/check_svgio_references.py svgout
+
+      - name: Turned renders match resvg's
+        run: |
+          mkdir -p svgangle
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio_angle.py --out svgangle
+          python3 modules/svgio/tests/check_svgio_angle.py svgangle
 
       - name: The example runs
         run: timeout 60 ./builds/unix/standard/micropython modules/svgio/examples/svgio_simpletest.py

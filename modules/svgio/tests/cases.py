@@ -10,6 +10,8 @@ shapes, solid fills and strokes, linear and radial gradients, opacity and
 transforms.
 """
 
+import math
+
 CASES = (
     ("circle", 48),
     ("wifi", 48),
@@ -32,3 +34,37 @@ CASES = (
 # Cases also rendered with no alpha buffer, blended over this RGB565 grey.
 BLENDED = ("wifi", "opacity", "radial")
 BACKGROUND = 0x8410
+
+# Renders turned with open(angle=): (name, how big, degrees counter-clockwise).
+# "how big" is the one keyword open() takes for the size before the turn.
+ANGLE_CASES = (
+    ("gear", ("width", 48), 0),
+    ("gear", ("width", 48), 90),
+    ("gear", ("width", 48), 180),
+    ("gear", ("width", 48), 270),
+    ("gear", ("width", 48), 30),
+    ("gear", ("width", 48), 45),
+    ("gear", ("width", 48), -45),
+    ("gear", ("scale", 2.0), 45),
+    ("linear", ("width", 64), 90),
+    ("linear", ("width", 64), 30),
+    ("linear", ("height", 20), -45),
+    ("radial", ("width", 48), 135),
+    ("wifi", ("width", 48), 20),
+    ("transform", ("width", 40), 60),
+    ("gauge", ("width", 200), 15),
+)
+
+
+def angle_key(name, size, angle):
+    """The file name stem a turned render is saved under."""
+    return "%s-%s%s-a%d" % (name, size[0][0], size[1], angle)
+
+
+def turned_size(width, height, angle):
+    """The box that holds a width x height picture turned `angle` degrees."""
+    r = math.radians(angle)
+    c, s = abs(math.cos(r)), abs(math.sin(r))
+    if angle % 90 == 0:
+        c, s = round(c), round(s)
+    return int(math.ceil(width * c + height * s - 0.001)), int(math.ceil(width * s + height * c - 0.001))

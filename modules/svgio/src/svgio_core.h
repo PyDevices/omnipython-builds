@@ -26,6 +26,10 @@ typedef void (*svgio_rows_fn)(void *ctx, const uint8_t *rgba, int y, int rows, i
 // runs out; otherwise the image, and its size in pixels at 96 dpi.
 svgio_image_t *svgio_parse(char *text, float *width, float *height);
 void svgio_image_free(svgio_image_t *image);
+// Move every shape by m, an affine transform [a b c d e f] of the SVG's own
+// units, as nsvg__xformPoint reads it. For a turn and a shift: strokes keep
+// their width, so m must not scale.
+void svgio_transform(svgio_image_t *image, const float *m);
 
 // The compact form (svgio_compact.c): a drawing as records of numbers. True
 // when src starts as one does.

@@ -40,9 +40,9 @@ or missing for you, open an
 
 ## svgio, SVG drawing
 
-- **Draw at an angle.** `open()` takes a rotation, so a drawing comes out
-  turned and still sharp, where rotating its finished pixels would blur it.
-  It works the same on a board, a desktop and a web page.
+- **Draw at an angle on a desktop and in a web page.** `open(angle=)` turns a
+  drawing on a board and keeps it sharp; the desktop and browser `svgio` don't
+  take `angle` yet.
 
 ## Watching a board
 
