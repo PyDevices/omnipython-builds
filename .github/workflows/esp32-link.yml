@@ -1,0 +1,44 @@
+name: ESP32 firmware links
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/esp32-link.yml'
+      - 'build.py'
+      - 'build_mp.py'
+      - 'micropython.cmake'
+      - 'micropython.mk'
+      - 'DEPENDENCIES.lock'
+      - 'provenance.json'
+      - 'boards/**'
+      - 'variants/**'
+      - 'modules/**'
+      - 'natmod/**'
+      - 'lib-overrides/**'
+      - 'patches/**'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esp32-link-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  link:
+    name: link ${{ matrix.cell }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [mp-s3, mp-p4-devkit, mp-esp32-pico]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext cmake ninja-build pkg-config libffi-dev
+      - name: Build and link ${{ matrix.cell }}
+        run: python3 scripts/release_firmware.py build '${{ matrix.cell }}' out
