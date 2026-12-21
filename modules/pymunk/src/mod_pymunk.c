@@ -1679,6 +1679,16 @@ static mp_obj_t space_add(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR(space_add_obj, 1, space_add);
 
+// A separate callback can run inside a remove; its exception waits in the Space
+// and leaves from the call that caused it, not from the next step().
+static void raise_pending(pm_space_t *s) {
+    if (s->exc != MP_OBJ_NULL) {
+        mp_obj_t e = s->exc;
+        s->exc = MP_OBJ_NULL;
+        nlr_raise(e);
+    }
+}
+
 static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
     cpSpace *sp = s->sp;
     check_unlocked(sp);
@@ -1694,6 +1704,7 @@ static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
         b->space = mp_const_none;
         s->tok->live--;
         list_remove(s->bodies, obj);
+        raise_pending(s);
         return;
     }
     pm_shape_t *sh = as_shape(obj);
@@ -1707,6 +1718,7 @@ static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
         sh->space = mp_const_none;
         s->tok->live--;
         list_remove(s->shapes, obj);
+        raise_pending(s);
         return;
     }
     pm_cons_t *c = as_cons(obj);
@@ -1720,6 +1732,7 @@ static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
         c->space = mp_const_none;
         s->tok->live--;
         list_remove(s->constraints, obj);
+        raise_pending(s);
         return;
     }
     mp_raise_TypeError(MP_ERROR_TEXT("remove a Body, Shape or Constraint"));
@@ -1999,12 +2012,12 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(mod_moment_for_poly_obj, 2, mod_moment_for_pol
 // --- Module -------------------------------------------------------------------
 
 static const MP_DEFINE_STR_OBJ(pm_revision_obj, PYMUNK_REVISION);
-static const MP_DEFINE_STR_OBJ(pm_version_obj, "7.0");
+static const MP_DEFINE_STR_OBJ(pm_chipmunk_version_obj, "7.0.3");
 
 static const mp_rom_map_elem_t pm_module_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pymunk)},
     {MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&pm_revision_obj)},
-    {MP_ROM_QSTR(MP_QSTR_version), MP_ROM_PTR(&pm_version_obj)},
+    {MP_ROM_QSTR(MP_QSTR_chipmunk_version), MP_ROM_PTR(&pm_chipmunk_version_obj)},
     {MP_ROM_QSTR(MP_QSTR_Vec2d), MP_ROM_PTR(&pm_vec_type)},
     {MP_ROM_QSTR(MP_QSTR_ShapeFilter), MP_ROM_PTR(&pm_filter_type)},
     {MP_ROM_QSTR(MP_QSTR_Body), MP_ROM_PTR(&pm_body_type)},

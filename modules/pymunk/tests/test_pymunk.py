@@ -25,7 +25,8 @@ Bars fixed before the first run:
   leave nothing behind and crash nothing, including objects that outlive
   their space;
 - bad arguments raise, and an object can't be added twice;
-- a 50-body step takes a few milliseconds (printed, not asserted).
+- a 50-body step takes tens of microseconds on a desktop and a few
+  milliseconds on a microcontroller (printed, not asserted).
 """
 
 import gc
@@ -455,6 +456,26 @@ def test_callback_rules():
     run(space2, 5)
     check("space usable after", len(space2.bodies) == 2)
 
+    # an exception from a separate callback run by remove() leaves remove()
+    # itself, and does not wait for the next step()
+    space3 = Space()
+    space3.gravity = (0, -900)
+    body3, ball3, floor3 = ball_over_floor(space3)
+
+    def parting(arb, sp, data):
+        raise KeyError("separate")
+
+    space3.on_collision(1, 2, separate=parting)
+    run(space3, 120)
+    got = None
+    try:
+        space3.remove(ball3)
+    except KeyError as e:
+        got = e
+    check("separate exception leaves remove", got is not None)
+    check("shape removed anyway", ball3.space is None)
+    check("step is clean afterwards", not raises(KeyError, run, space3, 5))
+
 
 def test_filters():
     def fall(filter_a, filter_b):
@@ -546,7 +567,8 @@ def test_space():
     check("bad iterations", raises(ValueError, setattr, space, "iterations", 0))
     check("no new attribute", raises(AttributeError, getattr, space, "nothing"))
     check("abstract shape", raises(TypeError, pymunk.Shape))
-    check("version", isinstance(pymunk.version, str))
+    check("chipmunk_version", pymunk.chipmunk_version == "7.0.3")
+    check("no hardcoded version", not hasattr(pymunk, "version"))
 
 
 # --- Memory ---------------------------------------------------------------------
@@ -634,7 +656,10 @@ def test_teardown():
         s = Circle(b, 1)
         j = PinJoint(b, Body(1, 1))
     gc.collect()
-    check("unadded objects", True)
+    # reaching this line is the check: tearing them down must not crash
+    fresh = Space()
+    fresh.add(Body(1, 1))
+    check("space works after unadded objects are collected", len(fresh.bodies) == 1)
 
 
 # --- Speed ----------------------------------------------------------------------

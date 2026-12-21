@@ -3,8 +3,7 @@
 
 from typing import Any, Callable, Iterator, Optional, Sequence, Tuple, Union
 
-__version__: str
-version: str
+chipmunk_version: str
 __revision__: str
 
 _Vec = Union["Vec2d", Sequence[float]]

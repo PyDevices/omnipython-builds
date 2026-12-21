@@ -16,11 +16,8 @@ endif()
 file(GLOB PYMUNK_CP_SRC ${PYMUNK_CP_DIR}/src/*.c)
 
 add_library(usermod_pymunk INTERFACE)
-# Chipmunk in single precision: a float, not a double, on every board's FPU.
 target_compile_definitions(usermod_pymunk INTERFACE
     PYMUNK_REVISION=\"${PYMUNK_REVISION}\"
-    CP_USE_DOUBLES=0
-    NDEBUG
 )
 target_include_directories(usermod_pymunk INTERFACE ${PYMUNK_DIR})
 # Chipmunk's headers as system headers, as in micropython.mk: a board built under
@@ -30,4 +27,10 @@ target_sources(usermod_pymunk INTERFACE ${PYMUNK_DIR}/mod_pymunk.c ${PYMUNK_CP_S
 target_link_libraries(usermod INTERFACE usermod_pymunk)
 
 # Chipmunk is upstream's code: no warnings on its sources (see micropython.mk).
-set_source_files_properties(${PYMUNK_CP_SRC} PROPERTIES COMPILE_OPTIONS "-w")
+# NDEBUG and single precision are set per file, as in micropython.mk: a target
+# definition would reach the whole firmware and turn off its assert()s.
+set_source_files_properties(${PYMUNK_CP_SRC} PROPERTIES
+    COMPILE_OPTIONS "-w"
+    COMPILE_DEFINITIONS "NDEBUG;CP_USE_DOUBLES=0")
+set_source_files_properties(${PYMUNK_DIR}/mod_pymunk.c PROPERTIES
+    COMPILE_DEFINITIONS "NDEBUG;CP_USE_DOUBLES=0")
