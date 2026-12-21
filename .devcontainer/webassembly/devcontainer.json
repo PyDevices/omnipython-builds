@@ -19,6 +19,5 @@
       "label": "workbench",
       "onAutoForward": "openBrowser"
     }
-  },
-  "postCreateCommand": "echo 'To build: ./build.py --port webassembly --variant omnipython --modules all,pdwidgets, then scripts/serve_workbench.sh'"
+  }
 }

@@ -10,6 +10,5 @@
   "mounts": [
     "source=omnipython-deps-${devcontainerId},target=${containerWorkspaceFolder}/deps,type=volume"
   ],
-  "onCreateCommand": "sh .devcontainer/on-create.sh",
-  "postCreateCommand": "echo 'To build: ./build.py --port rp2 --board RPI_PICO2 --modules all'"
+  "onCreateCommand": "sh .devcontainer/on-create.sh"
 }
