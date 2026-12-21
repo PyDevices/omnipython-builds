@@ -22,6 +22,7 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | [`picotts`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/picotts) | Text to speech on the SVOX Pico engine, with the API of Adafruit's `adafruit_picotts`. Opt-in, and it needs PSRAM. |
 | [`pngio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pngio) | PNG encode and decode, RGB565 in and out. |
 | [`pixelops`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pixelops) | Scale, rotate, convert and fill pixel buffers, on the ESP32-P4's Pixel Processing Accelerator or in portable C elsewhere. |
+| [`pymunk`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pymunk) | 2D rigid-body physics on Chipmunk2D, with desktop pymunk's API. Opt-in. |
 | [`svgio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/svgio) | SVG decode at any size, RGB565 with alpha, and an LVGL image decoder. |
 | [`tsmux`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/tsmux) | MPEG-TS and HLS segments from H.264. |
 | [`ttfio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/ttfio) | TrueType glyphs drawn from a font where it lies, frozen in flash or loaded, with no heap use per glyph. |

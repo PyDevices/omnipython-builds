@@ -1,0 +1,9 @@
+Copyright (c) 2026 PyDevices, MIT License (see the repository's LICENSE).
+
+This module includes code from another project. Its folder under
+vendor/ carries the project's license and an ORIGIN.txt naming the
+upstream commit and every change made.
+
+vendor/chipmunk/
+  Chipmunk2D, Copyright (c) 2007-2015 Scott Lembcke and Howling Moon
+  Software. MIT license.

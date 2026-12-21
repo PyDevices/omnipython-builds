@@ -1,0 +1,14 @@
+Chipmunk2D 7.0.3, https://github.com/slembcke/Chipmunk2D
+commit f2f3d66220b8bb1568b8402c6d194d73d4e477d1 (master), MIT License (LICENSE.txt).
+
+Copied: include/chipmunk/*.h and src/*.c with prime.h, without cpHastySpace.c
+(threads), cpMarch.c, cpPolyline.c and cpSpaceDebug.c (not used here), and
+without upstream's demos, project files and docs.
+
+Changed:
+  src/chipmunk.c   cpMessage() hands its text to pymunk_chipmunk_error(), in
+                   src/mod_pymunk.c, which raises a Python exception where
+                   upstream prints to stderr and calls abort().
+
+Built with CP_USE_DOUBLES=0 (single precision), NDEBUG and no warnings; see
+micropython.mk.
