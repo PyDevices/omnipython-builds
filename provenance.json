@@ -322,6 +322,12 @@
   },
   "0109-micropython-esp32-let-audio-refill-between-littlefs-sector-erases.patch": {
    "sha256": "bbb7ad406cf6220fcc9be6b871724ef20ebd8a4fe51f9af48ebba9a687040c6a"
+  },
+  "0110-micropython-esp32-add-twai-can-support.patch": {
+   "sha256": "df6d8faef442847339814fa9ecc174427dca4547020be92099b2c173636f9273"
+  },
+  "0111-micropython-esp32-configure-can-pins-at-runtime.patch": {
+   "sha256": "9c4ef46582597a3c3cfc178c4a431a17789de3105020c433bb4546402b46d4c4"
   }
  },
  "tinyusb_patches": {

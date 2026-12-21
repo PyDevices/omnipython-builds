@@ -1,0 +1,306 @@
+Subject: esp32: Choose CAN pins at run time
+
+Enable CAN on TWAI-capable ESP32 chips and allow applications to choose pins.
+
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -9,6 +9,7 @@
+ #include "esp_random.h"
+ #include "esp_system.h"
+ #include "freertos/FreeRTOS.h"
++#include "soc/soc_caps.h"
+ 
+ #ifndef MICROPY_CONFIG_ROM_LEVEL
+ #define MICROPY_CONFIG_ROM_LEVEL            (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
+@@ -211,15 +212,16 @@
+ // from ESP-IDF v5.5. A board opts in with MICROPY_HW_ENABLE_CAN and defines its
+ // CAN pins (see machine_can.c).
+ #ifndef MICROPY_HW_ENABLE_CAN
+-#define MICROPY_HW_ENABLE_CAN              (0)
++#define MICROPY_HW_ENABLE_CAN              (SOC_TWAI_SUPPORTED)
+ #endif
+ #ifndef MICROPY_PY_MACHINE_CAN
+ #define MICROPY_PY_MACHINE_CAN              (MICROPY_HW_ENABLE_CAN && SOC_TWAI_SUPPORTED && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0))
+ #endif
+ #if MICROPY_PY_MACHINE_CAN
+ #define MICROPY_PY_MACHINE_CAN_INCLUDEFILE  "ports/esp32/machine_can.c"
++#define MICROPY_HW_CAN_RUNTIME_PINS         (1)
+ #ifndef MICROPY_HW_NUM_CAN
+-#define MICROPY_HW_NUM_CAN                  (1)
++#define MICROPY_HW_NUM_CAN                  (SOC_TWAI_CONTROLLER_NUM)
+ #endif
+ #ifndef MICROPY_HW_CAN_IS_RESERVED
+ #define MICROPY_HW_CAN_IS_RESERVED(can_id)  (false)
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -179,6 +179,7 @@
+     esp_mm
+     esp_common
+     esp_driver_gptimer
++    esp_driver_twai
+     esp_eth
+     esp_event
+     esp_hw_support
+diff --git a/extmod/machine_can_port.h b/extmod/machine_can_port.h
+--- a/extmod/machine_can_port.h
++++ b/extmod/machine_can_port.h
+@@ -92,6 +92,11 @@
+ typedef struct _machine_can_obj_t {
+     mp_obj_base_t base;
+     mp_uint_t can_idx;
++    #if MICROPY_HW_CAN_RUNTIME_PINS
++    int tx_pin;
++    int rx_pin;
++    bool pins_set;
++    #endif
+     uint32_t bitrate;
+     // Timing register settings
+     byte tseg1;
+diff --git a/extmod/machine_can.c b/extmod/machine_can.c
+--- a/extmod/machine_can.c
++++ b/extmod/machine_can.c
+@@ -249,7 +249,11 @@
+ 
+ static void machine_can_init_helper(machine_can_obj_t *self, size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+     CAN_CHECK_RECONFIGURE();
+-    enum { ARG_bitrate, ARG_mode, ARG_sample_point, ARG_sjw, ARG_tseg1, ARG_tseg2};
++    enum { ARG_bitrate, ARG_mode, ARG_sample_point, ARG_sjw, ARG_tseg1, ARG_tseg2
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        , ARG_tx, ARG_rx
++        #endif
++    };
+     static const mp_arg_t allowed_args[] = {
+         { MP_QSTR_bitrate, MP_ARG_INT | MP_ARG_REQUIRED },
+         { MP_QSTR_mode, MP_ARG_INT, {.u_int = MP_CAN_MODE_NORMAL} },
+@@ -257,6 +261,10 @@
+         { MP_QSTR_sjw, MP_ARG_INT, {.u_int = CAN_SJW_MIN } },
+         { MP_QSTR_tseg1, MP_ARG_INT, {.u_int = -1} },
+         { MP_QSTR_tseg2, MP_ARG_INT, {.u_int = -1} },
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        { MP_QSTR_tx, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
++        { MP_QSTR_rx, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
++        #endif
+     };
+ 
+     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+@@ -301,6 +309,10 @@
+ 
+     // This function will also set tseg1 and tseg2 if they are -1
+     int brp = calculate_brp(bitrate_nom, f_clock, &tseg1, &tseg2, sample_point, false);
++
++    #if MICROPY_HW_CAN_RUNTIME_PINS
++    machine_can_port_set_pins(self, args[ARG_tx].u_obj, args[ARG_rx].u_obj);
++    #endif
+ 
+     // Set up the hardware
+     self->bitrate = bitrate_nom;
+@@ -371,6 +383,9 @@
+     if (self == NULL) {
+         self = mp_obj_malloc(machine_can_obj_t, &machine_can_type);
+         self->can_idx = can_idx;
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        self->pins_set = false;
++        #endif
+         MP_STATE_PORT(machine_can_objs)[can_idx] = self;
+     }
+ 
+diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
+--- a/ports/esp32/machine_can.c
++++ b/ports/esp32/machine_can.c
+@@ -60,10 +60,19 @@
+ 
+ // Classic-CAN timing limits. brp comes from soc_caps; tseg/sjw are the classic
+ // SJA1000 controller limits. These bound the timing maths in extmod.
++#if SOC_TWAI_FD_SUPPORTED
++#include "hal/twaifd_ll.h"
++#define CAN_BRP_MIN TWAI_LL_BRP_MIN
++#define CAN_BRP_MAX TWAI_LL_BRP_MAX
++#else
+ #define CAN_BRP_MIN SOC_TWAI_BRP_MIN
+ #define CAN_BRP_MAX SOC_TWAI_BRP_MAX
+-// The TWAI controller only supports an even prescaler.
++#endif
++#if SOC_TWAI_FD_SUPPORTED || SOC_TWAI_SUPPORT_FD
++#define CAN_BRP_GRANULARITY 1
++#else
+ #define CAN_BRP_GRANULARITY 2
++#endif
+ #define CAN_TSEG1_MIN 1
+ #define CAN_TSEG1_MAX 16
+ #define CAN_TSEG2_MIN 1
+@@ -100,34 +109,61 @@
+ // half for Python. Boards enabling hard CAN callbacks must opt into this stack.
+ #define CAN_HARD_IRQ_STACK_SIZE (4096)
+ 
+-// TX/RX pins per controller, indexed by can_idx (0-based). A board defines
+-// MICROPY_HW_CANn_TX / MICROPY_HW_CANn_RX (n is the 1-based controller id) and
+-// sets MICROPY_HW_NUM_CAN to the number of controllers it exposes. The node
+-// driver auto-allocates a free hardware controller from these pins, so no
+-// chip-specific selection is needed.
+-typedef struct {
+-    gpio_num_t tx;
+-    gpio_num_t rx;
+-} machine_can_pins_t;
+-
+-static const machine_can_pins_t machine_can_pins[] = {
+-    #if defined(MICROPY_HW_CAN1_TX)
+-    { MICROPY_HW_CAN1_TX, MICROPY_HW_CAN1_RX },
+-    #endif
+-    #if defined(MICROPY_HW_CAN2_TX)
+-    { MICROPY_HW_CAN2_TX, MICROPY_HW_CAN2_RX },
+-    #endif
+-    #if defined(MICROPY_HW_CAN3_TX)
+-    { MICROPY_HW_CAN3_TX, MICROPY_HW_CAN3_RX },
+-    #endif
+-};
+-
+-// The board must provide exactly one pin pair per controller, and the chip must
+-// have at least that many TWAI controllers.
+-MP_STATIC_ASSERT(MP_ARRAY_SIZE(machine_can_pins) == MICROPY_HW_NUM_CAN);
+ #if MICROPY_HW_NUM_CAN > SOC_TWAI_CONTROLLER_NUM
+ #error "MICROPY_HW_NUM_CAN exceeds the number of TWAI controllers on this chip"
+ #endif
++
++static void machine_can_port_set_pins(machine_can_obj_t *self, mp_obj_t tx, mp_obj_t rx) {
++    int tx_pin = -1;
++    int rx_pin = -1;
++    if (self->pins_set) {
++        tx_pin = self->tx_pin;
++        rx_pin = self->rx_pin;
++    } else {
++        switch (self->can_idx) {
++            case 0:
++                #if defined(MICROPY_HW_CAN1_TX)
++                tx_pin = MICROPY_HW_CAN1_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN1_RX)
++                rx_pin = MICROPY_HW_CAN1_RX;
++                #endif
++                break;
++            case 1:
++                #if defined(MICROPY_HW_CAN2_TX)
++                tx_pin = MICROPY_HW_CAN2_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN2_RX)
++                rx_pin = MICROPY_HW_CAN2_RX;
++                #endif
++                break;
++            case 2:
++                #if defined(MICROPY_HW_CAN3_TX)
++                tx_pin = MICROPY_HW_CAN3_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN3_RX)
++                rx_pin = MICROPY_HW_CAN3_RX;
++                #endif
++                break;
++            default: break;
++        }
++    }
++    if (tx != MP_OBJ_NULL) {
++        tx_pin = mp_hal_get_pin_obj(tx);
++    }
++    if (rx != MP_OBJ_NULL) {
++        rx_pin = mp_hal_get_pin_obj(rx);
++    }
++    if (tx_pin < 0 || rx_pin < 0) {
++        mp_raise_ValueError(MP_ERROR_TEXT("tx and rx are needed"));
++    }
++    if (!GPIO_IS_VALID_OUTPUT_GPIO(tx_pin) || !GPIO_IS_VALID_GPIO(rx_pin)) {
++        mp_raise_ValueError(MP_ERROR_TEXT("invalid CAN pins"));
++    }
++    self->tx_pin = tx_pin;
++    self->rx_pin = rx_pin;
++    self->pins_set = true;
++}
+ 
+ typedef struct {
+     uint32_t id;
+@@ -529,7 +565,7 @@
+ static void machine_can_update_irqs(machine_can_obj_t *self) {
+     // Callbacks are always registered (on_rx_done must run to fill the ring);
+     // the trigger mask in self->mp_irq_trigger gates whether the handler runs.
+-    bool invalid_stack = self->mp_irq_trigger && self->mp_irq_obj->ishard
++    bool invalid_stack = self->mp_irq_obj != NULL && self->mp_irq_obj->ishard
+         && CONFIG_FREERTOS_ISR_STACKSIZE < 2 * CAN_HARD_IRQ_STACK_SIZE;
+     if (invalid_stack) {
+         self->mp_irq_trigger = 0;
+@@ -695,13 +731,12 @@
+         // sentinel, not zero), so initialise the spinlocks explicitly.
+         port->rx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+         port->tx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+-        // Select this controller's pins by index (see machine_can_pins).
+-        port->tx_io = machine_can_pins[self->can_idx].tx;
+-        port->rx_io = machine_can_pins[self->can_idx].rx;
+     } else {
+         // Reconfiguring: tear down the existing node first.
+         can_hw_delete(self);
+     }
++    port->tx_io = self->tx_pin;
++    port->rx_io = self->rx_pin;
+     // Reset queues/counters for the fresh node.
+     port->bus_off = false;
+     port->filter_count = port->stage_count = 0;
+diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
+--- a/docs/library/machine.CAN.rst
++++ b/docs/library/machine.CAN.rst
+@@ -26,10 +26,10 @@
+ 
+ Availability: **STM32, MIMXRT, Alif, ESP32**
+ 
+-On ESP32, CAN requires a TWAI-capable chip, ESP-IDF v5.5 or later, and board
+-configuration enabling ``MICROPY_HW_ENABLE_CAN`` and defining
+-``MICROPY_HW_CAN1_TX`` and ``MICROPY_HW_CAN1_RX``. An external CAN transceiver
+-is required unless one is included on the board.
++On ESP32, CAN requires a TWAI-capable chip and ESP-IDF v5.5 or later.
++Pass ``tx`` and ``rx`` pins when constructing or initialising a controller.
++Boards may define default pins. An external CAN transceiver is required for a
++physical CAN bus unless one is included on the board.
+ 
+ Constructor
+ -----------
+@@ -42,9 +42,9 @@
+    - All other arguments are passed to :func:`CAN.init`. At least one argument (``bitrate``)
+      must be provided.
+ 
+-   Future versions of this class may also accept port-specific keyword arguments
+-   here which configure the hardware. Currently no such keyword arguments are
+-   implemented.
++   On ESP32, the keyword arguments ``tx`` and ``rx`` select pins by number or
++   ``Pin`` object. Both are required unless the board defines defaults. Calling
++   ``init()`` without them keeps the pins previously selected on the object.
+ 
+    Example
+    ^^^^^^^
+diff --git a/tests/target_wiring/esp32.py b/tests/target_wiring/esp32.py
+--- a/tests/target_wiring/esp32.py
++++ b/tests/target_wiring/esp32.py
+@@ -62,4 +62,4 @@
+ 
+ # CAN args assume no connection for single device tests
+ can_args = (1,)
+-can_kwargs = {}
++can_kwargs = {"tx": pin_1a, "rx": pin_1b}
+diff --git a/tests/ports/esp32/machine_can_irq_reconfigure.py b/tests/ports/esp32/machine_can_irq_reconfigure.py
+--- a/tests/ports/esp32/machine_can_irq_reconfigure.py
++++ b/tests/ports/esp32/machine_can_irq_reconfigure.py
+@@ -1,5 +1,6 @@
+ # Task-only driver operations must fail before mutating state in a hard IRQ.
+ # Requires a CAN-enabled board and a transceiver for bus-connected loopback.
++# requires: target-wiring
+ try:
+     from machine import CAN
+ except ImportError:
+@@ -9,9 +10,10 @@
+ import errno
+ import micropython
+ import time
++from target_wiring import can_args, can_kwargs
+ 
+ micropython.alloc_emergency_exception_buf(512)
+-can = CAN(1, 500_000, mode=CAN.MODE_LOOPBACK)
++can = CAN(*can_args, bitrate=500_000, mode=CAN.MODE_LOOPBACK, **can_kwargs)
+ can.set_filters([(0x123, 0x7FF, 0)])
+ filters = [(0x124, 0x7FF, 0)]
+ frame = [None, memoryview(bytearray(8)), None, None]
