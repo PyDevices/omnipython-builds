@@ -27,19 +27,31 @@ in omnipython-desktop gives the same API over FreeType.
 
 [`examples/ttfio_display.py`](examples/ttfio_display.py) sets a row of icons on a baseline like text and shows them on a display through pygraphics.
 
-## Stock MicroPython
+## A native .mpy for stock MicroPython
 
-A native `ttfio.mpy` can be built for stock MicroPython v1.29.0 with the
-[shared native module kit](../../natmod/README.md). For example, with the
-matching MicroPython checkout and toolchain on your path:
+[`natmod/`](natmod) builds `ttfio.mpy` against the matching MicroPython
+release. The release workflow uses v1.29.0.
 
 ```sh
 make -C modules/ttfio/natmod MPY_DIR=/path/to/micropython ARCH=x64
 ```
 
-The kit builds for x64, Xtensa Windowed, RV32IMC, ARMv6-M and ARMv7E-M
-with single-precision floating point. Copy the file for your board to
-`/lib/ttfio.mpy` and provide a TrueType font separately.
+Install pyelftools and the compiler for your target, and put that compiler
+on your `PATH`.
+
+| `ARCH` | Target | Compiler | Size |
+|---|---|---|---|
+| `x64` | MicroPython unix on x86-64 | `gcc` | 18,624 bytes |
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | `xtensa-esp-elf-gcc` | 18,113 bytes |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | `riscv64-unknown-elf-gcc` with picolibc | 29,509 bytes |
+| `armv6m` | RP2040 | `arm-none-eabi-gcc` | 25,832 bytes |
+| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | `arm-none-eabi-gcc` | 16,101 bytes |
+
+Copy the file to `/lib/ttfio.mpy` and provide a TrueType font separately.
+A `ttfio` package folder or `ttfio.py` in the same directory takes
+precedence over the native file.
+
+When you publish a `ttfio-vX.Y.Z` release, untick **Set as latest**.
 
 ## API
 

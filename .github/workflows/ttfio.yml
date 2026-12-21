@@ -3,7 +3,8 @@
 # frozen on top of it, from omnipython-lib at its pinned commit. The second job
 # runs the same ttfio and icons checks on CircuitPython's unix port, and the
 # third builds both into CircuitPython for an ESP32-S3 board, whose port turns
-# warnings the unix port allows into errors.
+# warnings the unix port allows into errors. The native jobs build .mpy files
+# for stock MicroPython and run the API and FreeType checks on stock unix.
 name: ttfio
 
 on:
@@ -43,6 +44,8 @@ on:
         description: Exact ttfio-vX.Y.Z tag whose release gets the native files (empty builds only)
         required: false
         type: string
+  # A release tagged ttfio-vX.Y.Z gets the native files attached.
+  # Firmware releases skip the ttfio jobs.
   release:
     types: [published]
 
