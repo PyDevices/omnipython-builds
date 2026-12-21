@@ -14,6 +14,7 @@
 //
 // SPDX-License-Identifier: MIT
 
+#include <math.h>
 #include <string.h>
 
 #include "py/builtin.h"
@@ -41,6 +42,8 @@ typedef struct {
     svgio_prepared_t *prepared;     // its outlines at scale, from the first decode
     float scale;
     int width, height;      // the size open() chose, in pixels
+    svgio_clip_t clip;      // the turned viewport, which open(angle=) sets
+    bool clipped;
     svgio_arena_t mem;      // what it holds, and its working memory if it was given some
 } svgio_decoder_obj_t;
 
@@ -153,19 +156,29 @@ static void svgio_decoder_drop(svgio_decoder_obj_t *self, svgio_image_t *image) 
     svgio_mem_use(NULL);
 }
 
-// open(source, *, width=None, height=None, scale=None) -> (width, height)
+// open(source, *, width=None, height=None, scale=None, angle=None) -> (width, height)
 static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    enum { ARG_self, ARG_source, ARG_width, ARG_height, ARG_scale };
+    enum { ARG_self, ARG_source, ARG_width, ARG_height, ARG_scale, ARG_angle };
     static const mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_source, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_width, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
         { MP_QSTR_height, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
         { MP_QSTR_scale, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
+        { MP_QSTR_angle, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all(n_args, pos, kw, MP_ARRAY_SIZE(allowed), allowed, a);
     svgio_decoder_obj_t *self = MP_OBJ_TO_PTR(a[ARG_self].u_obj);
+    // Counter-clockwise degrees; checked before anything is released.
+    float angle = 0;
+    if (a[ARG_angle].u_obj != mp_const_none) {
+        angle = (float)mp_obj_get_float(a[ARG_angle].u_obj);
+        if (!isfinite(angle)) {
+            mp_raise_ValueError(MP_ERROR_TEXT("svgio: angle must be a finite number of degrees"));
+        }
+        angle = fmodf(angle, 360.0f);
+    }
     const bool by_w = a[ARG_width].u_obj != mp_const_none;
     const bool by_h = a[ARG_height].u_obj != mp_const_none;
     const bool by_s = a[ARG_scale].u_obj != mp_const_none;
@@ -181,6 +194,7 @@ static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t 
     svgio_arena_reset(&self->mem);
     svgio_mem_use(NULL);
     self->width = self->height = 0;
+    self->clipped = false;
 
     mp_obj_t source = a[ARG_source].u_obj;
     mp_buffer_info_t b;
@@ -247,6 +261,36 @@ static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t 
         self->image = NULL;
         self->width = self->height = 0;
         mp_raise_ValueError(MP_ERROR_TEXT("svgio: the size must come to 1..32767 pixels a side"));
+    }
+    if (angle != 0) {
+        // Turned about the middle of the picture, in a box that holds it
+        // whole. A quarter turn is exact: its sine and cosine are 0 and 1.
+        float c = cosf(angle * 0.017453292519943295f), s = sinf(angle * 0.017453292519943295f);
+        if (fmodf(angle, 90.0f) == 0) {
+            c = roundf(c);
+            s = roundf(s);
+        }
+        const float bw = self->width * fabsf(c) + self->height * fabsf(s);
+        const float bh = self->width * fabsf(s) + self->height * fabsf(c);
+        if (bw > SVGIO_MAX_SIDE || bh > SVGIO_MAX_SIDE) {
+            svgio_decoder_drop(self, self->image);
+            self->image = NULL;
+            self->width = self->height = 0;
+            mp_raise_ValueError(MP_ERROR_TEXT("svgio: the size must come to 1..32767 pixels a side"));
+        }
+        // Rounded up, less what float error adds, so no corner is cut off.
+        const int W = (int)ceilf(bw - 0.001f), H = (int)ceilf(bh - 0.001f);
+        // Counter-clockwise on the screen is clockwise with y pointing down:
+        // x' = x cos + y sin, y' = -x sin + y cos.
+        const float cx = sw / 2, cy = sh / 2;
+        const float tx = W / (2 * scale), ty = H / (2 * scale);
+        const float m[6] = { c, -s, s, c, tx - (c * cx + s * cy), ty - (-s * cx + c * cy) };
+        svgio_transform(self->image, m);
+        // The picture's own viewport, turned: nothing outside it is drawn.
+        self->clip = (svgio_clip_t){ W / 2.0f, H / 2.0f, fw / 2, fh / 2, c, s };
+        self->clipped = true;
+        self->width = W < 1 ? 1 : W;
+        self->height = H < 1 ? 1 : H;
     }
     mp_obj_t wh[2] = { MP_OBJ_NEW_SMALL_INT(self->width), MP_OBJ_NEW_SMALL_INT(self->height) };
     return mp_obj_new_tuple(2, wh);
@@ -386,7 +430,8 @@ static mp_obj_t svgio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     }
     if (why == NULL) {
         why = svgio_render(self->image, prepare ? self->prepared : NULL, self->scale, w, h, y0, y1,
-            swaps, nswaps, strip, rows, svgio_put_rows, &t);
+            swaps, nswaps, strip, rows, svgio_put_rows, &t,
+            self->clipped ? &self->clip : NULL);
     }
     svgio_mem_free(strip);
     svgio_mem_use(NULL);

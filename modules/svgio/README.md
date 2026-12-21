@@ -51,13 +51,31 @@ says when to give it and how much.
 `memory` and `memory_peak` are properties: the bytes it was given (0 without),
 and the most it held at once since the last `open()`.
 
-### `open(source, *, width=None, height=None, scale=None) -> (width, height)`
+### `open(source, *, width=None, height=None, scale=None, angle=None) -> (width, height)`
 
 `source` is bytes-like, a path or a binary stream: SVG text, or a drawing in
 [the compact form](#the-compact-form). Without a size, you get
 the SVG's own, from its `width` and `height` or its `viewBox`. Give one of
 `width`, `height` or `scale` and the other side follows the aspect ratio.
 `width` and `height` are properties too, after a successful `open()`.
+
+`angle` turns the drawing, in degrees, counter-clockwise: 90 puts the right
+edge at the top, as `pygame.transform.rotate` and Pygame Zero's `Actor.angle`
+do, and a negative angle turns it clockwise. Any number works, and 450 is 90.
+The turn is drawn from the outlines, so a 30° gear is as sharp as an upright
+one, where turning its finished pixels would blur it.
+
+`width`, `height` and `scale` pick the size the drawing has *before* the turn,
+so a sprite is `width=48` however it is turned. `open()` returns the box that
+holds the turned drawing, which is larger when the angle isn't a multiple of
+90: a `w` by `h` drawing turned `a` degrees comes in a box of
+`ceil(w|cos a| + h|sin a|)` by `ceil(w|sin a| + h|cos a|)`, and a quarter turn
+swaps the two sides exactly. The drawing is turned about its middle, which is
+the middle of the box, so the pixels you `decode()` can be centred where the
+sprite is. A box over 32767 pixels a side raises `ValueError`, as an
+unturned one does. `angle` can't be `nan` or infinite.
+
+`angle` works on MicroPython, CircuitPython, desktop and browser.
 
 The SVG stays parsed, so you can `decode()` it as often as you like.
 
@@ -314,4 +332,15 @@ PC with PNGs that resvg drew, which
 ```bash
 builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio.py --out /tmp/svg
 python modules/svgio/tests/check_svgio_references.py /tmp/svg --sheet sheet.png
+```
+
+[`tests/test_svgio_angle.py`](tests/test_svgio_angle.py) checks `angle=`: the box's size, the direction of
+the turn, that a quarter turn is the pixels moved, bands, and the errors.
+[`tests/check_svgio_angle.py`](tests/check_svgio_angle.py) compares its renders with resvg drawing the same turn
+as vectors.
+
+```bash
+mkdir -p /tmp/svgangle
+builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio_angle.py --out /tmp/svgangle
+python modules/svgio/tests/check_svgio_angle.py /tmp/svgangle --sheet sheet.png
 ```
