@@ -386,6 +386,14 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      }
  }
  
+@@ -818,6 +957,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+         }
+         if (err != ESP_OK) {
+             can_hw_delete(self);
++            can_usb_pads_restore(port);
+             self->port = NULL;
+             can_check_esp_err(err);
+         }
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
 --- a/ports/esp32/mpconfigport.h
 +++ b/ports/esp32/mpconfigport.h
