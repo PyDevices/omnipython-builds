@@ -1,0 +1,17 @@
+{
+  "description": "Animated GIF playing and writing for RGB565 framebuffers, as a native module for stock MicroPython",
+  "stands_in_for": "gifio",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin",
+      "rv32imc",
+      "armv6m",
+      "armv7emsp"
+    ],
+    "asset": "gifio-{arch}.mpy",
+    "module": "gifio.mpy"
+  }
+}

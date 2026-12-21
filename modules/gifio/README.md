@@ -176,6 +176,38 @@ after `deinit()` raises `ValueError`.
   straight to the file where CircuitPython buffers a whole frame.
 - `GifWriter` takes a path as well as an open file.
 
+## A native .mpy for stock MicroPython
+
+[`natmod/`](natmod) builds `gifio.mpy` from this module's C, with both
+classes in it. Build it against the MicroPython release the board runs, since
+a native file's format is tied to it:
+
+```bash
+make -C modules/gifio/natmod MPY_DIR=/path/to/micropython ARCH=xtensawin
+```
+
+| `ARCH` | Chips | Size |
+|---|---|---|
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 9.9 KB |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 11.5 KB |
+| `armv6m` | RP2040 | 10.7 KB |
+| `armv7emsp` | RP2350, STM32 | 9.7 KB |
+| `x64` | the unix port on a PC | 13.1 KB |
+
+It needs that architecture's GCC on `PATH`, and pyelftools: Espressif's
+`xtensa-esp-elf` for `xtensawin`, and `riscv64-unknown-elf-gcc` with picolibc
+for `rv32imc`. CI builds all five. The file holds no floating point of its
+own, so it runs on a chip with or without an FPU.
+
+A `GifWriter` from the native file is not finished for you when it is
+garbage-collected, because a native module can't ask MicroPython for that.
+Use `with`, or call `deinit()`, or the file is left without its last byte.
+
+On MicroPython a package folder, or a `.py`, wins over a `.mpy` of the same
+name in the same folder, so remove any other `gifio` from that folder.
+
+When you publish a `gifio-vX.Y.Z` release, untick **Set as latest**.
+
 ## Tests
 
 [`tests/test_gifio.py`](tests/test_gifio.py) runs on any MicroPython with

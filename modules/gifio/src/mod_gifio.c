@@ -35,6 +35,49 @@
 #define GIFIO_ARG_TABLE static const
 #endif
 
+// Seconds as a float from milliseconds, and add_frame()'s delay as hundredths
+// of a second. A native .mpy does both through the interpreter's own
+// arithmetic, so the file holds no floating point: one file then runs on a
+// chip with a floating-point unit and on one without, such as the ESP32-S2,
+// whichever way the firmware passes floats.
+#if MICROPY_ENABLE_DYNRUNTIME
+static mp_obj_t gifio_seconds(int32_t ms) {
+    return mp_binary_op(MP_BINARY_OP_TRUE_DIVIDE, mp_obj_new_int(ms), MP_OBJ_NEW_SMALL_INT(1000));
+}
+
+static int gifio_delay_cs(mp_obj_t delay_in) {
+    mp_obj_t delay = mp_call_function_1(mp_load_global(MP_QSTR_float), delay_in);
+    // Written so that a delay that is not a number is refused too.
+    if (mp_binary_op(MP_BINARY_OP_MORE_EQUAL, delay, MP_OBJ_NEW_SMALL_INT(0)) != mp_const_true) {
+        return -1;
+    }
+    if (mp_binary_op(MP_BINARY_OP_MORE, delay, MP_OBJ_NEW_SMALL_INT(655)) == mp_const_true) {
+        return 65536;
+    }
+    // int((delay * 200 + 1) / 2) is int(delay * 100 + 0.5), bit for bit.
+    mp_obj_t x = mp_binary_op(MP_BINARY_OP_MULTIPLY, delay, MP_OBJ_NEW_SMALL_INT(200));
+    x = mp_binary_op(MP_BINARY_OP_ADD, x, MP_OBJ_NEW_SMALL_INT(1));
+    x = mp_binary_op(MP_BINARY_OP_TRUE_DIVIDE, x, MP_OBJ_NEW_SMALL_INT(2));
+    return mp_obj_get_int(mp_call_function_1(mp_load_global(MP_QSTR_int), x));
+}
+#else
+static mp_obj_t gifio_seconds(int32_t ms) {
+    return mp_obj_new_float((mp_float_t)ms / 1000);
+}
+
+static int gifio_delay_cs(mp_obj_t delay_in) {
+    mp_float_t delay = mp_obj_get_float(delay_in);
+    // Written so that a delay that is not a number is refused too.
+    if (!(delay >= 0)) {
+        return -1;
+    }
+    if (delay > 655) {
+        return 65536;
+    }
+    return (int)(delay * 100 + MICROPY_FLOAT_CONST(0.5));
+}
+#endif
+
 static MP_NORETURN void gifio_raise_deinited(void) {
     mp_raise_ValueError(MP_ERROR_TEXT("Object has been deinitialized and can no longer be used. Create a new object."));
 }
@@ -146,7 +189,9 @@ static void gifio_ondiskgif_setup(gifio_ondiskgif_obj_t *self) {
     if (info->restores_previous) {
         self->saved = m_new(uint16_t, pixels);
     }
-    uint16_t *canvas = m_new0(uint16_t, pixels);
+    // m_new and memset: a native .mpy has no m_new0.
+    uint16_t *canvas = m_new(uint16_t, pixels);
+    memset(canvas, 0, pixels * 2);
     self->bitmap = mp_obj_new_bytearray_by_ref(pixels * 2, canvas);
     gifio_reader_attach(self->reader, canvas, self->saved, self->line);
 }
@@ -167,7 +212,7 @@ static mp_obj_t gifio_ondiskgif_make_new(const mp_obj_type_t *type, size_t n_arg
         // Not a GIF, or no memory for it: give back what was taken, the
         // file included.
         gifio_ondiskgif_release(self);
-        nlr_jump(nlr.ret_val);
+        nlr_raise(MP_OBJ_FROM_PTR(nlr.ret_val));
     }
     return MP_OBJ_FROM_PTR(self);
 }
@@ -196,7 +241,7 @@ static mp_obj_t gifio_ondiskgif_next_frame(mp_obj_t self_in) {
     if (why != NULL) {
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("gifio: %s"), why);
     }
-    return mp_obj_new_float((mp_float_t)delay_ms / 1000);
+    return gifio_seconds(delay_ms);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(gifio_ondiskgif_next_frame_obj, gifio_ondiskgif_next_frame);
 
@@ -236,11 +281,11 @@ static void gifio_ondiskgif_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     } else if (attr == MP_QSTR_frame_count) {
         dest[0] = mp_obj_new_int(info->frame_count);
     } else if (attr == MP_QSTR_duration) {
-        dest[0] = mp_obj_new_float((mp_float_t)info->duration_ms / 1000);
+        dest[0] = gifio_seconds(info->duration_ms);
     } else if (attr == MP_QSTR_min_delay) {
-        dest[0] = mp_obj_new_float((mp_float_t)info->min_delay_ms / 1000);
+        dest[0] = gifio_seconds(info->min_delay_ms);
     } else {
-        dest[0] = mp_obj_new_float((mp_float_t)info->max_delay_ms / 1000);
+        dest[0] = gifio_seconds(info->max_delay_ms);
     }
 }
 
@@ -337,18 +382,16 @@ static mp_obj_t gifio_gifwriter_add_frame(size_t n_args, const mp_obj_t *pos, mp
     if (self->file == MP_OBJ_NULL) {
         gifio_raise_deinited();
     }
-    mp_float_t delay = MICROPY_FLOAT_CONST(0.1);
+    int delay_cs = 10;
     if (a[ARG_delay].u_obj != MP_OBJ_NULL) {
-        delay = mp_obj_get_float(a[ARG_delay].u_obj);
+        delay_cs = gifio_delay_cs(a[ARG_delay].u_obj);
     }
-    // Written so that a delay that is not a number is refused too.
-    if (!(delay >= 0)) {
+    if (delay_cs < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("delay must be non-negative"));
     }
-    if (delay > 655) {
+    if (delay_cs > 65535) {
         mp_raise_ValueError(MP_ERROR_TEXT("delay must be <= 655"));
     }
-    int delay_cs = (int)(delay * 100 + MICROPY_FLOAT_CONST(0.5));
     mp_buffer_info_t b;
     mp_get_buffer_raise(a[ARG_bitmap].u_obj, &b, MP_BUFFER_READ);
     size_t total = (size_t)self->width * self->height;
