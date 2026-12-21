@@ -301,6 +301,10 @@ static mp_obj_t gifio_gifwriter_make_new(const mp_obj_type_t *type, size_t n_arg
     if (width < 1 || width > 65535 || height < 1 || height > 65535) {
         mp_raise_ValueError(MP_ERROR_TEXT("width and height must be 1..65535"));
     }
+    if (gifio_canvas_too_large(width, height)) {
+        // Past this, width * height * 2 no longer fits a 32-bit count of bytes.
+        mp_raise_ValueError(MP_ERROR_TEXT("gifio: the canvas is too large"));
+    }
     if (!gifio_colorspace_ok(a[ARG_colorspace].u_int)) {
         mp_raise_TypeError(MP_ERROR_TEXT("unsupported colorspace for GifWriter"));
     }

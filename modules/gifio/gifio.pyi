@@ -62,7 +62,7 @@ class OnDiskGif:
     """How many frames the file has."""
     duration: float
     """Seconds one pass through every frame takes: the sum of the delays
-    `next_frame` returns."""
+    `next_frame` returns. It stops at 2,147,483.647."""
     min_delay: float
     """The shortest delay of any frame, in seconds."""
     max_delay: float
@@ -79,7 +79,8 @@ class OnDiskGif:
         Raises:
             OSError: The file can't be opened or read.
             TypeError: The file is open in text mode.
-            ValueError: The file is not a GIF, is cut short or is corrupt.
+            ValueError: The file is not a GIF, is cut short or is corrupt, or
+                its canvas has more than 1,073,741,823 pixels.
             MemoryError: There is no room for the bitmap.
         """
     def next_frame(self) -> float:
@@ -146,7 +147,8 @@ class GifWriter:
         Raises:
             OSError: The file can't be created or written.
             TypeError: `colorspace` is not one of the five.
-            ValueError: `width` or `height` is out of range.
+            ValueError: `width` or `height` is not 1 to 65535, or `width *
+                height` is more than 1,073,741,823 pixels.
         """
     def add_frame(self, bitmap: bytes | bytearray | memoryview, delay: float = 0.1) -> None:
         """Write one frame.

@@ -5,7 +5,8 @@
 //       fuzz_decoder.c ../src/gifio_core.c ../third_party/animatedgif/gif.c -o fuzz_decoder
 //   ./fuzz_decoder corpus/*.gif
 //
-// Each file is played whole, then cut short at up to 1000 lengths, then
+// First come 57,585 canvases too large for a 32-bit count of bytes. Then
+// each file is played whole, then cut short at up to 1000 lengths, then
 // 2000 times with one to three bytes changed. A damaged file may play or be
 // refused; what it may not do is read or write outside the file, the canvas
 // or the line buffer, each of which is allocated at its exact size so the
@@ -59,6 +60,9 @@ static int32_t file_seek(GIFFILE *f, int32_t position) {
 
 static long played, refused;
 
+// What the board is taken to have free for one bitmap.
+#define HEAP_BYTES 8000000u
+
 static void play(const uint8_t *data, int32_t size) {
     uint8_t *file = malloc(size ? size : 1);
     memcpy(file, data, size);
@@ -66,12 +70,15 @@ static void play(const uint8_t *data, int32_t size) {
     gifio_reader_t *r = malloc(sizeof(*r));
     gifio_reader_init(r, file_read, file_seek, &m, size);
     const char *why = gifio_reader_scan(r);
-    // A changed byte can ask for a canvas of gigabytes, which MicroPython
-    // answers with MemoryError; here it is skipped.
-    if (why == NULL && (long)r->info.width * r->info.height <= 4000000) {
-        size_t pixels = (size_t)r->info.width * r->info.height;
-        uint16_t *canvas = calloc(pixels, 2);
-        uint16_t *saved = r->info.restores_previous ? malloc(pixels * 2) : NULL;
+    // The canvas is sized the way a 32-bit MicroPython sizes it: its bytes
+    // counted in 32 bits, which wrap for a canvas the scan should have
+    // refused, so a canvas let through too large is allocated too small here
+    // and the sanitizer sees the first write past it. One of more than
+    // HEAP_BYTES is MemoryError there and is skipped here.
+    uint32_t bytes = why == NULL ? (uint32_t)r->info.width * (uint32_t)r->info.height * 2u : 0;
+    if (why == NULL && bytes <= HEAP_BYTES) {
+        uint16_t *canvas = calloc(bytes ? bytes : 1, 1);
+        uint16_t *saved = r->info.restores_previous ? malloc(bytes ? bytes : 1) : NULL;
         uint8_t *line = malloc(r->info.width);
         gifio_reader_attach(r, canvas, saved, line);
         int frames = r->info.frame_count > 40 ? 40 : r->info.frame_count;
@@ -99,7 +106,30 @@ static unsigned next_random(void) {
     return seed >> 8;
 }
 
+// One 1x1 frame at (0, 1) on a canvas of the size given.
+static void play_canvas(unsigned width, unsigned height) {
+    uint8_t file[] = {
+        'G', 'I', 'F', '8', '9', 'a', width & 255, width >> 8, height & 255, height >> 8, 0x80, 0, 0,
+        0, 0, 0, 255, 255, 255,
+        ',', 0, 0, 1, 0, 1, 0, 1, 0, 0,
+        2, 2, 0x4c, 0x01, 0, ';',
+    };
+    play(file, sizeof(file));
+}
+
 int main(int argc, char **argv) {
+    // Canvases whose bitmap's size wraps in 32 bits, each to a small number:
+    // every width whose square does, and the largest canvas there is.
+    play_canvas(2, 2);
+    if (played != 1) {
+        fprintf(stderr, "the canvas file does not play at 2x2\n");
+        return 2;
+    }
+    for (unsigned side = 46341; side <= 65535; side++) {
+        play_canvas(side, side);
+        play_canvas(side, 65535);
+        play_canvas(32768, side);
+    }
     for (int a = 1; a < argc; a++) {
         FILE *f = fopen(argv[a], "rb");
         if (f == NULL) {

@@ -16,6 +16,10 @@ Bars fixed before the first run:
 - a file cut short anywhere but after a whole frame raises ValueError, and a
   file with any one byte changed raises ValueError or plays: none crashes;
 - bad arguments raise, and a deinited object raises ValueError;
+- a canvas of more than 1,073,741,823 pixels raises ValueError before any
+  memory is taken, from both classes: its bitmap's size would not fit a
+  32-bit count of bytes;
+- duration stops at 2,147,483.647 s for a file whose delays add up to more;
 - an OnDiskGif takes under 26 KB plus its bitmap;
 - a file with transparent frames and each way of removing a frame, held in
   this test as bytes, plays to the pixels worked out by hand beside it.
@@ -141,6 +145,13 @@ TRANSPARENT_PLAYS = (
 )
 
 
+def big_canvas(width, height):
+    """A 36-byte GIF with one 1x1 frame at (0, 1) on a canvas of that size."""
+    return (b"GIF89a" + width.to_bytes(2, "little") + height.to_bytes(2, "little") + b"\x80\x00\x00"
+            + b"\x00\x00\x00\xff\xff\xff" + b",\x00\x00\x01\x00\x01\x00\x01\x00\x00"
+            + b"\x02\x02\x4c\x01\x00" + b";")
+
+
 def small_gif():
     """A two-frame 8x8 GIF, as bytes."""
     f = io.BytesIO()
@@ -259,6 +270,11 @@ def main():
     expect_raises(IndexError, lambda: writer.add_frame(bytes(127)), "smaller")
     expect_raises(ValueError, lambda: writer.add_frame(bytes(128), -1), "delay")
     expect_raises(ValueError, lambda: writer.add_frame(bytes(128), 656), "delay")
+    # 32768 x 32768 is one pixel too many, and 46341 x 46341 is the smallest
+    # square whose bitmap's size wraps to a small number in 32 bits.
+    for w, h in ((32768, 32768), (46341, 46341), (65535, 65535), (65535, 16385)):
+        expect_raises(ValueError, lambda: gifio.GifWriter(io.BytesIO(), w, h, gifio.RGB565), "too large")
+        expect_raises(ValueError, lambda: gifio.GifWriter(io.BytesIO(), h, w, gifio.GS8), "too large")
     expect_raises(TypeError, lambda: gifio.OnDiskGif())
     expect_raises(OSError, lambda: gifio.OnDiskGif(5))      # not a path, not a stream
     print("each raises, naming the problem")
@@ -276,6 +292,28 @@ def main():
     code = bytearray(good)
     code[at + 10] = 12          # the LZW code size
     expect_raises(ValueError, lambda: play(bytes(code)), "code size")
+    for w, h in ((32768, 32768), (46341, 46341), (65535, 65535), (16385, 65535)):
+        expect_raises(ValueError, lambda: gifio.OnDiskGif(io.BytesIO(big_canvas(w, h))), "too large")
+    # The largest canvas allowed is refused only for want of memory, if at all.
+    try:
+        gifio.OnDiskGif(io.BytesIO(big_canvas(32767, 32768))).deinit()
+    except MemoryError:
+        pass
+    # 3,300 frames of 655.35 s add up to more milliseconds than 31 bits hold.
+    long_path = SCRATCH + "/gifio_long.gif"
+    with open(long_path, "wb") as f:
+        f.write(big_canvas(1, 2)[:19])
+        one = b"!\xf9\x04\x00\xff\xff\x00\x00" + big_canvas(1, 2)[19:-1]
+        for _ in range(33):
+            f.write(one * 100)
+        f.write(b";")
+    with gifio.OnDiskGif(long_path) as gif:
+        assert gif.frame_count == 3300
+        assert abs(gif.duration - 2147483.647) < 1, gif.duration
+        assert abs(gif.max_delay - 655.35) < 0.01 and abs(gif.min_delay - 655.35) < 0.01
+        assert abs(gif.next_frame() - 655.35) < 0.01
+    os.remove(long_path)
+    print("a canvas too large is refused; 3,300 long frames: duration stops at 2,147,483.647 s")
     played = refused = 0
     for cut in range(len(good)):
         try:

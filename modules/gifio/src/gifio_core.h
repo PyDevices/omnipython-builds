@@ -24,12 +24,23 @@ enum {
     GIFIO_CS_BGR565_SWAPPED = 25,   // BGR565 with its two bytes exchanged
 };
 
+// The most pixels a canvas may have, for OnDiskGif and GifWriter alike. Two
+// bytes each then come to under 2 GiB, so a count of bytes fits a 32-bit
+// size_t and every row * width + x in the engine fits an int32_t.
+#define GIFIO_MAX_PIXELS 0x3fffffffu
+
+// True when a width x height canvas, each 1..65535, is over that limit. The
+// product of two such numbers always fits 32 bits.
+static inline bool gifio_canvas_too_large(int32_t width, int32_t height) {
+    return (uint32_t)width * (uint32_t)height > GIFIO_MAX_PIXELS;
+}
+
 // --- reading -------------------------------------------------------------------
 
 typedef struct {
     int32_t width, height;      // the canvas
     int32_t frame_count;
-    int32_t duration_ms;        // every frame's delay, added up
+    int32_t duration_ms;        // every frame's delay, added up; stops at INT32_MAX
     int32_t min_delay_ms, max_delay_ms;
     bool restores_previous;     // some frame's disposal is "restore to previous"
 } gifio_info_t;

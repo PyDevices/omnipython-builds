@@ -1,6 +1,7 @@
 // gifio in the browser build: GifWriter writes a GIF to the in-memory
 // filesystem and OnDiskGif plays it back, and a file with transparent frames
-// plays to the pixels worked out by hand.
+// plays to the pixels worked out by hand, and a canvas too large for a 32-bit
+// count of bytes is refused.
 //
 //   node variants/webassembly/tests/gifio_roundtrip.mjs builds/webassembly/omnipython
 import path from "node:path";
@@ -68,5 +69,23 @@ with gifio.OnDiskGif(io.BytesIO(TRANSPARENT_GIF)) as gif:
                             for i in range(y * 8, y * 8 + 8, 2)) for y in range(4))
         assert got == rows, "play %d: %s, not %s" % (n, got, rows)
 print("transparent frames and each way of removing a frame: as worked out by hand")
+# This build counts bytes in 32 bits. A 46341 x 46341 canvas needs 4,294,976,562
+# for its bitmap, which wraps to 9,266: it must be refused, not opened small.
+def big_canvas(width, height):
+    return (b"GIF89a" + width.to_bytes(2, "little") + height.to_bytes(2, "little") + b"\\x80\\x00\\x00"
+            + b"\\x00\\x00\\x00\\xff\\xff\\xff" + b",\\x00\\x00\\x01\\x00\\x01\\x00\\x01\\x00\\x00"
+            + b"\\x02\\x02\\x4c\\x01\\x00" + b";")
+
+for w, h in ((46341, 46341), (65535, 65535), (32768, 32768), (65535, 32769)):
+    for make in (lambda: gifio.OnDiskGif(io.BytesIO(big_canvas(w, h))),
+                 lambda: gifio.GifWriter(io.BytesIO(), w, h, gifio.RGB565)):
+        try:
+            made = make()
+        except ValueError as e:
+            assert "too large" in str(e), e
+        else:
+            size = len(made.bitmap) if hasattr(made, "bitmap") else None
+            raise AssertionError("a %d x %d canvas was accepted; bitmap of %s bytes" % (w, h, size))
+print("canvases whose size doesn't fit 32 bits: refused by both classes")
 print("gifio: ok")
 `);

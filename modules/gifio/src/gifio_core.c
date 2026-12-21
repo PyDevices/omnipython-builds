@@ -64,6 +64,9 @@ const char *gifio_reader_scan(gifio_reader_t *r) {
     if (info->width == 0 || info->height == 0) {
         return "the canvas has no size";
     }
+    if (gifio_canvas_too_large(info->width, info->height)) {
+        return "the canvas is too large";
+    }
     if ((b[10] & 0x80) && !gifio_read(r, b, 3 << ((b[10] & 7) + 1))) {
         return gifio_truncated;
     }
@@ -130,7 +133,7 @@ const char *gifio_reader_scan(gifio_reader_t *r) {
             if (ms > info->max_delay_ms) {
                 info->max_delay_ms = ms;
             }
-            info->duration_ms += ms;
+            info->duration_ms = ms > INT32_MAX - info->duration_ms ? INT32_MAX : info->duration_ms + ms;
             info->frame_count++;
             if (disposal >= 3) {
                 info->restores_previous = true;

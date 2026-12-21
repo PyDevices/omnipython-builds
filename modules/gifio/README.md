@@ -69,7 +69,9 @@ Exactly, for comparing against another decoder or writing a stand-in:
   0.01 is returned as 0.01.
 - **`duration`, `min_delay` and `max_delay`** count those same numbers: a
   delay of 0 counts as 0.1, and a frame with no extension as 0.0, so
-  `min_delay` is 0.0 for a file that has one.
+  `min_delay` is 0.0 for a file that has one. `duration` stops at
+  2,147,483.647 seconds, which takes more than 3,276 frames of the longest
+  delay to reach.
 - **A frame that asks to be left in place**, or asks for nothing, stays, and
   the next frame is drawn over it.
 - **A frame that asks to be removed to the background** has its rectangle
@@ -126,7 +128,9 @@ A file that can't be opened, read or written raises `OSError`. A file that
 isn't a GIF, is cut short or is corrupt raises `ValueError` saying which, from
 `OnDiskGif()` when the structure is wrong and from `next_frame()` when a
 frame's pixel data is; the next `next_frame()` then starts from the first
-frame. A text-mode file or an unknown `colorspace` raises `TypeError`, a
+frame. A canvas of more than 1,073,741,823 pixels raises `ValueError` from
+`OnDiskGif()` and from `GifWriter()`, before anything is allocated. A
+text-mode file or an unknown `colorspace` raises `TypeError`, a
 `bitmap` too small for `add_frame()` raises `IndexError`, and anything used
 after `deinit()` raises `ValueError`.
 
@@ -137,6 +141,9 @@ after `deinit()` raises `ValueError`.
   be restored to what was there before holds a second copy of the bitmap.
   A 320x240 GIF is 178 KB, or 331 KB with that kind of frame.
 - A `GifWriter` holds 1.2 KB, whatever the frame size.
+- Width and height are each 1 to 65535, and width times height is at most
+  1,073,741,823 pixels, so that a bitmap's size in bytes fits 32 bits. The
+  limit is the same on a 64-bit build.
 - Colours are RGB565, made by dropping each channel's low bits. Transparent
   pixels that no frame ever covers are 0, black.
 - The loop count in the file is not read: `next_frame()` always wraps.
