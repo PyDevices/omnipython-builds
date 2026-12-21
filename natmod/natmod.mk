@@ -49,3 +49,16 @@ include $(NATMOD_DIR)/libm.mk
 endif
 MPY_LD_FLAGS += -l $(NATMOD_LIBM_ARCHIVE) -l $(shell $(CC) $(CFLAGS_ARCH) -print-libgcc-file-name)
 endif
+
+# Release evidence is made only from a clean build using the same flags as the
+# binding. This also prevents a changed command-line configuration from leaving
+# an older object or .mpy in the release.
+.PHONY: natmod-evidence
+natmod-evidence:
+	@test -n "$(NATMOD_ASSET)" && test -n "$(NATMOD_BINDING_OBJ)" || { echo 'Set NATMOD_ASSET and NATMOD_BINDING_OBJ' >&2; exit 1; }
+	$(Q)rm -f "$(NATMOD_ASSET)" "$(NATMOD_ASSET).json"
+	+$(Q)$(MAKE) clean
+	+$(Q)$(MAKE) all
+	$(Q)$(CC) $(CFLAGS) -include $(patsubst %.o,%.c,$(NATMOD_BINDING_OBJ)) -fsyntax-only -x c $(NATMOD_DIR)/object_repr.h
+	$(Q)$(CC) $(CFLAGS) -include $(patsubst %.o,%.c,$(NATMOD_BINDING_OBJ)) -E -P -x c $(NATMOD_DIR)/object_repr.h -o $(BUILD)/object_repr.i
+	$(Q)$(PYTHON) $(NATMOD_DIR)/evidence.py $(MOD).mpy "$(NATMOD_ASSET)" < $(BUILD)/object_repr.i

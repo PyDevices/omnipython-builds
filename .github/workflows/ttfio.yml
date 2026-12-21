@@ -13,6 +13,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_gen_init.py'
+      - 'tests/test_natmod_evidence.py'
       - 'modules/ttfio/**'
       - '!modules/ttfio/*.md'
       - 'modules/icons/**'
@@ -26,6 +27,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_gen_init.py'
+      - 'tests/test_natmod_evidence.py'
       - 'modules/ttfio/**'
       - '!modules/ttfio/*.md'
       - 'modules/icons/**'
@@ -215,13 +217,11 @@ jobs:
 
       - name: Check generated binding tables
         if: matrix.arch == 'x64'
-        run: python3 -m unittest discover -s tests -p test_natmod_gen_init.py
+        run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
 
       - name: Build ttfio.mpy
         run: |
-          make -C modules/ttfio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }}
-          mkdir -p dist
-          cp modules/ttfio/natmod/ttfio.mpy dist/ttfio-${{ matrix.arch }}.mpy
+          make -C modules/ttfio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/ttfio-${{ matrix.arch }}.mpy"
           ls -l dist
 
       - name: Check the header against package.json
@@ -258,7 +258,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ttfio-natmod-${{ matrix.arch }}
-          path: dist/ttfio-${{ matrix.arch }}.mpy
+          path: |
+            dist/ttfio-${{ matrix.arch }}.mpy
+            dist/ttfio-${{ matrix.arch }}.mpy.json
 
   attach:
     needs: natmod
@@ -276,4 +278,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.release-ref }}
-        run: gh release upload "$TAG" out/*.mpy --clobber -R "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" out/*.mpy out/*.mpy.json --clobber -R "$GITHUB_REPOSITORY"

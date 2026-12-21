@@ -93,3 +93,17 @@ Record this repository's URL and the full commit SHA in your
 `DEPENDENCIES.lock`. Check out that commit in your build and include its
 `natmod/natmod.mk`. Keep the kit pin and the MicroPython pin together so both
 the local build and CI use the same inputs.
+
+## Release evidence
+
+Build a release asset and its `.json` evidence together with:
+
+```sh
+make -C modules/pngio/natmod MPY_DIR=/path/to/micropython ARCH=x64 \
+  natmod-evidence NATMOD_ASSET=/path/to/dist/pngio-x64.mpy
+```
+
+The target cleans and rebuilds the module, then checks the object representation
+with the binding's compiler flags. It writes the asset's basename, SHA-256 and
+object representation to `pngio-x64.mpy.json`. Set `NATMOD_BINDING_OBJ` to the
+binding object; its C source must have the same basename.

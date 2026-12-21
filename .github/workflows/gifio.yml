@@ -11,6 +11,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_gen_init.py'
+      - 'tests/test_natmod_evidence.py'
       - 'modules/gifio/**'
       - '!modules/gifio/*.md'
       - '!modules/gifio/examples/**'
@@ -26,6 +27,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_gen_init.py'
+      - 'tests/test_natmod_evidence.py'
       - 'modules/gifio/**'
       - '!modules/gifio/*.md'
       - '!modules/gifio/examples/**'
@@ -171,13 +173,11 @@ jobs:
 
       - name: Check generated binding tables
         if: matrix.arch == 'x64'
-        run: python3 -m unittest discover -s tests -p test_natmod_gen_init.py
+        run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
 
       - name: Build gifio.mpy
         run: |
-          make -C modules/gifio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }}
-          mkdir -p dist
-          cp modules/gifio/natmod/gifio.mpy dist/gifio-${{ matrix.arch }}.mpy
+          make -C modules/gifio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/gifio-${{ matrix.arch }}.mpy"
           ls -l dist
 
       - name: Check the header against package.json
@@ -215,7 +215,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: gifio-natmod-${{ matrix.arch }}
-          path: dist/gifio-${{ matrix.arch }}.mpy
+          path: |
+            dist/gifio-${{ matrix.arch }}.mpy
+            dist/gifio-${{ matrix.arch }}.mpy.json
 
   attach:
     needs: natmod
@@ -233,4 +235,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.release-ref }}
-        run: gh release upload "$TAG" out/*.mpy --clobber -R "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" out/*.mpy out/*.mpy.json --clobber -R "$GITHUB_REPOSITORY"
