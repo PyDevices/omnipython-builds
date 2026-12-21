@@ -86,9 +86,15 @@ gif.c
     buffer and its picture was decoded past the end of both. GIF_getInfo
     still reads the canvas from the file.
 
+16. GIFParseInfo zeroes the unused tail of pLocalPalette (entries j..255)
+    after loading an RGB565 local colour table. The copy taken left entries
+    past the new table as whatever an earlier frame's local table held, so
+    a background index past the shorter table drew a stale colour on the
+    second pass.
+
 AnimatedGIF_circuitpy.h again
 
-16. GIF_RED_ZONE() puts unused bytes around each array in GIFIMAGE when
+17. GIF_RED_ZONE() puts unused bytes around each array in GIFIMAGE when
     GIFIO_RED_ZONES is defined, which only tests/fuzz_decoder.c's build
     does, so that a memory checker sees an index that leaves one of them.
     Without the define the structure is as taken.

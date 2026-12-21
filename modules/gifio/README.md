@@ -77,7 +77,8 @@ Exactly, for comparing against another decoder or writing a stand-in:
 - **A frame that asks to be removed to the background** has its rectangle
   filled before the next frame is drawn. If the frame named a transparent
   colour the fill is 0. If it named none, the fill is the file's background
-  colour, looked up in the palette that frame used.
+  colour, looked up in the palette that frame used (an index past that
+  palette is 0).
 - **A frame that asks to be removed to what was there before** has its
   rectangle put back to what `bitmap` held just before it was drawn.
 - **After the last frame**, the next `next_frame()` zeroes `bitmap` and draws
@@ -137,11 +138,13 @@ after `deinit()` raises `ValueError`.
 
 ## Limits
 
-- An `OnDiskGif` holds 23.9 KB for the decoder, one byte per pixel of width,
-  and the bitmap, `width * height * 2` bytes. A GIF with a frame that asks to
+- An `OnDiskGif` holds 23.9 KB for the decoder on a 64-bit build and 24.9 KB
+  on an ESP32-P4, one byte per pixel of width, and the bitmap,
+  `width * height * 2` bytes. A GIF with a frame that asks to
   be restored to what was there before holds a second copy of the bitmap.
   A 320x240 GIF is 178 KB, or 331 KB with that kind of frame.
-- A `GifWriter` holds 1.2 KB, whatever the frame size.
+- A `GifWriter` holds 1.2 KB (1.5 KB on an ESP32-P4), whatever the frame
+  size.
 - Width and height are each 1 to 65535, and width times height is at most
   1,073,741,823 pixels, so that a bitmap's size in bytes fits 32 bits. The
   limit is the same on a 64-bit build.

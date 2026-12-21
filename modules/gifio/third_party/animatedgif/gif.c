@@ -608,6 +608,8 @@ static int GIFParseInfo(GIFIMAGE *pPage, int bInfoOnly)
                     pPage->pLocalPalette[i] = __builtin_bswap16(usRGB565); // SPI wants MSB first
                 iOffset += 3;
             }
+            if (j < 256)
+                memset(&pPage->pLocalPalette[j], 0, (256 - j) * sizeof(pPage->pLocalPalette[0]));
         }
         else // just copy it as-is
         {

@@ -335,6 +335,17 @@ def corpus():
         [frame([[200]], delay=7, palette=random_palette(256),
                before=b"!\xf9\x04\x00\x07\x00\x00\x00" * 508)])
 
+    # A frame with a 2-colour local table disposed to a background index of 5,
+    # after a frame whose 8-colour local table defines entry 5 as blue. Pass 2
+    # must leave black (0) for the missing index, not the blue left in
+    # pLocalPalette by pass 1.
+    add("stale_local_palette", 2, 1,
+        [frame([[1]], x=0, y=0, delay=5, disposal=2,
+               palette=[(0, 0, 0), (255, 0, 0)]),
+         frame([[0]], x=1, y=0, delay=5, disposal=1,
+               palette=[(0, 0, 255) if i == 5 else (255, 255, 255) for i in range(8)])],
+        palette=[(i * 30, i * 30, i * 30) for i in range(8)], background=5)
+
     # No trailer byte after the last frame.
     add("no_trailer", 10, 10, [frame(noise(10, 10, 16), delay=4),
                                frame(noise(10, 10, 16), delay=4)],
