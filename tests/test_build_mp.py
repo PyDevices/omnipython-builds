@@ -309,6 +309,9 @@ class CpSupported(unittest.TestCase):
             keep = build_mp.cp_supported([REPO / "modules" / n for n in ("gifio", "jpegio")], "espressif")
         self.assertEqual([d.name for d in keep], ["jpegio"])
         self.assertTrue(out.getvalue().startswith("gifio: left out of this CircuitPython build"))
+        # qrio too: CircuitPython's own is switched on per board.
+        for port in ("espressif", "raspberrypi", "unix"):
+            self.assertIsNotNone(build_mp.cp_skip_reason(REPO / "modules" / "qrio", port))
 
 
 class BuildDirFor(unittest.TestCase):
