@@ -8,7 +8,7 @@
 
 #include "qrio_alloc.h"
 #include "qrio_core.h"
-#include "../third_party/quirc/quirc.h"
+#include "qrio_quirc.h"
 
 struct qrio {
     struct quirc *quirc;

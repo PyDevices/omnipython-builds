@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "qrio_alloc.h"
+#include "qrio_quirc.h"
 
 #define QUIRC_MALLOC(x) qrio_alloc((x))
 #define QUIRC_CALLOC(x, y) qrio_calloc((x), (y))
