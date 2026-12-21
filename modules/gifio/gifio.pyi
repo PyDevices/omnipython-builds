@@ -95,8 +95,9 @@ class OnDiskGif:
             extension gets 0.
 
         Raises:
-            ValueError: The frame's data is cut short or corrupt. The next
-                call starts again from the first frame.
+            ValueError: The frame's data is cut short or corrupt, or the file
+                has changed to another canvas size. The next call starts
+                again from the first frame.
             OSError: The file can't be read.
         """
     def deinit(self) -> None:
@@ -161,7 +162,8 @@ class GifWriter:
 
         Raises:
             IndexError: `bitmap` holds fewer than `width * height` pixels.
-            ValueError: `delay` is out of range, or the writer is deinited.
+            ValueError: `delay` is out of range or not a number, or the
+                writer is deinited.
             OSError: The file can't be written.
         """
     def deinit(self) -> None:

@@ -128,7 +128,8 @@ A file that can't be opened, read or written raises `OSError`. A file that
 isn't a GIF, is cut short or is corrupt raises `ValueError` saying which, from
 `OnDiskGif()` when the structure is wrong and from `next_frame()` when a
 frame's pixel data is; the next `next_frame()` then starts from the first
-frame. A canvas of more than 1,073,741,823 pixels raises `ValueError` from
+frame. A file whose canvas changes while it is open raises `ValueError` from
+`next_frame()`: the bitmap keeps the size it was made with. A canvas of more than 1,073,741,823 pixels raises `ValueError` from
 `OnDiskGif()` and from `GifWriter()`, before anything is allocated. A
 text-mode file or an unknown `colorspace` raises `TypeError`, a
 `bitmap` too small for `add_frame()` raises `IndexError`, and anything used
@@ -178,12 +179,14 @@ and streams, `deinit()`, the errors, a file cut at every byte and 3000 damaged
 ones, the memory an object holds, and a small file with transparent frames
 and each way of removing one, checked against pixels worked out by hand.
 [`tests/check_gifio_pillow.py`](tests/check_gifio_pillow.py) checks both ways
-on the PC. gifio plays the 49 files [`tests/make_corpus.py`](tests/make_corpus.py)
+on the PC. gifio plays the 50 files [`tests/make_corpus.py`](tests/make_corpus.py)
 writes, which cover each disposal method, transparency, local palettes,
 interlacing and the edges of the LZW coding, and three from Pillow's encoder:
 every frame must equal Pillow's, pixel for pixel. Pillow then reads every file
 `GifWriter` wrote. [`tests/fuzz_decoder.c`](tests/fuzz_decoder.c) plays cut
-and damaged files under the compiler's address sanitizer.
+and damaged files, and files that change while they are open, under the
+compiler's address sanitizer, with guard bytes around each of the decoder's
+own arrays.
 
 ```bash
 builds/unix/standard/micropython modules/gifio/tests/test_gifio.py --out /tmp/gif

@@ -81,6 +81,10 @@ static int32_t gifio_read_cb(GIFFILE *f, uint8_t *buf, int32_t len) {
     if (err != 0) {
         mp_raise_OSError(err);
     }
+    if (n > (mp_uint_t)len) {
+        // A stream object that says it read more than it was asked for.
+        mp_raise_OSError(MP_EIO);
+    }
     f->iPos += n;
     return n;
 }
@@ -337,7 +341,8 @@ static mp_obj_t gifio_gifwriter_add_frame(size_t n_args, const mp_obj_t *pos, mp
     if (a[ARG_delay].u_obj != MP_OBJ_NULL) {
         delay = mp_obj_get_float(a[ARG_delay].u_obj);
     }
-    if (delay < 0) {
+    // Written so that a delay that is not a number is refused too.
+    if (!(delay >= 0)) {
         mp_raise_ValueError(MP_ERROR_TEXT("delay must be non-negative"));
     }
     if (delay > 655) {

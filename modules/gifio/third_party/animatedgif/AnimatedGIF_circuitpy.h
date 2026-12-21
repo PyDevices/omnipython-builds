@@ -112,6 +112,15 @@ typedef void * (GIF_OPEN_CALLBACK)(const char *szFilename, int32_t *pFileSize);
 typedef void (GIF_CLOSE_CALLBACK)(void *pHandle);
 typedef void * (GIF_ALLOC_CALLBACK)(uint32_t iSize);
 typedef void (GIF_FREE_CALLBACK)(void *buffer);
+// A test build (-DGIFIO_RED_ZONES) puts unused bytes around each array in
+// the structure below, for a memory checker to poison: without them an index
+// past one array lands in the next and nothing notices. Each zone ends on
+// an 8-byte boundary, which is the unit such a checker works in.
+#ifdef GIFIO_RED_ZONES
+#define GIF_RED_ZONE(n, size) unsigned char ucRedZone##n[size];
+#else
+#define GIF_RED_ZONE(n, size)
+#endif
 //
 // our private structure to hold a GIF image decode state
 //
@@ -139,12 +148,19 @@ typedef struct gif_image_tag
     unsigned int *pFrameBuffer;
     unsigned char *pPixels, *pOldPixels;
     unsigned char *ucLineBuf; // current line, at least iCanvasWidth bytes. Set by GIF_init().
+    GIF_RED_ZONE(0, 64)
     unsigned char ucFileBuf[FILE_BUF_SIZE]; // holds temp data and pixel stack
+    GIF_RED_ZONE(1, 64)
     unsigned short pPalette[384]; // can hold RGB565 or RGB888 - set in begin()
+    GIF_RED_ZONE(2, 64)
     unsigned short pLocalPalette[384]; // color palettes for GIF images
+    GIF_RED_ZONE(3, 64)
     unsigned char ucLZW[LZW_BUF_SIZE]; // holds 6 chunks (6x255) of GIF LZW data packed together
+    GIF_RED_ZONE(4, 70)
     unsigned short usGIFTable[4096];
+    GIF_RED_ZONE(5, 64)
     unsigned char ucGIFPixels[8192];
+    GIF_RED_ZONE(6, 64)
     unsigned char bEndOfFrame;
     unsigned char ucGIFBits, ucBackground, ucTransparent, ucCodeStart, ucMap, bUseLocalPalette;
     unsigned char ucPaletteType; // RGB565 or RGB888

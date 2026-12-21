@@ -270,6 +270,9 @@ def main():
     expect_raises(IndexError, lambda: writer.add_frame(bytes(127)), "smaller")
     expect_raises(ValueError, lambda: writer.add_frame(bytes(128), -1), "delay")
     expect_raises(ValueError, lambda: writer.add_frame(bytes(128), 656), "delay")
+    expect_raises(ValueError, lambda: writer.add_frame(bytes(128), float("nan")), "delay")
+    expect_raises(ValueError, lambda: writer.add_frame(bytes(128), float("inf")), "delay")
+    expect_raises(ValueError, lambda: writer.add_frame(bytes(128), float("-inf")), "delay")
     # 32768 x 32768 is one pixel too many, and 46341 x 46341 is the smallest
     # square whose bitmap's size wraps to a small number in 32 bits.
     for w, h in ((32768, 32768), (46341, 46341), (65535, 65535), (65535, 16385)):
@@ -314,6 +317,57 @@ def main():
         assert abs(gif.next_frame() - 655.35) < 0.01
     os.remove(long_path)
     print("a canvas too large is refused; 3,300 long frames: duration stops at 2,147,483.647 s")
+    # 509 graphic control extensions before a frame with a 256-colour palette
+    # of its own: the palette is read whole, into its own place.
+    colours = bytes((i * 7 + c * 85) & 255 for i in range(256) for c in range(3))
+    many = (b"GIF89a\x01\x00\x01\x00\x70\x00\x00" + b"!\xf9\x04\x00\x07\x00\x00\x00" * 509
+            + b",\x00\x00\x00\x00\x01\x00\x01\x00\x87" + colours
+            + b"\x08\x04\x00\x91\x05\x04" + b"\x00;")
+    with gifio.OnDiskGif(io.BytesIO(many)) as gif:
+        for _ in range(3):
+            assert abs(gif.next_frame() - 0.07) < 0.001
+            r, g, b = colours[600:603]
+            pixel = gif.bitmap[0] | gif.bitmap[1] << 8
+            assert pixel == (r >> 3) << 11 | (g >> 2) << 5 | b >> 3, pixel
+    print("509 extensions before a 256-colour palette: plays, colour 200")
+    # A file that changes after it was opened is refused, not played into a
+    # bitmap sized for the old one.
+    at = 13 + 384 + 19 + 8      # the first image descriptor
+    for change in ("wider", "taller", "frame", "zeros", "longer"):
+        stream = io.BytesIO(good)
+        gif = gifio.OnDiskGif(stream)
+        for _ in range(gif.frame_count):
+            gif.next_frame()
+        changed = bytearray(good)
+        if change == "wider":
+            changed[6:8] = (2000).to_bytes(2, "little")
+            changed[at + 5:at + 7] = (2000).to_bytes(2, "little")
+        elif change == "taller":
+            changed[8:10] = (2000).to_bytes(2, "little")
+            changed[at + 7:at + 9] = (2000).to_bytes(2, "little")
+        elif change == "frame":
+            changed[at + 5:at + 7] = (2000).to_bytes(2, "little")
+        elif change == "zeros":
+            changed[at + 12:] = bytes(len(good) - at - 12)
+        else:
+            changed = changed[:-1] + changed[13 + 384 + 19:]
+        stream.seek(0)
+        stream.write(changed)
+        if change == "longer":
+            for _ in range(gif.frame_count * 2):    # the frames it counted, again
+                gif.next_frame()
+        elif change in ("wider", "taller"):
+            expect_raises(ValueError, gif.next_frame, "changed")
+        elif change == "frame":
+            expect_raises(ValueError, gif.next_frame, "corrupt")
+        else:
+            try:
+                for _ in range(gif.frame_count * 2):
+                    gif.next_frame()
+            except ValueError:
+                pass
+        gif.deinit()
+    print("a stream changed after it was opened: a new canvas or a larger frame is refused")
     played = refused = 0
     for cut in range(len(good)):
         try:

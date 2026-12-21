@@ -71,11 +71,11 @@ jobs:
           ../builds/unix/standard/micropython ../modules/gifio/examples/gifio_simpletest.py | tee example.out
           grep -q 'every pixel matches' example.out
 
-      - name: Cut and damaged files under the address sanitizer
+      - name: Cut, damaged and changing files under the address sanitizer
         working-directory: modules/gifio/tests
         run: |
           gcc -g -O1 -fsanitize=address,undefined -fno-sanitize=shift -fno-sanitize-recover=all \
-            -I../src -I../third_party/animatedgif \
+            -DGIFIO_RED_ZONES -I../src -I../third_party/animatedgif \
             fuzz_decoder.c ../src/gifio_core.c ../third_party/animatedgif/gif.c -o "$RUNNER_TEMP/fuzz_decoder"
           "$RUNNER_TEMP/fuzz_decoder" "$GITHUB_WORKSPACE"/played/corpus/*.gif "$GITHUB_WORKSPACE"/played/*.gif
 

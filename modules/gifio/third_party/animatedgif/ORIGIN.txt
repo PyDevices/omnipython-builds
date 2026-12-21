@@ -24,16 +24,21 @@ AnimatedGIF_circuitpy.h
 gif.c
 
 3. New GIFFill() tops up the file buffer when a block's header would run off
-   its end, and reports GIF_EARLY_EOF when the file has no more. GIFParseInfo
-   calls it before the block introducer, an extension's header, the six bytes
-   of a graphic control extension, the image descriptor and the code-size
-   byte. Its main loop no longer stops one byte short of the buffer.
+   its end, reports GIF_EARLY_EOF when the file has no more and
+   GIF_DECODE_ERROR when the buffer has no room. GIFParseInfo calls it before
+   the block introducer, an extension's header, the six bytes of a graphic
+   control extension, the image descriptor, each palette and the code-size
+   byte. Its main loop no longer stops one byte short of the buffer, and
+   moves the unread bytes to the start of the buffer once it is past the
+   middle. The copy taken let a run of short blocks carry it to the end of
+   the buffer, and then read a local palette of up to 768 bytes past it.
 
 4. GIFParseInfo reads to the real end of the file. The copy taken held back
    the last byte, so a file with no trailer lost the end of its last frame.
 
 5. GIFParseInfo checks what it reads: a file too short for a header, a
-   short global or local palette and a short data chunk are GIF_EARLY_EOF.
+   short global or local palette (both read through GIFFill, so neither can
+   pass the end of the buffer) and a short data chunk are GIF_EARLY_EOF.
    The three sub-block walks (application, comment, plain text) stop with
    GIF_EARLY_EOF when a length runs past the data, and the plain-text walk
    refills like the other two.
@@ -73,6 +78,20 @@ gif.c
 
 14. GIF_getInfo marks lFileOff used. It is counted and never read, which
     clang refuses under -Werror (the webassembly port builds with clang).
+
+15. To play, GIFParseInfo takes the canvas the caller set in iCanvasWidth
+    and iCanvasHeight, and a header that gives another is
+    GIF_INVALID_PARAMETER. The copy taken set the canvas from the header on
+    every pass, so a file that changed after the caller had sized its line
+    buffer and its picture was decoded past the end of both. GIF_getInfo
+    still reads the canvas from the file.
+
+AnimatedGIF_circuitpy.h again
+
+16. GIF_RED_ZONE() puts unused bytes around each array in GIFIMAGE when
+    GIFIO_RED_ZONES is defined, which only tests/fuzz_decoder.c's build
+    does, so that a memory checker sees an index that leaves one of them.
+    Without the define the structure is as taken.
 
 GIF_getInfo is otherwise kept as taken and not called: gifio counts frames and delays
 with its own pass over the file (gifio_reader_scan in src/gifio_core.c).

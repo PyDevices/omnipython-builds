@@ -364,11 +364,24 @@ static int GIFParseInfo(GIFIMAGE *pPage, int bInfoOnly)
            pPage->iError = GIF_BAD_FILE;
            return 0;
         }
-        pPage->iCanvasWidth = pPage->iWidth = INTELSHORT(&p[6]);
-        pPage->iCanvasHeight = pPage->iHeight = INTELSHORT(&p[8]);
-        pPage->iBpp = ((p[10] & 0x70) >> 4) + 1;
         if (bInfoOnly)
-           return 1; // we've got the info we needed, leave
+        {
+            pPage->iCanvasWidth = pPage->iWidth = INTELSHORT(&p[6]);
+            pPage->iCanvasHeight = pPage->iHeight = INTELSHORT(&p[8]);
+            pPage->iBpp = ((p[10] & 0x70) >> 4) + 1;
+            return 1; // we've got the info we needed, leave
+        }
+        // To play, the caller has set the canvas its line buffer and its
+        // picture are sized for. A file that now says another was changed
+        // after it was measured.
+        if (INTELSHORT(&p[6]) != pPage->iCanvasWidth || INTELSHORT(&p[8]) != pPage->iCanvasHeight)
+        {
+            pPage->iError = GIF_INVALID_PARAMETER;
+            return 0;
+        }
+        pPage->iWidth = pPage->iCanvasWidth;
+        pPage->iHeight = pPage->iCanvasHeight;
+        pPage->iBpp = ((p[10] & 0x70) >> 4) + 1;
         iColorTableBits = (p[10] & 7) + 1; // Log2(size) of the color table
         pPage->ucBackground = p[11]; // background color
         pPage->ucGIFBits = 0;
@@ -376,12 +389,8 @@ static int GIFParseInfo(GIFIMAGE *pPage, int bInfoOnly)
         if (p[10] & 0x80) // global color table?
         { // by default, convert to byte-reversed RGB565 for immediate use
             // Read enough additional data for the color table
-            iBytesRead += (*pPage->pfnRead)(&pPage->GIFFile, &pPage->ucFileBuf[iBytesRead], 3*(1<<iColorTableBits));
-            if (iBytesRead < iOffset + 3*(1<<iColorTableBits))
-            {
-                pPage->iError = GIF_EARLY_EOF;
+            if (!GIFFill(pPage, &iBytesRead, iOffset + 3*(1<<iColorTableBits)))
                 return 0;
-            }
             if (pPage->ucPaletteType == GIF_PALETTE_RGB565_LE || pPage->ucPaletteType == GIF_PALETTE_RGB565_BE)
             {
                 for (i=0; i<(1<<iColorTableBits); i++)
@@ -406,6 +415,21 @@ static int GIFParseInfo(GIFIMAGE *pPage, int bInfoOnly)
     }
     for (;;) /* Wait for image separator */
     {
+        // Past the middle of the buffer, move what is unread to its start, so
+        // a long run of short blocks never uses the buffer up and an image
+        // descriptor with its palette always has room after it.
+        if (iOffset >= FILE_BUF_SIZE / 2)
+        {
+            if (iOffset > iBytesRead)
+            {
+                pPage->iError = GIF_DECODE_ERROR;
+                return 0;
+            }
+            memmove(pPage->ucFileBuf, &pPage->ucFileBuf[iOffset], (iBytesRead-iOffset));
+            iBytesRead -= iOffset;
+            iStartPos += iOffset;
+            iOffset = 0;
+        }
         if (!GIFFill(pPage, &iBytesRead, iOffset + 1))
             return 0;
         if (p[iOffset] == ',' || p[iOffset] == ';')
@@ -568,12 +592,8 @@ static int GIFParseInfo(GIFIMAGE *pPage, int bInfoOnly)
     {// by default, convert to byte-reversed RGB565 for immediate use
         j = (1<<((pPage->ucMap & 7)+1));
         // Read enough additional data for the color table
-        iBytesRead += (*pPage->pfnRead)(&pPage->GIFFile, &pPage->ucFileBuf[iBytesRead], j*3);
-        if (iBytesRead < iOffset + j*3)
-        {
-            pPage->iError = GIF_EARLY_EOF;
+        if (!GIFFill(pPage, &iBytesRead, iOffset + j*3))
             return 0;
-        }
         if (pPage->ucPaletteType == GIF_PALETTE_RGB565_LE || pPage->ucPaletteType == GIF_PALETTE_RGB565_BE)
         {
             for (i=0; i<j; i++)

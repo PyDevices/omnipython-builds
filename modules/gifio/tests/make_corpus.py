@@ -328,6 +328,13 @@ def corpus():
          for i in range(60)],
         palette=BASIC)
 
+    # 509 graphic control extensions, then a frame with a 256-colour palette
+    # of its own and no global one: more small blocks than the decoder's read
+    # buffer holds at once, with the largest palette there is after them.
+    add("many_extensions", 1, 1,
+        [frame([[200]], delay=7, palette=random_palette(256),
+               before=b"!\xf9\x04\x00\x07\x00\x00\x00" * 508)])
+
     # No trailer byte after the last frame.
     add("no_trailer", 10, 10, [frame(noise(10, 10, 16), delay=4),
                                frame(noise(10, 10, 16), delay=4)],

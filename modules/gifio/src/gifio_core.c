@@ -147,6 +147,11 @@ const char *gifio_reader_scan(gifio_reader_t *r) {
     if (info->frame_count == 0) {
         return "no frames";
     }
+    // The decoder reads the header again on every pass, and plays only a
+    // file that still has this canvas: the caller sizes the line buffer and
+    // the bitmap from it.
+    r->gif.iCanvasWidth = info->width;
+    r->gif.iCanvasHeight = info->height;
     return NULL;
 }
 
@@ -223,6 +228,8 @@ static const char *gifio_error_text(int error) {
             return "a frame is missing";
         case GIF_BAD_FILE:
             return "not a GIF file";
+        case GIF_INVALID_PARAMETER:
+            return "the file changed after it was opened";
         default:
             return "corrupt GIF data";
     }
