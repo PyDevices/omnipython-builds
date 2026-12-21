@@ -118,6 +118,10 @@ jobs:
           PY
           ./builds/circuitpython/unix/coverage/micropython check.py
 
+      - name: The QR decoder reads the shared simpletest
+        run: |
+          ./builds/circuitpython/unix/coverage/micropython modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
+
       # The build names the pinned tag, not the patch series laid on it.
       - name: The version is the pinned tag, not -dirty
         run: |

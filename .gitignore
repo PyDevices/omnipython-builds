@@ -33,6 +33,9 @@
 !/modules/tsmux/
 !/modules/pixelops/
 !/modules/gifio/
+!/modules/qrio/
+/modules/qrio/build/
+/modules/qrio/*.egg-info/
 !/modules/jpegio/
 !/modules/mdns/
 !/modules/openthread/

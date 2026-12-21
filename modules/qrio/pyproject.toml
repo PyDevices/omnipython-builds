@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Brad Barnett
+#
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omnipython-qrio"
+version = "0.1.0.dev0"
+description = "Read QR codes from camera pictures, with CircuitPython's qrio API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT AND ISC"
+license-files = ["NOTICE", "third_party/quirc/LICENSE"]
+
+[tool.setuptools]
+# The extension is the whole package: `import qrio`.
+py-modules = []

@@ -9,6 +9,7 @@ list it in a NOTICE of their own:
   modules/gifio/NOTICE    AnimatedGIF (Apache-2.0)
   modules/jpegio/NOTICE   TJpgDec (ChaN) and stb_image_write's JPEG writer
   modules/picotts/NOTICE  the SVOX Pico text-to-speech engine (Apache-2.0)
+  modules/qrio/NOTICE     quirc (ISC) and CircuitPython's qrio bindings (MIT)
 
 The Arduino GIGA Display Shield board definition adapts MicroPython's
 `ports/stm32/boards/ARDUINO_GIGA` at the commit pinned in DEPENDENCIES.lock.

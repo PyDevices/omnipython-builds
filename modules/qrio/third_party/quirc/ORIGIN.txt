@@ -1,0 +1,27 @@
+quirc, by Daniel Beer
+Upstream: https://github.com/dlbeer/quirc
+Taken from: Adafruit's fork, the copy CircuitPython carries as lib/quirc
+  https://github.com/adafruit/quirc.git
+  commit 8c6ffa228a4c7643daed7039d3c51d38a43991b8 (2021-08-05, "Allow moving
+  stacked items to the heap"), the commit CircuitPython 11.0.0 pins
+Files: lib/decode.c, lib/identify.c, lib/quirc.c, lib/version_db.c,
+  lib/quirc.h, lib/quirc_internal.h
+License: ISC (LICENSE)
+
+Changes: four fixes, all for running with the host's allocator, and one
+message. Everything else is byte for byte as taken.
+  decode.c: quirc_decode checks its calloc and returns QUIRC_ERROR_NO_MEMORY
+    where the fork would have written through NULL; it frees that buffer when
+    codestream_ecc fails, where the fork leaked it; quirc_flip works on a
+    buffer of its own for the call, where the fork kept a static pointer that
+    it freed without clearing (a use after free on the second call, and
+    unzeroed memory on reuse).
+  quirc.h: QUIRC_ERROR_NO_MEMORY is added at the end of the error enum.
+  quirc.c: its message, "Out of memory"; quirc_resize skips its memcpy when
+    there is nothing to copy, as the first call on a new decoder has no image
+    yet (memcpy from NULL is undefined even for zero bytes).
+The fork's hooks are how this module sets its allocator and stack use:
+src/qrio_quirc.c defines QUIRC_MALLOC, QUIRC_CALLOC, QUIRC_FREE and
+QUIRC_SMALL_STACK, then includes the four .c files in one translation unit,
+so quirc never calls the C library allocator and its calls go through the
+host's.

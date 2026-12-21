@@ -1,0 +1,4 @@
+include NOTICE README.md
+recursive-include src *.c *.h
+recursive-include cpython *.c
+recursive-include third_party *.c *.h LICENSE ORIGIN.txt

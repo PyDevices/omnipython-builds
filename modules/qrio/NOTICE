@@ -1,0 +1,16 @@
+qrio
+Copyright (c) 2026 PyDevices, MIT License (see the repository's LICENSE).
+
+This module includes code from other projects. third_party/quirc/ carries the
+project's license and an ORIGIN.txt naming the upstream commit and every
+change made.
+
+third_party/quirc/
+  quirc, Copyright (C) 2010-2012 Daniel Beer, ISC License, as carried by
+  CircuitPython from Adafruit's fork.
+
+src/mod_qrio.c, src/qrio_core.c, cpython/qrio_cpython.c
+  The API is CircuitPython's shared-bindings/qrio and shared-module/qrio,
+  Copyright (c) 2018 Paul Sokolovsky, (c) 2020 Kattni Rembor and (c) 2021
+  Jeff Epler for Adafruit Industries, MIT License. The code is written
+  fresh against that API.
