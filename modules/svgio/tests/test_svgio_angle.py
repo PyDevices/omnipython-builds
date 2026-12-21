@@ -15,6 +15,8 @@ Checks what one runtime can check alone:
   that only the edge's anti-aliasing differs;
 - a turn about the middle leaves the picture's centre where it was, and the
   drawing stays inside the box (nothing is cut off);
+- artwork past the picture's own edge is cut off after the turn, as it is
+  before it: a corner of the box outside the turned picture is empty;
 - a picture drawn in bands is the picture drawn whole, and a second open()
   without angle gives the unturned picture back;
 - bad angles raise, naming the problem.
@@ -111,6 +113,53 @@ d.decode(None, alpha)
 assert alpha[14 * w + 14] == 255
 assert alpha[0] == 0 and alpha[w - 1] == 0
 assert alpha[14 * w + 1] > 0 and alpha[14 * w + 27] > 0 and alpha[1 * w + 14] > 0 and alpha[27 * w + 14] > 0, "a corner is cut off"
+
+# Artwork past the picture's edge stays cut off when the picture turns: a
+# rectangle that fills far more than the 20 x 20 viewport leaves the box's
+# corners empty, and a circle that is a half circle unturned stays one.
+OVER = HERE + "/svg/overflow.svg"
+w, h = d.open(OVER, angle=45)
+assert (w, h) == (29, 29), (w, h)
+alpha = bytearray(w * h)
+d.decode(None, alpha)
+for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (2, 2), (w - 3, 2)):
+    assert alpha[y * w + x] == 0, ("corner", x, y, alpha[y * w + x])
+assert alpha[14 * w + 14] == 255
+# The turned square's corners reach the middle of each box edge.
+assert alpha[14 * w + 3] == 255 and alpha[3 * w + 14] == 255
+assert alpha[0 * w + 14] > 0 and alpha[14 * w + 0] > 0
+# The same through bands.
+bands = bytearray(w * h)
+for first in range(0, h, 7):
+    d.decode(None, bands, rows=(first, min(h, first + 7)))
+assert bands == alpha, "bands differ in the cut-off edge"
+# A quarter turn of a size with a fraction: 21 wide is 21 px, the box is 21.
+w, h = d.open(OVER, width=21, angle=90)
+alpha = bytearray(w * h)
+d.decode(None, alpha)
+assert min(alpha) == 255, "a quarter turn of a filled square leaves it filled"
+
+EDGE = HERE + "/svg/edge_circle.svg"
+w, h = d.open(EDGE)
+flat = bytearray(w * h)
+d.decode(None, flat)
+assert flat[10 * w + 1] == 255 and flat[10 * w + 12] == 0 and flat[10 * w + 5] == 255
+w, h = d.open(EDGE, angle=90)
+alpha = bytearray(w * h)
+d.decode(None, alpha)
+# Turned a quarter counter-clockwise, the left edge is the bottom: the half
+# circle sits on the bottom and nothing is drawn past it.
+assert alpha[(h - 2) * w + 10] == 255 and alpha[(h - 1) * w + 10] > 200
+assert alpha[1 * w + 10] == 0, "the circle's missing half is drawn"
+# At 45 degrees the half circle keeps its area: the whole circle is twice it.
+w, h = d.open(EDGE, angle=45)
+alpha = bytearray(w * h)
+d.decode(None, alpha)
+w0, h0 = d.open(EDGE)
+half = bytearray(w0 * h0)
+d.decode(None, half)
+assert sum(alpha) < 1.1 * sum(half), "the circle's missing half is drawn"
+assert sum(alpha) > 0.9 * sum(half), "the half circle is cut too far"
 
 # Bands of a turned picture are the picture whole.
 for name, size, angle in (("gear", ("width", 96), 30), ("linear", ("width", 128), -45)):

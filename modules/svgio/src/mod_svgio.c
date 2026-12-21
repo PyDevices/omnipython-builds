@@ -42,6 +42,8 @@ typedef struct {
     svgio_prepared_t *prepared;     // its outlines at scale, from the first decode
     float scale;
     int width, height;      // the size open() chose, in pixels
+    svgio_clip_t clip;      // the turned viewport, which open(angle=) sets
+    bool clipped;
     svgio_arena_t mem;      // what it holds, and its working memory if it was given some
 } svgio_decoder_obj_t;
 
@@ -192,6 +194,7 @@ static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t 
     svgio_arena_reset(&self->mem);
     svgio_mem_use(NULL);
     self->width = self->height = 0;
+    self->clipped = false;
 
     mp_obj_t source = a[ARG_source].u_obj;
     mp_buffer_info_t b;
@@ -283,6 +286,9 @@ static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t 
         const float tx = W / (2 * scale), ty = H / (2 * scale);
         const float m[6] = { c, -s, s, c, tx - (c * cx + s * cy), ty - (-s * cx + c * cy) };
         svgio_transform(self->image, m);
+        // The picture's own viewport, turned: nothing outside it is drawn.
+        self->clip = (svgio_clip_t){ W / 2.0f, H / 2.0f, fw / 2, fh / 2, c, s };
+        self->clipped = true;
         self->width = W < 1 ? 1 : W;
         self->height = H < 1 ? 1 : H;
     }
@@ -424,7 +430,8 @@ static mp_obj_t svgio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     }
     if (why == NULL) {
         why = svgio_render(self->image, prepare ? self->prepared : NULL, self->scale, w, h, y0, y1,
-            swaps, nswaps, strip, rows, svgio_put_rows, &t);
+            swaps, nswaps, strip, rows, svgio_put_rows, &t,
+            self->clipped ? &self->clip : NULL);
     }
     svgio_mem_free(strip);
     svgio_mem_use(NULL);

@@ -53,6 +53,14 @@ ANGLE_CASES = (
     ("wifi", ("width", 48), 20),
     ("transform", ("width", 40), 60),
     ("gauge", ("width", 200), 15),
+    # Artwork past the viewport's edge is cut off after the turn too.
+    ("overflow", ("width", 20), 45),
+    ("overflow", ("width", 20), 90),
+    ("overflow", ("width", 21), 90),
+    ("overflow", ("width", 20), 30),
+    ("edge_circle", ("width", 20), 45),
+    ("edge_circle", ("width", 20), 90),
+    ("edge_circle", ("width", 20), 180),
 )
 
 

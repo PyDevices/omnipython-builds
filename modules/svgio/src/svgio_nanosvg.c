@@ -890,8 +890,33 @@ static const char *svgio_strip(NSVGrasterizer *r, svgio_prepared_t *p,
     return NULL;
 }
 
+// Alpha of rows y .. y + n of strip cut to clip: each pixel keeps the share
+// of itself inside the rectangle, taken as how far its middle is from each
+// edge across the width the edge crosses a pixel.
+static void svgio_clip_rows(uint8_t *strip, int y, int n, int width, const svgio_clip_t *clip) {
+    const float ramp = fabsf(clip->c) + fabsf(clip->s);
+    for (int row = 0; row < n; row++) {
+        const float dy = y + row + 0.5f - clip->cy;
+        uint8_t *px = strip + (size_t)row * width * 4;
+        for (int x = 0; x < width; x++, px += 4) {
+            if (px[3] == 0) {
+                continue;
+            }
+            const float dx = x + 0.5f - clip->cx;
+            const float u = dx * clip->c - dy * clip->s, v = dx * clip->s + dy * clip->c;
+            float cu = 0.5f + (clip->hw - fabsf(u)) / ramp, cv = 0.5f + (clip->hh - fabsf(v)) / ramp;
+            cu = cu < 0 ? 0 : cu > 1 ? 1 : cu;
+            cv = cv < 0 ? 0 : cv > 1 ? 1 : cv;
+            if (cu * cv < 1.0f) {
+                px[3] = (uint8_t)(px[3] * cu * cv + 0.5f);
+            }
+        }
+    }
+}
+
 const char *svgio_render(svgio_image_t *image, svgio_prepared_t *prepared, float scale, int width, int height,
-    int y0, int y1, const uint32_t *swaps, int nswaps, uint8_t *strip, int strip_rows, svgio_rows_fn rows, void *ctx) {
+    int y0, int y1, const uint32_t *swaps, int nswaps, uint8_t *strip, int strip_rows, svgio_rows_fn rows, void *ctx,
+    const svgio_clip_t *clip) {
     NSVGrasterizer *r = nsvgCreateRasterizer();
     if (r == NULL) {
         return "not enough memory to render";
@@ -920,6 +945,9 @@ const char *svgio_render(svgio_image_t *image, svgio_prepared_t *prepared, float
             if (r->scanline == NULL) {
                 why = "not enough memory to render";
             }
+        }
+        if (why == NULL && clip != NULL) {
+            svgio_clip_rows(strip + (size_t)skip * width * 4, y + skip, keep, width, clip);
         }
         if (why == NULL) {
             SVGIO_TIME_START();
