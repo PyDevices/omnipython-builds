@@ -325,6 +325,9 @@
   },
   "0110-micropython-esp32-light-sleep-releases-its-gpio-wake-pins.patch": {
    "sha256": "09c7da5e04400f61163ba139642775808db47593dc62e2933d1234b0d1cb098c"
+  },
+  "0111-micropython-esp32-let-go-of-the-hosted-chips-reset-pin-hold-at-boot.patch": {
+   "sha256": "3b061ca36fcb5fb7e322b196ea95b40d9bb80831713f8687307454d08866689c"
   }
  },
  "tinyusb_patches": {
