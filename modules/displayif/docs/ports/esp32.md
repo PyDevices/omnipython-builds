@@ -246,8 +246,11 @@ video.
 
 | Topic | Behavior |
 |-------|----------|
-| `refresh()` | Full-FB `esp_cache_msync` + `esp_lcd_panel_draw_bitmap` |
-| `refresh_rect(x, y, w, h)` | Dirty-row msync **+ banded `draw_bitmap` of those rows**. Widened to full rows: `row_stride == width * 2`, so a band is contiguous and needs no staging copy |
+| Buffers | `double_buffer=True` (default): the panel owns two scanout buffers and Python paints the other one, with no staging copy. `display.buffer_count` reads 2. If they do not fit, or `double_buffer=False`, there is one panel buffer fed from a staging buffer (`buffer_count` 1) |
+| `present()` / `wait()` | With two buffers, `present()` promotes the painted buffer without a copy and returns at once; `wait()` returns once a whole frame has gone out since (the new buffer is scanning), then painting moves to the other buffer. `blit`, `fill_rect`, `framebuffers` and `refresh` finish a pending flip themselves. `wait()` gives up after 100 ms. With one buffer, `present()` is `refresh()` and `wait()` returns at once |
+| `framebuffers()` | The panel's buffers in paint order, `(back, front)`: a GUI that paints them directly (LVGL DIRECT) paints the first, then presents. It is the same tuple until the next flip |
+| `refresh()` | One buffer: full-FB `esp_cache_msync` + `esp_lcd_panel_draw_bitmap` (a copy into the panel buffer). Two buffers: flip, wait, then copy the shown frame into the new back buffer, so `fill_rect` and `blit` drawing persists. Use `present()` and `wait()` to skip that copy |
+| `refresh_rect(x, y, w, h)` | One buffer only: dirty-row msync **+ banded `draw_bitmap` of those rows**. Widened to full rows: `row_stride == width * 2`, so a band is contiguous and needs no staging copy. With two buffers there is no such method; present the frame |
 | Scanout | **On-demand, not continuous.** Every frame needs a `draw_bitmap`; the DPI engine does not keep re-reading the buffer. Contrast `DotClockFramebuffer`, which *is* continuous DMA — see below |
 | Fast path | Native `Display.blit` + dirty-row msync (Python row slices WDT) |
 | Buffer protocol | typecode `'B'` |
