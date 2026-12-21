@@ -159,7 +159,9 @@ int qrio_scan(qrio_t *q, const void *buf, size_t len, int policy) {
             break;
         case QRIO_RGB565_SWAPPED:
             for (size_t i = 0; i < pixels; i++) {
-                dst[i] = green_of((uint16_t)((src[2 * i] << 8) | src[2 * i + 1]));
+                uint16_t v;
+                memcpy(&v, src + 2 * i, sizeof(v));
+                dst[i] = green_of((uint16_t)((v << 8) | (v >> 8)));
             }
             break;
     }

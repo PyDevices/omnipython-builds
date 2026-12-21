@@ -122,6 +122,28 @@ jobs:
         run: |
           ./builds/circuitpython/unix/coverage/micropython modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
 
+      - name: The QR decoder rejects dimensions before narrowing them
+        run: |
+          cat > qr_sizes.py <<'PY'
+          import qrio
+
+          oversized = 2**32 + 1
+          decoder = qrio.QRDecoder(4, 5)
+          for change in (
+              lambda: qrio.QRDecoder(oversized, 1),
+              lambda: setattr(decoder, "width", oversized),
+              lambda: setattr(decoder, "height", oversized),
+          ):
+              try:
+                  change()
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("out-of-range dimension was accepted")
+          assert (decoder.width, decoder.height) == (4, 5)
+          PY
+          ./builds/circuitpython/unix/coverage/micropython qr_sizes.py
+
       # The build names the pinned tag, not the patch series laid on it.
       - name: The version is the pinned tag, not -dirty
         run: |

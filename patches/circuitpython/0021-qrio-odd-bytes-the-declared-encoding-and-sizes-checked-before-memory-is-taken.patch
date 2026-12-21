@@ -9,9 +9,10 @@ CIRCUITPY_QRIO = 1, had five faults that a camera program meets:
   code's ECI, the encoding it declares, or None when it declares none.
 - A width or height of 0 or less, or one so large that width * height * 2
   wraps an int, was accepted, and the buffer check then passed for a buffer
-  smaller than the picture. Sizes are checked before anything is allocated:
-  1 to 16383 a side, 67,108,864 pixels in all, ValueError otherwise, and the
-  buffer length is compared as a size_t.
+  smaller than the picture. Sizes are checked before the decoder image is
+  allocated or the values narrow to int: 1 to 16383 a side, 67,108,864
+  pixels in all, ValueError otherwise. The buffer length is compared as a
+  size_t.
 - A failed quirc_resize() was ignored. It is MemoryError.
 - RGB565 pixels were read through a uint16_t pointer cast from the buffer, an
   unaligned load for a memoryview slice at an odd address, which the P4's
@@ -63,6 +64,22 @@ diff --git a/shared-bindings/qrio/QRDecoder.c b/shared-bindings/qrio/QRDecoder.c
  }
  
  //|     def decode(
+@@ -113,6 +118,6 @@
+ static mp_obj_t qrio_qrdecoder_set_width(mp_obj_t self_in, mp_obj_t width_in) {
+     qrio_qrdecoder_obj_t *self = MP_OBJ_TO_PTR(self_in);
+-    int width = mp_obj_get_int(width_in);
++    mp_int_t width = mp_obj_get_int(width_in);
+     shared_module_qrio_qrdecoder_set_width(self, width);
+     return mp_const_none;
+ }
+@@ -135,6 +140,6 @@
+ static mp_obj_t qrio_qrdecoder_set_height(mp_obj_t self_in, mp_obj_t height_in) {
+     qrio_qrdecoder_obj_t *self = MP_OBJ_TO_PTR(self_in);
+-    int height = mp_obj_get_int(height_in);
++    mp_int_t height = mp_obj_get_int(height_in);
+     shared_module_qrio_qrdecoder_set_height(self, height);
+     return mp_const_none;
+ }
 diff --git a/shared-bindings/qrio/QRInfo.c b/shared-bindings/qrio/QRInfo.c
 --- a/shared-bindings/qrio/QRInfo.c
 +++ b/shared-bindings/qrio/QRInfo.c
@@ -98,15 +115,16 @@ diff --git a/shared-module/qrio/QRDecoder.c b/shared-module/qrio/QRDecoder.c
 +#define QRIO_MAX_SIDE (16383)
 +#define QRIO_MAX_PIXELS (1 << 26)
 +
-+void shared_module_qrio_qrdecoder_check_size(int width, int height) {
++static void qrio_check_size(mp_int_t width, mp_int_t height) {
 +    if (width < 1 || height < 1 || width > QRIO_MAX_SIDE || height > QRIO_MAX_SIDE ||
 +        (int64_t)width * height > QRIO_MAX_PIXELS) {
 +        mp_raise_ValueError(MP_ERROR_TEXT("Invalid size"));
 +    }
 +}
 +
- void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *self, int width, int height) {
-+    shared_module_qrio_qrdecoder_check_size(width, height);
+-void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *self, int width, int height) {
++void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *self, mp_int_t width, mp_int_t height) {
++    qrio_check_size(width, height);
      self->quirc = quirc_new();
 -    quirc_resize(self->quirc, width, height);
 +    if (self->quirc == NULL || quirc_resize(self->quirc, width, height) < 0) {
@@ -116,22 +134,24 @@ diff --git a/shared-module/qrio/QRDecoder.c b/shared-module/qrio/QRDecoder.c
  
  int shared_module_qrio_qrdecoder_get_height(qrdecoder_qrdecoder_obj_t *self) {
 @@ -31,18 +50,31 @@
- void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *self, int height) {
+-void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *self, int height) {
++void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *self, mp_int_t height) {
      if (height != shared_module_qrio_qrdecoder_get_height(self)) {
          int width = shared_module_qrio_qrdecoder_get_width(self);
 -        quirc_resize(self->quirc, width, height);
-+        shared_module_qrio_qrdecoder_check_size(width, height);
++        qrio_check_size(width, height);
 +        if (quirc_resize(self->quirc, width, height) < 0) {
 +            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
 +        }
      }
  }
  
- void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *self, int width) {
+-void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *self, int width) {
++void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *self, mp_int_t width) {
      if (width != shared_module_qrio_qrdecoder_get_width(self)) {
          int height = shared_module_qrio_qrdecoder_get_height(self);
 -        quirc_resize(self->quirc, width, height);
-+        shared_module_qrio_qrdecoder_check_size(width, height);
++        qrio_check_size(width, height);
 +        if (quirc_resize(self->quirc, width, height) < 0) {
 +            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
 +        }
@@ -197,14 +217,19 @@ diff --git a/shared-module/qrio/QRDecoder.c b/shared-module/qrio/QRDecoder.c
 diff --git a/shared-module/qrio/QRDecoder.h b/shared-module/qrio/QRDecoder.h
 --- a/shared-module/qrio/QRDecoder.h
 +++ b/shared-module/qrio/QRDecoder.h
-@@ -18,6 +18,7 @@
+@@ -18,9 +18,9 @@
  } qrdecoder_qrdecoder_obj_t;
  
- void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *, int width, int height);
-+void shared_module_qrio_qrdecoder_check_size(int width, int height);
+-void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *, int width, int height);
++void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *, mp_int_t width, mp_int_t height);
  int shared_module_qrio_qrdecoder_get_height(qrdecoder_qrdecoder_obj_t *);
  int shared_module_qrio_qrdecoder_get_width(qrdecoder_qrdecoder_obj_t *);
- void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, int height);
+-void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, int height);
+-void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *, int width);
++void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, mp_int_t height);
++void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *, mp_int_t width);
+ mp_obj_t shared_module_qrio_qrdecoder_decode(qrdecoder_qrdecoder_obj_t *, const mp_buffer_info_t *bufinfo, qrio_pixel_policy_t policy);
+ mp_obj_t shared_module_qrio_qrdecoder_find(qrdecoder_qrdecoder_obj_t *, const mp_buffer_info_t *bufinfo, qrio_pixel_policy_t policy);
 diff --git a/tests/extmod/qrio.py.exp b/tests/extmod/qrio.py.exp
 --- a/tests/extmod/qrio.py.exp
 +++ b/tests/extmod/qrio.py.exp
