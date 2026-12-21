@@ -8,6 +8,7 @@
 """
 
 import contextlib
+import ast
 import io
 import json
 import os
@@ -2654,6 +2655,9 @@ class BuildPyShim(unittest.TestCase):
         old, new = self.run_script("build_mp.py", "--help"), self.run_script("build.py", "--help")
         self.assertEqual((old.returncode, new.returncode), (0, 0))
         self.assertEqual(new.stdout, old.stdout)
+        source = (REPO / "build.py").read_text(encoding="utf-8")
+        description = ast.get_docstring(ast.parse(source)).splitlines()[0]
+        self.assertIn(f"\n{description}\n", new.stdout)
 
     def test_a_bad_argument_exits_non_zero_from_both(self):
         for name in ("build_mp.py", "build.py"):

@@ -28,8 +28,9 @@ describe what each of these does.
 - Upstream is pinned. Moving the `micropython` line of `DEPENDENCIES.lock` re-validates every patch.
 - Never hand-edit a patched tree. Change the patch and prepare again.
 - Patches are justified in their headers.
-- The build code in `build.py` names no version and no setting. Pins move in `DEPENDENCIES.lock`, and
-  esp32 settings live in sdkconfig fragments it finds by convention.
+- The build code in `build.py`, `build_micropython.py` and `build_circuitpython.py` names no version and
+  no setting. Pins move in `DEPENDENCIES.lock`. ESP32 settings live in sdkconfig fragments found by
+  convention.
 - Publishing binaries is a separate decision from this source repository.
 
 ## Run the tests

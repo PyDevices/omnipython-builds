@@ -1423,9 +1423,12 @@ def main():
 
 # Interpreter steps share these globals with the public build module. Existing
 # callers patch them through build_mp, and both entry points must see the same state.
+_build_doc = __doc__
 for _interpreter_file in ("build_micropython.py", "build_circuitpython.py"):
     _path = REPO / _interpreter_file
     exec(compile(_path.read_bytes(), str(_path), "exec"), globals())
+__doc__ = _build_doc
+del _build_doc
 
 
 if __name__ == "__main__":
