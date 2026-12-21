@@ -20,8 +20,8 @@ Erase the whole flash first on a board that has run something else, or an
 older layout of this firmware: `esptool --chip esp32s3 erase-flash`. The write
 only covers the image, so anything left from before can sit where the new
 filesystem starts, and MicroPython then says the filesystem looks corrupted and
-mounts nothing. The erase takes your files too, `settings.toml` among them, so copy
-them off first.
+mounts nothing. The erase takes your files too, `settings.toml` or an older `secrets.py`
+among them, so copy them off first.
 
 ## RP2
 

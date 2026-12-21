@@ -1021,7 +1021,7 @@ def notes(doc, previous=None):
                   "including one built from a branch or on your own machine, may keep its filesystem somewhere "
                   "else, and then it starts empty. Compare the Filesystem column below with where yours is, and "
                   "copy its files off first either way.", ""]
-    lines += ["**Before you flash,** copy your files off the board, `settings.toml` above all. "
+    lines += ["**Before you flash,** copy your files off the board, `settings.toml` (or an older `secrets.py`) above all. "
               + ("Each MicroPython board's filesystem keeps its size and place from one release to the next, as "
                  "the table gives it, and a release that moves one says so at the top. " if previous is not None else "")
               + "After a flash across a layout change MicroPython "

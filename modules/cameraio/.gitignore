@@ -5,6 +5,7 @@ build/
 # Local credentials. camera_mjpeg.py reads a settings.toml with a Wi-Fi
 # password in it; that file belongs on the board and nowhere else.
 settings.toml
+secrets.py
 
 # Sample captures are proof for a conversation, not repository content:
 # they are photographs of somebody's actual room.

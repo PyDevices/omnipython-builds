@@ -253,7 +253,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
     </div>
 
     <div class="fw-warn" role="note">
-      <p><strong>Copy your files off the board first, <code>settings.toml</code> above all.</strong>
+      <p><strong>Copy your files off the board first, <code>settings.toml</code> (or an older <code>secrets.py</code>) above all.</strong>
         A board whose filesystem sits somewhere else in this build starts with an empty one. Compare the Filesystem
         column with yours, and when you come from another firmware (MicroPython to CircuitPython, or back), erase the
         flash first.</p>

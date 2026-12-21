@@ -30,7 +30,7 @@ firmware built with cameraio, and a ``settings.toml`` on the board with
 Run it:
 
     mcuctl put settings.toml /settings.toml
-    mpremote run camera_mjpeg.py
+    mcuctl run --follow camera_mjpeg.py
 
 Tested on: an ESP32-P4 board with an OV5647 camera at 800x800, with Wi-Fi
 through an ESP32-C6.
