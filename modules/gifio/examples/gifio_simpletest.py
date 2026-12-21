@@ -17,7 +17,8 @@ Run it:
     mpremote run gifio_simpletest.py
     mpremote cp :bar.gif .
 
-Tested on: the MicroPython unix port, built with ``--modules gifio``.
+Tested on: the MicroPython unix port, built with ``--modules gifio``, and
+an ESP32-P4-WIFI6-DEV-KIT.
 """
 
 import gifio

@@ -152,7 +152,9 @@ after `deinit()` raises `ValueError`.
   pixels that no frame ever covers are 0, black.
 - The loop count in the file is not read: `next_frame()` always wraps.
 - On a desktop a 320x240 frame decodes in about 0.7 ms and writes in about
-  0.4 ms. It adds about 14 KB to a firmware.
+  0.4 ms. An ESP32-P4 decodes a 480x320 frame from a file in flash in 34 ms,
+  and plays that file at 18 frames a second with each frame copied to its
+  screen. It adds about 14 KB to a firmware.
 
 ## Differences from CircuitPython
 
