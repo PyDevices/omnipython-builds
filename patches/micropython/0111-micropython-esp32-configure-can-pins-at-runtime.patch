@@ -22,7 +22,7 @@ diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
  
  Constructor
  -----------
-@@ -42,9 +42,15 @@ Constructor
+@@ -42,9 +42,17 @@ Constructor
     - All other arguments are passed to :func:`CAN.init`. At least one argument (``bitrate``)
       must be provided.
  
@@ -34,10 +34,12 @@ diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
 +   ``init()`` without them keeps the pins previously selected on the object.
 +
 +   If a pin is one of the chip's USB pads (GPIO19 and 20 on the ESP32-S2 and
-+   ESP32-S3, GPIO24 and 25 on the ESP32-P4), the controller takes the pads from
-+   the USB peripheral while it is open, and native USB stops until
-+   :meth:`CAN.deinit` or a soft reset gives them back. A build whose console is
-+   on USB Serial/JTAG raises ``ValueError`` rather than cut it off.
++   ESP32-S3), the controller takes the pads from the USB peripheral while it is
++   open, and native USB stops until :meth:`CAN.deinit` or a soft reset gives
++   them back. The ESP32-P4 has two pairs: GPIO24 and 25 belong to USB
++   Serial/JTAG and GPIO26 and 27 to the USB OTG controller, and only the one
++   whose pair a pin is on stops. A build whose console is on USB Serial/JTAG
++   raises ``ValueError`` rather than cut it off.
  
     Example
     ^^^^^^^
@@ -118,7 +120,7 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
 diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 --- a/ports/esp32/machine_can.c
 +++ b/ports/esp32/machine_can.c
-@@ -58,12 +58,30 @@
+@@ -58,12 +58,34 @@
  #include "esp_clk_tree.h"
  #include "soc/soc_caps.h"
  
@@ -129,6 +131,10 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 +#if SOC_USB_SERIAL_JTAG_SUPPORTED && __has_include("hal/usb_serial_jtag_ll.h")
 +#include "hal/usb_serial_jtag_ll.h"
 +#define CAN_USB_SERIAL_JTAG (1)
++#endif
++#if CONFIG_IDF_TARGET_ESP32P4 && defined(CAN_USB_WRAP) && defined(CAN_USB_SERIAL_JTAG)
++#include "soc/io_mux_reg.h"
++#define CAN_USB_TWO_PHY (1)
 +#endif
 +
  // Classic-CAN timing limits. brp comes from soc_caps; tseg/sjw are the classic
@@ -150,7 +156,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
  #define CAN_TSEG1_MIN 1
  #define CAN_TSEG1_MAX 16
  #define CAN_TSEG2_MIN 1
-@@ -100,35 +118,62 @@ MP_STATIC_ASSERT(CAN_TX_QUEUE_LEN < 32); // one bit per slot in tx_free
+@@ -100,35 +122,62 @@ MP_STATIC_ASSERT(CAN_TX_QUEUE_LEN < 32); // one bit per slot in tx_free
  // half for Python. Boards enabling hard CAN callbacks must opt into this stack.
  #define CAN_HARD_IRQ_STACK_SIZE (4096)
  
@@ -238,26 +244,28 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
  typedef struct {
      uint32_t id;
      uint16_t flags;
-@@ -180,6 +225,7 @@ typedef struct machine_can_port {
+@@ -180,6 +229,11 @@ typedef struct machine_can_port {
      twai_node_handle_t node;
      gpio_num_t tx_io;
      gpio_num_t rx_io;
++    #if CAN_USB_TWO_PHY
++    uint8_t usb_pads_held; // the USB peripherals (CAN_USB_*_BIT) whose pads this controller has taken
++    #else
 +    bool usb_pads_held; // this controller has taken its pins from USB
++    #endif
      bool enabled;
      volatile bool bus_off;
  
-@@ -228,6 +274,92 @@ typedef struct machine_can_port {
+@@ -228,6 +282,153 @@ typedef struct machine_can_port {
  } machine_can_port_t;
  
  static void can_hw_create(machine_can_obj_t *self);
++
 +// The chip's USB D- and D+ pads, as GPIO numbers. While a USB peripheral's pad enable is set the pads belong to its
 +// PHY, and the GPIO matrix cannot drive them.
 +#if CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
 +#define CAN_USB_DM (19)
 +#define CAN_USB_DP (20)
-+#elif CONFIG_IDF_TARGET_ESP32P4
-+#define CAN_USB_DM (24)
-+#define CAN_USB_DP (25)
 +#elif CONFIG_IDF_TARGET_ESP32C3
 +#define CAN_USB_DM (18)
 +#define CAN_USB_DP (19)
@@ -272,7 +280,70 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 +#define CAN_USB_DP (27)
 +#endif
 +
-+#if defined(CAN_USB_DM) && (defined(CAN_USB_WRAP) || defined(CAN_USB_SERIAL_JTAG))
++#if CAN_USB_TWO_PHY
++#define CAN_RELEASES_USB_PADS (1)
++
++// The ESP32-P4 has two full-speed PHYs: PHY0 on GPIO24 and 25, PHY1 on GPIO26 and 27. Serial/JTAG has PHY0 and OTG has
++// PHY1 unless LP_SYS swaps them, and each peripheral's pad enable frees only its own pair.
++#define CAN_USB_JTAG_BIT (1)
++#define CAN_USB_WRAP_BIT (2)
++
++// Pad enables as found by the first controller to take each peripheral's pads, and how many controllers hold them,
++// so the last one to let go restores them. Index 0 is Serial/JTAG, 1 is OTG.
++static struct {
++    uint8_t users[2];
++    bool was_enabled[2];
++} can_usb;
++
++// The peripherals whose pads this pin is on: none, or one.
++static uint8_t can_usb_pad_owner(int pin) {
++    bool swapped = LP_SYS.usb_ctrl.sw_hw_usb_phy_sel && LP_SYS.usb_ctrl.sw_usb_phy_sel;
++    if (pin == USB_INT_PHY0_DM_GPIO_NUM || pin == USB_INT_PHY0_DP_GPIO_NUM) {
++        return swapped ? CAN_USB_WRAP_BIT : CAN_USB_JTAG_BIT;
++    }
++    if (pin == USB_INT_PHY1_DM_GPIO_NUM || pin == USB_INT_PHY1_DP_GPIO_NUM) {
++        return swapped ? CAN_USB_JTAG_BIT : CAN_USB_WRAP_BIT;
++    }
++    return 0;
++}
++
++// Returns false, changing nothing, when the pads carry the REPL.
++static bool can_usb_pads_release(machine_can_port_t *port) {
++    uint8_t owners = can_usb_pad_owner(port->tx_io) | can_usb_pad_owner(port->rx_io);
++    if (port->usb_pads_held || owners == 0) {
++        return true;
++    }
++    if ((owners & CAN_USB_JTAG_BIT) && can_usb.users[0] == 0) {
++        can_usb.was_enabled[0] = usb_serial_jtag_ll_phy_is_pad_enabled();
++        #if MICROPY_HW_ESP_USB_SERIAL_JTAG
++        // The REPL is on this peripheral: refuse rather than cut it off.
++        if (can_usb.was_enabled[0]) {
++            return false;
++        }
++        #endif
++    }
++    if ((owners & CAN_USB_JTAG_BIT) && can_usb.users[0]++ == 0) {
++        usb_serial_jtag_ll_phy_enable_pad(false);
++    }
++    if ((owners & CAN_USB_WRAP_BIT) && can_usb.users[1]++ == 0) {
++        can_usb.was_enabled[1] = usb_wrap_ll_phy_is_pad_enabled(&USB_WRAP);
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, false);
++    }
++    port->usb_pads_held = owners;
++    return true;
++}
++
++static void can_usb_pads_restore(machine_can_port_t *port) {
++    uint8_t held = port->usb_pads_held;
++    port->usb_pads_held = 0;
++    if ((held & CAN_USB_JTAG_BIT) && --can_usb.users[0] == 0) {
++        usb_serial_jtag_ll_phy_enable_pad(can_usb.was_enabled[0]);
++    }
++    if ((held & CAN_USB_WRAP_BIT) && --can_usb.users[1] == 0) {
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, can_usb.was_enabled[1]);
++    }
++}
++#elif defined(CAN_USB_DM) && (defined(CAN_USB_WRAP) || defined(CAN_USB_SERIAL_JTAG))
 +#define CAN_RELEASES_USB_PADS (1)
 +
 +// Pad enables as found by the first controller to take the pads, and how many
@@ -339,7 +410,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
  static void can_hw_delete(machine_can_obj_t *self);
  static esp_err_t can_hw_apply_filter(machine_can_obj_t *self);
  static esp_err_t can_tx_kick(machine_can_port_t *port, bool from_isr);
-@@ -529,7 +661,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
+@@ -529,7 +730,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
  static void machine_can_update_irqs(machine_can_obj_t *self) {
      // Callbacks are always registered (on_rx_done must run to fill the ring);
      // the trigger mask in self->mp_irq_trigger gates whether the handler runs.
@@ -348,7 +419,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
          && CONFIG_FREERTOS_ISR_STACKSIZE < 2 * CAN_HARD_IRQ_STACK_SIZE;
      if (invalid_stack) {
          self->mp_irq_trigger = 0;
-@@ -662,6 +794,7 @@ static void can_hw_create(machine_can_obj_t *self) {
+@@ -662,6 +863,7 @@ static void can_hw_create(machine_can_obj_t *self) {
  
  error:
      can_hw_delete(self);
@@ -356,7 +427,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // The shared layer uses a NULL port to identify a stopped controller.
      // Do not expose a half-initialised object to subsequent Python calls.
      self->port = NULL;
-@@ -695,13 +828,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -695,13 +897,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
          // sentinel, not zero), so initialise the spinlocks explicitly.
          port->rx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
          port->tx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
@@ -378,7 +449,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // Reset queues/counters for the fresh node.
      port->bus_off = false;
      port->filter_count = port->stage_count = 0;
-@@ -725,6 +863,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -725,6 +932,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
  static void machine_can_port_deinit(machine_can_obj_t *self) {
      if (self->port != NULL) {
          can_hw_delete(self);
@@ -386,7 +457,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      }
  }
  
-@@ -818,6 +957,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+@@ -818,6 +1026,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
          }
          if (err != ESP_OK) {
              can_hw_delete(self);
