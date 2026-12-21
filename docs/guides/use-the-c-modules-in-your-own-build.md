@@ -65,7 +65,7 @@ the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/mai
 
 | Modules | Ports | Stock MicroPython v1.29.0 |
 | --- | --- | --- |
-| `jpegio`, `picotts`, `pixelops`, `pngio`, `svgio`, `tsmux`, `ttfio` | Unix, ESP32, RP2 and other ports supported by their build files | Yes. JPEG hardware acceleration and the PPA need an ESP32-P4. |
+| `gifio`, `jpegio`, `picotts`, `pixelops`, `pngio`, `svgio`, `tsmux`, `ttfio` | Unix, ESP32, RP2 and other ports supported by their build files | Yes. JPEG hardware acceleration and the PPA need an ESP32-P4. |
 | `audioif` | Unix, Windows, ESP32, STM32H7 | Yes, with `audiodsp` in the build. |
 | `btclassic` | Unix (loopback), ESP32 or ESP32-S31, RP2 with BTstack | Unix works with stock MicroPython. The radio backends need the patches below. |
 | `cameraio` | ESP32-P4 | Yes, with the camera sensor component below. |

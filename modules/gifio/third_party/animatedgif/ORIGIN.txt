@@ -1,0 +1,103 @@
+AnimatedGIF, by Larry Bank (BitBank Software, Inc.)
+Upstream: https://github.com/bitbank2/AnimatedGIF
+Taken from: CircuitPython's lib/AnimatedGIF/
+  https://github.com/adafruit/circuitpython.git
+  commit 77d5ccfb28e8abf8ac88a04c27b922d2d8e67b8b (11.0.0-beta.0); the files
+  last changed there in 372ad51710cd62768f06089d5ae70d80cc084737
+Files: gif.c, AnimatedGIF_circuitpy.h (CircuitPython's C-only copy of
+  AnimatedGIF, "Modified 2023 by Mark Komus to work for CircuitPython")
+License: Apache-2.0 (LICENSE)
+
+Changes. The decoding itself, DecodeLZW and GIFMakePels' loops, is as taken.
+What changed is how the file is walked and what happens when it is short or
+wrong: the copy taken read past its buffers on a truncated or corrupt file.
+
+AnimatedGIF_circuitpy.h
+
+1. The includes of stdio.h and stdlib.h are gone: nothing here uses them.
+
+2. Each exported function is renamed with a #define, GIF_playFrame to
+   gifio_GIF_playFrame and so on. LVGL carries AnimatedGIF too
+   (lvgl/src/libs/gif), with the same names, so a firmware with both would
+   otherwise define each twice.
+
+gif.c
+
+3. New GIFFill() tops up the file buffer when a block's header would run off
+   its end, reports GIF_EARLY_EOF when the file has no more and
+   GIF_DECODE_ERROR when the buffer has no room. GIFParseInfo calls it before
+   the block introducer, an extension's header, the six bytes of a graphic
+   control extension, the image descriptor, each palette and the code-size
+   byte. Its main loop no longer stops one byte short of the buffer, and
+   moves the unread bytes to the start of the buffer once it is past the
+   middle. The copy taken let a run of short blocks carry it to the end of
+   the buffer, and then read a local palette of up to 768 bytes past it.
+
+4. GIFParseInfo reads to the real end of the file. The copy taken held back
+   the last byte, so a file with no trailer lost the end of its last frame.
+
+5. GIFParseInfo checks what it reads: a file too short for a header, a
+   short global or local palette (both read through GIFFill, so neither can
+   pass the end of the buffer) and a short data chunk are GIF_EARLY_EOF.
+   The three sub-block walks (application, comment, plain text) stop with
+   GIF_EARLY_EOF when a length runs past the data, and the plain-text walk
+   refills like the other two.
+
+6. GIFParseInfo clears ucGIFBits before each frame's blocks. A graphic
+   control extension belongs to the one frame after it; the copy taken kept
+   the last one's transparency and disposal for a frame that had none.
+
+7. A frame must lie inside the canvas in both directions and have a width
+   and a height, or GIF_DECODE_ERROR. The copy taken checked only the right
+   edge. An LZW code size outside 1..8 is GIF_DECODE_ERROR; the copy taken
+   took any byte and indexed its nine-entry table with it.
+
+8. GIFParseInfo stops gathering LZW data while a whole chunk still fits
+   (LZW_BUF_SIZE - MAX_CHUNK_SIZE), as GIFGetMoreData already did. The copy
+   taken gathered every chunk in the 4096-byte read buffer into the
+   1530-byte ucLZW.
+
+9. GIFGetMoreData reads when no LZW data is left at all (iDelta < 0, was
+   <= 0): a frame whose header ended exactly at the edge of the read buffer
+   was decoded from stale bytes. A short read there is GIF_EARLY_EOF.
+
+10. GIFMakePels asks for more data whenever the LZW buffer is past
+    LZW_HIGHWATER, as upstream AnimatedGIF does today, in place of once every
+    four lines. A frame wider than about 280 pixels of data that doesn't
+    compress ran out of buffered data between refills and decoded garbage.
+
+11. GET_CODE stops with GIF_EARLY_EOF when the next code would come from
+    past the data read so far.
+
+12. New GIFSkipData() walks the sub-blocks a decode left unread, so the file
+    is at the next block when a frame's pixels were complete before its data
+    ended. GIF_playFrame calls it after a good DecodeLZW.
+
+13. readFLASH is compiled out (#if 0, was #ifndef CIRCUITPY): gifio reads
+    through its own callbacks.
+
+14. GIF_getInfo marks lFileOff used. It is counted and never read, which
+    clang refuses under -Werror (the webassembly port builds with clang).
+
+15. To play, GIFParseInfo takes the canvas the caller set in iCanvasWidth
+    and iCanvasHeight, and a header that gives another is
+    GIF_INVALID_PARAMETER. The copy taken set the canvas from the header on
+    every pass, so a file that changed after the caller had sized its line
+    buffer and its picture was decoded past the end of both. GIF_getInfo
+    still reads the canvas from the file.
+
+16. GIFParseInfo zeroes the unused tail of pLocalPalette (entries j..255)
+    after loading an RGB565 local colour table. The copy taken left entries
+    past the new table as whatever an earlier frame's local table held, so
+    a background index past the shorter table drew a stale colour on the
+    second pass.
+
+AnimatedGIF_circuitpy.h again
+
+17. GIF_RED_ZONE() puts unused bytes around each array in GIFIMAGE when
+    GIFIO_RED_ZONES is defined, which only tests/fuzz_decoder.c's build
+    does, so that a memory checker sees an index that leaves one of them.
+    Without the define the structure is as taken.
+
+GIF_getInfo is otherwise kept as taken and not called: gifio counts frames and delays
+with its own pass over the file (gifio_reader_scan in src/gifio_core.c).

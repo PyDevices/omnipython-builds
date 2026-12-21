@@ -1,0 +1,17 @@
+gifio
+Copyright (c) 2026 PyDevices, MIT License (see the repository's LICENSE).
+
+This module includes code from other projects. Each folder under
+third_party/ carries the project's license and an ORIGIN.txt naming the
+upstream commit and every change made.
+
+third_party/animatedgif/
+  AnimatedGIF, Copyright 2020 BitBank Software, Inc. (Larry Bank), as carried
+  by CircuitPython with Mark Komus's 2023 changes. Apache License 2.0.
+
+src/mod_gifio.c, src/gifio_core.c
+  A port of CircuitPython's shared-bindings/gifio and shared-module/gifio,
+  Copyright (c) 2021 Jeff Epler for Adafruit Industries and (c) 2023 Mark
+  Komus, MIT License. The GIF writer came to CircuitPython from OpenMV,
+  Copyright (c) 2013-2021 Ibrahim Abdelkader and Kwabena W. Agyeman, MIT
+  License. The upstream copyright lines are kept in each file's header.

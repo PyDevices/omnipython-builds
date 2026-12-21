@@ -165,7 +165,7 @@ CELLS = [
     # takes 48 bytes), which is what runs in a few hundred KB.
     dict(id="mp-s3-8mb", label="ESP32-S3 with no PSRAM, 8 MB flash (QT Py ESP32-S3 with no PSRAM)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="NO_PSRAM", flash="8MB",
-         modules="omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,ulab",
+         modules="omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,gifio,ulab",
          chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
     dict(id="mp-s3-tembed", label="LilyGO T-Embed S3", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="T_EMBED", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -183,7 +183,7 @@ CELLS = [
     # ttfio and icons stay out to save room: applibs draws its controls with LVGL's symbols without them.
     dict(id="mp-esp32-audiokit", label="Ai-Thinker ESP32-Audio-Kit (ESP32-A1S)", interpreter="micropython",
          port="esp32", board="ESP32_GENERIC", variant="AUDIO_KIT", flash="4MB",
-         modules="omnipython,lvgl,btclassic,audioif,audiodsp,jpegio",
+         modules="omnipython,lvgl,btclassic,audioif,audiodsp,jpegio,gifio",
          chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="152K", romfs=True),
     dict(id="cp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT", interpreter="circuitpython", port="espressif",
          board="waveshare_esp32p4_wifi6_dev_kit", variant=None, flash="16MB",
@@ -234,7 +234,7 @@ CELLS = [
     # image in the QSPI flash, so this is what still fits beside LVGL. tsmux, pngio and svgio don't.
     dict(id="mp-giga-shield", label="Arduino GIGA R1 WiFi + GIGA Display Shield", interpreter="micropython",
          port="stm32", board="ARDUINO_GIGA", variant="DISPLAY_SHIELD", flash="2MB",
-         modules="displayif,lvgl,audiodsp,audioif,ulab,usbhost,pygraphics,ttfio,jpegio,audiocomponents,audioeffects,"
+         modules="displayif,lvgl,audiodsp,audioif,ulab,usbhost,pygraphics,ttfio,jpegio,gifio,audiocomponents,audioeffects,"
                  "audioinstruments,icons,micropython-lib,omnipython,palettes,pdwidgets",
          chip="stm32h747", offset=0x08040000, base=0x08000000, kind="stm32", deps="none"),
     # Off by default: no board runs it yet. With every module the image takes 3.6 of the 4 MB, so the
@@ -256,7 +256,7 @@ CELLS = [
     # "all" doesn't fit 4 MB of flash.
     dict(id="mp-rp2040-plus", label="Waveshare RP2040-Plus (4 MB)", interpreter="micropython", port="rp2",
          board="WAVESHARE_RP2040_PLUS", variant=None, flash="4MB",
-         modules="displayif,lvgl,pygraphics,omnipython,svgio,pngio,jpegio,ttfio,icons,palettes",
+         modules="displayif,lvgl,pygraphics,omnipython,svgio,pngio,jpegio,gifio,ttfio,icons,palettes",
          chip="rp2040", offset=None, kind="rp2", deps="none", fs="1984K"),
     # 2 MB RP2040 boards with no board definition of their own, such as the Waveshare
     # RP2040-Touch-LCD-1.28. The filesystem went from 320K to 288K in 0.9.1rc1, when the frozen

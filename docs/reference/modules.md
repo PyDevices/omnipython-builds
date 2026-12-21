@@ -13,6 +13,7 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | [`cameraio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/cameraio) | A MIPI-CSI camera as a MicroPython object, on the ESP32-P4. |
 | [`castio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/castio) | Casts an ESP32-P4's screen and sound to a TV over Wi-Fi Display, or serves them as live HLS. |
 | [`displayif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/displayif) | The display buses and panels under `displaydev` (SPI, I2C, i80, dot-clock RGB, MIPI-DSI, RGB matrix, SDL2). The dot-clock, MIPI-DSI and RGB matrix modules keep CircuitPython's names. |
+| [`gifio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/gifio) | Play and write animated GIFs, RGB565 in and out, with CircuitPython's `gifio` classes. |
 | [`h264enc`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/h264enc) | RGB565 frames to H.264 on the ESP32-P4's hardware encoder. |
 | [`jpegio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/jpegio) | JPEG decode and encode, with CircuitPython's `jpegio` API. |
 | [`mdns`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/mdns) | Find and advertise services on the local network, with CircuitPython's `mdns` API (esp32, rp2, unix, windows). |
@@ -71,6 +72,7 @@ and the windows port builds the same set, run in
 | pixelops | yes (software) | ESP32-P4 | The hardware path on the P4. |
 | jpegio | yes | ESP32-P4 | Adds only the encoder's C API: CircuitPython has its own `jpegio` decoder. |
 | cameraio | yes (`available()` is False) | ESP32-P4 | |
+| gifio | no | no | `MICROPYTHON_ONLY`. CircuitPython has its own `gifio`, which this module gives MicroPython. |
 | mdns | yes | no, on purpose | CircuitPython's boards have an `mdns` of their own; its unix port has none. |
 | offheap | yes | the ESP32 cells | Not on the RP2040: CircuitPython gives all its RAM to the garbage collector there. |
 | usbhost | yes, as `_usbhost`, with no host engine | ESP32-P4 | The host engine runs on ESP-IDF's USB host library, which from ESP-IDF 6 is Espressif's `usb` component: [`build.py`](https://github.com/PyDevices/omnipython-builds/blob/main/build.py) fetches it at the version `DEPENDENCIES.lock` pins. The P4's boards leave its high-speed controller to us. Tethering is left out until the port has a network. The S3's one controller is CircuitPython's drive and REPL, so it gets the module without the engine. On the RP2040 and i.MX, CircuitPython's own `usb.core` is the host. |
