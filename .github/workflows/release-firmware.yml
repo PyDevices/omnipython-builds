@@ -55,6 +55,8 @@ on:
       - 'scripts/stage_firmware_page.py'
       - 'scripts/ci_scope.py'
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/**'
       - 'boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/**'

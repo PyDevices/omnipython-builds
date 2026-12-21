@@ -18,6 +18,8 @@ on:
     paths:
       - 'DEPENDENCIES.lock'
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'modules/**'

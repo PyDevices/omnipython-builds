@@ -11,6 +11,8 @@ on:
     branches: [main]
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -25,6 +27,8 @@ on:
   pull_request:
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
