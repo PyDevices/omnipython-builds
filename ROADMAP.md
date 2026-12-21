@@ -13,9 +13,6 @@ or missing for you, open an
 - **Your own firmware from the firmware page.** A build you made, in a
   codespace or anywhere else, goes onto your board from the browser; it's
   planned on the [site's roadmap](https://github.com/PyDevices/PyDevices.github.io/blob/main/ROADMAP.md).
-- **A pull request is linked for each chip family.** A check builds an ESP32-S3,
-  an ESP32-P4 and a classic ESP32 image, so a change that compiles for one chip
-  and doesn't link for another is caught before it merges.
 - **Firmware updates over Wi-Fi.** The board writes the new image to a spare
   partition and boots it, falling back to the old one if it fails to start.
 - **About 9 MB more PSRAM on the ESP32-P4.** P4 firmware runs from PSRAM so a

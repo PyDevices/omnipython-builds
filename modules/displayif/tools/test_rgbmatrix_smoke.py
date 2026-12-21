@@ -2,54 +2,78 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Smoke test for rgbmatrix import, tile height, and buffer protocol."""
+"""Smoke test the Feather ESP32-S3 FeatherWing rgbmatrix lifecycle and framebuffer."""
 
+import gc
 import sys
-
-print("displayif rgbmatrix smoke test")
 
 from rgbmatrix import RGBMatrix
 
-matrix = RGBMatrix(
-    width=4,
-    height=4,
-    bit_depth=1,
-    rgb_pins=(0, 1, 2, 3, 4, 5),
-    addr_pins=(6,),
-    clock_pin=7,
-    latch_pin=8,
-    output_enable_pin=9,
-    doublebuffer=False,
-    serpentine=False,
-    tile=1,
-)
+print("displayif rgbmatrix smoke test")
 
-assert matrix.width == 4
-assert matrix.height == 4
+# Feather ESP32-S3 FeatherWing 64x32 HUB75 pin map.
+PINS = {
+    "rgb_pins": (6, 5, 9, 11, 10, 12),
+    "addr_pins": (8, 14, 15, 16),
+    "clock_pin": 13,
+    "latch_pin": 38,
+    "output_enable_pin": 39,
+}
+
+
+def make_matrix(**kwargs):
+    return RGBMatrix(width=64, bit_depth=1, doublebuffer=False,
+                     serpentine=False, **PINS, **kwargs)
+
+
+matrix = make_matrix(height=32, tile=1)
+assert matrix.width == 64
+assert matrix.height == 32
 mv = memoryview(matrix)
-assert len(mv) == 4 * 4
-assert mv.format == "H"
+assert len(mv) == 64 * 32
+if hasattr(mv, "format"):
+    assert mv.format == "H"
+matrix.refresh()
+print("single matrix refresh ok")
+del mv
+matrix.deinit()
 
-# Two 4-row panels stacked (tile=2) => height 8 with one addr line.
-tiled = RGBMatrix(
-    width=4,
-    bit_depth=1,
-    rgb_pins=(0, 1, 2, 3, 4, 5),
-    addr_pins=(6,),
-    clock_pin=7,
-    latch_pin=8,
-    output_enable_pin=9,
-    doublebuffer=False,
-    serpentine=False,
-    tile=2,
-)
-assert tiled.height == 8
+tiled = make_matrix(tile=2)
+assert tiled.height == 64
+tiled.refresh()
+tiled.deinit()
+print("tiled matrix refresh ok")
+
 
 try:
-    matrix.refresh()
-except OSError:
-    print("refresh skipped (no matrix hardware)")
+    make_matrix(framebuffer=bytes(64 * 32 * 2))
+except (TypeError, ValueError):
+    print("read-only framebuffer rejected")
 else:
-    print("refresh ok")
+    raise AssertionError("read-only framebuffer accepted")
+
+
+def external_matrix():
+    # The view starts inside its exporter so retaining only the raw address is
+    # insufficient to keep the exporter alive across collection.
+    storage = bytearray(64 * 32 * 2 + 32)
+    storage[16] = 0x34
+    storage[17] = 0x12
+    return make_matrix(framebuffer=memoryview(storage)[16:-16])
+
+
+matrix = external_matrix()
+gc.collect()
+assert memoryview(matrix)[0] == 0x1234
+matrix.fill_rect(0, 0, 1, 1, 0xF800)
+assert memoryview(matrix)[0] == 0xF800
+matrix.refresh()
+matrix.deinit()
+print("external framebuffer refresh after GC ok")
+
+matrix = make_matrix(framebuffer=bytearray(64 * 32 * 2))
+matrix.refresh()
+matrix.deinit()
+print("writable framebuffer after rejection ok")
 
 print("rgbmatrix ok on", sys.platform)

@@ -16,6 +16,7 @@ on:
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
       - 'modules/**'
+      - 'tests/circuitpython/**'
       - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   pull_request:
@@ -25,6 +26,7 @@ on:
       - 'DEPENDENCIES.lock'
       - 'patches/circuitpython/**'
       - 'modules/**'
+      - 'tests/circuitpython/**'
       - 'variants/windows/interpreter.ico'
       - '.github/workflows/circuitpython-windows.yml'
   workflow_dispatch:
@@ -54,6 +56,7 @@ jobs:
           mkdir -p out
           cp builds/circuitpython/windows/coverage/circuitpython.exe out/
           cp modules/audiodsp/tests/circuitpython/ring_through_mixer.py out/
+          cp tests/circuitpython/audiocore_into_probe.py out/
           tar -C deps/circuitpython -cf out/cptests.tar tests tools/pyboard.py \
             lib/micropython-lib/python-stdlib/unittest \
             frozen/Adafruit_CircuitPython_asyncio frozen/Adafruit_CircuitPython_Ticks
@@ -97,8 +100,10 @@ jobs:
           PY
           ./out/circuitpython.exe smoke.py
 
-      - name: audiopump.Ring through audiomixer, sample by sample
-        run: timeout 300 ./out/circuitpython.exe out/ring_through_mixer.py
+      - name: Audio buffer and mixer checks
+        run: |
+          timeout 30 ./out/circuitpython.exe out/audiocore_into_probe.py
+          timeout 300 ./out/circuitpython.exe out/ring_through_mixer.py
 
       # Left out: math_fun (MinGW's libm, as for micropython.exe), issue9705
       # (select.poll on a file) and attrtuple2 (CPython on Windows has no

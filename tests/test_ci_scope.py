@@ -38,6 +38,9 @@ class CircuitPythonJobs(unittest.TestCase):
                      "modules/audioif/src/audiopump_api.h", "tests/module_api/test_lookup.py"):
             self.assertEqual(self.reach(path), {"unix_modules"}, path)
 
+    def test_circuitpython_probe_reaches_unix(self):
+        self.assertEqual(self.reach("tests/circuitpython/audiocore_into_probe.py"), {"unix"})
+
     def test_a_module_the_jobs_do_not_name_reaches_none(self):
         self.assertEqual(self.reach("modules/audioif/src/audioif.c", "modules/tflite/src/a.c"), set())
 
