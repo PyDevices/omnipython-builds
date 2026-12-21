@@ -106,7 +106,11 @@ jobs:
           ref: ${{ steps.pin.outputs.ref }}
           path: micropython
           fetch-depth: 1
-          sparse-checkout: tools/manifestfile.py
+          # The freeze list tests read real board definitions for CAN pins.
+          sparse-checkout: |
+            /tools/manifestfile.py
+            /ports/stm32/boards/
+            /ports/mimxrt/boards/
           sparse-checkout-cone-mode: false
       - name: Unit tests
         run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats -v
