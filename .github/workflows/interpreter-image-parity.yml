@@ -27,6 +27,8 @@ jobs:
       TZ: UTC
       LC_ALL: C.UTF-8
       PYTHONHASHSEED: '0'
+      # In-tree modules otherwise embed each checkout's different commit hash.
+      GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/source/modules
     steps:
       - name: Check out the candidate head
         uses: actions/checkout@v7
