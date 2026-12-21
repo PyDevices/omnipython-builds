@@ -82,6 +82,8 @@ CP_WORKFLOW = ".github/workflows/circuitpython.yml"
 def cp_reach(path):
     if path == CP_WORKFLOW:
         return set(CP_JOBS)
+    if path.startswith("tests/circuitpython/"):
+        return {"unix"}
     if path.startswith("tests/module_api/"):
         return {"unix_modules"}     # built into that job's interpreter, unlike the other tests
     if matches(path, INERT) or matches(path, CP_NOT_BUILT) or path.startswith(".github/"):
