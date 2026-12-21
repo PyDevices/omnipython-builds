@@ -59,7 +59,11 @@ static void *ttfio_arena_alloc(size_t n, void *userdata) {
     ttfio_arena_t *a = userdata;
     size_t at = (a->used + 7) & ~(size_t)7;
     if (at > a->size || n > a->size - at) {
+#if MICROPY_ENABLE_DYNRUNTIME
+        nlr_raise(MP_OBJ_FROM_PTR(&mp_type_MemoryError));
+#else
         nlr_jump(MP_OBJ_NULL);
+#endif
     }
     a->used = at + n;
     if (a->used > a->peak) {
