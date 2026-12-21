@@ -4,6 +4,13 @@ Enable CAN on TWAI-capable ESP32 chips and allow applications to choose pins. A 
 taken from the USB peripheral while the controller is open, and given back on
 deinit, a failed open and soft reset.
 
+A TWAI-FD controller (the S31's) waits at enable, with no timeout, for 11 recessive bits on rx, so an open on a
+bus held dominant locked the interpreter until a watchdog. The open now looks for that idle for about 100 ms first
+and raises OSError when rx never stays high, and the pads go back. A busy bus is low only for moments, so it opens.
+
+At start-up the Serial/JTAG pad enable is put back to its power-on value, because a reset keeps whatever the last
+program set and a controller that took the pads would otherwise leave USB off until a power cycle.
+
 The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
 says, which costs the classic ESP32 about 250 bytes of instruction RAM its
 flash-resident interrupt handler never needs. A linker fragment puts it back in
@@ -116,7 +123,7 @@ diff --git a/extmod/machine_can_port.h b/extmod/machine_can_port.h
 diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
 --- a/ports/esp32/esp32_common.cmake
 +++ b/ports/esp32/esp32_common.cmake
-@@ -177,6 +177,7 @@ list(APPEND IDF_COMPONENTS
+@@ -179,6 +179,7 @@ list(APPEND IDF_COMPONENTS
      esp_mm
      esp_common
      esp_driver_gptimer
@@ -124,7 +131,7 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
      esp_eth
      esp_event
      esp_hw_support
-@@ -267,6 +268,11 @@
+@@ -267,6 +268,11 @@ foreach(_dir IN LISTS MICROPY_INC_USERMOD)
  endforeach()
  set(MICROPY_INC_USERMOD ${_micropy_inc_usermod})
  
@@ -136,25 +143,6 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
  # Register the main IDF component.
  idf_component_register(
      SRCS
-diff --git a/ports/esp32/twai_frame_queue_flash.lf b/ports/esp32/twai_frame_queue_flash.lf
-new file mode 100644
---- /dev/null
-+++ b/ports/esp32/twai_frame_queue_flash.lf
-@@ -0,0 +1,14 @@
-+# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
-+# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
-+# flash-resident interrupt handler never needs. Put it back in flash, unless
-+# the application asked for the driver's interrupt path in IRAM.
-+[scheme:twai_frame_queue_flash]
-+entries:
-+    iram -> flash_text
-+
-+[mapping:twai_frame_queue_flash]
-+archive: libesp_driver_twai.a
-+entries:
-+    if TWAI_ISR_IN_IRAM = n:
-+        if TWAI_IO_FUNC_IN_IRAM = n:
-+            twai_frame_queue (twai_frame_queue_flash)
 diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 --- a/ports/esp32/machine_can.c
 +++ b/ports/esp32/machine_can.c
@@ -294,7 +282,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      bool enabled;
      volatile bool bus_off;
  
-@@ -228,6 +282,156 @@ typedef struct machine_can_port {
+@@ -228,6 +282,213 @@ typedef struct machine_can_port {
  } machine_can_port_t;
  
  static void can_hw_create(machine_can_obj_t *self);
@@ -384,6 +372,17 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 +        usb_wrap_ll_phy_enable_pad(&USB_WRAP, can_usb.was_enabled[1]);
 +    }
 +}
++
++#if CONFIG_USJ_ENABLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
++// A reset leaves the Serial/JTAG pad enable as the last program set it, so a controller that took the pads and then
++// met a reset, watchdog or panic left USB off until a power cycle. Put it back to its power-on value, 1 on every chip
++// with this peripheral, before boot.py and any Python run. This is the state IDF itself starts a build that keeps
++// Serial/JTAG in, and its startup code (clk.c) turns the pad off only for a build that uses neither Serial/JTAG
++// nor its console. The OTG pad needs no restore: TinyUSB's PHY setup enables it when it starts.
++static void __attribute__((constructor)) can_usb_pads_startup(void) {
++    usb_serial_jtag_ll_phy_enable_pad(true);
++}
++#endif
 +#elif defined(CAN_USB_DM) && (defined(CAN_USB_WRAP) || defined(CAN_USB_SERIAL_JTAG))
 +#define CAN_RELEASES_USB_PADS (1)
 +
@@ -443,15 +442,61 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 +        #endif
 +    }
 +}
++
++#if CAN_USB_SERIAL_JTAG && (CONFIG_USJ_ENABLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED)
++// A reset leaves the Serial/JTAG pad enable as the last program set it, so a controller that took the pads and then
++// met a reset, watchdog or panic left USB off until a power cycle. Put it back to its power-on value, 1 on every chip
++// with this peripheral, before boot.py and any Python run. This is the state IDF itself starts a build that keeps
++// Serial/JTAG in, and its startup code (clk.c) turns the pad off only for a build that uses neither Serial/JTAG
++// nor its console. The OTG pad needs no restore: TinyUSB's PHY setup enables it when it starts.
++static void __attribute__((constructor)) can_usb_pads_startup(void) {
++    usb_serial_jtag_ll_phy_enable_pad(true);
++}
++#endif
 +#else
 +#define can_usb_pads_release(port) (true)
 +#define can_usb_pads_restore(port) ((void)0)
 +#endif
 +
++#if SOC_TWAI_FD_SUPPORTED
++#include "driver/gpio.h"
++#include "esp_timer.h"
++
++// The TWAI-FD controller's enable waits, with no timeout (twaifd_ll_waiting_state_change), until it has seen 11
++// recessive bits on rx. A bus held dominant, by a short or a transceiver with no power, would lock the interpreter.
++// Look for that idle first, for about 100 ms. A busy bus is low for moments at a time, so only an rx that never
++// stays high for 12 bit times counts as stuck.
++static esp_err_t can_rx_wait_idle(machine_can_obj_t *self) {
++    if (self->mode == MP_CAN_MODE_LOOPBACK) {
++        return ESP_OK; // the controller listens to itself, not to the pin
++    }
++    int64_t need = 12 * 1000000LL / self->bitrate + 1;
++    int64_t start = esp_timer_get_time();
++    int64_t now = start;
++    int64_t high = -1;
++    while (now - start < 100000 + 2 * need) {
++        if (gpio_get_level(self->port->rx_io)) {
++            if (high < 0) {
++                high = now;
++            }
++            if (now - high >= need) {
++                return ESP_OK;
++            }
++        } else {
++            high = -1;
++        }
++        now = esp_timer_get_time();
++    }
++    return ESP_ERR_TIMEOUT;
++}
++#else
++#define can_rx_wait_idle(self) (ESP_OK)
++#endif
++
  static void can_hw_delete(machine_can_obj_t *self);
  static esp_err_t can_hw_apply_filter(machine_can_obj_t *self);
  static esp_err_t can_tx_kick(machine_can_port_t *port, bool from_isr);
-@@ -529,7 +733,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
+@@ -529,7 +790,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
  static void machine_can_update_irqs(machine_can_obj_t *self) {
      // Callbacks are always registered (on_rx_done must run to fill the ring);
      // the trigger mask in self->mp_irq_trigger gates whether the handler runs.
@@ -460,7 +505,18 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
          && CONFIG_FREERTOS_ISR_STACKSIZE < 2 * CAN_HARD_IRQ_STACK_SIZE;
      if (invalid_stack) {
          self->mp_irq_trigger = 0;
-@@ -662,6 +866,7 @@ static void can_hw_create(machine_can_obj_t *self) {
+@@ -653,6 +914,10 @@ static void can_hw_create(machine_can_obj_t *self) {
+ 
+     // Enable may fail after starting the hardware. Cleanup must attempt to
+     // stop it even when the API did not return success.
++    err = can_rx_wait_idle(self);
++    if (err != ESP_OK) {
++        goto error;
++    }
+     port->enabled = true;
+     err = twai_node_enable(port->node);
+     if (err != ESP_OK) {
+@@ -662,6 +927,7 @@ static void can_hw_create(machine_can_obj_t *self) {
  
  error:
      can_hw_delete(self);
@@ -468,7 +524,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // The shared layer uses a NULL port to identify a stopped controller.
      // Do not expose a half-initialised object to subsequent Python calls.
      self->port = NULL;
-@@ -695,13 +900,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -695,13 +961,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
          // sentinel, not zero), so initialise the spinlocks explicitly.
          port->rx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
          port->tx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
@@ -490,7 +546,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // Reset queues/counters for the fresh node.
      port->bus_off = false;
      port->filter_count = port->stage_count = 0;
-@@ -725,6 +935,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -725,6 +996,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
  static void machine_can_port_deinit(machine_can_obj_t *self) {
      if (self->port != NULL) {
          can_hw_delete(self);
@@ -498,7 +554,16 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      }
  }
  
-@@ -818,6 +1029,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+@@ -812,12 +1084,16 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+         port->filter_count = port->stage_count;
+         portEXIT_CRITICAL_SAFE(&port->rx_mux);
+         esp_err_t err = can_hw_apply_filter(self);
++        if (err == ESP_OK && was_enabled) {
++            err = can_rx_wait_idle(self);
++        }
+         if (err == ESP_OK && was_enabled) {
+             port->enabled = true;
+             err = twai_node_enable(port->node);
          }
          if (err != ESP_OK) {
              can_hw_delete(self);
@@ -517,7 +582,10 @@ diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
  
  #ifndef MICROPY_CONFIG_ROM_LEVEL
  #define MICROPY_CONFIG_ROM_LEVEL            (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
-@@ -171,15 +172,16 @@
+@@ -198,18 +199,19 @@
+ #define MICROPY_PY_MACHINE_UART_SENDBREAK   (1)
+ #define MICROPY_PY_MACHINE_UART_IRQ         (1)
+ // machine.CAN uses the node-based TWAI driver (esp_twai_onchip.h), available
 -// from ESP-IDF v5.5. A board opts in with MICROPY_HW_ENABLE_CAN and defines its
 -// CAN pins (see machine_can.c).
 +// from ESP-IDF v5.5. It is on for every chip with a TWAI controller, and an
@@ -538,6 +606,25 @@ diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
  #endif
  #ifndef MICROPY_HW_CAN_IS_RESERVED
  #define MICROPY_HW_CAN_IS_RESERVED(can_id)  (false)
+diff --git a/ports/esp32/twai_frame_queue_flash.lf b/ports/esp32/twai_frame_queue_flash.lf
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/twai_frame_queue_flash.lf
+@@ -0,0 +1,14 @@
++# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
++# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
++# flash-resident interrupt handler never needs. Put it back in flash, unless
++# the application asked for the driver's interrupt path in IRAM.
++[scheme:twai_frame_queue_flash]
++entries:
++    iram -> flash_text
++
++[mapping:twai_frame_queue_flash]
++archive: libesp_driver_twai.a
++entries:
++    if TWAI_ISR_IN_IRAM = n:
++        if TWAI_IO_FUNC_IN_IRAM = n:
++            twai_frame_queue (twai_frame_queue_flash)
 diff --git a/tests/ports/esp32/machine_can_irq_reconfigure.py b/tests/ports/esp32/machine_can_irq_reconfigure.py
 --- a/tests/ports/esp32/machine_can_irq_reconfigure.py
 +++ b/tests/ports/esp32/machine_can_irq_reconfigure.py
