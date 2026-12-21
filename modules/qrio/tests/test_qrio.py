@@ -457,9 +457,6 @@ def t_even_odd():
     buf, side = picture(case, policy=P.EVEN_BYTES)
     assert d.decode(buf, P.ODD_BYTES) == [], "EVEN_BYTES picture read as ODD_BYTES"
     check(d.decode(buf, P.EVEN_BYTES), case, "even")
-    # Not the same as RGB565 either way round.
-    buf, side = picture(case, policy=P.RGB565)
-    assert d.decode(buf, P.RGB565_SWAPPED) == [] or True
     print("each layout is read only as itself")
 
 
@@ -492,6 +489,7 @@ def t_contract():
     d = qrio.QRDecoder(side, side)
     assert d.decode(buf) == d.decode(buf, P.EVERY_BYTE) == d.decode(buf, pixel_policy=P.EVERY_BYTE)
     assert d.decode(buffer=buf)[0].payload == case[1]
+    assert d.find(buffer=buf) == d.find(buf)
     print("short, long, odd address, read-only, copies")
 
 

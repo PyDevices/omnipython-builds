@@ -189,7 +189,7 @@ static mp_obj_t qrio_decoder_decode(size_t n_args, const mp_obj_t *pos_args, mp_
     }
     return list;
 }
-static MP_DEFINE_CONST_FUN_OBJ_KW(qrio_decoder_decode_obj, 2, qrio_decoder_decode);
+static MP_DEFINE_CONST_FUN_OBJ_KW(qrio_decoder_decode_obj, 1, qrio_decoder_decode);
 
 static mp_obj_t qrio_decoder_find(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     int n = qrio_scan_args(n_args, pos_args, kw_args);
@@ -210,7 +210,7 @@ static mp_obj_t qrio_decoder_find(size_t n_args, const mp_obj_t *pos_args, mp_ma
     }
     return list;
 }
-static MP_DEFINE_CONST_FUN_OBJ_KW(qrio_decoder_find_obj, 2, qrio_decoder_find);
+static MP_DEFINE_CONST_FUN_OBJ_KW(qrio_decoder_find_obj, 1, qrio_decoder_find);
 
 // deinit(): give the decoder's memory back at once, instead of at the next
 // garbage collection.
