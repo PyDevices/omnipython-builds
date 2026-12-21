@@ -363,6 +363,28 @@ class EvaluateFamilies(unittest.TestCase):
                 doc = self.evaluate(target=target, board_dir=board_dir)
                 self.assertEqual("canio.py" in doc["files"], expected)
 
+    def test_canbus_is_frozen_with_canio_on_boards_with_can(self):
+        for name in ("canio", "canbus"):
+            folder = self.lib / name
+            folder.mkdir()
+            (folder / "manifest.py").write_text(f'module("{name}.py")\n')
+            (folder / f"{name}.py").write_text("x = 1\n")
+        core = self.lib / "omnipython-core" / "manifest.py"
+        core.write_text(core.read_text() + 'require("canio", library="omnipython-lib")\n')
+        for target, expected in (
+            ("rp2/RPI_PICO2", False),
+            ("esp32/ESP32_GENERIC_C2", False),
+            ("esp32/ESP32_GENERIC_S3", True),
+            ("stm32/ARDUINO_GIGA", False),
+            ("stm32/NUCLEO_H753ZI", True),
+        ):
+            port, board = target.split("/")
+            board_dir = MICROPYTHON / "ports" / port / "boards" / board
+            with self.subTest(target=target):
+                doc = self.evaluate(target=target, board_dir=board_dir)
+                self.assertEqual("canbus.py" in doc["files"], expected)
+                self.assertEqual("canio.py" in doc["files"], expected)
+
     def test_leaving_out_a_family_stays_in_effect_through_other_requires(self):
         doc = self.evaluate("hmilink", after='require("hmilink", library="omnipython-lib")\n')
         self.assertNotIn("hmilink/__init__.py", doc["files"])

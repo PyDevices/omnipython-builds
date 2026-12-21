@@ -69,10 +69,10 @@ def _board_has_can(target, variables):
 
 
 _target = os.environ.get("OMNIPYTHON_TARGET", "")
-if (os.environ.get("OMNIPYTHON_PLATFORM") == "board"
-        and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython"
-        and _target and os.path.isfile(os.path.join(_tree, "canio", "manifest.py"))
-        and not _board_has_can(_target, module.__self__._path_vars)):
+_can_board = (os.environ.get("OMNIPYTHON_PLATFORM") == "board"
+              and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython" and bool(_target))
+_has_can = _can_board and _board_has_can(_target, module.__self__._path_vars)
+if _can_board and not _has_can and os.path.isfile(os.path.join(_tree, "canio", "manifest.py")):
     _gone.add("canio")
 # A MicroPython board also leaves two of bledev's modules out: cpble, the
 # backend for CircuitPython's _bleio, which MicroPython never picks, and fake,
@@ -174,6 +174,10 @@ if "endpointkit" in _libraries:
     _freeze("endpointkit", _libraries["endpointkit"])
 else:
     require("endpointkit", library="omnipython-lib", opt=3)
+# canbus opens a canio bus from GPIO numbers. canio is frozen for every board
+# with machine.CAN (above), and canbus goes with it.
+if _has_can and os.path.isfile(os.path.join(_tree, "canbus", "manifest.py")):
+    require("canbus", library="omnipython-lib", opt=3)
 # MIDI ports for a program or app: UART, USB device and host, Bluetooth LE.
 # Frozen where the image has room for them, a flash of 8 MB or more as
 # --flash gives it; a smaller board installs midiports with omip.
