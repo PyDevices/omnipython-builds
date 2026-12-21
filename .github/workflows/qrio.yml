@@ -11,7 +11,6 @@ on:
     paths:
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
-      - '!modules/qrio/examples/**'
       - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
@@ -22,7 +21,6 @@ on:
     paths:
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
-      - '!modules/qrio/examples/**'
       - 'build.py'
       - 'build_mp.py'
       - 'scripts/pins.py'

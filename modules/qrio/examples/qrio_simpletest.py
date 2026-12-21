@@ -19,7 +19,9 @@ Run it:
 
 Success is a line reading ``0123456789012345``, then its four corners.
 
-Tested on: CPython 3.12 with qrio installed from this repository.
+Tested on: CPython 3.12 with qrio installed from this repository, and a
+Waveshare ESP32-P4-WIFI6-DEV-KIT on OmniPython MicroPython and on
+CircuitPython 11.0.0.
 """
 
 import qrio
