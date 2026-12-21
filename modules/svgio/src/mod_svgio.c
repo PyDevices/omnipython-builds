@@ -262,11 +262,11 @@ static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t 
         self->width = self->height = 0;
         mp_raise_ValueError(MP_ERROR_TEXT("svgio: the size must come to 1..32767 pixels a side"));
     }
-    if (angle != 0) {
+    if (fpclassify(angle) != FP_ZERO) {
         // Turned about the middle of the picture, in a box that holds it
         // whole. A quarter turn is exact: its sine and cosine are 0 and 1.
         float c = cosf(angle * 0.017453292519943295f), s = sinf(angle * 0.017453292519943295f);
-        if (fmodf(angle, 90.0f) == 0) {
+        if (fpclassify(fmodf(angle, 90.0f)) == FP_ZERO) {
             c = roundf(c);
             s = roundf(s);
         }
