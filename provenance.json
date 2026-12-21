@@ -322,6 +322,9 @@
   },
   "0109-micropython-esp32-let-audio-refill-between-littlefs-sector-erases.patch": {
    "sha256": "bbb7ad406cf6220fcc9be6b871724ef20ebd8a4fe51f9af48ebba9a687040c6a"
+  },
+  "0110-micropython-esp32-light-sleep-releases-its-gpio-wake-pins.patch": {
+   "sha256": "09c7da5e04400f61163ba139642775808db47593dc62e2933d1234b0d1cb098c"
   }
  },
  "tinyusb_patches": {
