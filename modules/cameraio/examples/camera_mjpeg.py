@@ -24,16 +24,18 @@ right value depends on your network. A board with native Wi-Fi, or Ethernet,
 goes much faster. Success is live video in the browser.
 
 Needs: an ESP32-P4 board with a MIPI-CSI camera, set up in board_config,
-firmware built with cameraio, and a ``secrets.py`` on the board with ``SSID``
-and ``PASSWORD`` for your Wi-Fi.
+firmware built with cameraio, and a ``settings.toml`` on the board with
+``CIRCUITPY_WIFI_SSID`` and ``CIRCUITPY_WIFI_PASSWORD`` for your Wi-Fi.
 
 Run it:
 
-    mpremote cp secrets.py :
+    mcuctl put settings.toml /settings.toml
     mpremote run camera_mjpeg.py
 
 Tested on: an ESP32-P4 board with an OV5647 camera at 800x800, with Wi-Fi
 through an ESP32-C6.
+
+Also on an ESP32-P4X-EYE with its OV2710 camera at 1920x1080.
 """
 
 import network
@@ -41,6 +43,7 @@ import socket
 import time
 
 import board_config
+from boarddev import env_get
 
 # Change these to match your setup.
 PORT = 80
@@ -56,13 +59,15 @@ justify-content:center;height:100vh}img{max-width:100%;max-height:100vh}</style>
 
 
 def connect():
-    import secrets
+    ssid = env_get("CIRCUITPY_WIFI_SSID")
+    if ssid is None:
+        raise OSError("settings.toml has no CIRCUITPY_WIFI_SSID")
 
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     if not wlan.isconnected():
-        print("connecting to %s..." % secrets.SSID)
-        wlan.connect(secrets.SSID, secrets.PASSWORD)
+        print("connecting to %s..." % ssid)
+        wlan.connect(ssid, env_get("CIRCUITPY_WIFI_PASSWORD", ""))
         for _ in range(200):
             if wlan.isconnected():
                 break
@@ -116,7 +121,7 @@ def stream_to(client, cam, quality=QUALITY):
 
 
 def main():
-    # Join Wi-Fi with the details in secrets.py, then open the camera.
+    # Join Wi-Fi with the details in settings.toml, then open the camera.
     ip = connect()
 
     # Keep the Wi-Fi radio awake. With power saving on, the acknowledgements
