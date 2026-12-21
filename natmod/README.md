@@ -34,6 +34,59 @@ type symbols to your builder. You can use `natmod_config.h` as its
 `merge_again.ld` to append fixups after the first link. The relocation check in
 `merge_link.py` can also run on that final object before `mpy_ld`.
 
+## Add a module
+
+Beside its Makefile, a native module needs these. [gifio](../modules/gifio),
+[pngio](../modules/pngio) and [ttfio](../modules/ttfio) are examples to copy
+from:
+
+- A `natmod/.gitignore` with `build-*/`, `*.mpy`, `.mpy_ld_cache-*/` and
+  `dist-*/`, so build output stays out of the tree.
+- A `native_release` entry in the module's `package.json`, with `micropython`,
+  `mpy`, `archs`, `asset` and `module`. The package index needs all five, and
+  the workflow checks each built file's header against them.
+- A "native .mpy" section in the module's README with the `make` command, an
+  `ARCH`, chips and size table, the toolchain each `ARCH` needs, and the note
+  that a package folder or `.py` of the same name wins over the `.mpy`.
+- Two jobs in `.github/workflows/<module>.yml`: `natmod` builds every `ARCH`,
+  and `attach` puts the files on a `<module>-vX.Y.Z` release. Say so in the
+  comment at the top of the workflow. Add `natmod/**` to its `paths` so a
+  kit change rebuilds it.
+- When you publish a `<module>-vX.Y.Z` release, untick **Set as latest**, and
+  say so in the README.
+
+## Text and floats
+
+The kit's `strlen`, `memcmp` and `memchr` in
+[`natmod_libc.c`](natmod_libc.c) count and compare bytes, and
+`mp_obj_str_get_data` returns a byte length. A one-character string such as
+`"é"` is two bytes long. If your binding takes Unicode text, decode the UTF-8
+yourself in the `MICROPY_ENABLE_DYNRUNTIME` branch, as `ttfio_codepoint` does
+in [`mod_ttfio.c`](../modules/ttfio/src/mod_ttfio.c), and keep the firmware's
+`utf8_get_char` in the other branch.
+
+The RV32IMC build has no floating point unless the Makefile asks for it.
+[`natmod_prefix.h`](natmod_prefix.h) routes `mp_obj_get_float` and
+`mp_obj_new_float` through doubles on RISC-V once floats are on, so a binding
+that takes or returns a float, like ttfio's `px`, needs floats turned on and
+the compiler's conversion helpers linked in. Put this before the line that
+includes `natmod.mk`:
+
+```make
+ifeq ($(ARCH),rv32imc)
+MICROPY_FLOAT_IMPL = float
+LINK_RUNTIME = 1
+endif
+```
+
+Leave `LINK_RUNTIME` out if you set `NATMOD_LIBM = 1`, as ttfio does: that
+links the helpers too.
+
+To leave floats off, as gifio does, keep the value a Python float object and
+let the interpreter do the arithmetic through `mp_binary_op`, converting only
+the final result to an integer. `gifio_delay_cs` in
+[`mod_gifio.c`](../modules/gifio/src/mod_gifio.c) shows how.
+
 ## Pin the kit from another repository
 
 Record this repository's URL and the full commit SHA in your

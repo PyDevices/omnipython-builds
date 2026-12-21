@@ -1,5 +1,7 @@
 # pngio from a bare clone on the unix port: the round-trip test, and Pillow
-# both ways (it reads what pngio wrote; pngio reads what it wrote).
+# both ways (it reads what pngio wrote; pngio reads what it wrote). Then a
+# native .mpy for stock MicroPython, one file per architecture, attached to
+# each pngio-v release.
 name: pngio
 
 on:
