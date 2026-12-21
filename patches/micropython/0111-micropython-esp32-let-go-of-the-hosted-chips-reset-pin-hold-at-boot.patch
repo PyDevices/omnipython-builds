@@ -1,0 +1,60 @@
+Subject: [PATCH] esp32: let go of a hold on the ESP-Hosted chip's reset pin at boot
+
+A board that holds its companion chip's reset pin low through a deep sleep
+(Pin(n, Pin.OUT, value=0, hold=True), so the chip draws nothing) wakes with
+the pin still held, and a software reset keeps the hold too: only a power-on
+clears it. ESP-Hosted drives that pin to reset the chip the first time
+Wi-Fi or Bluetooth starts, and a held pin ignores it, so the chip never
+comes up. A program's boot.py usually starts Wi-Fi before any board code runs,
+so the program can't release the pin in time.
+
+At the start of the MicroPython task, on any reset but a power-on, release
+the hold on ESP-Hosted's configured reset pin
+(CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE), and no other pin. The pin is
+set to output low first, so the level it was held at carries straight on
+until ESP-Hosted drives it: the chip stays in reset and nothing glitches.
+Builds without ESP-Hosted are unchanged.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -47,6 +47,7 @@
+ #include "esp_log.h"
+ #include "esp_memory_utils.h"
+ #include "esp_psram.h"
++#include "driver/gpio.h"
+ 
+ #include "py/cstack.h"
+ #include "py/nlr.h"
+@@ -111,8 +112,29 @@
+ }
+ #endif
+ 
++#if CONFIG_ESP_HOSTED_ENABLED && defined(CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE)
++// A deep sleep that held the companion chip's reset pin low (the board's own
++// code asks for it, to keep the chip off) leaves the pin held after the chip
++// restarts, and a software reset keeps it held too. ESP-Hosted then can't
++// reset the chip, and Wi-Fi never comes up. Let the pin go before anything
++// uses ESP-Hosted. The pin keeps driving low through the release, so the
++// chip stays in reset until ESP-Hosted takes it out.
++static void esp_hosted_release_reset_hold(void) {
++    if (esp_reset_reason() == ESP_RST_POWERON) {
++        return;
++    }
++    const gpio_num_t pin = (gpio_num_t)CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE;
++    gpio_set_level(pin, 0);
++    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
++    gpio_hold_dis(pin);
++}
++#endif
++
+ void mp_task(void *pvParameter) {
+     volatile uint32_t sp = (uint32_t)esp_cpu_get_sp();
++    #if CONFIG_ESP_HOSTED_ENABLED && defined(CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE)
++    esp_hosted_release_reset_hold();
++    #endif
+     #if MICROPY_PY_THREAD
+     mp_thread_init(pxTaskGetStackStart(NULL), MICROPY_TASK_STACK_SIZE / sizeof(uintptr_t));
+     #endif

@@ -38,12 +38,6 @@ or missing for you, open an
   svgio install with mip, by architecture, on stock MicroPython, all built
   from one shared native-module kit.
 
-## svgio, SVG drawing
-
-- **Draw at an angle.** `open()` takes a rotation, so a drawing comes out
-  turned and still sharp, where rotating its finished pixels would blur it.
-  It works the same on a board, a desktop and a web page.
-
 ## Watching a board
 
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or

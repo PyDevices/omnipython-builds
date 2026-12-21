@@ -50,6 +50,7 @@ class SvgDecoder:
         width: int | None = None,
         height: int | None = None,
         scale: float | None = None,
+        angle: float | None = None,
     ) -> tuple[int, int]:
         """Read and parse an SVG, and choose the size to draw it.
 
@@ -57,19 +58,30 @@ class SvgDecoder:
         its `width` and `height` or its `viewBox`. With one of them the other
         side follows the SVG's aspect ratio, rounded to a whole pixel.
 
+        With `angle` the drawing is turned about its middle and drawn from its
+        outlines, so it stays sharp. `width`, `height` and `scale` choose its
+        size before the turn; the size returned is the box that holds it
+        turned, `ceil(w|cos a| + h|sin a|)` by `ceil(w|sin a| + h|cos a|)`,
+        which a quarter turn swaps exactly.
+
         Args:
             source: A path, the SVG's bytes, or a binary stream. The bytes
                 may be a drawing in the compact form instead of SVG text.
             width: Draw it this many pixels wide.
             height: Draw it this many pixels high.
             scale: Draw it this many times its own size.
+            angle: Turn it this many degrees counter-clockwise, as Pygame's
+                `transform.rotate` does; negative turns it clockwise. Any
+                finite number works, and 450 is 90.
 
         Returns:
-            The size `decode()` will draw, as `(width, height)`.
+            The size `decode()` will draw, as `(width, height)`, the turned
+            drawing's box when there is an `angle`.
 
         Raises:
             ValueError: More than one of `width`, `height` and `scale`, a size
-                outside 1 to 32767 pixels a side, data that isn't an SVG
+                outside 1 to 32767 pixels a side (the turned box, with an
+                `angle`), an `angle` that is `nan` or infinite, data that isn't an SVG
                 with a size, or a compact drawing whose records are cut short
                 or were made for another size of float.
             MemoryError: The parsed SVG doesn't fit in the heap.

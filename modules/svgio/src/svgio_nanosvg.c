@@ -627,6 +627,49 @@ svgio_image_t *svgio_parse(char *text, float *width, float *height) {
     return (svgio_image_t *)img;
 }
 
+// Every shape moved by m, a transform of the SVG's own units: the outlines
+// and the gradients that colour them. A Bezier curve is the same curve after
+// an affine transform of its control points, so the render turns the picture
+// without resampling it. Strokes, dashes and the miter limit are lengths a
+// turn leaves alone, so m must not scale.
+void svgio_transform(svgio_image_t *image, const float *m) {
+    float xf[6], inv[6];
+    memcpy(xf, m, sizeof xf);
+    nsvg__xformInverse(inv, xf);
+    for (NSVGshape *shape = ((NSVGimage *)image)->shapes; shape != NULL; shape = shape->next) {
+        shape->bounds[0] = shape->bounds[1] = 1e30f;
+        shape->bounds[2] = shape->bounds[3] = -1e30f;
+        for (NSVGpath *path = shape->paths; path != NULL; path = path->next) {
+            path->bounds[0] = path->bounds[1] = 1e30f;
+            path->bounds[2] = path->bounds[3] = -1e30f;
+            for (int i = 0; i < path->npts; i++) {
+                float *pt = &path->pts[i * 2];
+                nsvg__xformPoint(&pt[0], &pt[1], pt[0], pt[1], xf);
+                // The control points, which hold every point of the curve.
+                path->bounds[0] = nsvg__minf(path->bounds[0], pt[0]);
+                path->bounds[1] = nsvg__minf(path->bounds[1], pt[1]);
+                path->bounds[2] = nsvg__maxf(path->bounds[2], pt[0]);
+                path->bounds[3] = nsvg__maxf(path->bounds[3], pt[1]);
+            }
+            shape->bounds[0] = nsvg__minf(shape->bounds[0], path->bounds[0]);
+            shape->bounds[1] = nsvg__minf(shape->bounds[1], path->bounds[1]);
+            shape->bounds[2] = nsvg__maxf(shape->bounds[2], path->bounds[2]);
+            shape->bounds[3] = nsvg__maxf(shape->bounds[3], path->bounds[3]);
+        }
+        NSVGpaint *paints[2] = { &shape->fill, &shape->stroke };
+        for (int i = 0; i < 2; i++) {
+            if (paints[i]->type == NSVG_PAINT_LINEAR_GRADIENT || paints[i]->type == NSVG_PAINT_RADIAL_GRADIENT) {
+                // The gradient's transform takes a point to the gradient's
+                // own space, so the moved shape's points go back first.
+                float g[6];
+                memcpy(g, inv, sizeof g);
+                nsvg__xformMultiply(g, paints[i]->gradient->xform);
+                memcpy(paints[i]->gradient->xform, g, sizeof g);
+            }
+        }
+    }
+}
+
 void svgio_image_free(svgio_image_t *image) {
     if (image != NULL) {
         nsvgDelete((NSVGimage *)image);
@@ -847,8 +890,33 @@ static const char *svgio_strip(NSVGrasterizer *r, svgio_prepared_t *p,
     return NULL;
 }
 
+// Alpha of rows y .. y + n of strip cut to clip: each pixel keeps the share
+// of itself inside the rectangle, taken as how far its middle is from each
+// edge across the width the edge crosses a pixel.
+static void svgio_clip_rows(uint8_t *strip, int y, int n, int width, const svgio_clip_t *clip) {
+    const float ramp = fabsf(clip->c) + fabsf(clip->s);
+    for (int row = 0; row < n; row++) {
+        const float dy = y + row + 0.5f - clip->cy;
+        uint8_t *px = strip + (size_t)row * width * 4;
+        for (int x = 0; x < width; x++, px += 4) {
+            if (px[3] == 0) {
+                continue;
+            }
+            const float dx = x + 0.5f - clip->cx;
+            const float u = dx * clip->c - dy * clip->s, v = dx * clip->s + dy * clip->c;
+            float cu = 0.5f + (clip->hw - fabsf(u)) / ramp, cv = 0.5f + (clip->hh - fabsf(v)) / ramp;
+            cu = cu < 0 ? 0 : cu > 1 ? 1 : cu;
+            cv = cv < 0 ? 0 : cv > 1 ? 1 : cv;
+            if (cu * cv < 1.0f) {
+                px[3] = (uint8_t)(px[3] * cu * cv + 0.5f);
+            }
+        }
+    }
+}
+
 const char *svgio_render(svgio_image_t *image, svgio_prepared_t *prepared, float scale, int width, int height,
-    int y0, int y1, const uint32_t *swaps, int nswaps, uint8_t *strip, int strip_rows, svgio_rows_fn rows, void *ctx) {
+    int y0, int y1, const uint32_t *swaps, int nswaps, uint8_t *strip, int strip_rows, svgio_rows_fn rows, void *ctx,
+    const svgio_clip_t *clip) {
     NSVGrasterizer *r = nsvgCreateRasterizer();
     if (r == NULL) {
         return "not enough memory to render";
@@ -877,6 +945,9 @@ const char *svgio_render(svgio_image_t *image, svgio_prepared_t *prepared, float
             if (r->scanline == NULL) {
                 why = "not enough memory to render";
             }
+        }
+        if (why == NULL && clip != NULL) {
+            svgio_clip_rows(strip + (size_t)skip * width * 4, y + skip, keep, width, clip);
         }
         if (why == NULL) {
             SVGIO_TIME_START();

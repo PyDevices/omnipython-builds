@@ -20,6 +20,12 @@
 
 #include "ttfio_core.h"
 
+#if MICROPY_ENABLE_DYNRUNTIME
+#define TTFIO_ARG_TABLE const
+#else
+#define TTFIO_ARG_TABLE static const
+#endif
+
 typedef struct {
     mp_obj_base_t base;
     mp_obj_t data;      // keeps the font's bytes alive
@@ -29,7 +35,7 @@ typedef struct {
 
 static mp_obj_t ttfio_font_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_data, ARG_scratch };
-    static const mp_arg_t allowed[] = {
+    TTFIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_data, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_scratch, MP_ARG_INT, { .u_int = 8192 } },
     };
@@ -64,10 +70,22 @@ static uint32_t ttfio_codepoint(mp_obj_t ch) {
         const char *s = mp_obj_str_get_data(ch, &len);
         if (len > 0) {
             const byte *p = (const byte *)s;
+#if MICROPY_ENABLE_DYNRUNTIME
+            uint32_t c = p[0];
+            size_t n = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+            if (n == len) {
+                c &= (0x7f >> (n == 1 ? 0 : n));
+                for (size_t i = 1; i < n; ++i) {
+                    c = (c << 6) | (p[i] & 0x3f);
+                }
+                return c;
+            }
+#else
             unichar c = utf8_get_char(p);
             if (utf8_next_char(p) == p + len) {
                 return (uint32_t)c;
             }
+#endif
         }
     }
     mp_raise_TypeError(MP_ERROR_TEXT("expected one character or a codepoint"));
@@ -119,7 +137,7 @@ static MP_DEFINE_CONST_FUN_OBJ_3(ttfio_font_glyph_obj, ttfio_font_glyph);
 
 static mp_obj_t ttfio_font_render(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     enum { ARG_self, ARG_ch, ARG_px, ARG_buf, ARG_stride };
-    static const mp_arg_t allowed[] = {
+    TTFIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_ch, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_px, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
@@ -145,7 +163,13 @@ static mp_obj_t ttfio_font_render(size_t n_args, const mp_obj_t *pos_args, mp_ma
     mp_buffer_info_t bi;
     if (out == mp_const_none) {
         // Zeroed, so a stride wider than the glyph leaves blank margins.
+#if MICROPY_ENABLE_DYNRUNTIME
+        uint8_t *pixels = m_new(uint8_t, need);
+        memset(pixels, 0, need);
+        out = mp_obj_new_bytearray_by_ref(need, pixels);
+#else
         out = mp_obj_new_bytearray_by_ref(need, m_new0(uint8_t, need));
+#endif
         mp_get_buffer_raise(out, &bi, MP_BUFFER_WRITE);
     } else {
         mp_get_buffer_raise(out, &bi, MP_BUFFER_WRITE);
@@ -175,6 +199,7 @@ static void ttfio_font_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t ttfio_font_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_has), MP_ROM_PTR(&ttfio_font_has_obj) },
     { MP_ROM_QSTR(MP_QSTR_metrics), MP_ROM_PTR(&ttfio_font_metrics_obj) },
@@ -192,14 +217,16 @@ MP_DEFINE_CONST_OBJ_TYPE(
     locals_dict, &ttfio_font_locals
     );
 
+#endif
+
 // ttfio.__revision__: which ttfio this firmware was built from. The build
 // passes TTFIO_REVISION (git describe) as a compile definition; a build with no
 // git says "unknown" rather than guessing.
 #ifndef TTFIO_REVISION
 #define TTFIO_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(ttfio_revision_obj, TTFIO_REVISION);
-
 static const mp_rom_map_elem_t ttfio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_ttfio) },
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&ttfio_revision_obj) },
@@ -213,3 +240,5 @@ const mp_obj_module_t ttfio_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_ttfio, ttfio_user_cmodule);
+
+#endif

@@ -303,6 +303,7 @@ jobs:
           MP=./builds/circuitpython/unix/coverage/micropython
           timeout 300 $MP -X heapsize=32M modules/pngio/tests/test_pngio.py
           timeout 300 $MP -X heapsize=32M modules/svgio/tests/test_svgio.py
+          timeout 300 $MP -X heapsize=32M modules/svgio/tests/test_svgio_angle.py
           timeout 300 $MP -X heapsize=32M modules/offheap/tests/test_offheap.py
           timeout 300 $MP modules/tsmux/tests/test_tsmux.py
           timeout 300 $MP -X heapsize=16M modules/pixelops/tests/test_pixelops.py
