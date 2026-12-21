@@ -205,3 +205,9 @@ diff --git a/shared-module/qrio/QRDecoder.h b/shared-module/qrio/QRDecoder.h
  int shared_module_qrio_qrdecoder_get_height(qrdecoder_qrdecoder_obj_t *);
  int shared_module_qrio_qrdecoder_get_width(qrdecoder_qrdecoder_obj_t *);
  void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, int height);
+diff --git a/tests/extmod/qrio.py.exp b/tests/extmod/qrio.py.exp
+--- a/tests/extmod/qrio.py.exp
++++ b/tests/extmod/qrio.py.exp
+@@ -1 +1 @@
+-QRInfo(payload=b'https://adafru.it', data_type='iso_8859-2')
++QRInfo(payload=b'https://adafru.it', data_type=None)
