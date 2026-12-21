@@ -27,7 +27,7 @@ diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
  
  Constructor
  -----------
-@@ -42,9 +42,17 @@ Constructor
+@@ -42,9 +42,19 @@ Constructor
     - All other arguments are passed to :func:`CAN.init`. At least one argument (``bitrate``)
       must be provided.
  
@@ -39,9 +39,11 @@ diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
 +   ``init()`` without them keeps the pins previously selected on the object.
 +
 +   If a pin is one of the chip's USB pads (GPIO19 and 20 on the ESP32-S2 and
-+   ESP32-S3), the controller takes the pads from the USB peripheral while it is
-+   open, and native USB stops until :meth:`CAN.deinit` or a soft reset gives
-+   them back. The ESP32-P4 has two pairs: GPIO24 and 25 belong to USB
++   ESP32-S3, GPIO18 and 19 on the ESP32-C3, GPIO13 and 14 on the ESP32-C5,
++   GPIO12 and 13 on the ESP32-C6, GPIO26 and 27 on the ESP32-H2, GPIO33 and 34
++   on the ESP32-S31), the controller takes the pads from the USB peripheral
++   while it is open, and native USB stops until :meth:`CAN.deinit` or a soft
++   reset gives them back. The ESP32-P4 has two pairs: GPIO24 and 25 belong to USB
 +   Serial/JTAG and GPIO26 and 27 to the USB OTG controller, and only the one
 +   whose pair a pin is on stops. A build whose console is on USB Serial/JTAG
 +   raises ``ValueError`` rather than cut it off.
@@ -292,7 +294,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      bool enabled;
      volatile bool bus_off;
  
-@@ -228,6 +282,153 @@ typedef struct machine_can_port {
+@@ -228,6 +282,156 @@ typedef struct machine_can_port {
  } machine_can_port_t;
  
  static void can_hw_create(machine_can_obj_t *self);
@@ -314,6 +316,9 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 +#elif CONFIG_IDF_TARGET_ESP32H2
 +#define CAN_USB_DM (26)
 +#define CAN_USB_DP (27)
++#elif CONFIG_IDF_TARGET_ESP32S31
++#define CAN_USB_DM (33)
++#define CAN_USB_DP (34)
 +#endif
 +
 +#if CAN_USB_TWO_PHY
@@ -446,7 +451,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
  static void can_hw_delete(machine_can_obj_t *self);
  static esp_err_t can_hw_apply_filter(machine_can_obj_t *self);
  static esp_err_t can_tx_kick(machine_can_port_t *port, bool from_isr);
-@@ -529,7 +730,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
+@@ -529,7 +733,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
  static void machine_can_update_irqs(machine_can_obj_t *self) {
      // Callbacks are always registered (on_rx_done must run to fill the ring);
      // the trigger mask in self->mp_irq_trigger gates whether the handler runs.
@@ -455,7 +460,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
          && CONFIG_FREERTOS_ISR_STACKSIZE < 2 * CAN_HARD_IRQ_STACK_SIZE;
      if (invalid_stack) {
          self->mp_irq_trigger = 0;
-@@ -662,6 +863,7 @@ static void can_hw_create(machine_can_obj_t *self) {
+@@ -662,6 +866,7 @@ static void can_hw_create(machine_can_obj_t *self) {
  
  error:
      can_hw_delete(self);
@@ -463,7 +468,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // The shared layer uses a NULL port to identify a stopped controller.
      // Do not expose a half-initialised object to subsequent Python calls.
      self->port = NULL;
-@@ -695,13 +897,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -695,13 +900,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
          // sentinel, not zero), so initialise the spinlocks explicitly.
          port->rx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
          port->tx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
@@ -485,7 +490,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      // Reset queues/counters for the fresh node.
      port->bus_off = false;
      port->filter_count = port->stage_count = 0;
-@@ -725,6 +932,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+@@ -725,6 +935,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
  static void machine_can_port_deinit(machine_can_obj_t *self) {
      if (self->port != NULL) {
          can_hw_delete(self);
@@ -493,7 +498,7 @@ diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
      }
  }
  
-@@ -818,6 +1026,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+@@ -818,6 +1029,7 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
          }
          if (err != ESP_OK) {
              can_hw_delete(self);
@@ -513,8 +518,10 @@ diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
  #ifndef MICROPY_CONFIG_ROM_LEVEL
  #define MICROPY_CONFIG_ROM_LEVEL            (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
 @@ -171,15 +172,16 @@
- // from ESP-IDF v5.5. A board opts in with MICROPY_HW_ENABLE_CAN and defines its
- // CAN pins (see machine_can.c).
+-// from ESP-IDF v5.5. A board opts in with MICROPY_HW_ENABLE_CAN and defines its
+-// CAN pins (see machine_can.c).
++// from ESP-IDF v5.5. It is on for every chip with a TWAI controller, and an
++// application chooses the pins at run time (see machine_can.c).
  #ifndef MICROPY_HW_ENABLE_CAN
 -#define MICROPY_HW_ENABLE_CAN              (0)
 +#define MICROPY_HW_ENABLE_CAN              (SOC_TWAI_SUPPORTED)
