@@ -24,8 +24,9 @@ right value depends on your network. A board with native Wi-Fi, or Ethernet,
 goes much faster. Success is live video in the browser.
 
 Needs: an ESP32-P4 board with a MIPI-CSI camera, set up in board_config,
-firmware built with cameraio, and a ``settings.toml`` on the board with
-``CIRCUITPY_WIFI_SSID`` and ``CIRCUITPY_WIFI_PASSWORD`` for your Wi-Fi.
+OmniPython firmware 0.10.0rc7 or later built with cameraio, and a
+``settings.toml`` on the board with ``CIRCUITPY_WIFI_SSID`` and
+``CIRCUITPY_WIFI_PASSWORD`` for your Wi-Fi.
 
 Run it:
 
@@ -33,9 +34,7 @@ Run it:
     mpremote run camera_mjpeg.py
 
 Tested on: an ESP32-P4 board with an OV5647 camera at 800x800, with Wi-Fi
-through an ESP32-C6.
-
-Also on an ESP32-P4X-EYE with its OV2710 camera at 1920x1080.
+through an ESP32-C6, and an ESP32-P4X-EYE with its OV2710 camera at 1920x1080.
 """
 
 import network
