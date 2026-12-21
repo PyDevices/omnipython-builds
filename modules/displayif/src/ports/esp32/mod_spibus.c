@@ -47,6 +47,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+extern void displayif_p4_intentional_link_failure(void);
+#endif
+
 // Xtensa's portYIELD_FROM_ISR calls this trace hook. FreeRTOS.h gives it its
 // empty default only under ESP_PLATFORM, which a user C module isn't built
 // with, so the classic ESP32 and the S2 and S3 need it here.
@@ -472,6 +476,9 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
 // Methods
 
 static mp_obj_t spibus_reset(mp_obj_t self_in) {
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+    displayif_p4_intentional_link_failure();
+#endif
     spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
     if (self->fallback != MP_OBJ_NULL && !self->deinited) {
         return displayif_obj_call_method0(self->fallback, MP_QSTR_reset);
