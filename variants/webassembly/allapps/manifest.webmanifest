@@ -16,6 +16,7 @@
   ],
   "shortcuts": [
     { "name": "Home", "url": "./", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] },
-    { "name": "Watch face", "url": "./?home=watch&round=1&width=480&height=480", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+    { "name": "Watch face", "url": "./?home=watch&round=1&width=480&height=480", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Pyodide", "url": "./pyodide/", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
   ]
 }
