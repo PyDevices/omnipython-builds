@@ -133,7 +133,7 @@ bands = bytearray(w * h)
 for first in range(0, h, 7):
     d.decode(None, bands, rows=(first, min(h, first + 7)))
 assert bands == alpha, "bands differ in the cut-off edge"
-# A quarter turn of a size with a fraction: 21 wide is 21 px, the box is 21.
+# A quarter turn of a scaled square stays filled across the whole 21x21 box.
 w, h = d.open(OVER, width=21, angle=90)
 alpha = bytearray(w * h)
 d.decode(None, alpha)
