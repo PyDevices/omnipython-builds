@@ -17,6 +17,5 @@
     "cpus": 4,
     "storage": "32gb"
   },
-  "onCreateCommand": "sh .devcontainer/on-create.sh && sh .devcontainer/esp32/prefetch.sh",
-  "postCreateCommand": "echo 'To build: ./build.py --port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 8MB --modules all'"
+  "onCreateCommand": "sh .devcontainer/on-create.sh && sh .devcontainer/esp32/prefetch.sh"
 }

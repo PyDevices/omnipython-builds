@@ -13,3 +13,7 @@ RUN test -n "$PORT" \
     && curl -fsSL --retry 3 -o /tmp/install.sh "$INSTALL_SH" \
     && sh /tmp/install.sh --deps "$PORT" \
     && rm -rf /tmp/install.sh /var/lib/apt/lists/*
+
+COPY first-prompt.sh /usr/local/share/omnipython-builds/first-prompt.sh
+RUN printf '\n. /usr/local/share/omnipython-builds/first-prompt.sh "%s"\n' "$PORT" \
+    >> /home/vscode/.bashrc

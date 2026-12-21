@@ -10,6 +10,5 @@
   "mounts": [
     "source=omnipython-deps-${devcontainerId},target=${containerWorkspaceFolder}/deps,type=volume"
   ],
-  "onCreateCommand": "sh .devcontainer/on-create.sh",
-  "postCreateCommand": "echo 'To build: ./build.py --port windows --variant omnipython --modules all'"
+  "onCreateCommand": "sh .devcontainer/on-create.sh"
 }
