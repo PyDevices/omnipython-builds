@@ -43,6 +43,7 @@ typedef struct _rgbmatrix_obj_t {
     int tile;
     bool serpentine;
     bool external_fb;
+    mp_obj_t framebuffer_owner;
     uint8_t *draw_buf;
     uint8_t *scan_buf;
     size_t buf_len;
@@ -387,13 +388,14 @@ static mp_obj_t rgbmatrix_make(const mp_obj_type_t *type, size_t n_args, size_t 
 
     if (vals[ARG_framebuffer].u_obj != MP_OBJ_NULL) {
         mp_buffer_info_t bufinfo;
-        mp_get_buffer_raise(vals[ARG_framebuffer].u_obj, &bufinfo, MP_BUFFER_READ);
+        mp_get_buffer_raise(vals[ARG_framebuffer].u_obj, &bufinfo, MP_BUFFER_WRITE);
         if (bufinfo.len < self->buf_len) {
             mp_raise_ValueError(MP_ERROR_TEXT("framebuffer too small"));
         }
         self->draw_buf = bufinfo.buf;
         self->scan_buf = bufinfo.buf;
         self->external_fb = true;
+        self->framebuffer_owner = vals[ARG_framebuffer].u_obj;
         if (self->doublebuffer) {
             mp_raise_ValueError(MP_ERROR_TEXT("doublebuffer requires internal framebuffer"));
         }
@@ -543,6 +545,7 @@ static void rgbmatrix_deinit_internal(rgbmatrix_obj_t *self) {
     }
     self->draw_buf = NULL;
     self->scan_buf = NULL;
+    self->framebuffer_owner = MP_OBJ_NULL;
 }
 
 static mp_obj_t rgbmatrix_del(mp_obj_t self_in) {
