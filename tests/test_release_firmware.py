@@ -899,7 +899,7 @@ class DraftRelease(unittest.TestCase):
     def test_the_notes_warn_name_every_board_and_say_how_to_verify(self):
         text = rf.notes(self.doc)
         self.assertIn("Built on preview interpreters", text)
-        self.assertIn("secrets.py", text)
+        self.assertIn("settings.toml", text)
         self.assertIn("gh attestation verify", text)
         for b in self.doc["builds"]:
             self.assertIn(b["label"], text)

@@ -83,7 +83,7 @@ Use this loop on a new board / interface instead of guessing from one symptom.
 
 ### 2. Prefer fast package install over serial spam
 
-- Push only thin host-side files with mcuctl (`secrets.py`, and `wifi.py` when
+- Push only thin host-side files with mcuctl (`settings.toml`, and `wifi.py` when
   the firmware doesn't freeze omnipython).
 - Use **`mip.install` over Wi‑Fi** for omnipython board packages / libs — much
   faster than recursive mcuctl/mpremote for large trees.
