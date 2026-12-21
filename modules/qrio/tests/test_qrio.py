@@ -168,6 +168,33 @@ FIXTURES = [
         '105a656',
         '1fd222b',
     ]),
+    ('iso8859_2', b'Za\xbf\xf3\xb3\xe6 g\xea\xb6l\xb1 ja\xbc\xf1', 'iso_8859-2', 25, [
+        '1fc9c7f',
+        '1053c41',
+        '175f75d',
+        '174e95d',
+        '175085d',
+        '105ae41',
+        '1fd557f',
+        '0019000',
+        '1a64176',
+        '1486043',
+        '13ec2a4',
+        '021055a',
+        '196111f',
+        '09873c8',
+        '16e919b',
+        '0835c64',
+        '1b5edfd',
+        '0018114',
+        '1fdc95b',
+        '1042b1e',
+        '17435f9',
+        '175f93e',
+        '1743d1d',
+        '105faab',
+        '1fda62b',
+    ]),
     ('binary', b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !"#$%&\'()*+,-./\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff', None, 37, [
         '1fc5e8c77f',
         '105fcf5241',
@@ -206,6 +233,208 @@ FIXTURES = [
         '1742308dff',
         '105b790cb8',
         '1fdc983da7',
+    ]),
+    ('limit_v24', b'FQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRC', None, 113, [
+        '1fdf962409406b09b074f94f6b17f',
+        '105ded6e93cbd2b3299c53e7d2041',
+        '175b0f3b868bc3b638582693d3e5d',
+        '1757832da0e5e15c163e7cd5f175d',
+        '174e6927f5b0b5f9436bfd906405d',
+        '105d2a6c7f291d13cbd245299c641',
+        '1fd5555555555555555555555557f',
+        '0008823c7e385b169bd34538d8200',
+        '19cb3757e3e9cdf73a0efce9c172f',
+        '172ceeecc943670da0a44a436bdf2',
+        '12c25271ac142246d6e3ac142f8a7',
+        '063bcf9b069bd8b5385806bbd120d',
+        '17e8749e5f320ea0e9cd532a0c71c',
+        '168e6d84f594a40a4367f980a6d10',
+        '1472d20d82d2e12c14236ed6c3054',
+        '00a88f273d305b06bbd9c538688fe',
+        '135f34d26029cc9f2e0d98e9fd4af',
+        '1620ec2cca83673584a47e4357ed2',
+        '134a7273acd42242d2c3a41423b87',
+        '02bbcc18063bd8bd38680ebad822d',
+        '1f60569d5f260e6029fd532d0db0c',
+        '10067e87f58ca6ca8357f981a7110',
+        '0d7fd20d82dacaacd6236ef2c3454',
+        '18ac8c273d3061063ad8c500688fe',
+        '1356aed2a0293c9f250d9c19fd4af',
+        '06011a2c0a8397358ea376b357e16',
+        '03fe7677ccd4e3f2facb7cd623bf7',
+        '0b13c814763a591d00604438d8319',
+        '1f53929d6f640350193dd52501954',
+        '19143e84458dab1ab397468fa3310',
+        '05fe5a17c2bacffed6e37efac95f5',
+        '012fc4137d0062443858c1006b95f',
+        '1357a6b36c193e4ca501c0193e70e',
+        '07301a9146b39764cfaba2b394fae',
+        '07ee7a2802d6e132bacd36d6c39eb',
+        '0f23c485be385aad8063ed3848251',
+        '195392b4ede582fc193ef86521804',
+        '1eb43f82854fab96b3949ecfbb1a2',
+        '056e692be23a4dc2d6e30ab8cd5e7',
+        '002fd4874d80624d3848c1036385d',
+        '12dff6b75c153e5ce531c01a3eb0c',
+        '053cea8176bf97464fbbe2b0943ae',
+        '05649a2802dac002384db6f6c358b',
+        '08ab6485bd304bad83e3ed1868a61',
+        '13ddb2b4e0e5f1fc163ef8c5318b4',
+        '143d3f828a4f4856bc949e5fdb192',
+        '1566d92bee380f02dac308384d5e7',
+        '09a9e4874583e2ad1068c283e3a5d',
+        '12ecf67f5c1632f8c5f143163e80c',
+        '152d720d76bc9b567f5b6dbc941ac',
+        '1554da6402facc04380dfafac3508',
+        '08ab2053bd1063ae83e3810069aa2',
+        '13fdb627e0d5f1ff1632fcd5f39f7',
+        '151d33c44a5b5b15bc98c67f5851e',
+        '1556d9ad6c300f52facd54382d35b',
+        '0b19e19c468be31d00614683d3111',
+        '13f0f4cfdfd631f0ddf37f1602bf4',
+        '17957083f57c98fa7f5a91bca80fc',
+        '11cce9e2423accac302d82facd5e8',
+        '0f1b22d0fd80620683d3a90263be2',
+        '10458624a0d9ff5fd602fcd6f25a7',
+        '14a533cf4a735af57ca8427e58f0e',
+        '1cdcf9aa6c342be238cd10102da5b',
+        '1315f29cc68bd10d82637abbd3001',
+        '135cd2c89fd6c0f0dbf23fe602b54',
+        '169b7383757c684a7258814ca80fc',
+        '1947e5e2623a0d9c14299a38cd5e8',
+        '1e142ad0cd82e136bbdbbc8363bca',
+        '18c5ce26905bfe5fe6c2fbdafa5bf',
+        '04a473cc7a3056f54c68497058f3d',
+        '0d5ffd996c942360380d10142ba59',
+        '121432afc6bbd9cc83e3babbd0003',
+        '12ddde1893e6c0b2dafeffe6c1b54',
+        '16a87f73794c6a4a3054414c6b0f0',
+        '1d47e8c2ae380f9c94231c382d5e4',
+        '1e242de00683e1363bd8b683c3b0e',
+        '1ed5cf36521a3c53e6c1d35ace55f',
+        '0684725cf9b016f94c6b797074ffc',
+        '0bffcfc7ccd463fc380dfc9623bf8',
+        '111421ec763bdb1683c346b8d8112',
+        '15557f3d63eac3531a0e57e5c1757',
+        '1118df5c49406919b044454f6bf10',
+        '1bfc68c7ec342ffcd663fc182dbf4',
+        '19299de5468bc26638d8e293d31ee',
+        '0dc47f3c1f1a1c33e9c1772ace6ff',
+        '188ad258b5b085b9436bbdb064e5c',
+        '1a7fafc080d6e3bc342d3ed663908',
+        '082951e6be385b969bd3dd38580e2',
+        '0d45f7bfe3e9cdcb2a0e08e9c16f7',
+        '1889db9a4943667d80a412436bf52',
+        '1b7c2c232c142026d6e384142d907',
+        '09295915469bd8553858e2bbd10ed',
+        '0dc4770c1f3e0c30e9cd772a0ce9c',
+        '188adae0b5b4a5ba4367bd80a5b20',
+        '197fadac82d2e3bc14237ed6c3174',
+        '0c295bdabd385b56bbd91d38688de',
+        '0f4df58be029cd0f260d08e9fd6ff',
+        '1e0dda6e4a8366b584a6524357f52',
+        '1b4c3ee32cd420b2d2c3841423907',
+        '0f216ad5463bd85d3868eebad80ed',
+        '1bd4750c1f26000029fd7b250da1c',
+        '1eaae9e2b58ca5ba8357b182a73a0',
+        '06d49eaf82dacbbcd62366f2c34f4',
+        '069d4ad9bd306b563ad83d086895e',
+        '126e1587e0293dff2509fc19fd5ff',
+        '0017356c4a8397158ca746b357f1e',
+        '1fc8bac54cd4e152facbd6d623b57',
+        '1058aee4763a5b1d0060c438d8319',
+        '17563d3fefe503f0193d7d25099fc',
+        '174a29d4c58fab0ab397f98fa31f0',
+        '17449ea182bacd4ed6e3aefac94a7',
+        '105c8adb3d0061b4385805006ba0f',
+        '1fde19826c193d2d650190193e71e',
+    ]),
+    ('limit_v17', b'FQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQBMXITEPALWHSDOZKVGRCNYJUFQ', None, 85, [
+        '1fd2d9abd75656bdbd957f',
+        '105fdd02811100f6444e41',
+        '174e66d59ffff7eeeeec5d',
+        '174f2251a2a6e21985425d',
+        '175461bbf56475fdae845d',
+        '105ee9ab10002115555241',
+        '1fd555555555555555557f',
+        '0014401b14646f19999800',
+        '1cd1efbffc781ff67ab2f3',
+        '18ae5e5429a99a4062505e',
+        '1ad6e2ba347465c9999a75',
+        '15abfa0a76000b355554a9',
+        '0443beac59591ee67ab265',
+        '1429da46ab8a9850625108',
+        '1f76bc7edcfffd4bbbb875',
+        '05054fc1a0c08b01115d29',
+        '14d19e6bf5955beab23ee5',
+        '1824f540b3c29850606198',
+        '00e710fae5e6ed888aaa51',
+        '0f1456b5322aaa91111a28',
+        '07713aaf791d5beab23efd',
+        '1a1e7d472a9b8a534061de',
+        '0ddb08464ddd656a999a71',
+        '1836d599c666ce19dddc28',
+        '047782e85591d6a6ba32b4',
+        '122595452a9b88570425c8',
+        '04f6de8a044475e8aaa951',
+        '0e2b25b9d222aa255555a8',
+        '19f922e9f591d7f7ab23f5',
+        '1d1c515719b8a914062710',
+        '055e9acd5ddee559999b55',
+        '171cff47128a891115df19',
+        '0bfa67ebf3c791fb23edff',
+        '00905d668a9aa854060524',
+        '0cd2bb475fcfeda888ab2d',
+        '0dbb6075b4eeee99991288',
+        '01558ae931d592fb23ecde',
+        '0c36bc5488a9b8573404a2',
+        '06d6fea1555555aaa9996d',
+        '07209d1c6e2eab65559aab',
+        '0a6906a5795992fb23efde',
+        '061870168c2db8573407b4',
+        '0cf21e26dc4c47b99bbb5d',
+        '139e06eecccc023d5556ab',
+        '0a41aee99591d663ef6657',
+        '1dafa856e8a9b8573404f4',
+        '01e28aaaf555dfbba889c9',
+        '010cdc4f2888a415199a8a',
+        '1b4002af7d591e532fe65f',
+        '1aa4705689b8a8515371b2',
+        '0943d956dffddfbbbbbbd9',
+        '1815284e5cccc3999112aa',
+        '07f046affd591ff23ef7fe',
+        '1b1e61451a9b8b13406310',
+        '055bd68955556f5a889b59',
+        '05148c5d18a8a51559991a',
+        '0ffb9ebffc781df23ef7ff',
+        '1638125509a99a81734126',
+        '096a70b37c7447e999bb55',
+        '1f86fec1a884464ddd5669',
+        '03dac2aea91d599ef6f477',
+        '1031a9475b8a9991734120',
+        '1c41c56f5fddddebba8b35',
+        '0424b8c120c00241111059',
+        '1bc77e69f59558def6795e',
+        '1da3a54352d30b625171a2',
+        '0d4cc35177f7dfeaaaaa61',
+        '14a8dd1926662249111078',
+        '1e6a76aebd595856f67b7e',
+        '19183d454a9b8a525171a4',
+        '164a13df5eeecde9999ae1',
+        '0da54eeda8884651999828',
+        '1b5dbaead591d592fe7777',
+        '05aa15469a9b8a66153520',
+        '1d77bb12f77755eaaaaa71',
+        '0a979911ba66625dd554e8',
+        '104396ebf1d595ff6f65fe',
+        '0015005719b8a91517371e',
+        '1fcac9dd5eeccd59998b55',
+        '10537f211e000311111319',
+        '174173e9f3c793ff67abf5',
+        '17413d64da98b9862517a8',
+        '175e0f45c7cffe2aaaa9df',
+        '105a0d33aa666519999ac8',
+        '1fd0eeeb51d592af67a90d',
     ]),
     ('long', b'DKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRYFMTAHOVCJQXELSZGNUBIPWDKRY', None, 69, [
         '1fd7655dd56645677f',
@@ -280,6 +509,10 @@ FIXTURES = [
     ]),
 ]
 # --- fixtures end ---
+
+# The "limit_" codes are the largest the tests prove, and are drawn once each, in
+# t_limit(): the other tests turn, damage and repack each code in every format.
+COMMON = [case for case in FIXTURES if not case[0].startswith("limit_")]
 
 LITTLE = sys.byteorder == "little"
 P = qrio.PixelPolicy
@@ -375,7 +608,8 @@ def pack(grey, policy):
 
 
 def scale_for(size):
-    return 6 if size > 60 else 4
+    # The larger the code, the more pixels a module it needs to read cleanly.
+    return 8 if size > 100 else 6 if size > 60 else 4
 
 
 def picture(case, policy=P.EVERY_BYTE, turns=0, mirror=False, noise=None, amount=0):
@@ -404,16 +638,16 @@ def check(found, case, what):
 
 def t_policies():
     print("== 1. every code, every pixel format")
-    for case in FIXTURES:
+    for case in COMMON:
         for pname, pol, _ in POLICIES:
             check(decode_one(case, policy=pol), case, pname)
-    print("%d codes x %d formats" % (len(FIXTURES), len(POLICIES)))
+    print("%d codes x %d formats" % (len(COMMON), len(POLICIES)))
 
 
 def t_turns():
     print("== 2. turned and noisy")
     n = 0
-    for case in FIXTURES:
+    for case in COMMON:
         for turns in (1, 2, 3):
             check(decode_one(case, turns=turns), case, "turned %d" % turns)
             n += 1
@@ -422,9 +656,19 @@ def t_turns():
     print("%d pictures" % n)
 
 
+def t_limit():
+    print("== 3b. the largest codes the tests prove")
+    for case in FIXTURES:
+        if case[0].startswith("limit_"):
+            version = int(case[0][len("limit_v"):])
+            assert case[3] == version * 4 + 17, "%s is not version %d" % (case[0], version)
+            check(decode_one(case), case, "version %d" % version)
+            print("version %d, %d bytes of payload" % (version, len(case[1])))
+
+
 def t_find():
     print("== 3. find() corners")
-    for case in FIXTURES:
+    for case in COMMON:
         name, payload, eci, size, rows = case
         buf, side = picture(case)
         d = qrio.QRDecoder(side, side)
@@ -500,7 +744,26 @@ def t_arguments():
     expect_raises(TypeError, lambda: qrio.QRDecoder("a", 10))
     expect_raises(TypeError, lambda: qrio.QRDecoder(10.5, 10))
     expect_raises(TypeError, lambda: qrio.QRDecoder(10))
-    expect_raises(ValueError, lambda: qrio.QRDecoder(2 ** 40, 10))
+    # Integers beyond any C long are out of range, not a different error: a
+    # float or a string is still a TypeError.
+    for big in (2 ** 31, 2 ** 32 + 1, 2 ** 40, 2 ** 63, 2 ** 64, 2 ** 70, -2 ** 70):
+        expect_raises(ValueError, lambda: qrio.QRDecoder(big, 10))
+        expect_raises(ValueError, lambda: qrio.QRDecoder(10, big))
+    wide = qrio.QRDecoder(7, 8)
+    for big in (2 ** 31, 2 ** 64, 2 ** 70, -2 ** 70):
+        expect_raises(ValueError, lambda: setattr(wide, "width", big))
+        expect_raises(ValueError, lambda: setattr(wide, "height", big))
+    expect_raises(TypeError, lambda: setattr(wide, "width", 7.5))
+    expect_raises(TypeError, lambda: setattr(wide, "height", "8"))
+    assert (wide.width, wide.height) == (7, 8)
+    if sys.implementation.name == "cpython":
+        wide_buf = bytes(7 * 8)
+        for big in (2 ** 31, 2 ** 64, 2 ** 70, -2 ** 70, 1000):
+            expect_raises(ValueError, lambda: wide.decode(wide_buf, big))
+            expect_raises(ValueError, lambda: wide.find(wide_buf, pixel_policy=big))
+        expect_raises(TypeError, lambda: wide.decode(wide_buf, 1.5))
+        expect_raises(TypeError, lambda: wide.decode(wide_buf, "RGB565"))
+    wide.deinit()
     d = qrio.QRDecoder(width=40, height=30)
     assert (d.width, d.height) == (40, 30)
     buf = bytes(1200)
@@ -539,6 +802,124 @@ def t_arguments():
     assert big.decode(bytes(16383 * 4)) == []
     big.deinit()
     print("sizes, formats, types, resizing, deinit")
+
+
+class Reentrant:
+    """An integer whose conversion runs `action` first, as an __index__ may."""
+
+    def __init__(self, value, action):
+        self.value = value
+        self.action = action
+
+    def __index__(self):
+        self.action()
+        return self.value
+
+
+def t_reentrant():
+    if sys.implementation.name != "cpython":
+        print("== 6b. reentrant conversion: CPython only")
+        return
+    print("== 6b. a conversion that runs Python code while the call is under way")
+    case = FIXTURES[0]
+    buf, side = picture(case)
+
+    # Deinitialised under the call: a ValueError, whichever argument did it.
+    for name in ("decode", "find"):
+        d = qrio.QRDecoder(side, side)
+        expect_raises(ValueError, lambda: getattr(d, name)(buf, Reentrant(P.EVERY_BYTE, d.deinit)))
+        expect_raises(ValueError, lambda: getattr(d, name)(buf))
+    d = qrio.QRDecoder(side, side)
+    expect_raises(ValueError, lambda: setattr(d, "width", Reentrant(side, d.deinit)))
+    d = qrio.QRDecoder(side, side)
+    expect_raises(ValueError, lambda: setattr(d, "height", Reentrant(side, d.deinit)))
+    # A buffer's own __buffer__ (Python 3.12 and later) is the same hook.
+    if sys.version_info >= (3, 12):
+        d = qrio.QRDecoder(side, side)
+
+        class Frame:
+            def __buffer__(self, flags):
+                d.deinit()
+                return memoryview(buf)
+
+        expect_raises(ValueError, lambda: d.decode(Frame()))
+        d = qrio.QRDecoder(side, side)
+        expect_raises(ValueError, lambda: d.find(Frame()))
+
+    # Resized under the call: the call sees the new size, not the one it
+    # looked at before, and the other side of a size change is taken afterwards.
+    d = qrio.QRDecoder(side, side)
+    expect_raises(IndexError, lambda: d.decode(buf, Reentrant(P.EVERY_BYTE, lambda: setattr(d, "width", side + 1))))
+    assert (d.width, d.height) == (side + 1, side)
+    d = qrio.QRDecoder(side, side)
+    d.width = Reentrant(side - 1, lambda: setattr(d, "height", side - 2))
+    assert (d.width, d.height) == (side - 1, side - 2)
+
+    # Deinitialised while the results are built: QRInfo and QRPosition are
+    # ordinary classes whose __new__ can be replaced. Two codes side by side,
+    # so there is a second one to build after the first.
+    pair = b"".join(buf[y * side:(y + 1) * side] * 2 for y in range(side))
+    for name, cls in (("decode", qrio.QRInfo), ("find", qrio.QRPosition)):
+        d = qrio.QRDecoder(2 * side, side)
+        assert len(getattr(d, name)(pair)) >= 2
+        original = cls.__new__
+
+        def new(klass, *args):
+            d.deinit()
+            return original(klass, *args)
+
+        cls.__new__ = new
+        try:
+            expect_raises(ValueError, lambda: getattr(d, name)(pair))
+        finally:
+            cls.__new__ = original
+        d = qrio.QRDecoder(side, side)
+        check(d.decode(buf), case, "after the class was put back")
+    print("argument conversion and result construction covered")
+
+
+def t_buffer_release():
+    if sys.implementation.name != "cpython" or sys.version_info < (3, 12):
+        return
+    print("== 6c. reentrant buffer release")
+    case = FIXTURES[0]
+    buf, side = picture(case)
+    blank = bytes(len(buf))
+
+    class Frame:
+        def __init__(self, data, action):
+            self.data = data
+            self.action = action
+            self.released = 0
+
+        def __buffer__(self, flags):
+            return memoryview(self.data)
+
+        def __release_buffer__(self, view):
+            self.released += 1
+            self.action()
+
+    for name in ("decode", "find"):
+        d = qrio.QRDecoder(side, side)
+        method = getattr(d, name)
+        assert method(buf) and method(blank) == []
+        # A nested scan can overwrite a nonempty or empty outer scan.
+        for outer, inner in ((buf, blank), (blank, buf)):
+            frame = Frame(outer, lambda: method(inner))
+            expect_raises(ValueError, lambda: method(frame))
+            assert frame.released == 1
+            assert method(buf)
+        frame = Frame(buf, lambda: setattr(d, "width", side + 1))
+        expect_raises(ValueError, lambda: method(frame))
+        assert frame.released == 1 and d.width == side + 1
+        d.width = side
+        frame = Frame(buf, d.deinit)
+        expect_raises(TypeError, lambda: method(frame, "RGB565"))
+        assert frame.released == 1
+        d.__init__(side, side)
+        frame = Frame(blank, d.deinit)
+        expect_raises(ValueError, lambda: method(frame))
+        assert frame.released == 1
 
 
 def t_fuzz():
@@ -604,9 +985,12 @@ def main():
     t_policies()
     t_turns()
     t_find()
+    t_limit()
     t_even_odd()
     t_contract()
     t_arguments()
+    t_reentrant()
+    t_buffer_release()
     t_fuzz()
     t_heap()
     print("qrio tests passed, %.1f s" % (time.time() - t0))

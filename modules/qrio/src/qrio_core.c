@@ -230,31 +230,31 @@ const char *qrio_eci_name(uint32_t eci) {
     switch (eci) {
         case 1:
         case 3:
-            return "iso-8859-1";
+            return "iso_8859-1";
         case 2:
             return "cp437";
         case 4:
-            return "iso-8859-2";
+            return "iso_8859-2";
         case 5:
-            return "iso-8859-3";
+            return "iso_8859-3";
         case 6:
-            return "iso-8859-4";
+            return "iso_8859-4";
         case 7:
-            return "iso-8859-5";
+            return "iso_8859-5";
         case 8:
-            return "iso-8859-6";
+            return "iso_8859-6";
         case 9:
-            return "iso-8859-7";
+            return "iso_8859-7";
         case 10:
-            return "iso-8859-8";
+            return "iso_8859-8";
         case 11:
-            return "iso-8859-9";
+            return "iso_8859-9";
         case 13:
             return "cp874";
         case 15:
-            return "iso-8859-13";
+            return "iso_8859-13";
         case 17:
-            return "iso-8859-15";
+            return "iso_8859-15";
         case 20:
             return "shift_jis";
         case 26:

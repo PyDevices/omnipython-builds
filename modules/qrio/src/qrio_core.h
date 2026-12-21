@@ -102,7 +102,7 @@ int qrio_decode(qrio_t *q, int index, qrio_result_t *out);
 
 const char *qrio_strerror(int err);
 
-// The name CircuitPython gives an ECI ("utf-8", "iso-8859-2", ...), or NULL
+// The name CircuitPython gives an ECI ("utf-8", "iso_8859-2", ...), or NULL
 // for one it has no name for.
 const char *qrio_eci_name(uint32_t eci);
 

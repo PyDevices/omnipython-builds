@@ -59,6 +59,9 @@ jobs:
       - name: The tests, on MicroPython
         run: ./builds/unix/standard/micropython -X heapsize=16M modules/qrio/tests/test_qrio.py
 
+      - name: The ISO 8859 and UTF-8 encoding names, on MicroPython
+        run: timeout 120 ./builds/unix/standard/micropython -X heapsize=16M modules/qrio/tests/check_eci.py
+
       - name: The example runs
         run: |
           ./builds/unix/standard/micropython modules/qrio/examples/qrio_simpletest.py | tee example.out
@@ -97,6 +100,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/clean/bin/python" -c "import qrio; print(qrio.__revision__, qrio.__file__)"
           "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/tests/test_qrio.py"
+          "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/tests/check_eci.py"
           "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/examples/qrio_simpletest.py" | grep -q '^0123456789012345$'
 
   circuitpython-p4:

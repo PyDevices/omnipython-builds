@@ -122,6 +122,9 @@ jobs:
         run: |
           ./builds/circuitpython/unix/coverage/micropython modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
 
+      - name: The QR decoder names ISO 8859 and UTF-8 encodings as CircuitPython does
+        run: timeout 120 ./builds/circuitpython/unix/coverage/micropython modules/qrio/tests/check_eci.py
+
       - name: The QR decoder rejects dimensions before narrowing them
         run: |
           cat > qr_sizes.py <<'PY'

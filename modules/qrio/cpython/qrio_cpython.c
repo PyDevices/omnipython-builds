@@ -12,6 +12,7 @@
 
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include <limits.h>
 #include <stdlib.h>
 
 #ifndef QRIO_REVISION
@@ -32,6 +33,7 @@ void qrio_free(void *ptr) {
 typedef struct {
     PyObject_HEAD
     qrio_t *q;
+    size_t generation;
 } decoder_obj;
 
 static PyObject *QRInfo;
@@ -50,10 +52,39 @@ static PyObject *raise_for(int err) {
     return NULL;
 }
 
+// An integer argument as a C long. A non-integer is a TypeError, as for any
+// integer argument; an integer too large for a long is a ValueError carrying
+// the engine's error `err` (size or policy), the same error a large one that
+// fits gets, whatever width long has.
+// Converting may run Python code (an object's __index__): the caller looks at
+// the decoder again afterwards.
+static int long_of(PyObject *o, long *out, int err) {
+    PyObject *n = PyNumber_Index(o);
+    if (n == NULL) {
+        return -1;
+    }
+    int overflow = 0;
+    long v = PyLong_AsLongAndOverflow(n, &overflow);
+    Py_DECREF(n);
+    if (overflow != 0) {
+        PyErr_SetString(PyExc_ValueError, qrio_strerror(err));
+        return -1;
+    }
+    if (v == -1 && PyErr_Occurred()) {
+        return -1;
+    }
+    *out = v;
+    return 0;
+}
+
 static int decoder_init(decoder_obj *self, PyObject *args, PyObject *kwds) {
     static char *kwlist[] = {"width", "height", NULL};
+    PyObject *width_obj, *height_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", kwlist, &width_obj, &height_obj)) {
+        return -1;
+    }
     long width, height;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "ll", kwlist, &width, &height)) {
+    if (long_of(width_obj, &width, QRIO_E_SIZE) != 0 || long_of(height_obj, &height, QRIO_E_SIZE) != 0) {
         return -1;
     }
     int err = qrio_check_size(width, height);
@@ -69,6 +100,7 @@ static int decoder_init(decoder_obj *self, PyObject *args, PyObject *kwds) {
     // __init__ called a second time replaces the engine.
     qrio_destroy(self->q);
     self->q = q;
+    self->generation++;
     return 0;
 }
 
@@ -85,6 +117,16 @@ static int check_alive(decoder_obj *self) {
     return 0;
 }
 
+static int check_scan(decoder_obj *self, size_t generation) {
+    if (self->generation == generation) {
+        return 0;
+    }
+    if (check_alive(self) == 0) {
+        PyErr_SetString(PyExc_ValueError, "QRDecoder changed during scan");
+    }
+    return -1;
+}
+
 static PyObject *data_type_of(const qrio_result_t *r) {
     if (r->eci == 0) {
         Py_RETURN_NONE;
@@ -98,27 +140,53 @@ static PyObject *data_type_of(const qrio_result_t *r) {
 
 // Run the scan the call asked for. On success the number of codes, with the
 // buffer already released: the engine has finished with it.
-static int scan(decoder_obj *self, PyObject *args, PyObject *kwds) {
+static int scan(decoder_obj *self, PyObject *args, PyObject *kwds, size_t *generation) {
     static char *kwlist[] = {"buffer", "pixel_policy", NULL};
     Py_buffer view;
-    int policy = QRIO_EVERY_BYTE;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*|i", kwlist, &view, &policy)) {
+    PyObject *policy_obj = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "y*|O", kwlist, &view, &policy_obj)) {
         return -1;
     }
+    int policy = QRIO_EVERY_BYTE;
+    if (policy_obj != NULL) {
+        long v;
+        if (long_of(policy_obj, &v, QRIO_E_POLICY) != 0) {
+            goto release_on_error;
+        }
+        policy = (v < INT_MIN || v > INT_MAX) ? -1 : (int)v;
+    }
+    // Both __buffer__ and __index__ can run Python before the scan.
+    if (check_alive(self) != 0) {
+        goto release_on_error;
+    }
     int n = qrio_scan(self->q, view.buf, (size_t)view.len, policy);
+    if (n >= 0) {
+        *generation = ++self->generation;
+    }
     PyBuffer_Release(&view);
     if (n < 0) {
         raise_for(n);
         return -1;
     }
-    return n;
+    // __release_buffer__ can resize, deinit or scan another frame.
+    return check_scan(self, *generation) == 0 ? n : -1;
+
+release_on_error: {
+        // Let the release callback run with a clear error indicator.
+        PyObject *type, *value, *traceback;
+        PyErr_Fetch(&type, &value, &traceback);
+        PyBuffer_Release(&view);
+        PyErr_Restore(type, value, traceback);
+        return -1;
+    }
 }
 
 static PyObject *decoder_decode(decoder_obj *self, PyObject *args, PyObject *kwds) {
     if (check_alive(self) != 0) {
         return NULL;
     }
-    int n = scan(self, args, kwds);
+    size_t generation;
+    int n = scan(self, args, kwds, &generation);
     if (n < 0) {
         return NULL;
     }
@@ -127,6 +195,11 @@ static PyObject *decoder_decode(decoder_obj *self, PyObject *args, PyObject *kwd
         return NULL;
     }
     for (int i = 0; i < n; i++) {
+        // List allocation and result construction can run Python callbacks.
+        if (check_scan(self, generation) != 0) {
+            Py_DECREF(list);
+            return NULL;
+        }
         qrio_result_t r;
         int err = qrio_decode(self->q, i, &r);
         if (err == QRIO_E_MEMORY) {
@@ -148,6 +221,10 @@ static PyObject *decoder_decode(decoder_obj *self, PyObject *args, PyObject *kwd
         }
         Py_DECREF(info);
     }
+    if (check_scan(self, generation) != 0) {
+        Py_DECREF(list);
+        return NULL;
+    }
     return list;
 }
 
@@ -155,7 +232,8 @@ static PyObject *decoder_find(decoder_obj *self, PyObject *args, PyObject *kwds)
     if (check_alive(self) != 0) {
         return NULL;
     }
-    int n = scan(self, args, kwds);
+    size_t generation;
+    int n = scan(self, args, kwds, &generation);
     if (n < 0) {
         return NULL;
     }
@@ -164,6 +242,10 @@ static PyObject *decoder_find(decoder_obj *self, PyObject *args, PyObject *kwds)
         return NULL;
     }
     for (int i = 0; i < n; i++) {
+        if (check_scan(self, generation) != 0) {
+            Py_DECREF(list);
+            return NULL;
+        }
         qrio_position_t p;
         if (qrio_position(self->q, i, &p) != 0) {
             continue;
@@ -176,6 +258,10 @@ static PyObject *decoder_find(decoder_obj *self, PyObject *args, PyObject *kwds)
             return NULL;
         }
         Py_DECREF(info);
+    }
+    if (check_scan(self, generation) != 0) {
+        Py_DECREF(list);
+        return NULL;
     }
     return list;
 }
@@ -202,12 +288,20 @@ static int set_size(decoder_obj *self, PyObject *value, int is_width) {
         PyErr_SetString(PyExc_AttributeError, "cannot delete the size");
         return -1;
     }
-    long v = PyLong_AsLong(value);
-    if (v == -1 && PyErr_Occurred()) {
+    long v;
+    if (long_of(value, &v, QRIO_E_SIZE) != 0) {
+        return -1;
+    }
+    // The conversion may have run Python code that deinitialised or resized
+    // the decoder: take the other side from it as it is now.
+    if (check_alive(self) != 0) {
         return -1;
     }
     long w = is_width ? v : qrio_width(self->q);
     long h = is_width ? qrio_height(self->q) : v;
+    if (w == qrio_width(self->q) && h == qrio_height(self->q)) {
+        return 0;
+    }
     int err = qrio_check_size(w, h);
     if (err == 0) {
         err = qrio_resize(self->q, (int)w, (int)h);
@@ -216,6 +310,7 @@ static int set_size(decoder_obj *self, PyObject *value, int is_width) {
         raise_for(err);
         return -1;
     }
+    self->generation++;
     return 0;
 }
 
@@ -230,6 +325,7 @@ static int set_height(decoder_obj *self, PyObject *value, void *closure) {
 static PyObject *decoder_deinit(decoder_obj *self, PyObject *unused) {
     qrio_destroy(self->q);
     self->q = NULL;
+    self->generation++;
     Py_RETURN_NONE;
 }
 

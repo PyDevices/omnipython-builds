@@ -117,9 +117,12 @@ reads, and a small one in the corner may need more.
   a code takes about 9 KB more while it runs (8,912 bytes for a version 1 code). On MicroPython all of it comes
   from the heap in blocks the garbage collector scans, so it is worth making
   the decoder once and keeping it, and calling `deinit()` on one you drop.
-- It reads versions 1 to 40, and follows up to 32 finder corners in a picture,
+- The clean-frame tests at error correction level L read a version 24 code
+  with 100 bytes at 8 pixels per module and a version 17 code with 600 bytes
+  at 6 pixels per module. It follows up to 32 finder corners in a picture,
   so about ten codes at most. A code seen in a mirror isn't read.
-- A payload is up to 8,896 bytes, a version 40 code's own limit.
+- At version 40 and error correction level L, the QR specification allows
+  up to 2,953 bytes in byte mode. quirc uses an 8,896-byte payload buffer.
 
 ## Compatibility with stock CircuitPython
 
@@ -129,9 +132,10 @@ version.
 
 - **`ODD_BYTES` reads the odd bytes.** CircuitPython's reads the even ones,
   the same as `EVEN_BYTES`, so a UYVY picture decodes as noise there.
-- **`data_type` is the code's encoding, or `None`.** CircuitPython gives
-  quirc's data mode (numeric, alphanumeric, byte, kanji) through a table of
-  encoding names, so a plain URL comes back as `"iso_8859-2"`.
+- **`data_type` is the code's encoding, or `None`.** Known encodings use
+  CircuitPython's spelling, such as `"iso_8859-2"`. Stock CircuitPython
+  looks up the name using the QR data mode, so it returns `"iso_8859-2"`
+  even for a plain URL with no encoding declared.
 - **Bad sizes and short buffers raise, and don't read past the end.**
   CircuitPython doesn't check that the decoder was made, that its size is
   sane, or that the width and height multiplied by two fit an `int`.
