@@ -160,4 +160,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0108 | shared/tinyusb | `stream_stats` counts missed isochronous IN intervals on the ESP32-P4 | feature | here |
 | 0109 | esp32 | Audio refills run between littlefs sector erases | fix | here |
 | 0110 | esp32 | `machine.CAN` on chips with a TWAI controller, from upstream's open pull request | feature | upstream |
-| 0111 | esp32 | `machine.CAN` takes `tx=` and `rx=`, and USB pins are freed while CAN holds them | feature | here |
+| 0111 | esp32 | `machine.CAN` takes `tx=` and `rx=`, USB pins are freed while CAN holds them, and the TWAI frame queue stays in flash | feature | here |

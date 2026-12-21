@@ -327,7 +327,7 @@
    "sha256": "df6d8faef442847339814fa9ecc174427dca4547020be92099b2c173636f9273"
   },
   "0111-micropython-esp32-configure-can-pins-at-runtime.patch": {
-   "sha256": "2274f0b4b28699c7f79e5a8cfa817bad4a9f4c2700eaab0aeaabdd816e1ebbfb"
+   "sha256": "da637db02f1323cb9aac34bea0e3831c8d520073e3ae522ef827161fcc5412b9"
   }
  },
  "tinyusb_patches": {

@@ -4,6 +4,11 @@ Enable CAN on TWAI-capable ESP32 chips and allow applications to choose pins. A 
 taken from the USB peripheral while the controller is open, and given back on
 deinit, a failed open and soft reset.
 
+The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
+says, which costs the classic ESP32 about 250 bytes of instruction RAM its
+flash-resident interrupt handler never needs. A linker fragment puts it back in
+flash, unless the driver's interrupt path is asked for in IRAM.
+
 diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
 --- a/docs/library/machine.CAN.rst
 +++ b/docs/library/machine.CAN.rst
@@ -117,6 +122,37 @@ diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
      esp_eth
      esp_event
      esp_hw_support
+@@ -267,6 +268,11 @@
+ endforeach()
+ set(MICROPY_INC_USERMOD ${_micropy_inc_usermod})
+ 
++# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
++# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
++# flash-resident interrupt handler never needs. Put it back in flash.
++list(APPEND MICROPY_LDFRAGMENTS "${MICROPY_PORT_DIR}/twai_frame_queue_flash.lf")
++
+ # Register the main IDF component.
+ idf_component_register(
+     SRCS
+diff --git a/ports/esp32/twai_frame_queue_flash.lf b/ports/esp32/twai_frame_queue_flash.lf
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/twai_frame_queue_flash.lf
+@@ -0,0 +1,14 @@
++# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
++# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
++# flash-resident interrupt handler never needs. Put it back in flash, unless
++# the application asked for the driver's interrupt path in IRAM.
++[scheme:twai_frame_queue_flash]
++entries:
++    iram -> flash_text
++
++[mapping:twai_frame_queue_flash]
++archive: libesp_driver_twai.a
++entries:
++    if TWAI_ISR_IN_IRAM = n:
++        if TWAI_IO_FUNC_IN_IRAM = n:
++            twai_frame_queue (twai_frame_queue_flash)
 diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 --- a/ports/esp32/machine_can.c
 +++ b/ports/esp32/machine_can.c
