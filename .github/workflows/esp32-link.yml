@@ -40,15 +40,5 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gettext cmake ninja-build pkg-config libffi-dev
-      - name: Identify the runner's Python
-        id: python
-        run: echo "version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" >> "$GITHUB_OUTPUT"
-      # Only installed tools are cached: source trees, build directories and
-      # compiler output are fresh, so every job compiles and links this PR.
-      - name: Cache ESP-IDF tools
-        uses: actions/cache@v6
-        with:
-          path: ~/.espressif
-          key: esp32-link-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-py${{ steps.python.outputs.version }}-${{ hashFiles('DEPENDENCIES.lock', 'build_mp.py', 'scripts/pins.py', 'patches/**') }}
       - name: Build and link ${{ matrix.cell }}
         run: python3 scripts/release_firmware.py build '${{ matrix.cell }}' out
