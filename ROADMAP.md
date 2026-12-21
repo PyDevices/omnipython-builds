@@ -38,12 +38,6 @@ or missing for you, open an
   svgio install with mip, by architecture, on stock MicroPython, all built
   from one shared native-module kit.
 
-## svgio, SVG drawing
-
-- **Draw at an angle on a desktop and in a web page.** `open(angle=)` turns a
-  drawing on a board and keeps it sharp; the desktop and browser `svgio` don't
-  take `angle` yet.
-
 ## Watching a board
 
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or

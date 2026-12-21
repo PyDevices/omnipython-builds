@@ -75,8 +75,7 @@ the middle of the box, so the pixels you `decode()` can be centred where the
 sprite is. A box over 32767 pixels a side raises `ValueError`, as an
 unturned one does. `angle` can't be `nan` or infinite.
 
-`angle` is in the MicroPython and CircuitPython module; the desktop and
-browser `svgio` don't take it yet.
+`angle` works on MicroPython, CircuitPython, desktop and browser.
 
 The SVG stays parsed, so you can `decode()` it as often as you like.
 
