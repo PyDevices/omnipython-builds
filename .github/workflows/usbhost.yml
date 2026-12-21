@@ -11,6 +11,8 @@ on:
     paths:
       - 'modules/usbhost/**'
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -20,6 +22,8 @@ on:
     paths:
       - 'modules/usbhost/**'
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'

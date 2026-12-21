@@ -54,7 +54,7 @@ INERT = (
     "scripts/exercise_build.sh", "tests/**", ".gitignore", ".github/dependabot.yml",
 )
 
-BUILD_ENTRY_POINTS = ("build.py", "build_mp.py")
+BUILD_ENTRY_POINTS = ("build.py", "build_mp.py", "build_micropython.py", "build_circuitpython.py")
 
 # What the three CircuitPython jobs can read. They build CircuitPython, so
 # MicroPython's, TinyUSB's and esp_hosted's patches reach none of them, and no job
