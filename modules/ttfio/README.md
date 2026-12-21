@@ -27,6 +27,20 @@ in omnipython-desktop gives the same API over FreeType.
 
 [`examples/ttfio_display.py`](examples/ttfio_display.py) sets a row of icons on a baseline like text and shows them on a display through pygraphics.
 
+## Stock MicroPython
+
+A native `ttfio.mpy` can be built for stock MicroPython v1.29.0 with the
+[shared native module kit](../../natmod/README.md). For example, with the
+matching MicroPython checkout and toolchain on your path:
+
+```sh
+make -C modules/ttfio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+The kit builds for x64, Xtensa Windowed, RV32IMC, ARMv6-M and ARMv7E-M
+with single-precision floating point. Copy the file for your board to
+`/lib/ttfio.mpy` and provide a TrueType font separately.
+
 ## API
 
 ### `ttfio.Font(data, scratch=8192)`
