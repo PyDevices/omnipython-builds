@@ -8,6 +8,7 @@
 """
 
 import contextlib
+import ast
 import io
 import json
 import os
@@ -308,6 +309,9 @@ class CpSupported(unittest.TestCase):
             keep = build_mp.cp_supported([REPO / "modules" / n for n in ("gifio", "jpegio")], "espressif")
         self.assertEqual([d.name for d in keep], ["jpegio"])
         self.assertTrue(out.getvalue().startswith("gifio: left out of this CircuitPython build"))
+        # qrio too: CircuitPython's own is switched on per board.
+        for port in ("espressif", "raspberrypi", "unix"):
+            self.assertIsNotNone(build_mp.cp_skip_reason(REPO / "modules" / "qrio", port))
 
 
 class BuildDirFor(unittest.TestCase):
@@ -2654,6 +2658,9 @@ class BuildPyShim(unittest.TestCase):
         old, new = self.run_script("build_mp.py", "--help"), self.run_script("build.py", "--help")
         self.assertEqual((old.returncode, new.returncode), (0, 0))
         self.assertEqual(new.stdout, old.stdout)
+        source = (REPO / "build.py").read_text(encoding="utf-8")
+        description = ast.get_docstring(ast.parse(source)).splitlines()[0]
+        self.assertIn(f"\n{description}\n", new.stdout)
 
     def test_a_bad_argument_exits_non_zero_from_both(self):
         for name in ("build_mp.py", "build.py"):

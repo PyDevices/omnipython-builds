@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/esp32-link.yml'
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'micropython.cmake'
       - 'micropython.mk'

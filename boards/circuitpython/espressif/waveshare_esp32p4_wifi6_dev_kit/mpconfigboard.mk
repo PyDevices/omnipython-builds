@@ -45,3 +45,7 @@ CIRCUITPY_DUALBANK = 0
 
 # LVGL links its own AnimatedGIF decoder (omnipython-lvgl's ports/circuitpython/micropython.mk).
 CIRCUITPY_GIFIO = 0
+
+# CircuitPython's own qrio reads QR codes from cameraio frames. The port turns it
+# on only where its own camera is, and that is off on the P4, so turn it on here.
+CIRCUITPY_QRIO = 1

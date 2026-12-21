@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'tests/test_build_mp.py'
@@ -47,6 +49,8 @@ on:
   pull_request:
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'tests/test_build_mp.py'

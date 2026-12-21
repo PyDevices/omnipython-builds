@@ -323,10 +323,13 @@
   "0109-micropython-esp32-let-audio-refill-between-littlefs-sector-erases.patch": {
    "sha256": "bbb7ad406cf6220fcc9be6b871724ef20ebd8a4fe51f9af48ebba9a687040c6a"
   },
-  "0110-micropython-esp32-add-twai-can-support.patch": {
+  "0110-micropython-esp32-light-sleep-releases-its-gpio-wake-pins.patch": {
+   "sha256": "09c7da5e04400f61163ba139642775808db47593dc62e2933d1234b0d1cb098c"
+  },
+  "0111-micropython-esp32-add-twai-can-support.patch": {
    "sha256": "df6d8faef442847339814fa9ecc174427dca4547020be92099b2c173636f9273"
   },
-  "0111-micropython-esp32-configure-can-pins-at-runtime.patch": {
+  "0112-micropython-esp32-configure-can-pins-at-runtime.patch": {
    "sha256": "4373b32a975a2809104646f438a9c62182f5a139f53e8cd3a5c81e691b130041"
   }
  },

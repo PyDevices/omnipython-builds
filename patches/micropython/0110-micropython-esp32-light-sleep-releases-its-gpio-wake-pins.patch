@@ -1,0 +1,96 @@
+Subject: [PATCH] esp32: a light sleep releases the GPIO wake-ups it armed
+
+machine.lightsleep() enables a wake-up on each pin given to
+esp32.wake_on_gpio() and never disables it. Both hardware bits (the GPIO
+block's and, on an RTC-capable pin, the RTC block's) stay set, and
+wake_on_gpio(pins=()) clears only MicroPython's mask. A pin left enabled at
+its wake level then makes every later light sleep that uses a GPIO wake-up
+fail with ESP_ERR_SLEEP_REJECT, whichever pin that sleep asks for.
+
+Clear the wake enable of each pin the sleep armed as soon as
+esp_light_sleep_start() returns, before its error is raised. Enables left
+by a reset during a sleep, or by firmware without this patch, are cleared
+once per boot, the first time a sleep is refused, on every other pin, and
+the sleep is tried once more.
+
+Clearing writes the GPIO block's wake-enable bit, and the RTC block's
+wake-enable bit and interrupt type (rtc_gpio_wakeup_disable()), and
+nothing else. gpio_wakeup_disable() is not used: it also switches a pin's
+sleep-time configuration back on, which ESP-IDF keeps off for the flash
+and PSRAM chip selects, and gates the LP IO clock on chips that have one.
+A pin that never had its wake enabled gets zero written over a zero, and an
+RTC pin's interrupt type is set to 0 as well.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+
+diff --git a/ports/esp32/modmachine.c b/ports/esp32/modmachine.c
+--- a/ports/esp32/modmachine.c
++++ b/ports/esp32/modmachine.c
+@@ -36,6 +36,9 @@
+ #include "esp_sleep.h"
+ #include "esp_idf_version.h"
+ #include "esp_pm.h"
++#include "driver/gpio.h"
++#include "driver/rtc_io.h"
++#include "hal/gpio_hal.h"
+ 
+ #include "py/objtuple.h"
+ #include "modmachine.h"
+@@ -137,6 +140,20 @@
+     }
+ }
+ 
++// Clear a pin's light-sleep wake enable, in the GPIO block and, where the pin has one, the RTC block.
++// The GPIO block gets its wake-enable bit written, the RTC block its wake-enable bit and its
++// interrupt type (rtc_gpio_wakeup_disable() sets both to 0). gpio_wakeup_disable() is left
++// alone: it would also turn the pin's sleep-time configuration back on, which ESP-IDF keeps
++// off for the flash and PSRAM chip selects.
++static void machine_gpio_wake_clear(gpio_num_t gpio) {
++    gpio_ll_wakeup_disable(GPIO_HAL_GET_HW(GPIO_PORT_0), gpio);
++    #if SOC_RTCIO_WAKE_SUPPORTED
++    if (rtc_gpio_is_valid_gpio(gpio)) {
++        rtc_gpio_wakeup_disable(gpio);
++    }
++    #endif
++}
++
+ static void machine_sleep_helper(wake_type_t wake_type, size_t n_args, const mp_obj_t *args) {
+     #if !SOC_DEEP_SLEEP_SUPPORTED
+     if (MACHINE_WAKE_DEEPSLEEP == wake_type) {
+@@ -219,9 +236,34 @@
+     }
+ 
+     switch (wake_type) {
+-        case MACHINE_WAKE_SLEEP:
+-            check_esp_err(esp_light_sleep_start());
++        case MACHINE_WAKE_SLEEP: {
++            esp_err_t err = esp_light_sleep_start();
++            if (machine_rtc_config.gpio_pins != 0) {
++                // Wake enables outlive the sleep, and any pin still enabled at its wake
++                // level makes every later sleep that uses a GPIO wake-up refuse to start.
++                // A reset during a sleep, or firmware that never cleared them, can leave
++                // some behind: when a sleep is refused, clear every other pin's enable
++                // once per boot, then try again.
++                static bool swept;
++                if (err == ESP_ERR_SLEEP_REJECT && !swept) {
++                    swept = true;
++                    for (int i = 0; i < GPIO_NUM_MAX; ++i) {
++                        if (GPIO_IS_VALID_GPIO(i) && !(machine_rtc_config.gpio_pins & (1ULL << i))) {
++                            machine_gpio_wake_clear((gpio_num_t)i);
++                        }
++                    }
++                    err = esp_light_sleep_start();
++                }
++                // Release the pins this sleep armed, even when it was refused.
++                for (int i = 0; i < GPIO_NUM_MAX; ++i) {
++                    if (machine_rtc_config.gpio_pins & (1ULL << i)) {
++                        machine_gpio_wake_clear((gpio_num_t)i);
++                    }
++                }
++            }
++            check_esp_err(err);
+             break;
++        }
+         case MACHINE_WAKE_DEEPSLEEP:
+             esp_deep_sleep_start();
+             break;

@@ -1,0 +1,125 @@
+# qrio from a bare clone, the way a user builds it: build_mp.py fetches
+# MicroPython and the pinned modules itself. Its own tests on the unix port,
+# the engine under the address sanitizer with each allocation failing in
+# turn, and the CPython extension installed into a clean virtual environment
+# the way the README says.
+name: qrio
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/qrio/**'
+      - '!modules/qrio/*.md'
+      - 'build.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
+      - '.github/workflows/qrio.yml'
+  pull_request:
+    paths:
+      - 'modules/qrio/**'
+      - '!modules/qrio/*.md'
+      - 'build.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/**'
+      - '.github/workflows/qrio.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '52 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with qrio
+        run: python3 build_mp.py --port unix --modules qrio
+
+      - name: The tests, on MicroPython
+        run: ./builds/unix/standard/micropython -X heapsize=16M modules/qrio/tests/test_qrio.py
+
+      - name: The ISO 8859 and UTF-8 encoding names, on MicroPython
+        run: timeout 120 ./builds/unix/standard/micropython -X heapsize=16M modules/qrio/tests/check_eci.py
+
+      - name: The example runs
+        run: |
+          ./builds/unix/standard/micropython modules/qrio/examples/qrio_simpletest.py | tee example.out
+          grep -q '^0123456789012345$' example.out
+
+  sanitizer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Random and damaged pictures, every allocation failing in turn
+        working-directory: modules/qrio/tests
+        run: |
+          gcc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I../src -I../third_party/quirc \
+            fuzz_core.c ../src/qrio_core.c ../src/qrio_quirc.c -lm -o "$RUNNER_TEMP/fuzz_core"
+          "$RUNNER_TEMP/fuzz_core"
+
+  cpython:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The extension reports `git describe` as its __revision__.
+          fetch-depth: 0
+
+      - name: Install it into a clean virtual environment, as the README says
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/pip" install ./modules/qrio
+
+      - name: The same tests, on CPython, from outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/clean/bin/python" -c "import qrio; print(qrio.__revision__, qrio.__file__)"
+          "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/tests/test_qrio.py"
+          "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/tests/check_eci.py"
+          "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/examples/qrio_simpletest.py" | grep -q '^0123456789012345$'
+
+  circuitpython-p4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install firmware build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext cmake ninja-build pkg-config libffi-dev
+
+      - name: Build CircuitPython firmware for the P4 Devkit
+        run: python3 scripts/release_firmware.py build cp-p4-devkit out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qrio-cp-p4-devkit
+          path: out
+          if-no-files-found: error
+          retention-days: 14

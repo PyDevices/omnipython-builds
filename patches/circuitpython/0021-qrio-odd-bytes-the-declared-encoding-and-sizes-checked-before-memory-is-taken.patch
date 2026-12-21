@@ -1,0 +1,238 @@
+CircuitPython's qrio, as the ESP32-P4 CircuitPython builds use it with
+CIRCUITPY_QRIO = 1, had five faults that a camera program meets:
+
+- PixelPolicy.ODD_BYTES was bound to QRIO_EVEN_BYTES, so a UYVY picture (grey
+  in the odd bytes) was read from the even ones. The decoder's odd-byte branch
+  could not be reached.
+- QRInfo.data_type was quirc's data mode (1, 2, 4 or 8) put through the table
+  of encoding names, so a byte-mode URL came back as 'iso_8859-2'. It is the
+  code's ECI, the encoding it declares, or None when it declares none.
+- A width or height of 0 or less, or one so large that width * height * 2
+  wraps an int, was accepted, and the buffer check then passed for a buffer
+  smaller than the picture. Sizes are checked before the decoder image is
+  allocated or the values narrow to int: 1 to 16383 a side, 67,108,864
+  pixels in all, ValueError otherwise. The buffer length is compared as a
+  size_t.
+- A failed quirc_resize() was ignored. It is MemoryError.
+- RGB565 pixels were read through a uint16_t pointer cast from the buffer, an
+  unaligned load for a memoryview slice at an odd address, which the P4's
+  RISC-V cores don't take. They are read with memcpy.
+
+The same changes are in modules/qrio, so the same picture reads the same on
+both interpreters.
+
+diff --git a/shared-bindings/qrio/PixelPolicy.c b/shared-bindings/qrio/PixelPolicy.c
+--- a/shared-bindings/qrio/PixelPolicy.c
++++ b/shared-bindings/qrio/PixelPolicy.c
+@@ -31,7 +31,7 @@
+ MAKE_ENUM_VALUE(qrio_pixel_policy_type, qrio_pixel_policy, RGB565, QRIO_RGB565);
+ MAKE_ENUM_VALUE(qrio_pixel_policy_type, qrio_pixel_policy, RGB565_SWAPPED, QRIO_RGB565_SWAPPED);
+ MAKE_ENUM_VALUE(qrio_pixel_policy_type, qrio_pixel_policy, EVEN_BYTES, QRIO_EVEN_BYTES);
+-MAKE_ENUM_VALUE(qrio_pixel_policy_type, qrio_pixel_policy, ODD_BYTES, QRIO_EVEN_BYTES);
++MAKE_ENUM_VALUE(qrio_pixel_policy_type, qrio_pixel_policy, ODD_BYTES, QRIO_ODD_BYTES);
+ 
+ MAKE_ENUM_MAP(qrio_pixel_policy) {
+     MAKE_ENUM_MAP_ENTRY(qrio_pixel_policy, EVERY_BYTE),
+diff --git a/shared-bindings/qrio/QRDecoder.c b/shared-bindings/qrio/QRDecoder.c
+--- a/shared-bindings/qrio/QRDecoder.c
++++ b/shared-bindings/qrio/QRDecoder.c
+@@ -9,6 +9,7 @@
+ #include "shared-module/qrio/QRDecoder.h"
+ 
+ #include "py/obj.h"
++#include "py/runtime.h"
+ #include "py/objproperty.h"
+ #include "py/enum.h"
+ 
+@@ -42,12 +43,16 @@
+     int width = shared_module_qrio_qrdecoder_get_width(self);
+     int height = shared_module_qrio_qrdecoder_get_height(self);
+ 
+-    // verify that the buffer is big enough
+-    int sz = width * height;
++    // verify that the buffer is big enough. CIRCUITPY-CHANGE: the size is a
++    // size_t: width * height * 2 in an int could wrap, and the construction
++    // limits keep it well inside one.
++    size_t sz = (size_t)width * height;
+     if (policy != QRIO_EVERY_BYTE) {
+         sz *= 2;
+     }
+-    mp_get_index(mp_obj_get_type(*buffer), len, MP_OBJ_NEW_SMALL_INT(sz - 1), false);
++    if (len < sz) {
++        mp_raise_IndexError(MP_ERROR_TEXT("Buffer too small"));
++    }
+ }
+ 
+ //|     def decode(
+@@ -113,6 +118,6 @@
+ static mp_obj_t qrio_qrdecoder_set_width(mp_obj_t self_in, mp_obj_t width_in) {
+     qrio_qrdecoder_obj_t *self = MP_OBJ_TO_PTR(self_in);
+-    int width = mp_obj_get_int(width_in);
++    mp_int_t width = mp_obj_get_int(width_in);
+     shared_module_qrio_qrdecoder_set_width(self, width);
+     return mp_const_none;
+ }
+@@ -135,6 +140,6 @@
+ static mp_obj_t qrio_qrdecoder_set_height(mp_obj_t self_in, mp_obj_t height_in) {
+     qrio_qrdecoder_obj_t *self = MP_OBJ_TO_PTR(self_in);
+-    int height = mp_obj_get_int(height_in);
++    mp_int_t height = mp_obj_get_int(height_in);
+     shared_module_qrio_qrdecoder_set_height(self, height);
+     return mp_const_none;
+ }
+diff --git a/shared-bindings/qrio/QRInfo.c b/shared-bindings/qrio/QRInfo.c
+--- a/shared-bindings/qrio/QRInfo.c
++++ b/shared-bindings/qrio/QRInfo.c
+@@ -15,8 +15,8 @@
+ //|     payload: bytes
+ //|     """The content of the QR code"""
+ //|
+-//|     data_type: Union[str, int]
+-//|     """The encoding of the payload as a string (if a standard encoding) or int (if not standard)"""
++//|     data_type: Union[str, int, None]
++//|     """The encoding the QR code declares for the payload (its ECI): a string if a standard encoding, an int if not, and None if the code declares none"""
+ //|
+ //|
+ 
+diff --git a/shared-module/qrio/QRDecoder.c b/shared-module/qrio/QRDecoder.c
+--- a/shared-module/qrio/QRDecoder.c
++++ b/shared-module/qrio/QRDecoder.c
+@@ -7,14 +7,33 @@
+ #include <string.h>
+ 
+ #include "py/gc.h"
++#include "py/runtime.h"
+ #include "py/objnamedtuple.h"
+ #include "shared-bindings/qrio/__init__.h"
+ #include "shared-bindings/qrio/QRInfo.h"
+ #include "shared-module/qrio/QRDecoder.h"
+ 
++// CIRCUITPY-CHANGE: a size quirc can't take, or whose pixels don't fit in an int, is
++// refused before anything is allocated, as ValueError. Without this a width or
++// height of 0 or less leaves a decoder with no image, and one so big that
++// width * height * 2 wraps passes the buffer check below with a buffer too
++// small for the picture.
++#define QRIO_MAX_SIDE (16383)
++#define QRIO_MAX_PIXELS (1 << 26)
++
++static void qrio_check_size(mp_int_t width, mp_int_t height) {
++    if (width < 1 || height < 1 || width > QRIO_MAX_SIDE || height > QRIO_MAX_SIDE ||
++        (int64_t)width * height > QRIO_MAX_PIXELS) {
++        mp_raise_ValueError(MP_ERROR_TEXT("Invalid size"));
++    }
++}
++
+-void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *self, int width, int height) {
++void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *self, mp_int_t width, mp_int_t height) {
++    qrio_check_size(width, height);
+     self->quirc = quirc_new();
+-    quirc_resize(self->quirc, width, height);
++    if (self->quirc == NULL || quirc_resize(self->quirc, width, height) < 0) {
++        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
++    }
+ }
+ 
+ int shared_module_qrio_qrdecoder_get_height(qrdecoder_qrdecoder_obj_t *self) {
+@@ -31,18 +50,31 @@
+-void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *self, int height) {
++void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *self, mp_int_t height) {
+     if (height != shared_module_qrio_qrdecoder_get_height(self)) {
+         int width = shared_module_qrio_qrdecoder_get_width(self);
+-        quirc_resize(self->quirc, width, height);
++        qrio_check_size(width, height);
++        if (quirc_resize(self->quirc, width, height) < 0) {
++            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
++        }
+     }
+ }
+ 
+-void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *self, int width) {
++void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *self, mp_int_t width) {
+     if (width != shared_module_qrio_qrdecoder_get_width(self)) {
+         int height = shared_module_qrio_qrdecoder_get_height(self);
+-        quirc_resize(self->quirc, width, height);
++        qrio_check_size(width, height);
++        if (quirc_resize(self->quirc, width, height) < 0) {
++            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Out of memory"));
++        }
+     }
+ }
+ 
+-static mp_obj_t data_type(int type) {
++// CIRCUITPY-CHANGE: data_type is the code's ECI, the encoding it declares, or None
++// when it declares none. It was quirc's data mode (1 numeric, 2 alphanumeric,
++// 4 byte, 8 kanji) handed to this table, so a byte-mode URL came back as
++// 'iso_8859-2' (mode 4 is ECI 4, ISO 8859-2) and a numeric code as 'iso_8859-1'.
++static mp_obj_t data_type(uint32_t type) {
++    if (type == 0) {
++        return mp_const_none;
++    }
+     switch (type) {
+         case QUIRC_ECI_ISO_8859_1:
+             return MP_OBJ_NEW_QSTR(MP_QSTR_iso_8859_hyphen_1);
+@@ -75,7 +107,7 @@
+         case QUIRC_ECI_UTF_8:
+             return MP_OBJ_NEW_QSTR(MP_QSTR_utf_hyphen_8);
+     }
+-    return mp_obj_new_int(type);
++    return mp_obj_new_int_from_uint(type);
+ }
+ 
+ static void quirc_fill_buffer(qrdecoder_qrdecoder_obj_t *self, void *buf, qrio_pixel_policy_t policy) {
+@@ -85,16 +117,21 @@
+ 
+     switch (policy) {
+         case QRIO_RGB565: {
+-            uint16_t *src16 = buf;
++            // CIRCUITPY-CHANGE: read each pixel with memcpy: a memoryview slice
++            // can start at any address, and a 16-bit load from an odd one
++            // traps on some chips (the ESP32-P4's RISC-V among them).
+             for (int i = 0; i < width * height; i++) {
+-                framebuffer[i] = (src16[i] >> 3) & 0xfc;
++                uint16_t pixel;
++                memcpy(&pixel, src + 2 * i, sizeof(pixel));
++                framebuffer[i] = (pixel >> 3) & 0xfc;
+             }
+             break;
+         }
+         case QRIO_RGB565_SWAPPED: {
+-            uint16_t *src16 = buf;
+             for (int i = 0; i < width * height; i++) {
+-                framebuffer[i] = (__builtin_bswap16(src16[i]) >> 3) & 0xfc;
++                uint16_t pixel;
++                memcpy(&pixel, src + 2 * i, sizeof(pixel));
++                framebuffer[i] = (__builtin_bswap16(pixel) >> 3) & 0xfc;
+             }
+             break;
+         }
+@@ -128,7 +165,7 @@
+         }
+         mp_obj_t elems[2] = {
+             mp_obj_new_bytes(self->data.payload, self->data.payload_len),
+-            data_type(self->data.data_type),
++            data_type(self->data.eci),
+         };
+         code_obj = namedtuple_make_new((const mp_obj_type_t *)&qrio_qrinfo_type_obj, 2, 0, elems);
+         mp_obj_list_append(result, code_obj);
+diff --git a/shared-module/qrio/QRDecoder.h b/shared-module/qrio/QRDecoder.h
+--- a/shared-module/qrio/QRDecoder.h
++++ b/shared-module/qrio/QRDecoder.h
+@@ -18,9 +18,9 @@
+ } qrdecoder_qrdecoder_obj_t;
+ 
+-void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *, int width, int height);
++void shared_module_qrio_qrdecoder_construct(qrdecoder_qrdecoder_obj_t *, mp_int_t width, mp_int_t height);
+ int shared_module_qrio_qrdecoder_get_height(qrdecoder_qrdecoder_obj_t *);
+ int shared_module_qrio_qrdecoder_get_width(qrdecoder_qrdecoder_obj_t *);
+-void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, int height);
+-void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *, int width);
++void shared_module_qrio_qrdecoder_set_height(qrdecoder_qrdecoder_obj_t *, mp_int_t height);
++void shared_module_qrio_qrdecoder_set_width(qrdecoder_qrdecoder_obj_t *, mp_int_t width);
+ mp_obj_t shared_module_qrio_qrdecoder_decode(qrdecoder_qrdecoder_obj_t *, const mp_buffer_info_t *bufinfo, qrio_pixel_policy_t policy);
+ mp_obj_t shared_module_qrio_qrdecoder_find(qrdecoder_qrdecoder_obj_t *, const mp_buffer_info_t *bufinfo, qrio_pixel_policy_t policy);
+diff --git a/tests/extmod/qrio.py.exp b/tests/extmod/qrio.py.exp
+--- a/tests/extmod/qrio.py.exp
++++ b/tests/extmod/qrio.py.exp
+@@ -1 +1 @@
+-QRInfo(payload=b'https://adafru.it', data_type='iso_8859-2')
++QRInfo(payload=b'https://adafru.it', data_type=None)

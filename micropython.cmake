@@ -3,7 +3,7 @@ if(NOT OMNIPYTHON_MODULES)
     message(FATAL_ERROR "Set OMNIPYTHON_MODULES to a semicolon-separated list, for example pngio;ttfio.")
 endif()
 
-set(_omnipython_supported gifio jpegio picotts pixelops pngio svgio tsmux ttfio)
+set(_omnipython_supported gifio jpegio picotts pixelops pngio qrio svgio tsmux ttfio)
 get_filename_component(_omnipython_port "${MICROPY_PORT_DIR}" NAME)
 
 if(ESP_PLATFORM)

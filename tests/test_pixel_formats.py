@@ -38,6 +38,7 @@ SOURCES = [
     ("pngio/src/pngio_core.h", "PNGIO_", {}),
     ("jpegio/src/jpegio.h", "JPEGIO_FORMAT_", {}),
     ("gifio/src/gifio_core.h", "GIFIO_CS_", {}),
+    ("qrio/src/qrio_core.h", "QRIO_", {"EVERY_BYTE": "GS8", "EVEN_BYTES": "YUY2", "ODD_BYTES": "UYVY", "MAX_SIDE": "NONE"}),
     ("pixelops/src/ppa_mod.h", "PPA_MOD_", {}),
     ("cameraio/src/mod_cameraio.c", "CAMERAIO_PF_", {"GRAYSCALE": "GS8"}),
 ]

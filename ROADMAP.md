@@ -6,10 +6,6 @@ or missing for you, open an
 
 ## Firmware
 
-- **`build.py`'s code split by interpreter.** `build.py` is already the one
-  command for MicroPython and CircuitPython, but it runs `build_mp.py`, where
-  all the code still lives. It's to be restructured so each interpreter's
-  steps sit apart from the shared ones.
 - **Your own firmware from the firmware page.** A build you made, in a
   codespace or anywhere else, goes onto your board from the browser; it's
   planned on the [site's roadmap](https://github.com/PyDevices/PyDevices.github.io/blob/main/ROADMAP.md).
@@ -41,6 +37,12 @@ or missing for you, open an
 - **More modules as native `.mpy` files.** tsmux, jpegio's decoder, ttfio and
   svgio install with mip, by architecture, on stock MicroPython, all built
   from one shared native-module kit.
+
+## svgio, SVG drawing
+
+- **Draw at an angle.** `open()` takes a rotation, so a drawing comes out
+  turned and still sharp, where rotating its finished pixels would blur it.
+  It works the same on a board, a desktop and a web page.
 
 ## Watching a board
 

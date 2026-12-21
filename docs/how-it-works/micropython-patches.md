@@ -1,14 +1,14 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 109 patches in
+`DEPENDENCIES.lock` pins, plus the 110 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (73).** A fix or build change any MicroPython user could hit,
-  with no new names but `machine.CAN` (0110). All but one (0089) apply cleanly to upstream's
+- **Upstream (74).** A fix or build change any MicroPython user could hit,
+  with no new names but `machine.CAN` (0111). All but one (0089) apply cleanly to upstream's
   `master`, and each would leave our series if upstream took it.
 - **Here (35).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
@@ -159,5 +159,6 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0107 | shared/tinyusb | The high-speed CDC REPL keeps answering when a host opens it | fix | upstream |
 | 0108 | shared/tinyusb | `stream_stats` counts missed isochronous IN intervals on the ESP32-P4 | feature | here |
 | 0109 | esp32 | Audio refills run between littlefs sector erases | fix | here |
-| 0110 | esp32 | `machine.CAN` on chips with a TWAI controller, from upstream's open pull request | feature | upstream |
-| 0111 | esp32 | `machine.CAN` takes `tx=` and `rx=`, USB pins are freed while CAN holds them, and the TWAI frame queue stays in flash | feature | here |
+| 0110 | esp32 | A light sleep releases the GPIO wake-ups it armed | fix | upstream |
+| 0111 | esp32 | `machine.CAN` on chips with a TWAI controller, from upstream's open pull request | feature | upstream |
+| 0112 | esp32 | `machine.CAN` takes `tx=` and `rx=`, USB pins are freed while CAN holds them, and the TWAI frame queue stays in flash | feature | here |

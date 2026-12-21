@@ -11,6 +11,8 @@ on:
     branches: [main]
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -26,6 +28,8 @@ on:
   pull_request:
     paths:
       - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
@@ -119,6 +123,35 @@ jobs:
           assert got == (0xF800, 0x07E0, 0x001F, 0), got
           PY
           ./builds/circuitpython/unix/coverage/micropython check.py
+
+      - name: The QR decoder reads the shared simpletest
+        run: |
+          ./builds/circuitpython/unix/coverage/micropython modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
+
+      - name: The QR decoder names ISO 8859 and UTF-8 encodings as CircuitPython does
+        run: timeout 120 ./builds/circuitpython/unix/coverage/micropython modules/qrio/tests/check_eci.py
+
+      - name: The QR decoder rejects dimensions before narrowing them
+        run: |
+          cat > qr_sizes.py <<'PY'
+          import qrio
+
+          oversized = 2**32 + 1
+          decoder = qrio.QRDecoder(4, 5)
+          for change in (
+              lambda: qrio.QRDecoder(oversized, 1),
+              lambda: setattr(decoder, "width", oversized),
+              lambda: setattr(decoder, "height", oversized),
+          ):
+              try:
+                  change()
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("out-of-range dimension was accepted")
+          assert (decoder.width, decoder.height) == (4, 5)
+          PY
+          ./builds/circuitpython/unix/coverage/micropython qr_sizes.py
 
       # The build names the pinned tag, not the patch series laid on it.
       - name: The version is the pinned tag, not -dirty
