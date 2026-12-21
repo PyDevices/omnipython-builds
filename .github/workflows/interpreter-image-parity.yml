@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 Brad Barnett
+#
+# SPDX-License-Identifier: MIT
+name: Interpreter image parity
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interpreter-image-parity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [mp-pico2, cp-feather-rp2040]
+    env:
+      SOURCE_DATE_EPOCH: '1704067200'
+      TZ: UTC
+      LC_ALL: C.UTF-8
+      PYTHONHASHSEED: '0'
+    steps:
+      - name: Check out the candidate head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+
+      - name: Require the same dependency pins
+        working-directory: source
+        run: |
+          git show 32c70256d67e9e7fba20eb0e5e101ac1617c0c59:DEPENDENCIES.lock > "$RUNNER_TEMP/baseline.lock"
+          cmp "$RUNNER_TEMP/baseline.lock" DEPENDENCIES.lock
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext cmake ninja-build pkg-config libffi-dev
+          name=arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/arm.tar.xz" \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/$name.tar.xz"
+          echo "62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823  $RUNNER_TEMP/arm.tar.xz" | sha256sum -c -
+          sudo mkdir -p /opt/arm && sudo tar -xf "$RUNNER_TEMP/arm.tar.xz" -C /opt/arm
+          echo "/opt/arm/$name/bin" >> "$GITHUB_PATH"
+
+      - name: Replace the candidate with the baseline
+        run: rm -rf "$GITHUB_WORKSPACE/source"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: 32c70256d67e9e7fba20eb0e5e101ac1617c0c59
+          persist-credentials: false
+          path: source
+
+      - name: Build the baseline image
+        working-directory: source
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          python3 scripts/release_firmware.py build "$CELL" "$RUNNER_TEMP/baseline"
+          if [ -x deps/circuitpython-venv/bin/pip ]; then
+            deps/circuitpython-venv/bin/pip freeze > "$RUNNER_TEMP/python-constraints.txt"
+          else
+            : > "$RUNNER_TEMP/python-constraints.txt"
+          fi
+
+      - name: Remove the baseline checkout and its build inputs
+        run: rm -rf "$GITHUB_WORKSPACE/source"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          path: source
+
+      - name: Build the candidate image
+        working-directory: source
+        env:
+          CELL: ${{ matrix.cell }}
+          PIP_CONSTRAINT: ${{ runner.temp }}/python-constraints.txt
+        run: python3 scripts/release_firmware.py build "$CELL" "$RUNNER_TEMP/candidate"
+
+      - name: Compare the delivered images
+        env:
+          CELL: ${{ matrix.cell }}
+        run: |
+          baseline="$RUNNER_TEMP/baseline/$CELL/uf2.uf2"
+          candidate="$RUNNER_TEMP/candidate/$CELL/uf2.uf2"
+          test -s "$baseline"
+          test -s "$candidate"
+          sha256sum "$baseline" "$candidate"
+          cmp "$baseline" "$candidate"
+
+      - name: Preserve images and build records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: interpreter-image-parity-${{ matrix.cell }}
+          path: |
+            ${{ runner.temp }}/baseline/${{ matrix.cell }}/
+            ${{ runner.temp }}/candidate/${{ matrix.cell }}/
+          if-no-files-found: warn
+          retention-days: 14
