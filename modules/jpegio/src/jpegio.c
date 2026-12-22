@@ -42,6 +42,14 @@
 // MCU + IDCT scratch for a 16x16 (4:2:0) MCU. Allocated once, inside the object.
 #define TJPGD_WORKSPACE_SIZE 3500
 
+// Argument tables for mp_arg_parse_all. Constant in a firmware build; a native
+// .mpy builds them on the stack, because its qstrs aren't constants.
+#if JPEGIO_NATIVE
+#define JPEGIO_ARG_TABLE const
+#else
+#define JPEGIO_ARG_TABLE static const
+#endif
+
 typedef struct _jpegio_jpegdecoder_obj_t {
     mp_obj_base_t base;
     JDEC decoder;
@@ -154,7 +162,9 @@ static size_t jpegio_stream_input(JDEC *jd, uint8_t *dest, size_t len) {
 }
 
 // Keep the hardware decoder's finaliser alive until the soft-reset sweep.
+#if !JPEGIO_NATIVE
 MP_REGISTER_ROOT_POINTER(mp_obj_t jpegio_hw_decode_guard);
+#endif
 
 // --- TJpgDec output functions -----------------------------------------------
 
@@ -183,7 +193,7 @@ static int jpegio_callback_output(JDEC *jd, void *data, JRECT *rect) {
     size_t h = (size_t)rect->bottom - rect->top + 1;
     mp_obj_array_t *view = MP_OBJ_TO_PTR(self->block_view);
     view->items = data;
-    #if MICROPY_PY_BUILTINS_MEMORYVIEW
+    #if MICROPY_PY_BUILTINS_MEMORYVIEW || JPEGIO_NATIVE
     view->len = w * h;          // memoryview('H'): one element per pixel
     #else
     view->len = w * h * 2;      // bytearray fallback: length in bytes
@@ -219,7 +229,7 @@ static mp_obj_t jpegio_jpegdecoder_make_new(const mp_obj_type_t *type, size_t n_
     // can: much faster, but its pixels are the engine's, not TJpgDec's, so it
     // is asked for rather than the default.
     enum { ARG_hardware };
-    static const mp_arg_t allowed_args[] = {
+    JPEGIO_ARG_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_hardware, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
@@ -338,7 +348,7 @@ static mp_obj_t jpegio_jpegdecoder_decode(size_t n_args, const mp_obj_t *pos_arg
     jpegio_jpegdecoder_obj_t *self = MP_OBJ_TO_PTR(pos_args[0]);
 
     enum { ARG_target, ARG_scale, ARG_x, ARG_y, ARG_stride };
-    static const mp_arg_t allowed_args[] = {
+    JPEGIO_ARG_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_target, MP_ARG_OBJ | MP_ARG_REQUIRED, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_scale, MP_ARG_INT, {.u_int = 0} },
         // Objects, not MP_ARG_INT: an int too big for a machine word must be
@@ -385,8 +395,13 @@ static mp_obj_t jpegio_jpegdecoder_decode(size_t n_args, const mp_obj_t *pos_arg
             mp_raise_TypeError(MP_ERROR_TEXT("stride applies to buffer targets only"));
         }
         if (self->block_view == MP_OBJ_NULL) {
-            #if MICROPY_PY_BUILTINS_MEMORYVIEW
+            #if MICROPY_PY_BUILTINS_MEMORYVIEW || JPEGIO_NATIVE
             self->block_view = mp_obj_new_memoryview('H', 0, NULL);
+            #if JPEGIO_NATIVE
+            // A native module's memoryview is built through the interpreter's
+            // own, whose typecode is 'B': say 'H' (the layout is the same).
+            ((mp_obj_array_t *)MP_OBJ_TO_PTR(self->block_view))->typecode = 'H';
+            #endif
             #else
             self->block_view = mp_obj_new_bytearray_by_ref(0, NULL);
             #endif
@@ -507,6 +522,7 @@ static void jpegio_jpegdecoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest)
     dest[1] = MP_OBJ_SENTINEL; // continue the lookup in locals_dict (open, decode)
 }
 
+#if !JPEGIO_NATIVE
 static const mp_rom_map_elem_t jpegio_jpegdecoder_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_open), MP_ROM_PTR(&jpegio_jpegdecoder_open_obj) },
     { MP_ROM_QSTR(MP_QSTR_decode), MP_ROM_PTR(&jpegio_jpegdecoder_decode_obj) },
@@ -522,6 +538,7 @@ static MP_DEFINE_CONST_OBJ_TYPE(
     attr, jpegio_jpegdecoder_attr,
     locals_dict, &jpegio_jpegdecoder_locals_dict
     );
+#endif
 
 // --- LVGL image decoder ------------------------------------------------------
 //
@@ -552,6 +569,9 @@ static mp_obj_t jpegio_register_lvgl_decoder(void) {
     return mp_const_true;
     #else
     mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("jpegio was built without its LVGL decoder: lvgl was not in the build (name both modules, or rebuild with JPEGIO_LVGL=1)"));
+    #if JPEGIO_NATIVE
+    return mp_const_none;   // a native build's mp_raise_msg isn't known to the compiler not to return
+    #endif
     #endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(jpegio_register_lvgl_decoder_obj, jpegio_register_lvgl_decoder);
@@ -602,7 +622,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(jpegio___init___obj, jpegio___init__);
 #define JPEGIO_ENCODER 1
 #endif
 
-#if JPEGIO_ENCODER
+#if JPEGIO_ENCODER && !JPEGIO_NATIVE
 extern const mp_obj_str_t jpegio_api_obj;
 extern const mp_obj_type_t jpegio_jpegencoder_type;     // jpegio_enc.c
 #endif
@@ -613,6 +633,7 @@ extern const mp_obj_type_t jpegio_jpegencoder_type;     // jpegio_enc.c
 #ifndef JPEGIO_REVISION
 #define JPEGIO_REVISION "unknown"
 #endif
+#if !JPEGIO_NATIVE
 static const MP_DEFINE_STR_OBJ(jpegio_revision_obj, JPEGIO_REVISION);
 
 static const mp_rom_map_elem_t jpegio_module_globals_table[] = {
@@ -620,7 +641,11 @@ static const mp_rom_map_elem_t jpegio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&jpegio_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_JpegDecoder), MP_ROM_PTR(&jpegio_jpegdecoder_type) },
     #if JPEGIO_ENCODER
+    // jpegio._api is the firmware's C-to-C table for other modules; a native
+    // .mpy has no such callers.
+    #if !JPEGIO_NATIVE
     { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&jpegio_api_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_JpegEncoder), MP_ROM_PTR(&jpegio_jpegencoder_type) },
     #endif
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(JPEGIO_FORMAT_RGB565) },
@@ -641,3 +666,4 @@ const mp_obj_module_t jpegio_module = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_jpegio, jpegio_module);
+#endif
