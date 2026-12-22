@@ -142,11 +142,11 @@ copy `qrio.mpy` to a folder on `sys.path`. A `qrio` package folder or
 
 | `ARCH` | Chips | Size (bytes) | Toolchain |
 |---|---|---|---|
-| `x64` | unix port on x86-64 | 22,002 | `gcc` |
-| `xtensawin` | ESP32, ESP32-S3 | 18,796 | `xtensa-esp-elf-gcc` |
-| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 25,605 | `riscv64-unknown-elf-gcc` with picolibc |
-| `armv6m` | RP2040 | 23,300 | `arm-none-eabi-gcc` |
-| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | 17,216 | `arm-none-eabi-gcc` |
+| `x64` | unix port on x86-64 | 22,162 | `gcc` |
+| `xtensawin` | ESP32, ESP32-S3 | 18,880 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 25,749 | `riscv64-unknown-elf-gcc` with picolibc |
+| `armv6m` | RP2040 | 22,908 | `arm-none-eabi-gcc` |
+| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | 17,304 | `arm-none-eabi-gcc` |
 
 When you publish a `qrio-vX.Y.Z` release, untick **Set as latest**.
 
