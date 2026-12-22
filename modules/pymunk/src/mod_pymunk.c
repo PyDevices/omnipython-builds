@@ -15,8 +15,9 @@
 // A script written for desktop pymunk runs on this module; README.md lists
 // what it leaves out. Chipmunk is single precision here (CP_USE_DOUBLES=0).
 //
-// Memory. Chipmunk's structs live in the C heap and each Python object owns
-// the one it made. Python objects that share a Space can be finalised in any
+// Stock MicroPython's native module keeps the engine graph in the GC heap.
+// In firmware each Python object owns the Chipmunk struct it made in the C
+// heap. Python objects that share a Space can be finalised in any
 // order, so a Space, and everything added to it, is torn down as one unit by
 // whichever of them is finalised last (pm_token_t below): nothing is freed
 // while another object still points at it, and nothing reads a Python object
@@ -96,6 +97,9 @@ cpBool pymunk_try(void (*work)(void *), void *data) {
 
 #ifdef PYMUNK_FAULT_INJECT
 // Fails the Nth allocation from now; zero disables.
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+mp_uint_t pm_allocations_left;
+#else
 static mp_uint_t pm_allocations_left;
 static size_t pm_native_allocations;
 
@@ -110,6 +114,7 @@ static mp_obj_t fault_native_allocations(void) {
     return mp_obj_new_int_from_uint(pm_native_allocations);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(fault_native_allocations_obj, fault_native_allocations);
+#endif
 
 static void allocation_checkpoint(void) {
     if (pm_allocations_left != 0 && --pm_allocations_left == 0) {
@@ -130,6 +135,13 @@ static MP_DEFINE_CONST_FUN_OBJ_1(fault_after_obj, fault_after);
 
 void *pymunk_calloc(size_t count, size_t size) {
     PM_ALLOC_CHECK();
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    if (size && count > SIZE_MAX / size) {
+        pymunk_allocation_failed();
+    }
+    size_t bytes = count * size;
+    return bytes ? memset(m_malloc(bytes), 0, bytes) : NULL;
+    #else
     void *ptr = calloc(count, size);
     if (ptr == NULL && count != 0 && size != 0) {
         pymunk_allocation_failed();
@@ -138,10 +150,14 @@ void *pymunk_calloc(size_t count, size_t size) {
     pm_native_allocations += ptr != NULL;
     #endif
     return ptr;
+    #endif
 }
 
 void *pymunk_realloc(void *ptr, size_t size) {
     PM_ALLOC_CHECK();
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    return m_realloc(ptr, size);
+    #else
     #ifdef PYMUNK_FAULT_INJECT
     bool new_block = ptr == NULL;
     #endif
@@ -153,6 +169,7 @@ void *pymunk_realloc(void *ptr, size_t size) {
     pm_native_allocations += new_block && result != NULL;
     #endif
     return result;
+    #endif
 }
 
 // --- Object layouts -----------------------------------------------------------
@@ -240,14 +257,79 @@ typedef struct {
     mp_obj_t shape, point, a, b;    // distance and gradient, or normal and alpha
 } pm_info_t;
 
-extern const mp_obj_type_t pm_vec_type, pm_filter_type, pm_body_type, pm_shape_type, pm_circle_type, pm_segment_type,
-    pm_poly_type, pm_cons_type, pm_pin_type, pm_slide_type, pm_pivot_type, pm_spring_type, pm_motor_type, pm_space_type, pm_arb_type, pm_handler_type, pm_pointinfo_type, pm_seginfo_type;
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+#define PM_ARG_TABLE const
+// Both the binding and the engine use the GC heap in the native build.
+#define PM_OBJ_ALLOC(struct_type, type) mp_obj_malloc(struct_type, type)
+#define PM_TYPE(name) extern mp_obj_full_type_t name
+#define PM_TYPE_REF(name) ((mp_obj_type_t *)&(name))
+#else
+#define PM_ARG_TABLE static const
+#define PM_OBJ_ALLOC(struct_type, type) mp_obj_malloc_with_finaliser(struct_type, type)
+#define PM_TYPE(name) extern const mp_obj_type_t name
+#define PM_TYPE_REF(name) (&(name))
+#endif
+
+PM_TYPE(pm_vec_type);
+PM_TYPE(pm_filter_type);
+PM_TYPE(pm_body_type);
+PM_TYPE(pm_shape_type);
+PM_TYPE(pm_circle_type);
+PM_TYPE(pm_segment_type);
+PM_TYPE(pm_poly_type);
+PM_TYPE(pm_cons_type);
+PM_TYPE(pm_pin_type);
+PM_TYPE(pm_slide_type);
+PM_TYPE(pm_pivot_type);
+PM_TYPE(pm_spring_type);
+PM_TYPE(pm_motor_type);
+PM_TYPE(pm_space_type);
+PM_TYPE(pm_arb_type);
+PM_TYPE(pm_handler_type);
+PM_TYPE(pm_pointinfo_type);
+PM_TYPE(pm_seginfo_type);
 
 // --- Conversions --------------------------------------------------------------
 
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+// The stock dynruntime cast only checks the immediate parent. Follow Python
+// bases until the layout of the instance's one native member is known.
+static bool has_native_base(const mp_obj_type_t *type, const mp_obj_type_t *base) {
+    while (type->flags & MP_TYPE_FLAG_INSTANCE_TYPE) {
+        const mp_obj_base_t *parent = MP_OBJ_TYPE_GET_SLOT_OR_NULL(type, parent);
+        if (parent == NULL) {
+            return false;
+        }
+        if (parent->type == &mp_type_tuple) {
+            const mp_obj_tuple_t *bases = (const mp_obj_tuple_t *)parent;
+            for (size_t i = 0; i < bases->len; i++) {
+                if (has_native_base(MP_OBJ_TO_PTR(bases->items[i]), base)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        type = (const mp_obj_type_t *)parent;
+    }
+    return type == base;
+}
+#endif
+
 static void *native(mp_obj_t o, const mp_obj_type_t *t) {
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    const mp_obj_type_t *type = mp_obj_get_type(o);
+    if (type == t) {
+        return MP_OBJ_TO_PTR(o);
+    }
+    if (!has_native_base(type, t)) {
+        return NULL;
+    }
+    mp_obj_t r = ((mp_obj_instance_t *)MP_OBJ_TO_PTR(o))->subobj[0];
+    return mp_obj_is_type(r, t) ? MP_OBJ_TO_PTR(r) : NULL;
+    #else
     mp_obj_t r = mp_obj_cast_to_native_base(o, MP_OBJ_FROM_PTR(t));
     return r == MP_OBJ_NULL ? NULL : MP_OBJ_TO_PTR(r);
+    #endif
 }
 
 static void *need(mp_obj_t o, const mp_obj_type_t *t, qstr what) {
@@ -260,24 +342,24 @@ static void *need(mp_obj_t o, const mp_obj_type_t *t, qstr what) {
 
 static pm_shape_t *as_shape(mp_obj_t o) {
     const mp_obj_type_t *t = mp_obj_get_type(o);
-    return (t == &pm_circle_type || t == &pm_segment_type || t == &pm_poly_type) ? MP_OBJ_TO_PTR(o) : NULL;
+    return (t == PM_TYPE_REF(pm_circle_type) || t == PM_TYPE_REF(pm_segment_type) || t == PM_TYPE_REF(pm_poly_type)) ? MP_OBJ_TO_PTR(o) : NULL;
 }
 
 static pm_cons_t *as_cons(mp_obj_t o) {
     const mp_obj_type_t *t = mp_obj_get_type(o);
-    return (t == &pm_pin_type || t == &pm_slide_type || t == &pm_pivot_type || t == &pm_spring_type ||
-        t == &pm_motor_type) ? MP_OBJ_TO_PTR(o) : NULL;
+    return (t == PM_TYPE_REF(pm_pin_type) || t == PM_TYPE_REF(pm_slide_type) || t == PM_TYPE_REF(pm_pivot_type) || t == PM_TYPE_REF(pm_spring_type) ||
+        t == PM_TYPE_REF(pm_motor_type)) ? MP_OBJ_TO_PTR(o) : NULL;
 }
 
 static mp_obj_t new_vec(cpVect v) {
-    pm_vec_t *o = mp_obj_malloc(pm_vec_t, &pm_vec_type);
+    pm_vec_t *o = mp_obj_malloc(pm_vec_t, PM_TYPE_REF(pm_vec_type));
     o->x = v.x;
     o->y = v.y;
     return MP_OBJ_FROM_PTR(o);
 }
 
 static cpVect get_vec(mp_obj_t o) {
-    pm_vec_t *v = native(o, &pm_vec_type);
+    pm_vec_t *v = native(o, PM_TYPE_REF(pm_vec_type));
     if (v != NULL) {
         return cpv(v->x, v->y);
     }
@@ -299,7 +381,7 @@ static bool is_number(mp_obj_t o) {
 }
 
 static mp_obj_t new_filter(cpShapeFilter f) {
-    pm_filter_t *o = mp_obj_malloc(pm_filter_t, &pm_filter_type);
+    pm_filter_t *o = mp_obj_malloc(pm_filter_t, PM_TYPE_REF(pm_filter_type));
     o->group = f.group;
     o->categories = f.categories;
     o->mask = f.mask;
@@ -310,7 +392,7 @@ static cpShapeFilter get_filter(mp_obj_t o) {
     if (o == mp_const_none || o == MP_OBJ_NULL) {
         return CP_SHAPE_FILTER_ALL;
     }
-    pm_filter_t *f = need(o, &pm_filter_type, MP_QSTR_ShapeFilter);
+    pm_filter_t *f = need(o, PM_TYPE_REF(pm_filter_type), MP_QSTR_ShapeFilter);
     return cpShapeFilterNew(f->group, f->categories, f->mask);
 }
 
@@ -338,7 +420,7 @@ static void parse_args(size_t n_args, const mp_obj_t *args, size_t n_kw, size_t 
 // --- Vec2d --------------------------------------------------------------------
 
 static mp_obj_t vec_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_x, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_y, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
     };
@@ -389,7 +471,7 @@ static mp_obj_t vec_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
 }
 
 static bool operand_vec(mp_obj_t o, cpVect *out) {
-    pm_vec_t *v = native(o, &pm_vec_type);
+    pm_vec_t *v = native(o, PM_TYPE_REF(pm_vec_type));
     if (v != NULL) {
         *out = cpv(v->x, v->y);
         return true;
@@ -535,6 +617,7 @@ static mp_obj_t vec_get_dist_sqrd(mp_obj_t self_in, mp_obj_t other) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(vec_get_dist_sqrd_obj, vec_get_dist_sqrd);
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t vec_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_normalized), MP_ROM_PTR(&vec_normalized_obj)},
     {MP_ROM_QSTR(MP_QSTR_perpendicular), MP_ROM_PTR(&vec_perpendicular_obj)},
@@ -557,11 +640,12 @@ MP_DEFINE_CONST_OBJ_TYPE(
     iter, vec_getiter,
     attr, vec_attr,
     locals_dict, &vec_locals);
+#endif
 
 // --- ShapeFilter --------------------------------------------------------------
 
 static mp_obj_t filter_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_group, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_categories, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_mask, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -593,7 +677,7 @@ static void filter_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
 
 static mp_obj_t filter_rejects_collision(mp_obj_t self_in, mp_obj_t other) {
     pm_filter_t *f = MP_OBJ_TO_PTR(self_in);
-    pm_filter_t *g = need(other, &pm_filter_type, MP_QSTR_ShapeFilter);
+    pm_filter_t *g = need(other, PM_TYPE_REF(pm_filter_type), MP_QSTR_ShapeFilter);
     bool same_group = f->group != CP_NO_GROUP && f->group == g->group;
     bool pass = (f->categories & g->mask) != 0 && (g->categories & f->mask) != 0;
     return mp_obj_new_bool(same_group || !pass);
@@ -604,11 +688,12 @@ static mp_obj_t filter_binary_op(mp_binary_op_t op, mp_obj_t lhs, mp_obj_t rhs) 
     if (op != MP_BINARY_OP_EQUAL && op != MP_BINARY_OP_NOT_EQUAL) {
         return MP_OBJ_NULL;
     }
-    pm_filter_t *f = MP_OBJ_TO_PTR(lhs), *g = native(rhs, &pm_filter_type);
+    pm_filter_t *f = MP_OBJ_TO_PTR(lhs), *g = native(rhs, PM_TYPE_REF(pm_filter_type));
     bool eq = g != NULL && f->group == g->group && f->categories == g->categories && f->mask == g->mask;
     return mp_obj_new_bool(op == MP_BINARY_OP_EQUAL ? eq : !eq);
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t filter_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_rejects_collision), MP_ROM_PTR(&filter_rejects_collision_obj)},
 };
@@ -620,6 +705,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     binary_op, filter_binary_op,
     attr, filter_attr,
     locals_dict, &filter_locals);
+#endif
 
 // --- Teardown -----------------------------------------------------------------
 
@@ -676,7 +762,7 @@ static void tok_release(pm_token_t *t) {
 // --- Body ---------------------------------------------------------------------
 
 static pm_body_t *body_alloc(const mp_obj_type_t *type) {
-    pm_body_t *o = mp_obj_malloc_with_finaliser(pm_body_t, type);
+    pm_body_t *o = PM_OBJ_ALLOC(pm_body_t, type);
     o->b = NULL;
     o->owned = true;
     o->tok = NULL;
@@ -685,7 +771,7 @@ static pm_body_t *body_alloc(const mp_obj_type_t *type) {
 }
 
 static mp_obj_t body_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_mass, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_moment, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_body_type, MP_ARG_INT, {.u_int = CP_BODY_TYPE_DYNAMIC}},
@@ -736,22 +822,22 @@ static void body_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     bool load = dest[0] == MP_OBJ_NULL;
     mp_obj_t v = dest[1];
     #define BP_VEC(name, get, set) \
-    if (attr == MP_QSTR_##name) { \
+    if (attr == name) { \
         if (load) { dest[0] = new_vec(get(b)); } else { set(b, get_vec(v)); dest[0] = MP_OBJ_NULL; } \
         return; }
     #define BP_F(name, get, set) \
-    if (attr == MP_QSTR_##name) { \
+    if (attr == name) { \
         if (load) { dest[0] = PF(get(b)); } else { set(b, get_f(v)); dest[0] = MP_OBJ_NULL; } \
         return; }
-    BP_VEC(position, cpBodyGetPosition, cpBodySetPosition)
-    BP_VEC(velocity, cpBodyGetVelocity, cpBodySetVelocity)
-    BP_VEC(force, cpBodyGetForce, cpBodySetForce)
-    BP_VEC(center_of_gravity, cpBodyGetCenterOfGravity, cpBodySetCenterOfGravity)
-    BP_F(angle, cpBodyGetAngle, cpBodySetAngle)
-    BP_F(angular_velocity, cpBodyGetAngularVelocity, cpBodySetAngularVelocity)
-    BP_F(torque, cpBodyGetTorque, cpBodySetTorque)
-    BP_F(mass, cpBodyGetMass, cpBodySetMass)
-    BP_F(moment, cpBodyGetMoment, cpBodySetMoment)
+    BP_VEC(MP_QSTR_position, cpBodyGetPosition, cpBodySetPosition)
+    BP_VEC(MP_QSTR_velocity, cpBodyGetVelocity, cpBodySetVelocity)
+    BP_VEC(MP_QSTR_force, cpBodyGetForce, cpBodySetForce)
+    BP_VEC(MP_QSTR_center_of_gravity, cpBodyGetCenterOfGravity, cpBodySetCenterOfGravity)
+    BP_F(MP_QSTR_angle, cpBodyGetAngle, cpBodySetAngle)
+    BP_F(MP_QSTR_angular_velocity, cpBodyGetAngularVelocity, cpBodySetAngularVelocity)
+    BP_F(MP_QSTR_torque, cpBodyGetTorque, cpBodySetTorque)
+    BP_F(MP_QSTR_mass, cpBodyGetMass, cpBodySetMass)
+    BP_F(MP_QSTR_moment, cpBodyGetMoment, cpBodySetMoment)
     if (attr == MP_QSTR_body_type) {
         if (load) {
             dest[0] = MP_OBJ_NEW_SMALL_INT(cpBodyGetType(b));
@@ -784,7 +870,7 @@ static void body_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
 }
 
 static mp_obj_t body_apply(size_t n_args, const mp_obj_t *pos, mp_map_t *kw, int what) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_force, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_point, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -863,6 +949,7 @@ static mp_obj_t body_activate(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(body_activate_obj, body_activate);
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t body_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_DYNAMIC), MP_ROM_INT(CP_BODY_TYPE_DYNAMIC)},
     {MP_ROM_QSTR(MP_QSTR_KINEMATIC), MP_ROM_INT(CP_BODY_TYPE_KINEMATIC)},
@@ -886,12 +973,13 @@ MP_DEFINE_CONST_OBJ_TYPE(
     make_new, body_make_new,
     attr, body_attr,
     locals_dict, &body_locals);
+#endif
 
 // --- Shapes -------------------------------------------------------------------
 
 static mp_obj_t shape_finish(const mp_obj_type_t *type, cpShape *s, mp_obj_t body) {
     pm_shape_t *o;
-    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = mp_obj_malloc_with_finaliser(pm_shape_t, type)), cpShapeFree(s));
+    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = PM_OBJ_ALLOC(pm_shape_t, type)), cpShapeFree(s));
     o->s = s;
     o->tok = NULL;
     o->space = mp_const_none;
@@ -904,11 +992,11 @@ static cpBody *body_or_null(mp_obj_t o) {
     if (o == mp_const_none) {
         return NULL;
     }
-    return body_of(MP_OBJ_FROM_PTR(need(o, &pm_body_type, MP_QSTR_Body)));
+    return body_of(MP_OBJ_FROM_PTR(need(o, PM_TYPE_REF(pm_body_type), MP_QSTR_Body)));
 }
 
 static mp_obj_t circle_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_body, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_radius, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_offset, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -921,7 +1009,7 @@ static mp_obj_t circle_make_new(const mp_obj_type_t *type, size_t n_args, size_t
 }
 
 static mp_obj_t segment_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_body, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -962,7 +1050,7 @@ static cpTransform get_transform(mp_obj_t t) {
 }
 
 static mp_obj_t poly_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_body, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_vertices, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_transform, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -988,7 +1076,7 @@ static mp_obj_t poly_make_new(const mp_obj_type_t *type, size_t n_args, size_t n
 }
 
 static mp_obj_t poly_create_box(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_body, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_size, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_radius, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -998,7 +1086,7 @@ static mp_obj_t poly_create_box(size_t n_args, const mp_obj_t *pos, mp_map_t *kw
     cpBody *b = body_or_null(a[0].u_obj);
     cpVect size = a[1].u_obj == MP_OBJ_NULL ? cpv(10, 10) : get_vec(a[1].u_obj);
     cpFloat r = a[2].u_obj == MP_OBJ_NULL ? 0 : get_f(a[2].u_obj);
-    return shape_finish(&pm_poly_type, cpBoxShapeNew(b, size.x, size.y, r), a[0].u_obj);
+    return shape_finish(PM_TYPE_REF(pm_poly_type), cpBoxShapeNew(b, size.x, size.y, r), a[0].u_obj);
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(poly_create_box_fun, 1, poly_create_box);
 static MP_DEFINE_CONST_STATICMETHOD_OBJ(poly_create_box_obj, MP_ROM_PTR(&poly_create_box_fun));
@@ -1032,13 +1120,13 @@ static void shape_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     bool load = dest[0] == MP_OBJ_NULL;
     mp_obj_t v = dest[1];
     #define SP_F(name, get, set) \
-    if (attr == MP_QSTR_##name) { \
+    if (attr == name) { \
         if (load) { dest[0] = PF(get(s)); } else { set(s, get_f(v)); dest[0] = MP_OBJ_NULL; } \
         return; }
-    SP_F(elasticity, cpShapeGetElasticity, cpShapeSetElasticity)
-    SP_F(friction, cpShapeGetFriction, cpShapeSetFriction)
-    SP_F(mass, cpShapeGetMass, cpShapeSetMass)
-    SP_F(density, cpShapeGetDensity, cpShapeSetDensity)
+    SP_F(MP_QSTR_elasticity, cpShapeGetElasticity, cpShapeSetElasticity)
+    SP_F(MP_QSTR_friction, cpShapeGetFriction, cpShapeSetFriction)
+    SP_F(MP_QSTR_mass, cpShapeGetMass, cpShapeSetMass)
+    SP_F(MP_QSTR_density, cpShapeGetDensity, cpShapeSetDensity)
     if (attr == MP_QSTR_collision_type) {
         if (load) {
             dest[0] = mp_obj_new_int_from_uint((mp_uint_t)cpShapeGetCollisionType(s));
@@ -1089,14 +1177,14 @@ static void shape_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         return;
     }
     if (attr == MP_QSTR_radius) {
-        if (type == &pm_circle_type) {
+        if (type == PM_TYPE_REF(pm_circle_type)) {
             if (load) {
                 dest[0] = PF(cpCircleShapeGetRadius(s));
             } else {
                 cpCircleShapeSetRadius(s, get_f(v));
                 dest[0] = MP_OBJ_NULL;
             }
-        } else if (type == &pm_segment_type) {
+        } else if (type == PM_TYPE_REF(pm_segment_type)) {
             if (load) {
                 dest[0] = PF(cpSegmentShapeGetRadius(s));
             } else {
@@ -1114,7 +1202,7 @@ static void shape_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         }
         return;
     }
-    if (type == &pm_circle_type && attr == MP_QSTR_offset) {
+    if (type == PM_TYPE_REF(pm_circle_type) && attr == MP_QSTR_offset) {
         if (load) {
             dest[0] = new_vec(cpCircleShapeGetOffset(s));
         } else {
@@ -1123,7 +1211,7 @@ static void shape_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         }
         return;
     }
-    if (type == &pm_segment_type && (attr == MP_QSTR_a || attr == MP_QSTR_b)) {
+    if (type == PM_TYPE_REF(pm_segment_type) && (attr == MP_QSTR_a || attr == MP_QSTR_b)) {
         if (load) {
             dest[0] = new_vec(attr == MP_QSTR_a ? cpSegmentShapeGetA(s) : cpSegmentShapeGetB(s));
         } else {
@@ -1149,7 +1237,7 @@ static void shape_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         cpBB bb = cpShapeCacheBB(s);
         mp_obj_t items[4] = {PF(bb.l), PF(bb.b), PF(bb.r), PF(bb.t)};
         dest[0] = mp_obj_new_tuple(4, items);
-    } else if (type == &pm_segment_type && attr == MP_QSTR_normal) {
+    } else if (type == PM_TYPE_REF(pm_segment_type) && attr == MP_QSTR_normal) {
         dest[0] = new_vec(cpSegmentShapeGetNormal(s));
     } else {
         dest[1] = MP_OBJ_SENTINEL;
@@ -1175,6 +1263,7 @@ static mp_obj_t shape_cache_bb(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(shape_cache_bb_obj, shape_cache_bb);
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t shape_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_cache_bb), MP_ROM_PTR(&shape_cache_bb_obj)},
     {MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&shape_del_obj)},
@@ -1188,11 +1277,16 @@ static const mp_rom_map_elem_t poly_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&shape_del_obj)},
 };
 static MP_DEFINE_CONST_DICT(poly_locals, poly_locals_table);
+#endif
 
 static mp_obj_t shape_abstract(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
     mp_raise_TypeError(MP_ERROR_TEXT("use Circle, Segment or Poly"));
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    return MP_OBJ_NULL;
+    #endif
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 MP_DEFINE_CONST_OBJ_TYPE(
     pm_shape_type, MP_QSTR_Shape, MP_TYPE_FLAG_NONE,
     make_new, shape_abstract);
@@ -1217,6 +1311,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     attr, shape_attr,
     parent, &pm_shape_type,
     locals_dict, &poly_locals);
+#endif
 
 // --- Constraints --------------------------------------------------------------
 
@@ -1224,7 +1319,7 @@ typedef enum { C_PIN, C_SLIDE, C_PIVOT, C_SPRING, C_MOTOR } cons_kind_t;
 
 static mp_obj_t cons_finish(const mp_obj_type_t *type, cpConstraint *c, mp_obj_t a, mp_obj_t b) {
     pm_cons_t *o;
-    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = mp_obj_malloc_with_finaliser(pm_cons_t, type)), cpConstraintFree(c));
+    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = PM_OBJ_ALLOC(pm_cons_t, type)), cpConstraintFree(c));
     o->c = c;
     o->tok = NULL;
     o->space = mp_const_none;
@@ -1235,7 +1330,7 @@ static mp_obj_t cons_finish(const mp_obj_type_t *type, cpConstraint *c, mp_obj_t
 }
 
 static cpBody *cons_body(mp_obj_t o) {
-    pm_body_t *b = need(o, &pm_body_type, MP_QSTR_Body);
+    pm_body_t *b = need(o, PM_TYPE_REF(pm_body_type), MP_QSTR_Body);
     return body_of(MP_OBJ_FROM_PTR(b));
 }
 
@@ -1244,7 +1339,7 @@ static cpVect opt_vec(mp_obj_t o) {
 }
 
 static mp_obj_t pin_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_anchor_a, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1258,7 +1353,7 @@ static mp_obj_t pin_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_
 }
 
 static mp_obj_t slide_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_anchor_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1285,7 +1380,7 @@ static mp_obj_t pivot_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
 }
 
 static mp_obj_t spring_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_anchor_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1302,7 +1397,7 @@ static mp_obj_t spring_make_new(const mp_obj_type_t *type, size_t n_args, size_t
 }
 
 static mp_obj_t motor_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_rate, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1350,12 +1445,12 @@ static void cons_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     bool load = dest[0] == MP_OBJ_NULL;
     mp_obj_t v = dest[1];
     #define CP_F(name, get, set) \
-    if (attr == MP_QSTR_##name) { \
+    if (attr == name) { \
         if (load) { dest[0] = PF(get(c)); } else { set(c, get_f(v)); dest[0] = MP_OBJ_NULL; } \
         return; }
-    CP_F(max_force, cpConstraintGetMaxForce, cpConstraintSetMaxForce)
-    CP_F(error_bias, cpConstraintGetErrorBias, cpConstraintSetErrorBias)
-    CP_F(max_bias, cpConstraintGetMaxBias, cpConstraintSetMaxBias)
+    CP_F(MP_QSTR_max_force, cpConstraintGetMaxForce, cpConstraintSetMaxForce)
+    CP_F(MP_QSTR_error_bias, cpConstraintGetErrorBias, cpConstraintSetErrorBias)
+    CP_F(MP_QSTR_max_bias, cpConstraintGetMaxBias, cpConstraintSetMaxBias)
     if (attr == MP_QSTR_collide_bodies) {
         if (load) {
             dest[0] = mp_obj_new_bool(cpConstraintGetCollideBodies(c));
@@ -1408,19 +1503,19 @@ static void cons_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
     switch (kind) {
         case C_PIN:
-            CP_F(distance, cpPinJointGetDist, cpPinJointSetDist)
+            CP_F(MP_QSTR_distance, cpPinJointGetDist, cpPinJointSetDist)
             break;
         case C_SLIDE:
-            CP_F(min, cpSlideJointGetMin, cpSlideJointSetMin)
-            CP_F(max, cpSlideJointGetMax, cpSlideJointSetMax)
+            CP_F(MP_QSTR_min, cpSlideJointGetMin, cpSlideJointSetMin)
+            CP_F(MP_QSTR_max, cpSlideJointGetMax, cpSlideJointSetMax)
             break;
         case C_SPRING:
-            CP_F(rest_length, cpDampedSpringGetRestLength, cpDampedSpringSetRestLength)
-            CP_F(stiffness, cpDampedSpringGetStiffness, cpDampedSpringSetStiffness)
-            CP_F(damping, cpDampedSpringGetDamping, cpDampedSpringSetDamping)
+            CP_F(MP_QSTR_rest_length, cpDampedSpringGetRestLength, cpDampedSpringSetRestLength)
+            CP_F(MP_QSTR_stiffness, cpDampedSpringGetStiffness, cpDampedSpringSetStiffness)
+            CP_F(MP_QSTR_damping, cpDampedSpringGetDamping, cpDampedSpringSetDamping)
             break;
         case C_MOTOR:
-            CP_F(rate, cpSimpleMotorGetRate, cpSimpleMotorSetRate)
+            CP_F(MP_QSTR_rate, cpSimpleMotorGetRate, cpSimpleMotorSetRate)
             break;
         default:
             break;
@@ -1442,6 +1537,7 @@ static void cons_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     #undef CP_F
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t cons_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&cons_del_obj)},
 };
@@ -1451,19 +1547,41 @@ MP_DEFINE_CONST_OBJ_TYPE(
     pm_cons_type, MP_QSTR_Constraint, MP_TYPE_FLAG_NONE,
     make_new, shape_abstract);
 
-#define CONS_TYPE(var, name, maker) \
-    MP_DEFINE_CONST_OBJ_TYPE( \
-        var, name, MP_TYPE_FLAG_NONE, \
-        make_new, maker, \
-        attr, cons_attr, \
-        parent, &pm_cons_type, \
-        locals_dict, &cons_locals)
+MP_DEFINE_CONST_OBJ_TYPE(
+    pm_pin_type, MP_QSTR_PinJoint, MP_TYPE_FLAG_NONE,
+    make_new, pin_make_new,
+    attr, cons_attr,
+    parent, &pm_cons_type,
+    locals_dict, &cons_locals);
 
-CONS_TYPE(pm_pin_type, MP_QSTR_PinJoint, pin_make_new);
-CONS_TYPE(pm_slide_type, MP_QSTR_SlideJoint, slide_make_new);
-CONS_TYPE(pm_pivot_type, MP_QSTR_PivotJoint, pivot_make_new);
-CONS_TYPE(pm_spring_type, MP_QSTR_DampedSpring, spring_make_new);
-CONS_TYPE(pm_motor_type, MP_QSTR_SimpleMotor, motor_make_new);
+MP_DEFINE_CONST_OBJ_TYPE(
+    pm_slide_type, MP_QSTR_SlideJoint, MP_TYPE_FLAG_NONE,
+    make_new, slide_make_new,
+    attr, cons_attr,
+    parent, &pm_cons_type,
+    locals_dict, &cons_locals);
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    pm_pivot_type, MP_QSTR_PivotJoint, MP_TYPE_FLAG_NONE,
+    make_new, pivot_make_new,
+    attr, cons_attr,
+    parent, &pm_cons_type,
+    locals_dict, &cons_locals);
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    pm_spring_type, MP_QSTR_DampedSpring, MP_TYPE_FLAG_NONE,
+    make_new, spring_make_new,
+    attr, cons_attr,
+    parent, &pm_cons_type,
+    locals_dict, &cons_locals);
+
+MP_DEFINE_CONST_OBJ_TYPE(
+    pm_motor_type, MP_QSTR_SimpleMotor, MP_TYPE_FLAG_NONE,
+    make_new, motor_make_new,
+    attr, cons_attr,
+    parent, &pm_cons_type,
+    locals_dict, &cons_locals);
+#endif
 
 // --- Arbiter and collision handlers --------------------------------------------
 
@@ -1525,9 +1643,11 @@ static void arb_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 MP_DEFINE_CONST_OBJ_TYPE(
     pm_arb_type, MP_QSTR_Arbiter, MP_TYPE_FLAG_NONE,
     attr, arb_attr);
+#endif
 
 enum { H_BEGIN, H_PRE, H_POST, H_SEP, H_DATA, H_N };
 
@@ -1595,9 +1715,11 @@ static void handler_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 MP_DEFINE_CONST_OBJ_TYPE(
     pm_handler_type, MP_QSTR_CollisionHandler, MP_TYPE_FLAG_NONE,
     attr, handler_attr);
+#endif
 
 // --- Query results ------------------------------------------------------------
 
@@ -1615,7 +1737,7 @@ static void info_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         return;
     }
     pm_info_t *o = MP_OBJ_TO_PTR(self_in);
-    bool point_info = mp_obj_get_type(self_in) == &pm_pointinfo_type;
+    bool point_info = mp_obj_get_type(self_in) == PM_TYPE_REF(pm_pointinfo_type);
     if (attr == MP_QSTR_shape) {
         dest[0] = o->shape;
     } else if (attr == MP_QSTR_point) {
@@ -1631,6 +1753,7 @@ static void info_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 MP_DEFINE_CONST_OBJ_TYPE(
     pm_pointinfo_type, MP_QSTR_PointQueryInfo, MP_TYPE_FLAG_NONE,
     attr, info_attr);
@@ -1638,6 +1761,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
 MP_DEFINE_CONST_OBJ_TYPE(
     pm_seginfo_type, MP_QSTR_SegmentQueryInfo, MP_TYPE_FLAG_NONE,
     attr, info_attr);
+#endif
 
 // --- Space --------------------------------------------------------------------
 
@@ -1651,7 +1775,7 @@ static cpSpace *space_of(mp_obj_t o) {
 
 static mp_obj_t space_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
     mp_arg_check_num(n_args, n_kw, 0, 1, false);   // Space(threaded=False) is accepted and ignored
-    pm_space_t *o = mp_obj_malloc_with_finaliser(pm_space_t, type);
+    pm_space_t *o = PM_OBJ_ALLOC(pm_space_t, type);
     o->sp = NULL;
     o->tok = NULL;
     o->bodies = mp_const_none;
@@ -1731,7 +1855,7 @@ static void reserve_callback_arbiters(pm_space_t *space, size_t count) {
     }
     while (space->spare_arbiter_count < count) {
         PM_ALLOC_CHECK();
-        pm_arb_t *arb = mp_obj_malloc(pm_arb_t, &pm_arb_type);
+        pm_arb_t *arb = mp_obj_malloc(pm_arb_t, PM_TYPE_REF(pm_arb_type));
         arb->arb = NULL;
         arb->next = space->spare_arbiters;
         space->spare_arbiters = arb;
@@ -1743,7 +1867,7 @@ static mp_obj_t space_add_one(pm_space_t *s, mp_obj_t obj) {
     cpSpace *sp = s->sp;
     check_unlocked(sp);
     mp_obj_t self = MP_OBJ_FROM_PTR(s);
-    pm_body_t *b = native(obj, &pm_body_type);
+    pm_body_t *b = native(obj, PM_TYPE_REF(pm_body_type));
     if (b != NULL) {
         if (b->tok != NULL || b->space != mp_const_none || !b->owned) {
             mp_raise_ValueError(MP_ERROR_TEXT("the Body is already in a Space"));
@@ -1825,7 +1949,7 @@ static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
     cpSpace *sp = s->sp;
     check_unlocked(sp);
     mp_obj_t self = MP_OBJ_FROM_PTR(s);
-    pm_body_t *b = native(obj, &pm_body_type);
+    pm_body_t *b = native(obj, PM_TYPE_REF(pm_body_type));
     if (b != NULL) {
         if (b->space != self || b->tok == NULL) {
             mp_raise_ValueError(MP_ERROR_TEXT("the Body is not in this Space"));
@@ -1898,7 +2022,7 @@ static mp_obj_t space_step(mp_obj_t self_in, mp_obj_t dt) {
         cpSpaceAbortStep(sp);
         s->spare_arbiters = NULL;
         s->spare_arbiter_count = 0;
-        nlr_jump(nlr.ret_val);
+        PYMUNK_RERAISE(nlr.ret_val);
     }
     cpSpaceStep(sp, seconds);
     raise_pending(s);
@@ -1907,7 +2031,7 @@ static mp_obj_t space_step(mp_obj_t self_in, mp_obj_t dt) {
 static MP_DEFINE_CONST_FUN_OBJ_2(space_step_obj, space_step);
 
 static mp_obj_t space_point_query_nearest(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_point, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_max_distance, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1921,13 +2045,13 @@ static mp_obj_t space_point_query_nearest(size_t n_args, const mp_obj_t *pos, mp
     if (hit == NULL) {
         return mp_const_none;
     }
-    return info_new(&pm_pointinfo_type, from_userdata(cpShapeGetUserData(hit)), new_vec(info.point),
+    return info_new(PM_TYPE_REF(pm_pointinfo_type), from_userdata(cpShapeGetUserData(hit)), new_vec(info.point),
         PF(info.distance), new_vec(info.gradient));
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(space_point_query_nearest_obj, 3, space_point_query_nearest);
 
 static mp_obj_t space_segment_query_first(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_start, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_end, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -1943,7 +2067,7 @@ static mp_obj_t space_segment_query_first(size_t n_args, const mp_obj_t *pos, mp
     if (hit == NULL) {
         return mp_const_none;
     }
-    return info_new(&pm_seginfo_type, from_userdata(cpShapeGetUserData(hit)), new_vec(info.point),
+    return info_new(PM_TYPE_REF(pm_seginfo_type), from_userdata(cpShapeGetUserData(hit)), new_vec(info.point),
         new_vec(info.normal), PF(info.alpha));
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(space_segment_query_first_obj, 3, space_segment_query_first);
@@ -1976,7 +2100,7 @@ static mp_obj_t space_handler(mp_obj_t self_in, mp_obj_t ta, mp_obj_t tb, const 
 }
 
 static mp_obj_t space_on_collision(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_collision_type_a, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_collision_type_b, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -2001,7 +2125,7 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(space_on_collision_obj, 1, space_on_collision)
 static mp_obj_t space_add_collision_handler(size_t n_args, const mp_obj_t *args) {
     mp_obj_t fns[4] = {mp_const_none, mp_const_none, mp_const_none, mp_const_none};
     PM_ALLOC_CHECK();
-    pm_handler_t *h = mp_obj_malloc(pm_handler_t, &pm_handler_type);
+    pm_handler_t *h = mp_obj_malloc(pm_handler_t, PM_TYPE_REF(pm_handler_type));
     h->slots = space_handler(args[0], n_args > 1 ? args[1] : mp_const_none, n_args > 2 ? args[2] : mp_const_none,
         fns, mp_const_none);
     return MP_OBJ_FROM_PTR(h);
@@ -2027,11 +2151,11 @@ static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     bool load = dest[0] == MP_OBJ_NULL;
     mp_obj_t v = dest[1];
     #define SS_F(name, get, set) \
-    if (attr == MP_QSTR_##name) { \
+    if (attr == name) { \
         if (load) { dest[0] = PF(get(sp)); } else { set(sp, get_f(v)); dest[0] = MP_OBJ_NULL; } \
         return; }
-    SS_F(damping, cpSpaceGetDamping, cpSpaceSetDamping)
-    SS_F(idle_speed_threshold, cpSpaceGetIdleSpeedThreshold, cpSpaceSetIdleSpeedThreshold)
+    SS_F(MP_QSTR_damping, cpSpaceGetDamping, cpSpaceSetDamping)
+    SS_F(MP_QSTR_idle_speed_threshold, cpSpaceGetIdleSpeedThreshold, cpSpaceSetIdleSpeedThreshold)
     if (attr == MP_QSTR_sleep_time_threshold) {
         if (load) {
             dest[0] = PF(cpSpaceGetSleepTimeThreshold(sp));
@@ -2045,8 +2169,8 @@ static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         }
         return;
     }
-    SS_F(collision_slop, cpSpaceGetCollisionSlop, cpSpaceSetCollisionSlop)
-    SS_F(collision_bias, cpSpaceGetCollisionBias, cpSpaceSetCollisionBias)
+    SS_F(MP_QSTR_collision_slop, cpSpaceGetCollisionSlop, cpSpaceSetCollisionSlop)
+    SS_F(MP_QSTR_collision_bias, cpSpaceGetCollisionBias, cpSpaceSetCollisionBias)
     if (attr == MP_QSTR_gravity) {
         if (load) {
             dest[0] = new_vec(cpSpaceGetGravity(sp));
@@ -2087,7 +2211,7 @@ static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         dest[0] = mp_obj_new_list(l->len, l->items);
     } else if (attr == MP_QSTR_static_body) {
         if (o->static_body == mp_const_none) {
-            pm_body_t *b = body_alloc(&pm_body_type);
+            pm_body_t *b = body_alloc(PM_TYPE_REF(pm_body_type));
             b->b = cpSpaceGetStaticBody(sp);
             b->owned = false;
             b->space = self_in;
@@ -2103,6 +2227,7 @@ static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     #undef SS_F
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t space_locals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_add), MP_ROM_PTR(&space_add_obj)},
     {MP_ROM_QSTR(MP_QSTR_remove), MP_ROM_PTR(&space_remove_obj)},
@@ -2121,11 +2246,12 @@ MP_DEFINE_CONST_OBJ_TYPE(
     make_new, space_make_new,
     attr, space_attr,
     locals_dict, &space_locals);
+#endif
 
 // --- Moments ------------------------------------------------------------------
 
 static mp_obj_t mod_moment_for_circle(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_mass, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_inner_radius, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_outer_radius, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -2138,7 +2264,7 @@ static mp_obj_t mod_moment_for_circle(size_t n_args, const mp_obj_t *pos, mp_map
 static MP_DEFINE_CONST_FUN_OBJ_KW(mod_moment_for_circle_obj, 3, mod_moment_for_circle);
 
 static mp_obj_t mod_moment_for_segment(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_mass, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_a, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_b, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -2158,7 +2284,7 @@ static mp_obj_t mod_moment_for_box(mp_obj_t mass, mp_obj_t size) {
 static MP_DEFINE_CONST_FUN_OBJ_2(mod_moment_for_box_obj, mod_moment_for_box);
 
 static mp_obj_t mod_moment_for_poly(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    static const mp_arg_t allowed[] = {
+    PM_ARG_TABLE mp_arg_t allowed[] = {
         {MP_QSTR_mass, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_vertices, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
         {MP_QSTR_offset, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
@@ -2177,13 +2303,16 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(mod_moment_for_poly_obj, 2, mod_moment_for_pol
 
 // --- Module -------------------------------------------------------------------
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(pm_revision_obj, PYMUNK_REVISION);
 static const MP_DEFINE_STR_OBJ(pm_chipmunk_version_obj, "7.0.3");
 
 static const mp_rom_map_elem_t pm_module_globals_table[] = {
     #ifdef PYMUNK_FAULT_INJECT
     {MP_ROM_QSTR(MP_QSTR__fail_after), MP_ROM_PTR(&fault_after_obj)},
+    #if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
     {MP_ROM_QSTR(MP_QSTR__native_allocations), MP_ROM_PTR(&fault_native_allocations_obj)},
+    #endif
     #endif
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pymunk)},
     {MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&pm_revision_obj)},
@@ -2216,3 +2345,4 @@ const mp_obj_module_t pymunk_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_pymunk, pymunk_user_cmodule);
+#endif

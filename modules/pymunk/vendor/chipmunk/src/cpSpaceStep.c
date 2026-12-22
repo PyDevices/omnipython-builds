@@ -375,6 +375,7 @@ cpSpaceAbortStep(cpSpace *space)
 	}
 	cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
 	cpBBTreeAbortCollect(space->dynamicShapes);
+	if(space->candidateCount) PYMUNK_CLEAR_GC_REFS(space->candidates, space->candidateCount);
 	space->candidateCount = 0;
 	space->preparing = cpFalse;
 }
@@ -410,7 +411,7 @@ cpSpaceCollideShapes(cpShape *a, cpShape *b, cpCollisionID id, cpSpace *space)
 	cpArbiter *arb = (cpArbiter *)cpHashSetInsert(space->cachedArbiters, arbHashID, shape_pair, (cpHashSetTransFunc)cpSpaceArbiterSetTrans, space);
 	cpArbiterUpdate(arb, &info, space);
 	
-	cpCollisionHandler *handler = arb->handler;
+	const cpCollisionHandler *handler = arb->handler;
 	
 	// Call the begin function first if it's the first step
 	if(arb->state == CP_ARBITER_STATE_FIRST_COLLISION && !handler->beginFunc(arb, space, handler->userData)){
@@ -468,7 +469,7 @@ cpSpaceArbiterSetFilter(cpArbiter *arb, cpSpace *space)
 	// Arbiter was used last frame, but not this one
 	if(ticks >= 1 && arb->state != CP_ARBITER_STATE_CACHED){
 		arb->state = CP_ARBITER_STATE_CACHED;
-		cpCollisionHandler *handler = arb->handler;
+		const cpCollisionHandler *handler = arb->handler;
 		handler->separateFunc(arb, space, handler->userData);
 	}
 	
@@ -477,6 +478,8 @@ cpSpaceArbiterSetFilter(cpArbiter *arb, cpSpace *space)
 		arb->count = 0;
 		
 		cpArrayPush(space->pooledArbiters, arb);
+		// With zero persistence the solver can still read a current arbiter.
+		if(ticks != 0) PYMUNK_CLEAR_GC_REFS(arb, 1);
 		return cpFalse;
 	}
 	
@@ -518,6 +521,8 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 		// If both bodies are awake, unthread the arbiter from the contact graph.
 		if(!cpBodyIsSleeping(arb->body_a) && !cpBodyIsSleeping(arb->body_b)){
 			cpArbiterUnthread(arb);
+			// A zero-contact solver entry was already returned to the pool.
+			if(arb->count == 0) PYMUNK_CLEAR_GC_REFS(arb, 1);
 		}
 	}
 	arbiters->num = 0;
@@ -531,6 +536,7 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 			cpCollisionID id = cpSpaceCollideShapes(c->a, c->b, c->id ? *c->id : 0, space);
 			if(c->id) *c->id = id;
 		}
+		if(space->candidateCount) PYMUNK_CLEAR_GC_REFS(space->candidates, space->candidateCount);
 		cpBBTreeFinishCollect(space->dynamicShapes);
 #else
 		// Integrate positions
@@ -621,7 +627,7 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 		for(int i=0; i<arbiters->num; i++){
 			cpArbiter *arb = (cpArbiter *) arbiters->arr[i];
 			
-			cpCollisionHandler *handler = arb->handler;
+			const cpCollisionHandler *handler = arb->handler;
 			handler->postSolveFunc(arb, space, handler->userData);
 		}
 	} cpSpaceUnlock(space, cpTrue);

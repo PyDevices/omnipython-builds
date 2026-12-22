@@ -22,9 +22,18 @@ void *pymunk_realloc(void *ptr, size_t size);
 #define cpcalloc pymunk_calloc
 #define cprealloc pymunk_realloc
 
-#ifdef PYMUNK_FAULT_INJECT
+#if defined(PYMUNK_FAULT_INJECT) || (defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME)
 void pymunk_free(void *ptr);
 #define cpfree pymunk_free
+#endif
+
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+#define PYMUNK_RERAISE(exc) nlr_raise(MP_OBJ_FROM_PTR(exc))
+// The GC scans whole blocks, including unused entries in Chipmunk's pools.
+#define PYMUNK_CLEAR_GC_REFS(ptr, count) memset((ptr), 0, (count) * sizeof(*(ptr)))
+#else
+#define PYMUNK_RERAISE(exc) nlr_jump(exc)
+#define PYMUNK_CLEAR_GC_REFS(ptr, count) ((void)0)
 #endif
 
 // Finish constructing an object that already owns native memory.
@@ -35,7 +44,7 @@ void pymunk_free(void *ptr);
         nlr_pop(); \
     } else { \
         cleanup; \
-        nlr_jump(nlr.ret_val); \
+        PYMUNK_RERAISE(nlr.ret_val); \
     } \
 } while (0)
 

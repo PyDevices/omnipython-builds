@@ -249,14 +249,14 @@ void cpArbiterGetBodies(const cpArbiter *arb, cpBody **a, cpBody **b)
 cpBool
 cpArbiterCallWildcardBeginA(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerA;
+	const cpCollisionHandler *handler = arb->handlerA;
 	return handler->beginFunc(arb, space, handler->userData);
 }
 
 cpBool
 cpArbiterCallWildcardBeginB(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerB;
+	const cpCollisionHandler *handler = arb->handlerB;
 	arb->swapped = !arb->swapped;
 	cpBool retval = handler->beginFunc(arb, space, handler->userData);
 	arb->swapped = !arb->swapped;
@@ -266,14 +266,14 @@ cpArbiterCallWildcardBeginB(cpArbiter *arb, cpSpace *space)
 cpBool
 cpArbiterCallWildcardPreSolveA(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerA;
+	const cpCollisionHandler *handler = arb->handlerA;
 	return handler->preSolveFunc(arb, space, handler->userData);
 }
 
 cpBool
 cpArbiterCallWildcardPreSolveB(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerB;
+	const cpCollisionHandler *handler = arb->handlerB;
 	arb->swapped = !arb->swapped;
 	cpBool retval = handler->preSolveFunc(arb, space, handler->userData);
 	arb->swapped = !arb->swapped;
@@ -283,14 +283,14 @@ cpArbiterCallWildcardPreSolveB(cpArbiter *arb, cpSpace *space)
 void
 cpArbiterCallWildcardPostSolveA(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerA;
+	const cpCollisionHandler *handler = arb->handlerA;
 	handler->postSolveFunc(arb, space, handler->userData);
 }
 
 void
 cpArbiterCallWildcardPostSolveB(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerB;
+	const cpCollisionHandler *handler = arb->handlerB;
 	arb->swapped = !arb->swapped;
 	handler->postSolveFunc(arb, space, handler->userData);
 	arb->swapped = !arb->swapped;
@@ -299,14 +299,14 @@ cpArbiterCallWildcardPostSolveB(cpArbiter *arb, cpSpace *space)
 void
 cpArbiterCallWildcardSeparateA(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerA;
+	const cpCollisionHandler *handler = arb->handlerA;
 	handler->separateFunc(arb, space, handler->userData);
 }
 
 void
 cpArbiterCallWildcardSeparateB(cpArbiter *arb, cpSpace *space)
 {
-	cpCollisionHandler *handler = arb->handlerB;
+	const cpCollisionHandler *handler = arb->handlerB;
 	arb->swapped = !arb->swapped;
 	handler->separateFunc(arb, space, handler->userData);
 	arb->swapped = !arb->swapped;
@@ -345,11 +345,11 @@ cpArbiterInit(cpArbiter *arb, cpShape *a, cpShape *b)
 	return arb;
 }
 
-static inline cpCollisionHandler *
-cpSpaceLookupHandler(cpSpace *space, cpCollisionType a, cpCollisionType b, cpCollisionHandler *defaultValue)
+static inline const cpCollisionHandler *
+cpSpaceLookupHandler(cpSpace *space, cpCollisionType a, cpCollisionType b, const cpCollisionHandler *defaultValue)
 {
 	cpCollisionType types[] = {a, b};
-	cpCollisionHandler *handler = (cpCollisionHandler *)cpHashSetFind(space->collisionHandlers, CP_HASH_PAIR(a, b), types);
+	const cpCollisionHandler *handler = cpHashSetFind(space->collisionHandlers, CP_HASH_PAIR(a, b), types);
 	return (handler ? handler : defaultValue);
 }
 
@@ -398,7 +398,7 @@ cpArbiterUpdate(cpArbiter *arb, struct cpCollisionInfo *info, cpSpace *space)
 	
 	cpCollisionType typeA = info->a->type, typeB = info->b->type;
 	cpCollisionHandler *defaultHandler = &space->defaultHandler;
-	cpCollisionHandler *handler = arb->handler = cpSpaceLookupHandler(space, typeA, typeB, defaultHandler);
+	const cpCollisionHandler *handler = arb->handler = cpSpaceLookupHandler(space, typeA, typeB, defaultHandler);
 	
 	// Check if the types match, but don't swap for a default handler which use the wildcard for type A.
 	cpBool swapped = arb->swapped = (typeA != handler->typeA && handler->typeA != CP_WILDCARD_COLLISION_TYPE);

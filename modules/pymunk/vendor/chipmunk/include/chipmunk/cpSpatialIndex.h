@@ -56,7 +56,7 @@ typedef struct cpSpatialIndex cpSpatialIndex;
 
 /// @private
 struct cpSpatialIndex {
-	cpSpatialIndexClass *klass;
+	const cpSpatialIndexClass *klass;
 	
 	cpSpatialIndexBBFunc bbfunc;
 	
