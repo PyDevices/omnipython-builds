@@ -175,12 +175,19 @@ static bool svgio_sizes_grow(size_t new_cap) {
     return true;
 }
 
-static void svgio_size_set(const void *p, size_t n) {
+static bool svgio_sizes_ensure(void) {
     if (svgio_sizes_cap == 0 || (svgio_sizes_used + svgio_sizes_dead + 1) * 4 >= svgio_sizes_cap * 3) {
         size_t next = svgio_sizes_cap == 0 ? 64 : svgio_sizes_used * 2 >= svgio_sizes_cap ? svgio_sizes_cap * 2 : svgio_sizes_cap;
         if (!svgio_sizes_grow(next)) {
-            return;
+            return false;
         }
+    }
+    return true;
+}
+
+static bool svgio_size_set(const void *p, size_t n) {
+    if (!svgio_sizes_ensure()) {
+        return false;
     }
     uintptr_t key = ~(uintptr_t)p;
     size_t j = svgio_size_slot(p, svgio_sizes_cap);
@@ -189,7 +196,7 @@ static void svgio_size_set(const void *p, size_t n) {
         uintptr_t k = svgio_sizes[j].key;
         if (k == key) {
             svgio_sizes[j].n = n;
-            return;
+            return true;
         }
         if (k == SVGIO_SZ_EMPTY) {
             if (dead != (size_t)-1) {
@@ -199,7 +206,7 @@ static void svgio_size_set(const void *p, size_t n) {
             svgio_sizes[j].key = key;
             svgio_sizes[j].n = n;
             svgio_sizes_used++;
-            return;
+            return true;
         }
         if (k == SVGIO_SZ_DEAD && dead == (size_t)-1) {
             dead = j;
@@ -235,8 +242,9 @@ static size_t svgio_size_get(const void *p, bool remove) {
 
 static void *svgio_heap_alloc(size_t n) {
     void *p = mp_fun_table.realloc_(NULL, n, false);
-    if (p != NULL) {
-        svgio_size_set(p, n);
+    if (p != NULL && !svgio_size_set(p, n)) {
+        mp_fun_table.realloc_(p, 0, false);
+        return NULL;
     }
     return p;
 }
@@ -247,10 +255,18 @@ static void svgio_heap_free(void *p) {
 }
 
 static void *svgio_heap_realloc(void *p, size_t n) {
+    // Reserve room in the size table before moving p so the new block cannot
+    // end up untracked if the table cannot grow.
+    if (!svgio_sizes_ensure()) {
+        return NULL;
+    }
     size_t old_n = svgio_size_get(p, true);
     void *q = mp_fun_table.realloc_(p, n, true);
     if (q != NULL) {
-        svgio_size_set(q, n);
+        if (!svgio_size_set(q, n)) {
+            mp_fun_table.realloc_(q, 0, false);
+            return NULL;
+        }
     } else {
         svgio_size_set(p, old_n);
     }
