@@ -949,22 +949,77 @@ class LibraryPackages(unittest.TestCase):
                 build_mp.REPO, build_mp.MODULES_DIR = saved
             self.assertIn("full 40-character commit", str(cm.exception))
 
-    def test_the_workspace_checkout_of_the_library_wins_over_the_pin(self):
+    def library_workspace(self, tmp):
+        """A workspace with an omnipython checkout one commit past the pin, and the
+        repository whose DEPENDENCIES.lock pins the first commit."""
+        ws = Path(tmp) / "ws"
+        lib = GitRepo.git_repo(ws / "omnipython", "f.py")
+        (lib / "tools").mkdir()
+        (lib / "tools" / "libbuild.py").write_text("")
+        git = ["git", "-C", str(lib), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "add", "tools"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-qm", "tools"], check=True, capture_output=True)
+        pinned = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "ahead"], check=True, capture_output=True)
+        head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        repo = Path(tmp) / "repo"
+        (repo / "modules").mkdir(parents=True)
+        return ws, repo, pinned, head
+
+    def library_checkout(self, repo, ws, commit, **kw):
+        (repo / "DEPENDENCIES.lock").write_text(f"omnipython-lib https://example.invalid/lib.git {commit}\n")
+        saved = build_mp.REPO, build_mp.MODULES_DIR
+        build_mp.REPO, build_mp.MODULES_DIR = repo, repo / "modules"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                return build_mp.library_checkout(ws, **kw), out.getvalue()
+        finally:
+            build_mp.REPO, build_mp.MODULES_DIR = saved
+
+    def test_the_workspace_checkout_at_the_pin_is_linked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ws = Path(tmp) / "ws"
-            (ws / "omnipython" / "tools").mkdir(parents=True)
-            (ws / "omnipython" / "tools" / "libbuild.py").write_text("")
-            repo = Path(tmp) / "repo"
-            (repo / "modules").mkdir(parents=True)
-            (repo / "DEPENDENCIES.lock").write_text("omnipython-lib https://example.invalid/lib.git " + "a" * 40 + "\n")
-            saved = build_mp.REPO, build_mp.MODULES_DIR
-            build_mp.REPO, build_mp.MODULES_DIR = repo, repo / "modules"
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    dest = build_mp.library_checkout(ws)
-            finally:
-                build_mp.REPO, build_mp.MODULES_DIR = saved
+            ws, repo, pinned, _head = self.library_workspace(tmp)
+            subprocess.run(["git", "-C", str(ws / "omnipython"), "checkout", "-q", pinned], check=True)
+            dest, _ = self.library_checkout(repo, ws, pinned)
             self.assertEqual(dest.resolve(), (ws / "omnipython").resolve())
+
+    def test_a_workspace_checkout_past_the_pin_is_refused_naming_both_commits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, repo, pinned, head = self.library_workspace(tmp)
+            with self.assertRaises(SystemExit) as cm:
+                self.library_checkout(repo, ws, pinned)
+            message = str(cm.exception)
+            for want in (head, pinned, str((ws / "omnipython").resolve()), "--allow-unpinned-omnipython"):
+                self.assertIn(want, message)
+            self.assertFalse((repo / "modules" / ".omnipython-lib").exists())
+
+    def test_a_link_left_to_a_checkout_past_the_pin_is_refused_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, repo, pinned, head = self.library_workspace(tmp)
+            (repo / "modules" / ".omnipython-lib").symlink_to(ws / "omnipython")
+            with self.assertRaises(SystemExit) as cm:
+                self.library_checkout(repo, ws, pinned)
+            self.assertIn(head, str(cm.exception))
+
+    def test_the_override_takes_a_workspace_checkout_past_the_pin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, repo, pinned, _head = self.library_workspace(tmp)
+            dest, _ = self.library_checkout(repo, ws, pinned, allow_unpinned=True)
+            self.assertEqual(dest.resolve(), (ws / "omnipython").resolve())
+
+    def test_the_command_offers_the_override(self):
+        r = subprocess.run([sys.executable, str(Path(build_mp.__file__).with_name("build.py")), "--help"],
+                           text=True, capture_output=True)
+        self.assertIn("--allow-unpinned-omnipython", r.stdout)
+
+    def test_a_checkout_at_the_pin_with_edits_is_linked_with_a_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, repo, pinned, _head = self.library_workspace(tmp)
+            subprocess.run(["git", "-C", str(ws / "omnipython"), "checkout", "-q", pinned], check=True)
+            (ws / "omnipython" / "f.py").write_text("x = 2\n")
+            dest, out = self.library_checkout(repo, ws, pinned)
+            self.assertEqual(dest.resolve(), (ws / "omnipython").resolve())
+            self.assertIn("uncommitted changes", out)
 
     def test_the_build_record_names_the_library_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2742,7 +2797,7 @@ class LocalSources(unittest.TestCase):
         ws = build_mp.workspace()
         self.quiet(build_mp.ensure_micropython, ws)
         self.quiet(build_mp.ensure_modules, ws)
-        lib, _ = self.quiet(build_mp.library_checkout, ws)
+        lib, _ = self.quiet(build_mp.library_checkout, ws, True)
         for name, dest in (("micropython", build_mp.MP), ("mod", build_mp.MODULES_DIR / "mod"),
                            ("omnipython-lib", lib)):
             with self.subTest(name=name):
