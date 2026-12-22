@@ -192,9 +192,13 @@ cpSpaceNew(void)
 static void
 WakeSleepingComponents(cpArray *components)
 {
-	// Activating a component removes it from the array.
-	while(components->num){
-		cpBody *root = (cpBody *)components->arr[components->num - 1];
+	// Activating a component removes it from the array by moving the last
+	// entry into its slot, so walk from the end. A root that can't wake (plain
+	// Chipmunk's cpBodySetType changes the type before it wakes the body)
+	// stays put, and the loop still ends.
+	for(int i = components->num - 1; i >= 0; i--){
+		if(i >= components->num) continue;
+		cpBody *root = (cpBody *)components->arr[i];
 #ifdef PYMUNK_RESERVE
 		cpBodyActivatePrepared(root);
 #else
