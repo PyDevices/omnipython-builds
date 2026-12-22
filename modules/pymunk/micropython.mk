@@ -24,5 +24,11 @@ SRC_USERMOD_LIB_C += $(PYMUNK_CP_SRC)
 # under -Wdouble-promotion, so its objects build without warnings, and without
 # its debug-only checks (NDEBUG). mod_pymunk.c keeps every warning on, apart
 # from the includes of Chipmunk's headers.
-$(eval $(BUILD)/$(notdir $(PYMUNK_MOD_DIR))/vendor/chipmunk/src/%.o: CFLAGS += -w -DNDEBUG)
+$(eval $(BUILD)/$(notdir $(PYMUNK_MOD_DIR))/vendor/chipmunk/src/%.o: CFLAGS += -w -DNDEBUG -include $(PYMUNK_DIR)/pymunk_alloc.h)
 $(eval $(BUILD)/$(notdir $(PYMUNK_MOD_DIR))/src/mod_pymunk.o: CFLAGS += -DNDEBUG -Wfloat-equal)
+
+# Test build: fail any one allocation on request (tests/test_pymunk_pressure.py).
+# Small pools give it many allocations to fail.
+ifeq ($(PYMUNK_FAULT_INJECT),1)
+CFLAGS_USERMOD += -DPYMUNK_FAULT_INJECT=1 -DCP_BUFFER_BYTES=1024
+endif

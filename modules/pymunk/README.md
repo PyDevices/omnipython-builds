@@ -81,6 +81,13 @@ board has been timed.
 Dropping a space, its bodies, shapes and constraints in any order, or a soft
 reset, frees them safely: the test makes and discards 50 spaces.
 
+When memory runs out, `space.add()`, `remove()`, `step()` and handler
+registration raise `MemoryError` and leave the space as it was, so you can
+remove something and carry on. To make that possible they reserve storage
+before they change anything. With `sleep_time_threshold` set, that includes
+room for every pair of shapes that could wake at once, which grows with the
+square of the shape count.
+
 ## Tests
 
 ```bash

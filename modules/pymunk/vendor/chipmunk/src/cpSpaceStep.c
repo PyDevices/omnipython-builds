@@ -19,6 +19,8 @@
  * SOFTWARE.
  */
 
+#include <limits.h>
+
 #include "chipmunk/chipmunk_private.h"
 
 //MARK: Post Step Callback Functions
@@ -121,6 +123,14 @@ typedef struct cpContactBuffer {
 static cpContactBufferHeader *
 cpSpaceAllocContactBuffer(cpSpace *space)
 {
+#ifdef PYMUNK_RESERVE
+	if(space->spareContacts){
+		cpContactBufferHeader *header = space->spareContacts;
+		space->spareContacts = header->next;
+		space->spareContactCount--;
+		return header;
+	}
+#endif
 	cpContactBuffer *buffer = (cpContactBuffer *)cpcalloc(1, sizeof(cpContactBuffer));
 	cpArrayPush(space->allocatedBuffers, buffer);
 	return (cpContactBufferHeader *)buffer;
@@ -184,18 +194,130 @@ cpSpacePopContacts(cpSpace *space, int count){
 
 //MARK: Collision Detection Functions
 
+static void
+cpSpaceAllocArbiters(cpSpace *space)
+{
+	int count = CP_BUFFER_BYTES/sizeof(cpArbiter);
+	cpArrayReserve(space->allocatedBuffers, space->allocatedBuffers->num + 1);
+#ifdef PYMUNK_RESERVE
+	cpArrayReserve(space->pooledArbiters, space->arbiterCapacity + count);
+#else
+	cpArrayReserve(space->pooledArbiters, space->pooledArbiters->num + count);
+#endif
+	cpArbiter *buffer = (cpArbiter *)cpcalloc(1, CP_BUFFER_BYTES);
+	cpArrayPush(space->allocatedBuffers, buffer);
+	for(int i=0; i<count; i++) cpArrayPush(space->pooledArbiters, buffer + i);
+#ifdef PYMUNK_RESERVE
+	space->arbiterCapacity += count;
+#endif
+}
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: spare buffers stay outside the contact ring until consumed. The
+// solver still rotates the ring and retires cached contacts in the same order.
+static void
+ReserveContacts(cpSpace *space, size_t contacts, cpBool advance)
+{
+	cpContactBufferHeader *head = space->contactBuffersHead;
+	size_t usable = CP_CONTACTS_BUFFER_SIZE - (CP_MAX_CONTACTS_PER_ARBITER - 1);
+	size_t needed = (contacts + usable - 1)/usable;
+	if(advance && needed == 0) needed = 1;
+	if(!advance && needed == 0) return;
+
+	cpTimestamp stamp = space->stamp + advance;
+	if(head){
+		if(!advance && head->numContacts + CP_MAX_CONTACTS_PER_ARBITER <= CP_CONTACTS_BUFFER_SIZE){
+			size_t room = CP_CONTACTS_BUFFER_SIZE - head->numContacts - (CP_MAX_CONTACTS_PER_ARBITER - 1);
+			needed = contacts > room ? (contacts - room + usable - 1)/usable : 0;
+		}
+		// A callback can change collisionPersistence. Count only the
+		// buffer rotated before any Python callback can run.
+		if(advance && needed && stamp - head->next->stamp > space->collisionPersistence){
+			needed--;
+		}
+	}
+	while(space->spareContactCount < needed){
+		cpArrayReserve(space->allocatedBuffers, space->allocatedBuffers->num + 1);
+		cpContactBuffer *buffer = (cpContactBuffer *)cpcalloc(1, sizeof(cpContactBuffer));
+		cpArrayPush(space->allocatedBuffers, buffer);
+		buffer->header.next = space->spareContacts;
+		space->spareContacts = &buffer->header;
+		space->spareContactCount++;
+	}
+}
+
+// Keep the contact and callback multipliers within the allocator's limits.
+#define PYMUNK_MAX_ARBITERS (INT_MAX/16)
+
+static size_t
+ReserveArbiters(cpSpace *space, size_t newArbiters, size_t contacts, cpBool transitions, cpBool advance)
+{
+	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
+	if(existing > PYMUNK_MAX_ARBITERS || newArbiters > PYMUNK_MAX_ARBITERS - existing) pymunk_allocation_failed();
+	size_t total = existing + newArbiters;
+	if(transitions || advance){
+		while((size_t)space->arbiterCapacity < total) cpSpaceAllocArbiters(space);
+		cpArrayReserve(space->arbiters, (int)total);
+		cpHashSetReserve(space->cachedArbiters, (unsigned int)total);
+	}
+	if(transitions) contacts += 2*total*CP_MAX_CONTACTS_PER_ARBITER;
+	// The next narrow-phase check can ask for scratch contacts even when
+	// it produces no contacts of its own.
+	ReserveContacts(space, contacts ? contacts + CP_MAX_CONTACTS_PER_ARBITER - 1 : 0, advance);
+	return total;
+}
+
+static void
+ReserveTransitions(cpSpace *space, int extraShape, int extraConstraint)
+{
+	size_t shapes = (size_t)cpSpatialIndexCount(space->dynamicShapes) + cpSpatialIndexCount(space->staticShapes) + extraShape;
+	// A binary tree needs up to two nodes per shape.
+	if(shapes > INT_MAX/2) pymunk_allocation_failed();
+	size_t pairs = cpPairCount(shapes);
+	// During sleeping/waking, shapes can move into either tree, and callback
+	// setters can change awake fat bounds. Budget all possible pairs here.
+	cpBBTreeReserveLeaves(space->dynamicShapes, shapes);
+	cpBBTreeReserveLeaves(space->staticShapes, shapes);
+	cpBBTreeReservePairs(space->dynamicShapes, pairs, cpFalse);
+	cpArrayReserve(space->dynamicBodies, space->bodyCount + 1);
+	cpArrayReserve(space->staticBodies, space->bodyCount + 1);
+	cpArrayReserve(space->rousedBodies, space->bodyCount + 1);
+	cpArrayReserve(space->sleepingComponents, space->bodyCount + 1);
+	cpArrayReserve(space->constraints, space->constraintCount + extraConstraint);
+}
+
+void
+cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint)
+{
+	ReserveTransitions(space, extraShape, extraConstraint);
+	// A setter can enable sleeping during a step. Broad-phase storage for
+	// the step is already reserved, but contacts may be copied on waking.
+	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
+	size_t newArbiters = space->stepping && (size_t)space->stepArbiterLimit > existing ?
+		(size_t)space->stepArbiterLimit - existing : 0;
+	ReserveArbiters(space, newArbiters, space->stepping ? space->stepContactLimit : 0, cpTrue, cpFalse);
+}
+
+size_t
+cpSpacePrepareStep(cpSpace *space, cpFloat dt)
+{
+	if(dt == 0.0f) return 0;
+	cpSpaceForecast forecast = cpBBTreePlanStep(space, dt);
+	cpBool transitions = space->sleepTimeThreshold != INFINITY || space->sleepingComponents->num != 0;
+	if(transitions) ReserveTransitions(space, 0, 0);
+	else cpBBTreeReservePairs(space->dynamicShapes, forecast.pairs, cpFalse);
+	size_t total = ReserveArbiters(space, forecast.newArbiters, forecast.contacts, transitions, cpTrue);
+	space->stepArbiterLimit = (int)total;
+	space->stepContactLimit = forecast.contacts;
+	return total;
+}
+#endif
+
 static void *
 cpSpaceArbiterSetTrans(cpShape **shapes, cpSpace *space)
 {
 	if(space->pooledArbiters->num == 0){
-		// arbiter pool is exhausted, make more
-		int count = CP_BUFFER_BYTES/sizeof(cpArbiter);
-		cpAssertHard(count, "Internal Error: Buffer size too small.");
-		
-		cpArbiter *buffer = (cpArbiter *)cpcalloc(1, CP_BUFFER_BYTES);
-		cpArrayPush(space->allocatedBuffers, buffer);
-		
-		for(int i=0; i<count; i++) cpArrayPush(space->pooledArbiters, buffer + i);
+		cpSpaceAllocArbiters(space);
 	}
 	
 	return cpArbiterInit((cpArbiter *)cpArrayPop(space->pooledArbiters), shapes[0], shapes[1]);
@@ -338,6 +460,9 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 	// don't step if the timestep is 0!
 	if(dt == 0.0f) return;
 	
+#ifdef PYMUNK_RESERVE
+	space->stepping = cpTrue;
+#endif
 	space->stamp++;
 	
 	cpFloat prev_dt = space->curr_dt;
@@ -442,4 +567,7 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 			handler->postSolveFunc(arb, space, handler->userData);
 		}
 	} cpSpaceUnlock(space, cpTrue);
+#ifdef PYMUNK_RESERVE
+	space->stepping = cpFalse;
+#endif
 }

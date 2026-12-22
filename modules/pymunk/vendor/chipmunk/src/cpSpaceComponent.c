@@ -68,7 +68,9 @@ cpSpaceActivateBody(cpSpace *space, cpBody *body)
 				arb->stamp = space->stamp;
 				cpArrayPush(space->arbiters, arb);
 				
+#ifndef PYMUNK_RESERVE
 				cpfree(contacts);
+#endif
 			}
 		}
 		
@@ -98,7 +100,11 @@ cpSpaceDeactivateBody(cpSpace *space, cpBody *body)
 			
 			// Save contact values to a new block of memory so they won't time out
 			size_t bytes = arb->count*sizeof(struct cpContact);
+#ifdef PYMUNK_RESERVE
+			struct cpContact *contacts = arb->sleepingContacts;
+#else
 			struct cpContact *contacts = (struct cpContact *)cpcalloc(1, bytes);
+#endif
 			memcpy(contacts, arb->contacts, bytes);
 			arb->contacts = contacts;
 		}
@@ -120,9 +126,11 @@ void
 cpBodyActivate(cpBody *body)
 {
 	if(body != NULL && cpBodyGetType(body) == CP_BODY_TYPE_DYNAMIC){
-		body->sleeping.idleTime = 0.0f;
-		
 		cpBody *root = ComponentRoot(body);
+#ifdef PYMUNK_RESERVE
+		if(root && !root->space->stepping && !cpSpaceIsLocked(root->space)) cpSpacePrepareTransitions(root->space, 0, 0);
+#endif
+		body->sleeping.idleTime = 0.0f;
 		if(root && cpBodyIsSleeping(root)){
 			// TODO should cpBodyIsSleeping(root) be an assertion?
 			cpAssertSoft(cpBodyGetType(root) == CP_BODY_TYPE_DYNAMIC, "Internal Error: Non-dynamic body component root detected.");
@@ -326,6 +334,9 @@ cpBodySleepWithGroup(cpBody *body, cpBody *group){
 		return;
 	}
 	
+#ifdef PYMUNK_RESERVE
+	cpSpacePrepareTransitions(space, 0, 0);
+#endif
 	CP_BODY_FOREACH_SHAPE(body, shape) cpShapeCacheBB(shape);
 	cpSpaceDeactivateBody(space, body);
 	

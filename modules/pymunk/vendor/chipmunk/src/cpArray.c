@@ -47,13 +47,24 @@ cpArrayFree(cpArray *arr)
 	}
 }
 
+// Pymunk: reserve before changing the array, and clear unused GC pointers.
+void
+cpArrayReserve(cpArray *arr, int count)
+{
+	if(count > arr->max){
+		int max = 3*(arr->max + 1)/2;
+		if(max < count) max = count;
+		void **items = (void **)cprealloc(arr->arr, max*sizeof(void*));
+		memset(items + arr->max, 0, (max - arr->max)*sizeof(void*));
+		arr->arr = items;
+		arr->max = max;
+	}
+}
+
 void
 cpArrayPush(cpArray *arr, void *object)
 {
-	if(arr->num == arr->max){
-		arr->max = 3*(arr->max + 1)/2;
-		arr->arr = (void **)cprealloc(arr->arr, arr->max*sizeof(void*));
-	}
+	if(arr->num == arr->max) cpArrayReserve(arr, arr->num + 1);
 	
 	arr->arr[arr->num] = object;
 	arr->num++;

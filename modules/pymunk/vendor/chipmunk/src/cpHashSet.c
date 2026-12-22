@@ -28,6 +28,13 @@ typedef struct cpHashSetBin {
 	struct cpHashSetBin *next;
 } cpHashSetBin;
 
+// Pymunk: stage tables without rehashing until the original insertion point.
+typedef struct cpHashSetTable {
+	struct cpHashSetTable *next;
+	unsigned int size;
+	cpHashSetBin *buckets[];
+} cpHashSetTable;
+
 struct cpHashSet {
 	unsigned int entries, size;
 	
@@ -36,6 +43,8 @@ struct cpHashSet {
 	
 	cpHashSetBin **table;
 	cpHashSetBin *pooledBins;
+	unsigned int freeBins;
+	cpHashSetTable *tables;
 	
 	cpArray *allocatedBuffers;
 };
@@ -44,7 +53,11 @@ void
 cpHashSetFree(cpHashSet *set)
 {
 	if(set){
-		cpfree(set->table);
+		while(set->tables){
+			cpHashSetTable *table = set->tables;
+			set->tables = table->next;
+			cpfree(table);
+		}
 		
 		cpArrayFreeEach(set->allocatedBuffers, cpfree);
 		cpArrayFree(set->allocatedBuffers);
@@ -64,7 +77,9 @@ cpHashSetNew(int size, cpHashSetEqlFunc eqlFunc)
 	set->eql = eqlFunc;
 	set->default_value = NULL;
 	
-	set->table = (cpHashSetBin **)cpcalloc(set->size, sizeof(cpHashSetBin *));
+	set->tables = (cpHashSetTable *)cpcalloc(1, sizeof(cpHashSetTable) + set->size*sizeof(cpHashSetBin *));
+	set->tables->size = set->size;
+	set->table = set->tables->buckets;
 	set->pooledBins = NULL;
 	
 	set->allocatedBuffers = cpArrayNew(0);
@@ -87,10 +102,10 @@ setIsFull(cpHashSet *set)
 static void
 cpHashSetResize(cpHashSet *set)
 {
-	// Get the next approximate doubled prime.
-	unsigned int newSize = next_prime(set->size + 1);
-	// Allocate a new table.
-	cpHashSetBin **newTable = (cpHashSetBin **)cpcalloc(newSize, sizeof(cpHashSetBin *));
+	cpHashSetTable *old = set->tables;
+	cpHashSetTable *table = old->next;
+	unsigned int newSize = table->size;
+	cpHashSetBin **newTable = table->buckets;
 	
 	// Iterate over the chains.
 	for(unsigned int i=0; i<set->size; i++){
@@ -107,8 +122,8 @@ cpHashSetResize(cpHashSet *set)
 		}
 	}
 	
-	cpfree(set->table);
-	
+	set->tables = table;
+	cpfree(old);
 	set->table = newTable;
 	set->size = newSize;
 }
@@ -119,27 +134,29 @@ recycleBin(cpHashSet *set, cpHashSetBin *bin)
 	bin->next = set->pooledBins;
 	set->pooledBins = bin;
 	bin->elt = NULL;
+	set->freeBins++;
 }
 
-static cpHashSetBin *
-getUnusedBin(cpHashSet *set)
+void
+cpHashSetReserve(cpHashSet *set, unsigned int count)
 {
-	cpHashSetBin *bin = set->pooledBins;
-	
-	if(bin){
-		set->pooledBins = bin->next;
-		return bin;
-	} else {
-		// Pool is exhausted, make more
-		int count = CP_BUFFER_BYTES/sizeof(cpHashSetBin);
-		cpAssertHard(count, "Internal Error: Buffer size is too small.");
-		
+	while(count > set->entries + set->freeBins){
+		int bins = CP_BUFFER_BYTES/sizeof(cpHashSetBin);
+		cpArrayReserve(set->allocatedBuffers, set->allocatedBuffers->num + 1);
 		cpHashSetBin *buffer = (cpHashSetBin *)cpcalloc(1, CP_BUFFER_BYTES);
 		cpArrayPush(set->allocatedBuffers, buffer);
-		
-		// push all but the first one, return it instead
-		for(int i=1; i<count; i++) recycleBin(set, buffer + i);
-		return buffer;
+		for(int i=bins - 1; i>=0; i--) recycleBin(set, buffer + i);
+	}
+	if(count < set->size) return;
+	cpHashSetTable *table = set->tables;
+	while(count >= table->size){
+		if(!table->next){
+			unsigned int size = next_prime(table->size + 1);
+			cpHashSetTable *next = (cpHashSetTable *)cpcalloc(1, sizeof(cpHashSetTable) + size*sizeof(cpHashSetBin *));
+			next->size = size;
+			table->next = next;
+		}
+		table = table->next;
 	}
 }
 
@@ -161,9 +178,13 @@ cpHashSetInsert(cpHashSet *set, cpHashValue hash, const void *ptr, cpHashSetTran
 	
 	// Create it if necessary.
 	if(!bin){
-		bin = getUnusedBin(set);
+		cpHashSetReserve(set, set->entries + 1);
+		void *elt = (trans ? trans(ptr, data) : data);
+		bin = set->pooledBins;
+		set->pooledBins = bin->next;
+		set->freeBins--;
 		bin->hash = hash;
-		bin->elt = (trans ? trans(ptr, data) : data);
+		bin->elt = elt;
 		
 		bin->next = set->table[idx];
 		set->table[idx] = bin;

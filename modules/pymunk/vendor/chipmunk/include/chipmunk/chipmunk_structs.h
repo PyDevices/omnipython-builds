@@ -134,6 +134,10 @@ struct cpArbiter {
 	
 	int count;
 	struct cpContact *contacts;
+#ifdef PYMUNK_RESERVE
+	// Pymunk: keep sleeping contacts in the arbiter without allocating.
+	struct cpContact sleepingContacts[CP_MAX_CONTACTS_PER_ARBITER];
+#endif
 	cpVect n;
 	
 	// Regular, wildcard A and wildcard B collision handlers.
@@ -181,6 +185,9 @@ struct cpShape {
 	cpBody *body;
 	struct cpShapeMassInfo massInfo;
 	cpBB bb;
+#ifdef PYMUNK_RESERVE
+	cpBB plannedBB;
+#endif
 	
 	cpBool sensor;
 	
@@ -428,6 +435,12 @@ struct cpSpace {
 	cpArray *pooledArbiters;
 	
 	cpArray *allocatedBuffers;
+#ifdef PYMUNK_RESERVE
+	cpContactBufferHeader *spareContacts;
+	size_t spareContactCount, stepContactLimit;
+	int bodyCount, constraintCount, arbiterCapacity, stepArbiterLimit;
+	cpBool stepping;
+#endif
 	int locked;
 	
 	cpBool usesWildcards;

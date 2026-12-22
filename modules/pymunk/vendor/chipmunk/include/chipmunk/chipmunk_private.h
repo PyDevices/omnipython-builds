@@ -23,6 +23,9 @@
 #define CHIPMUNK_PRIVATE_H
 
 #include "chipmunk/chipmunk.h"
+#if CP_USE_DOUBLES != 0
+#error "Pymunk requires single-precision Chipmunk"
+#endif
 #include "chipmunk/chipmunk_structs.h"
 
 #define CP_HASH_COEF (3344921057ul)
@@ -38,6 +41,7 @@ cpArray *cpArrayNew(int size);
 
 void cpArrayFree(cpArray *arr);
 
+void cpArrayReserve(cpArray *arr, int count); // Pymunk
 void cpArrayPush(cpArray *arr, void *object);
 void *cpArrayPop(cpArray *arr);
 void cpArrayDeleteObj(cpArray *arr, void *obj);
@@ -56,6 +60,7 @@ void cpHashSetSetDefaultValue(cpHashSet *set, void *default_value);
 
 void cpHashSetFree(cpHashSet *set);
 
+void cpHashSetReserve(cpHashSet *set, unsigned int count); // Pymunk
 int cpHashSetCount(cpHashSet *set);
 const void *cpHashSetInsert(cpHashSet *set, cpHashValue hash, const void *ptr, cpHashSetTransFunc trans, void *data);
 const void *cpHashSetRemove(cpHashSet *set, cpHashValue hash, const void *ptr);
@@ -83,6 +88,30 @@ void cpBodyRemoveConstraint(cpBody *body, cpConstraint *constraint);
 
 cpSpatialIndex *cpSpatialIndexInit(cpSpatialIndex *index, cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex);
 
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: native heap allocations must finish before entering the solver.
+cpBB cpShapePreviewBB(cpShape *shape, cpTransform transform);
+cpBB cpPolyShapePreviewBB(cpPolyShape *poly, cpTransform transform);
+void cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves);
+void cpBBTreeReservePairs(cpSpatialIndex *index, size_t count, cpBool additional);
+typedef struct cpSpaceForecast {
+	size_t pairs, contacts, newArbiters;
+} cpSpaceForecast;
+cpSpaceForecast cpBBTreePlanStep(cpSpace *space, cpFloat dt);
+void cpBBTreePrepareInsert(cpSpatialIndex *index, cpShape *shape, cpBB bb);
+void pymunk_allocation_failed(void) __attribute__((noreturn));
+static inline size_t cpPairCount(size_t count)
+{
+	if(count < 2) return 0;
+	size_t a = (count & 1) ? count : count/2;
+	size_t b = (count & 1) ? (count - 1)/2 : count - 1;
+	if(a > SIZE_MAX/b) pymunk_allocation_failed();
+	return a*b;
+}
+size_t cpSpacePrepareStep(cpSpace *space, cpFloat dt);
+void cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint);
+#endif
 
 //MARK: Arbiters
 

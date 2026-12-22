@@ -219,6 +219,25 @@ cpShapeUpdate(cpShape *shape, cpTransform transform)
 	return (shape->bb = shape->klass->cacheData(shape, transform));
 }
 
+#ifdef PYMUNK_RESERVE
+// Pymunk: preview the bounds without changing the shape.
+cpBB
+cpShapePreviewBB(cpShape *shape, cpTransform transform)
+{
+	switch(shape->klass->type){
+		case CP_CIRCLE_SHAPE: {
+			cpCircleShape copy = *(cpCircleShape *)shape;
+			return shape->klass->cacheData((cpShape *)&copy, transform);
+		}
+		case CP_SEGMENT_SHAPE: {
+			cpSegmentShape copy = *(cpSegmentShape *)shape;
+			return shape->klass->cacheData((cpShape *)&copy, transform);
+		}
+		default: return cpPolyShapePreviewBB((cpPolyShape *)shape, transform);
+	}
+}
+#endif
+
 cpFloat
 cpShapePointQuery(const cpShape *shape, cpVect p, cpPointQueryInfo *info)
 {
@@ -552,6 +571,11 @@ cpSegmentShapeSetNeighbors(cpShape *shape, cpVect prev, cpVect next)
 void
 cpCircleShapeSetRadius(cpShape *shape, cpFloat radius)
 {
+#ifdef PYMUNK_RESERVE
+	if(shape->massInfo.m > 0.0f && shape->body && cpBodyIsSleeping(shape->body)){
+		cpBodyActivate(shape->body);
+	}
+#endif
 	cpAssertHard(shape->klass == &cpCircleShapeClass, "Shape is not a circle shape.");
 	cpCircleShape *circle = (cpCircleShape *)shape;
 	
@@ -565,6 +589,11 @@ cpCircleShapeSetRadius(cpShape *shape, cpFloat radius)
 void
 cpCircleShapeSetOffset(cpShape *shape, cpVect offset)
 {
+#ifdef PYMUNK_RESERVE
+	if(shape->massInfo.m > 0.0f && shape->body && cpBodyIsSleeping(shape->body)){
+		cpBodyActivate(shape->body);
+	}
+#endif
 	cpAssertHard(shape->klass == &cpCircleShapeClass, "Shape is not a circle shape.");
 	cpCircleShape *circle = (cpCircleShape *)shape;
 	
@@ -578,6 +607,11 @@ cpCircleShapeSetOffset(cpShape *shape, cpVect offset)
 void
 cpSegmentShapeSetEndpoints(cpShape *shape, cpVect a, cpVect b)
 {
+#ifdef PYMUNK_RESERVE
+	if(shape->massInfo.m > 0.0f && shape->body && cpBodyIsSleeping(shape->body)){
+		cpBodyActivate(shape->body);
+	}
+#endif
 	cpAssertHard(shape->klass == &cpSegmentShapeClass, "Shape is not a segment shape.");
 	cpSegmentShape *seg = (cpSegmentShape *)shape;
 	
@@ -593,6 +627,11 @@ cpSegmentShapeSetEndpoints(cpShape *shape, cpVect a, cpVect b)
 void
 cpSegmentShapeSetRadius(cpShape *shape, cpFloat radius)
 {
+#ifdef PYMUNK_RESERVE
+	if(shape->massInfo.m > 0.0f && shape->body && cpBodyIsSleeping(shape->body)){
+		cpBodyActivate(shape->body);
+	}
+#endif
 	cpAssertHard(shape->klass == &cpSegmentShapeClass, "Shape is not a segment shape.");
 	cpSegmentShape *seg = (cpSegmentShape *)shape;
 	

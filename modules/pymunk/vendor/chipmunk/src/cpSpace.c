@@ -183,12 +183,18 @@ cpSpaceNew(void)
 	return cpSpaceInit(cpSpaceAlloc());
 }
 
+#ifndef PYMUNK_RESERVE
 static void cpBodyActivateWrap(cpBody *body, void *unused){cpBodyActivate(body);}
+#endif
 
 void
 cpSpaceDestroy(cpSpace *space)
 {
+#ifndef PYMUNK_RESERVE
 	cpSpaceEachBody(space, (cpSpaceBodyIteratorFunc)cpBodyActivateWrap, NULL);
+#endif
+	// Pymunk's reserved build keeps sleeping contacts inside the arbiters,
+	// so destruction need not wake bodies or allocate.
 	
 	cpSpatialIndexFree(space->staticShapes);
 	cpSpatialIndexFree(space->dynamicShapes);
@@ -405,11 +411,12 @@ cpCollisionHandler *cpSpaceAddCollisionHandler(cpSpace *space, cpCollisionType a
 cpCollisionHandler *
 cpSpaceAddWildcardHandler(cpSpace *space, cpCollisionType type)
 {
-	cpSpaceUseWildcardDefaultHandler(space);
-	
 	cpHashValue hash = CP_HASH_PAIR(type, CP_WILDCARD_COLLISION_TYPE);
 	cpCollisionHandler handler = {type, CP_WILDCARD_COLLISION_TYPE, AlwaysCollide, AlwaysCollide, DoNothing, DoNothing, NULL};
-	return (cpCollisionHandler*)cpHashSetInsert(space->collisionHandlers, hash, &handler, (cpHashSetTransFunc)handlerSetTrans, NULL);
+	cpCollisionHandler *result = (cpCollisionHandler*)cpHashSetInsert(space->collisionHandlers, hash, &handler, (cpHashSetTransFunc)handlerSetTrans, NULL);
+	// Pymunk: set the default only after registering the wildcard succeeds.
+	cpSpaceUseWildcardDefaultHandler(space);
+	return result;
 }
 
 
@@ -426,6 +433,20 @@ cpSpaceAddShape(cpSpace *space, cpShape *shape)
 	cpBody *body = shape->body;
 	
 	cpBool isStatic = (cpBodyGetType(body) == CP_BODY_TYPE_STATIC);
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(body)){
+		cpSpacePrepareTransitions(space, 1, 0);
+	}else{
+		cpSpatialIndex *index = isStatic ? space->staticShapes : space->dynamicShapes;
+		cpBB bb = cpShapePreviewBB(shape, body->transform);
+		cpBBTreePrepareInsert(index, shape, bb);
+		if(!isStatic && shape->massInfo.m > 0.0f){
+			// Recomputing the center of gravity can round the final bounds.
+			size_t shapes = (size_t)cpSpatialIndexCount(space->dynamicShapes) + cpSpatialIndexCount(space->staticShapes);
+			cpBBTreeReservePairs(index, shapes, cpTrue);
+		}
+	}
+#endif
 	if(!isStatic) cpBodyActivate(body);
 	cpBodyAddShape(body, shape);
 	
@@ -446,7 +467,9 @@ cpSpaceAddBody(cpSpace *space, cpBody *body)
 	
 	cpArrayPush(cpSpaceArrayForBodyType(space, cpBodyGetType(body)), body);
 	body->space = space;
-	
+#ifdef PYMUNK_RESERVE
+	space->bodyCount++;
+#endif
 	return body;
 }
 
@@ -461,9 +484,16 @@ cpSpaceAddConstraint(cpSpace *space, cpConstraint *constraint)
 	cpAssertHard(a != NULL && b != NULL, "Constraint is attached to a NULL body.");
 //	cpAssertHard(a->space == space && b->space == space, "The constraint's bodies must be added to the space before the constraint.");
 	
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(a) || cpBodyIsSleeping(b)) cpSpacePrepareTransitions(space, 0, 1);
+	cpArrayReserve(space->constraints, space->constraints->num + 1);
+#endif
 	cpBodyActivate(a);
 	cpBodyActivate(b);
 	cpArrayPush(space->constraints, constraint);
+#ifdef PYMUNK_RESERVE
+	space->constraintCount++;
+#endif
 	
 	// Push onto the heads of the bodies' constraint lists
 	constraint->next_a = a->constraintList; a->constraintList = constraint;
@@ -527,6 +557,9 @@ cpSpaceRemoveShape(cpSpace *space, cpShape *shape)
 	cpAssertSpaceUnlocked(space);
 	
 	cpBool isStatic = (cpBodyGetType(body) == CP_BODY_TYPE_STATIC);
+#ifdef PYMUNK_RESERVE
+	if(space->sleepingComponents->num) cpSpacePrepareTransitions(space, 0, 0);
+#endif
 	if(isStatic){
 		cpBodyActivateStatic(body, shape);
 	} else {
@@ -553,6 +586,9 @@ cpSpaceRemoveBody(cpSpace *space, cpBody *body)
 //	cpSpaceFilterArbiters(space, body, NULL);
 	cpArrayDeleteObj(cpSpaceArrayForBodyType(space, cpBodyGetType(body)), body);
 	body->space = NULL;
+#ifdef PYMUNK_RESERVE
+	space->bodyCount--;
+#endif
 }
 
 void
@@ -561,6 +597,10 @@ cpSpaceRemoveConstraint(cpSpace *space, cpConstraint *constraint)
 	cpAssertHard(cpSpaceContainsConstraint(space, constraint), "Cannot remove a constraint that was not added to the space. (Removed twice maybe?)");
 	cpAssertSpaceUnlocked(space);
 	
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(constraint->a) || cpBodyIsSleeping(constraint->b)) cpSpacePrepareTransitions(space, 0, 0);
+	space->constraintCount--;
+#endif
 	cpBodyActivate(constraint->a);
 	cpBodyActivate(constraint->b);
 	cpArrayDeleteObj(space->constraints, constraint);
@@ -655,6 +695,10 @@ cpSpaceReindexStatic(cpSpace *space)
 {
 	cpAssertHard(!space->locked, "You cannot manually reindex objects while the space is locked. Wait until the current query or step is complete.");
 	
+#ifdef PYMUNK_RESERVE
+	size_t shapes = cpSpatialIndexCount(space->staticShapes);
+	cpBBTreeReservePairs(space->staticShapes, cpPairCount(shapes), cpTrue);
+#endif
 	cpSpatialIndexEach(space->staticShapes, (cpSpatialIndexIteratorFunc)&cpShapeUpdateFunc, NULL);
 	cpSpatialIndexReindex(space->staticShapes);
 }

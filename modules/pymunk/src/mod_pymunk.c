@@ -56,8 +56,10 @@
 #pragma GCC diagnostic ignored "-Wfloat-conversion"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wsign-compare"
+#include "pymunk_alloc.h"
 #include "chipmunk/chipmunk.h"
 #include "chipmunk/chipmunk_unsafe.h"
+#include "chipmunk/chipmunk_private.h"
 #pragma GCC diagnostic pop
 
 #ifndef PYMUNK_REVISION
@@ -75,6 +77,49 @@ void pymunk_chipmunk_error(const char *text, int is_error) {
     if (is_error) {
         mp_raise_msg_varg(&mp_type_RuntimeError, MP_ERROR_TEXT("Chipmunk: %s"), text);
     }
+}
+
+void pymunk_allocation_failed(void) {
+    m_malloc_fail(0);
+}
+
+#ifdef PYMUNK_FAULT_INJECT
+// Fails the Nth allocation from now; zero disables.
+static mp_uint_t pm_allocations_left;
+
+static void allocation_checkpoint(void) {
+    if (pm_allocations_left != 0 && --pm_allocations_left == 0) {
+        pymunk_allocation_failed();
+    }
+}
+
+static mp_obj_t fault_after(mp_obj_t count) {
+    mp_int_t remaining = (mp_int_t)pm_allocations_left - 1;
+    pm_allocations_left = (mp_uint_t)mp_obj_get_int(count) + 1;
+    return MP_OBJ_NEW_SMALL_INT(remaining);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(fault_after_obj, fault_after);
+#define PM_ALLOC_CHECK() allocation_checkpoint()
+#else
+#define PM_ALLOC_CHECK() ((void)0)
+#endif
+
+void *pymunk_calloc(size_t count, size_t size) {
+    PM_ALLOC_CHECK();
+    void *ptr = calloc(count, size);
+    if (ptr == NULL && count != 0 && size != 0) {
+        pymunk_allocation_failed();
+    }
+    return ptr;
+}
+
+void *pymunk_realloc(void *ptr, size_t size) {
+    PM_ALLOC_CHECK();
+    void *result = realloc(ptr, size);
+    if (result == NULL && size != 0) {
+        pymunk_allocation_failed();
+    }
+    return result;
 }
 
 // --- Object layouts -----------------------------------------------------------
@@ -131,6 +176,8 @@ typedef struct {
     mp_obj_t a, b;
 } pm_cons_t;
 
+typedef struct pm_arb pm_arb_t;
+
 typedef struct {
     mp_obj_base_t base;
     cpSpace *sp;
@@ -139,13 +186,16 @@ typedef struct {
     mp_obj_t handlers;                      // lists the collision callbacks read
     mp_obj_t static_body;
     mp_obj_t exc;                           // raised by a callback, rethrown after step()
+    pm_arb_t *spare_arbiters;
+    size_t spare_arbiter_count;
 } pm_space_t;
 
-typedef struct {
+struct pm_arb {
     mp_obj_base_t base;
     cpArbiter *arb;
     bool process;
-} pm_arb_t;
+    pm_arb_t *next;
+};
 
 typedef struct {
     mp_obj_base_t base;
@@ -540,16 +590,20 @@ MP_DEFINE_CONST_OBJ_TYPE(
 
 // --- Teardown -----------------------------------------------------------------
 
-static void tok_add(pm_token_t *t, void *p, uint8_t kind) {
+static void tok_reserve(pm_token_t *t) {
     if (t->n == t->cap) {
         size_t cap = t->cap ? t->cap * 2 : 16;
-        pm_ent_t *e = realloc(t->ents, cap * sizeof(pm_ent_t));
+        pm_ent_t *e = cprealloc(t->ents, cap * sizeof(pm_ent_t));
         if (e == NULL) {
             mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
         }
+        memset(e + t->cap, 0, (cap - t->cap) * sizeof(*e));
         t->ents = e;
         t->cap = cap;
     }
+}
+
+static void tok_add(pm_token_t *t, void *p, uint8_t kind) {
     t->ents[t->n].p = p;
     t->ents[t->n].kind = kind;
     t->n++;
@@ -559,6 +613,7 @@ static void tok_del(pm_token_t *t, void *p) {
     for (size_t i = 0; i < t->n; i++) {
         if (t->ents[i].p == p) {
             t->ents[i] = t->ents[--t->n];
+            t->ents[t->n].p = NULL;
             return;
         }
     }
@@ -584,8 +639,8 @@ static void tok_release(pm_token_t *t) {
                 break;
         }
     }
-    free(t->ents);
-    free(t);
+    cpfree(t->ents);
+    cpfree(t);
 }
 
 // --- Body ---------------------------------------------------------------------
@@ -1457,25 +1512,34 @@ enum { H_BEGIN, H_PRE, H_POST, H_SEP, H_DATA, H_N };
 // so it waits in the Space and step() raises it once Chipmunk is done.
 static bool call_handler(cpArbiter *arb, cpSpace *sp, cpDataPointer ud, int which) {
     pm_space_t *space = cpSpaceGetUserData(sp);
-    mp_obj_list_t *slots = MP_OBJ_TO_PTR(ud);
+    mp_obj_tuple_t *slots = MP_OBJ_TO_PTR(ud);
     mp_obj_t fn = slots->items[which];
     if (fn == mp_const_none || space->exc != MP_OBJ_NULL) {
         return true;
     }
-    pm_arb_t *a = mp_obj_malloc(pm_arb_t, &pm_arb_type);
-    a->arb = arb;
-    a->process = true;
-    mp_obj_t args[3] = {MP_OBJ_FROM_PTR(a), MP_OBJ_FROM_PTR(space), slots->items[H_DATA]};
+    pm_arb_t *volatile a = NULL;
     bool ok = true;
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
+        a = space->spare_arbiters;
+        if (a == NULL) {
+            pymunk_allocation_failed();
+        }
+        space->spare_arbiters = a->next;
+        space->spare_arbiter_count--;
+        a->next = NULL;
+        a->arb = arb;
+        a->process = true;
+        mp_obj_t args[3] = {MP_OBJ_FROM_PTR(a), MP_OBJ_FROM_PTR(space), slots->items[H_DATA]};
         mp_obj_t r = mp_call_function_n_kw(fn, 3, 0, args);
         nlr_pop();
         ok = a->process && r != mp_const_false;
     } else {
         space->exc = MP_OBJ_FROM_PTR(nlr.ret_val);
     }
-    a->arb = NULL;
+    if (a != NULL) {
+        a->arb = NULL;
+    }
     return ok;
 }
 
@@ -1494,7 +1558,7 @@ static void cb_sep(cpArbiter *arb, cpSpace *sp, cpDataPointer ud) {
 
 static void handler_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     pm_handler_t *h = MP_OBJ_TO_PTR(self_in);
-    mp_obj_list_t *slots = MP_OBJ_TO_PTR(h->slots);
+    mp_obj_tuple_t *slots = MP_OBJ_TO_PTR(h->slots);
     int i = attr == MP_QSTR_begin ? H_BEGIN : attr == MP_QSTR_pre_solve ? H_PRE : attr == MP_QSTR_post_solve ? H_POST :
         attr == MP_QSTR_separate ? H_SEP : attr == MP_QSTR_data ? H_DATA : -1;
     if (i < 0) {
@@ -1573,13 +1637,15 @@ static mp_obj_t space_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
     o->handlers = mp_const_none;
     o->static_body = mp_const_none;
     o->exc = MP_OBJ_NULL;
+    o->spare_arbiters = NULL;
+    o->spare_arbiter_count = 0;
     cpSpace *sp = cpSpaceNew();
-    pm_token_t *t = calloc(1, sizeof(pm_token_t));
+    pm_token_t *t = cpcalloc(1, sizeof(pm_token_t));
     if (sp == NULL || t == NULL) {
         if (sp != NULL) {
             cpSpaceFree(sp);
         }
-        free(t);
+        cpfree(t);
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
     }
     t->sp = sp;
@@ -1606,6 +1672,19 @@ static mp_obj_t space_del(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(space_del_obj, space_del);
 
+static mp_obj_list_t *list_reserve_one(mp_obj_t list) {
+    mp_obj_list_t *l = MP_OBJ_TO_PTR(list);
+    if (l->len == l->alloc) {
+        size_t capacity = l->alloc ? l->alloc * 2 : 4;
+        PM_ALLOC_CHECK();
+        mp_obj_t *items = m_renew(mp_obj_t, l->items, l->alloc, capacity);
+        memset(items + l->len, 0, (capacity - l->len) * sizeof(*items));
+        l->items = items;
+        l->alloc = capacity;
+    }
+    return l;
+}
+
 static void list_remove(mp_obj_t list, mp_obj_t item) {
     mp_obj_list_t *l = MP_OBJ_TO_PTR(list);
     for (size_t i = 0; i < l->len; i++) {
@@ -1622,6 +1701,20 @@ static void check_unlocked(cpSpace *sp) {
     }
 }
 
+static void reserve_callback_arbiters(pm_space_t *space, size_t count) {
+    if (((mp_obj_list_t *)MP_OBJ_TO_PTR(space->handlers))->len == 0) {
+        return;
+    }
+    while (space->spare_arbiter_count < count) {
+        PM_ALLOC_CHECK();
+        pm_arb_t *arb = mp_obj_malloc(pm_arb_t, &pm_arb_type);
+        arb->arb = NULL;
+        arb->next = space->spare_arbiters;
+        space->spare_arbiters = arb;
+        space->spare_arbiter_count++;
+    }
+}
+
 static mp_obj_t space_add_one(pm_space_t *s, mp_obj_t obj) {
     cpSpace *sp = s->sp;
     check_unlocked(sp);
@@ -1631,12 +1724,14 @@ static mp_obj_t space_add_one(pm_space_t *s, mp_obj_t obj) {
         if (b->tok != NULL || b->space != mp_const_none || !b->owned) {
             mp_raise_ValueError(MP_ERROR_TEXT("the Body is already in a Space"));
         }
-        tok_add(s->tok, b->b, K_BODY);
+        mp_obj_list_t *items = list_reserve_one(s->bodies);
+        tok_reserve(s->tok);
         cpSpaceAddBody(sp, b->b);
+        tok_add(s->tok, b->b, K_BODY);
         b->tok = s->tok;
         s->tok->live++;
         b->space = self;
-        mp_obj_list_append(s->bodies, obj);
+        items->items[items->len++] = obj;
         return mp_const_none;
     }
     pm_shape_t *sh = as_shape(obj);
@@ -1651,12 +1746,14 @@ static mp_obj_t space_add_one(pm_space_t *s, mp_obj_t obj) {
         if (cpBodyGetSpace(sb->b) != sp) {
             mp_raise_ValueError(MP_ERROR_TEXT("add the Shape's Body to the Space first"));
         }
-        tok_add(s->tok, sh->s, K_SHAPE);
+        mp_obj_list_t *items = list_reserve_one(s->shapes);
+        tok_reserve(s->tok);
         cpSpaceAddShape(sp, sh->s);
+        tok_add(s->tok, sh->s, K_SHAPE);
         sh->tok = s->tok;
         s->tok->live++;
         sh->space = self;
-        mp_obj_list_append(s->shapes, obj);
+        items->items[items->len++] = obj;
         return mp_const_none;
     }
     pm_cons_t *c = as_cons(obj);
@@ -1668,12 +1765,14 @@ static mp_obj_t space_add_one(pm_space_t *s, mp_obj_t obj) {
         if (cpBodyGetSpace(ca->b) != sp || cpBodyGetSpace(cb->b) != sp) {
             mp_raise_ValueError(MP_ERROR_TEXT("add the Constraint's Bodies to the Space first"));
         }
-        tok_add(s->tok, c->c, K_CONSTRAINT);
+        mp_obj_list_t *items = list_reserve_one(s->constraints);
+        tok_reserve(s->tok);
         cpSpaceAddConstraint(sp, c->c);
+        tok_add(s->tok, c->c, K_CONSTRAINT);
         c->tok = s->tok;
         s->tok->live++;
         c->space = self;
-        mp_obj_list_append(s->constraints, obj);
+        items->items[items->len++] = obj;
         return mp_const_none;
     }
     mp_raise_TypeError(MP_ERROR_TEXT("add a Body, Shape or Constraint"));
@@ -1721,6 +1820,9 @@ static void space_remove_one(pm_space_t *s, mp_obj_t obj) {
         if (sh->space != self || sh->tok == NULL) {
             mp_raise_ValueError(MP_ERROR_TEXT("the Shape is not in this Space"));
         }
+        // A removal can call both wildcard separate handlers for each arbiter,
+        // including contacts restored when it wakes a sleeping body.
+        reserve_callback_arbiters(s, 2 * (size_t)(sp->arbiterCapacity - sp->pooledArbiters->num));
         cpSpaceRemoveShape(sp, sh->s);
         tok_del(s->tok, sh->s);
         sh->tok = NULL;
@@ -1760,12 +1862,11 @@ static mp_obj_t space_step(mp_obj_t self_in, mp_obj_t dt) {
     pm_space_t *s = MP_OBJ_TO_PTR(self_in);
     cpSpace *sp = space_of(self_in);
     check_unlocked(sp);
-    cpSpaceStep(sp, get_f(dt));
-    if (s->exc != MP_OBJ_NULL) {
-        mp_obj_t e = s->exc;
-        s->exc = MP_OBJ_NULL;
-        nlr_raise(e);
-    }
+    cpFloat seconds = get_f(dt);
+    // Begin, pre-solve, post-solve and separate can each call two wildcards.
+    reserve_callback_arbiters(s, 8 * cpSpacePrepareStep(sp, seconds));
+    cpSpaceStep(sp, seconds);
+    raise_pending(s);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(space_step_obj, space_step);
@@ -1817,6 +1918,10 @@ static mp_obj_t space_handler(mp_obj_t self_in, mp_obj_t ta, mp_obj_t tb, const 
     pm_space_t *s = MP_OBJ_TO_PTR(self_in);
     cpSpace *sp = space_of(self_in);
     check_unlocked(sp);
+    mp_obj_t items[H_N] = {fns[0], fns[1], fns[2], fns[3], data};
+    PM_ALLOC_CHECK();
+    mp_obj_t slots = mp_obj_new_tuple(H_N, items);
+    mp_obj_list_t *handlers = list_reserve_one(s->handlers);
     cpCollisionHandler *h;
     if (ta == mp_const_none && tb == mp_const_none) {
         h = cpSpaceAddDefaultCollisionHandler(sp);
@@ -1826,9 +1931,7 @@ static mp_obj_t space_handler(mp_obj_t self_in, mp_obj_t ta, mp_obj_t tb, const 
         h = cpSpaceAddCollisionHandler(sp, (cpCollisionType)mp_obj_get_int_truncated(ta),
             (cpCollisionType)mp_obj_get_int_truncated(tb));
     }
-    mp_obj_t items[H_N] = {fns[0], fns[1], fns[2], fns[3], data};
-    mp_obj_t slots = mp_obj_new_list(H_N, items);
-    mp_obj_list_append(s->handlers, slots);     // the callbacks stay alive with the Space
+    handlers->items[handlers->len++] = slots;  // The callbacks stay alive with the Space.
     h->userData = MP_OBJ_TO_PTR(slots);
     h->beginFunc = cb_begin;
     h->preSolveFunc = cb_pre;
@@ -1862,16 +1965,18 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(space_on_collision_obj, 1, space_on_collision)
 
 static mp_obj_t space_add_collision_handler(size_t n_args, const mp_obj_t *args) {
     mp_obj_t fns[4] = {mp_const_none, mp_const_none, mp_const_none, mp_const_none};
-    mp_obj_t slots = space_handler(args[0], n_args > 1 ? args[1] : mp_const_none, n_args > 2 ? args[2] : mp_const_none,
-        fns, mp_const_none);
+    PM_ALLOC_CHECK();
     pm_handler_t *h = mp_obj_malloc(pm_handler_t, &pm_handler_type);
-    h->slots = slots;
+    h->slots = space_handler(args[0], n_args > 1 ? args[1] : mp_const_none, n_args > 2 ? args[2] : mp_const_none,
+        fns, mp_const_none);
     return MP_OBJ_FROM_PTR(h);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(space_add_collision_handler_obj, 1, 3, space_add_collision_handler);
 
 static mp_obj_t space_reindex_static(mp_obj_t self_in) {
-    cpSpaceReindexStatic(space_of(self_in));
+    cpSpace *sp = space_of(self_in);
+    check_unlocked(sp);
+    cpSpaceReindexStatic(sp);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(space_reindex_static_obj, space_reindex_static);
@@ -1887,7 +1992,19 @@ static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         return; }
     SS_F(damping, cpSpaceGetDamping, cpSpaceSetDamping)
     SS_F(idle_speed_threshold, cpSpaceGetIdleSpeedThreshold, cpSpaceSetIdleSpeedThreshold)
-    SS_F(sleep_time_threshold, cpSpaceGetSleepTimeThreshold, cpSpaceSetSleepTimeThreshold)
+    if (attr == MP_QSTR_sleep_time_threshold) {
+        if (load) {
+            dest[0] = PF(cpSpaceGetSleepTimeThreshold(sp));
+        } else {
+            cpFloat threshold = get_f(v);
+            if (sp->stepping && sp->sleepTimeThreshold >= INFINITY && !(threshold >= INFINITY)) {
+                cpSpacePrepareTransitions(sp, 0, 0);
+            }
+            cpSpaceSetSleepTimeThreshold(sp, threshold);
+            dest[0] = MP_OBJ_NULL;
+        }
+        return;
+    }
     SS_F(collision_slop, cpSpaceGetCollisionSlop, cpSpaceSetCollisionSlop)
     SS_F(collision_bias, cpSpaceGetCollisionBias, cpSpaceSetCollisionBias)
     if (attr == MP_QSTR_gravity) {
@@ -2024,6 +2141,9 @@ static const MP_DEFINE_STR_OBJ(pm_revision_obj, PYMUNK_REVISION);
 static const MP_DEFINE_STR_OBJ(pm_chipmunk_version_obj, "7.0.3");
 
 static const mp_rom_map_elem_t pm_module_globals_table[] = {
+    #ifdef PYMUNK_FAULT_INJECT
+    {MP_ROM_QSTR(MP_QSTR__fail_after), MP_ROM_PTR(&fault_after_obj)},
+    #endif
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pymunk)},
     {MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&pm_revision_obj)},
     {MP_ROM_QSTR(MP_QSTR_chipmunk_version), MP_ROM_PTR(&pm_chipmunk_version_obj)},

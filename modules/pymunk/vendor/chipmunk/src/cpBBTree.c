@@ -39,6 +39,9 @@ struct cpBBTree {
 	Node *pooledNodes;
 	Pair *pooledPairs;
 	cpArray *allocatedBuffers;
+#ifdef PYMUNK_RESERVE
+	size_t nodeCapacity, pairCapacity, freePairs;
+#endif
 	
 	cpTimestamp stamp;
 };
@@ -46,6 +49,10 @@ struct cpBBTree {
 struct Node {
 	void *obj;
 	cpBB bb;
+#ifdef PYMUNK_RESERVE
+	cpBB planned;
+	cpBool dynamic;
+#endif
 	Node *parent;
 	
 	union {
@@ -80,9 +87,8 @@ struct Pair {
 //MARK: Misc Functions
 
 static inline cpBB
-GetBB(cpBBTree *tree, void *obj)
+FattenBB(cpBBTree *tree, void *obj, cpBB bb)
 {
-	cpBB bb = tree->spatialIndex.bbfunc(obj);
 	
 	cpBBTreeVelocityFunc velocityFunc = tree->velocityFunc;
 	if(velocityFunc){
@@ -95,6 +101,12 @@ GetBB(cpBBTree *tree, void *obj)
 	} else {
 		return bb;
 	}
+}
+
+static inline cpBB
+GetBB(cpBBTree *tree, void *obj)
+{
+	return FattenBB(tree, obj, tree->spatialIndex.bbfunc(obj));
 }
 
 static inline cpBBTree *
@@ -135,8 +147,26 @@ PairRecycle(cpBBTree *tree, Pair *pair)
 	// TODO: would be lovely to move the pairs stuff into an external data structure.
 	tree = GetMasterTree(tree);
 	
+#ifdef PYMUNK_RESERVE
+	tree->freePairs++;
+#endif
 	pair->a.next = tree->pooledPairs;
 	tree->pooledPairs = pair;
+}
+
+static Pair *
+AllocatePairs(cpBBTree *tree)
+{
+	int count = CP_BUFFER_BYTES/sizeof(Pair);
+	// Pymunk: reserve the owning array before allocating the pool.
+	cpArrayReserve(tree->allocatedBuffers, tree->allocatedBuffers->num + 1);
+	Pair *buffer = (Pair *)cpcalloc(1, CP_BUFFER_BYTES);
+	cpArrayPush(tree->allocatedBuffers, buffer);
+#ifdef PYMUNK_RESERVE
+	tree->pairCapacity += count;
+#endif
+	for(int i=1; i<count; i++) PairRecycle(tree, buffer + i);
+	return buffer;
 }
 
 static Pair *
@@ -150,18 +180,12 @@ PairFromPool(cpBBTree *tree)
 	
 	if(pair){
 		tree->pooledPairs = pair->a.next;
+#ifdef PYMUNK_RESERVE
+		tree->freePairs--;
+#endif
 		return pair;
 	} else {
-		// Pool is exhausted, make more
-		int count = CP_BUFFER_BYTES/sizeof(Pair);
-		cpAssertHard(count, "Internal Error: Buffer size is too small.");
-		
-		Pair *buffer = (Pair *)cpcalloc(1, CP_BUFFER_BYTES);
-		cpArrayPush(tree->allocatedBuffers, buffer);
-		
-		// push all but the first one, return the first instead
-		for(int i=1; i<count; i++) PairRecycle(tree, buffer + i);
-		return buffer;
+		return AllocatePairs(tree);
 	}
 }
 
@@ -233,6 +257,20 @@ NodeRecycle(cpBBTree *tree, Node *node)
 }
 
 static Node *
+AllocateNodes(cpBBTree *tree)
+{
+	int count = CP_BUFFER_BYTES/sizeof(Node);
+	cpArrayReserve(tree->allocatedBuffers, tree->allocatedBuffers->num + 1);
+	Node *buffer = (Node *)cpcalloc(1, CP_BUFFER_BYTES);
+	cpArrayPush(tree->allocatedBuffers, buffer);
+#ifdef PYMUNK_RESERVE
+	tree->nodeCapacity += count;
+#endif
+	for(int i=1; i<count; i++) NodeRecycle(tree, buffer + i);
+	return buffer;
+}
+
+static Node *
 NodeFromPool(cpBBTree *tree)
 {
 	Node *node = tree->pooledNodes;
@@ -241,16 +279,7 @@ NodeFromPool(cpBBTree *tree)
 		tree->pooledNodes = node->parent;
 		return node;
 	} else {
-		// Pool is exhausted, make more
-		int count = CP_BUFFER_BYTES/sizeof(Node);
-		cpAssertHard(count, "Internal Error: Buffer size is too small.");
-		
-		Node *buffer = (Node *)cpcalloc(1, CP_BUFFER_BYTES);
-		cpArrayPush(tree->allocatedBuffers, buffer);
-		
-		// push all but the first one, return the first instead
-		for(int i=1; i<count; i++) NodeRecycle(tree, buffer + i);
-		return buffer;
+		return AllocateNodes(tree);
 	}
 }
 
@@ -535,6 +564,138 @@ LeafAddPairs(Node *leaf, cpBBTree *tree)
 		MarkLeaf(leaf, &context);
 	}
 }
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: reserve pools separately from changes to tree topology and pair order.
+void
+cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves)
+{
+	cpBBTree *tree = (cpBBTree *)index;
+	size_t nodes = leaves ? 2*(size_t)leaves - 1 : 0;
+	while(tree->nodeCapacity < nodes) NodeRecycle(tree, AllocateNodes(tree));
+	cpHashSetReserve(tree->leaves, leaves);
+}
+
+void
+cpBBTreeReservePairs(cpSpatialIndex *index, size_t count, cpBool additional)
+{
+	cpBBTree *tree = GetMasterTree((cpBBTree *)index);
+	while((additional ? tree->freePairs : tree->pairCapacity) < count){
+		PairRecycle(tree, AllocatePairs(tree));
+	}
+}
+
+static size_t
+CountOverlaps(Node *node, cpBB bounds)
+{
+	if(!node || !cpBBIntersects(node->bb, bounds)) return 0;
+	if(NodeIsLeaf(node)) return 1;
+	return CountOverlaps(node->A, bounds) + CountOverlaps(node->B, bounds);
+}
+
+void
+cpBBTreePrepareInsert(cpSpatialIndex *index, cpShape *shape, cpBB bb)
+{
+	cpBBTree *tree = (cpBBTree *)index;
+	cpBBTreeReserveLeaves(index, cpHashSetCount(tree->leaves) + 1);
+	cpBB bounds = FattenBB(tree, shape, bb);
+	cpBBTree *other = GetTree(index->dynamicIndex ? index->dynamicIndex : index->staticIndex);
+	size_t pairs = other ? CountOverlaps(other->root, bounds) : 0;
+	if(!index->dynamicIndex) pairs += CountOverlaps(tree->root, bounds);
+	cpBBTreeReservePairs(index, pairs, cpTrue);
+}
+
+// Pymunk: the body and shape copies stay out of the recursive frame, which has
+// to fit a deep tree on a small task stack.
+static __attribute__((noinline)) void
+PlanLeaf(cpSpace *space, cpBBTree *tree, Node *node, cpFloat dt, cpBool dynamic)
+{
+	cpShape *shape = (cpShape *)node->obj;
+	node->dynamic = dynamic;
+	shape->plannedBB = shape->bb;
+	if(dynamic){
+		cpBody body = *shape->body;
+		if(body.space == space) cpBodyUpdatePosition(&body, dt);
+		shape->plannedBB = cpShapePreviewBB(shape, body.transform);
+	}
+	node->planned = !dynamic || cpBBContainsBB(node->bb, shape->plannedBB) ?
+		node->bb : FattenBB(tree, shape, shape->plannedBB);
+}
+
+static void
+PlanBounds(cpSpace *space, cpBBTree *tree, Node *node, cpFloat dt, cpBool dynamic)
+{
+	if(!node) return;
+	if(NodeIsLeaf(node)){
+		PlanLeaf(space, tree, node, dt, dynamic);
+	}else{
+		PlanBounds(space, tree, node->A, dt, dynamic);
+		PlanBounds(space, tree, node->B, dt, dynamic);
+		node->planned = cpBBMerge(node->A->planned, node->B->planned);
+	}
+}
+
+static void
+CountPlannedPairs(Node *a, Node *b, cpHashSet *cached, cpSpaceForecast *forecast)
+{
+	if(!a || !b || !cpBBIntersects(a->planned, b->planned)) return;
+	if(!NodeIsLeaf(a)){
+		CountPlannedPairs(a->A, b, cached, forecast);
+		CountPlannedPairs(a->B, b, cached, forecast);
+	}else if(!NodeIsLeaf(b)){
+		CountPlannedPairs(a, b->A, cached, forecast);
+		CountPlannedPairs(a, b->B, cached, forecast);
+	}else{
+		forecast->pairs++;
+		cpShape *sa = a->obj, *sb = b->obj;
+		if(sa->body == sb->body || !cpBBIntersects(sa->plannedBB, sb->plannedBB)) return;
+		forecast->contacts += sa->klass->type == CP_CIRCLE_SHAPE || sb->klass->type == CP_CIRCLE_SHAPE ? 1 : CP_MAX_CONTACTS_PER_ARBITER;
+		const cpShape *pair[] = {sa, sb};
+		cpHashValue hash = CP_HASH_PAIR((cpHashValue)sa, (cpHashValue)sb);
+		if(!cpHashSetFind(cached, hash, pair)) forecast->newArbiters++;
+	}
+}
+
+static void
+CountTreePairs(Node *node, cpHashSet *cached, cpSpaceForecast *forecast)
+{
+	if(node && !NodeIsLeaf(node)){
+		CountPlannedPairs(node->A, node->B, cached, forecast);
+		CountTreePairs(node->A, cached, forecast);
+		CountTreePairs(node->B, cached, forecast);
+	}
+}
+
+static size_t
+CountStaticPairs(Node *node)
+{
+	if(!node) return 0;
+	if(!NodeIsLeaf(node)) return CountStaticPairs(node->A) + CountStaticPairs(node->B);
+	size_t count = 0;
+	for(Pair *pair = node->PAIRS; pair; ){
+		if(pair->b.leaf == node){
+			count += !pair->a.leaf->dynamic;
+			pair = pair->b.next;
+		}else{
+			pair = pair->a.next;
+		}
+	}
+	return count;
+}
+
+cpSpaceForecast
+cpBBTreePlanStep(cpSpace *space, cpFloat dt)
+{
+	cpBBTree *dynamic = (cpBBTree *)space->dynamicShapes;
+	cpBBTree *staticTree = (cpBBTree *)space->staticShapes;
+	PlanBounds(space, staticTree, staticTree->root, dt, cpFalse);
+	PlanBounds(space, dynamic, dynamic->root, dt, cpTrue);
+	cpSpaceForecast forecast = {CountStaticPairs(staticTree->root), 0, 0};
+	CountTreePairs(dynamic->root, space->cachedArbiters, &forecast);
+	CountPlannedPairs(dynamic->root, staticTree->root, space->cachedArbiters, &forecast);
+	return forecast;
+}
+#endif
 
 //MARK: Memory Management Functions
 
