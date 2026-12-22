@@ -246,14 +246,14 @@ video.
 
 | Topic | Behavior |
 |-------|----------|
-| Buffers | `double_buffer=True` (default): the panel owns two scanout buffers and Python paints the other one, with no staging copy. `display.buffer_count` reads 2. If they do not fit, or `double_buffer=False`, there is one panel buffer fed from a staging buffer (`buffer_count` 1) |
-| `present()` / `wait()` | With two buffers, `present()` promotes the painted buffer without a copy and returns at once; `wait()` returns once a whole frame has gone out since (the new buffer is scanning), then painting moves to the other buffer. `blit`, `fill_rect`, `framebuffers` and `refresh` finish a pending flip themselves. `wait()` gives up after 100 ms. With one buffer, `present()` is `refresh()` and `wait()` returns at once |
+| Buffers | `double_buffer=None` (default): the panel owns two scanout buffers and Python paints the other one, with no staging copy. `display.buffer_count` reads 2. If they do not fit, there is one panel buffer fed from a staging buffer (`buffer_count` 1). `double_buffer=True` raises `MemoryError` instead of falling back; `double_buffer=False` asks for one buffer |
+| `present()` / `wait()` | With two buffers, `present()` promotes the painted buffer without a copy and returns at once; `wait()` returns once a whole frame has gone out since (the new buffer is scanning), then painting moves to the other buffer. `blit`, `fill_rect`, `framebuffers` and `refresh` finish a pending flip themselves. `wait()` raises `OSError(ETIMEDOUT)` if no frame completes in 100 ms: the flip is dropped, painting stays on the same buffer, and the next `present()` retries it. With one buffer, `present()` is `refresh()` and `wait()` returns at once |
 | `framebuffers()` | The panel's buffers in paint order, `(back, front)`: a GUI that paints them directly (LVGL DIRECT) paints the first, then presents. It is the same tuple until the next flip |
+| Buffer protocol | Typecode `'B'`. With two buffers it hands out the back buffer as it is when you take it. A cached `memoryview(display)` or `framebuf.FrameBuffer(display, ...)` points at the front buffer after every other flip: a program that paints directly takes `framebuffers()[0]` after each flip |
 | `refresh()` | One buffer: full-FB `esp_cache_msync` + `esp_lcd_panel_draw_bitmap` (a copy into the panel buffer). Two buffers: flip, wait, then copy the shown frame into the new back buffer, so `fill_rect` and `blit` drawing persists. Use `present()` and `wait()` to skip that copy |
 | `refresh_rect(x, y, w, h)` | One buffer only: dirty-row msync **+ banded `draw_bitmap` of those rows**. Widened to full rows: `row_stride == width * 2`, so a band is contiguous and needs no staging copy. With two buffers there is no such method; present the frame |
-| Scanout | **On-demand, not continuous.** Every frame needs a `draw_bitmap`; the DPI engine does not keep re-reading the buffer. Contrast `DotClockFramebuffer`, which *is* continuous DMA — see below |
+| Scanout | The DPI engine restarts its DMA at the start of every frame (`on_frame_buf_complete`), on the buffer last given to `draw_bitmap`. A cache sync alone does not change what it reads: a new frame needs `present()`/`refresh()` (a `draw_bitmap`). See the note below |
 | Fast path | Native `Display.blit` + dirty-row msync (Python row slices WDT) |
-| Buffer protocol | typecode `'B'` |
 | Lifecycle | `esp_lcd_del_*`, LDO and SPIRAM freed on soft reset |
 | Methods | Custom `attr` exports `refresh` / `blit` / `deinit` / `__del__` |
 

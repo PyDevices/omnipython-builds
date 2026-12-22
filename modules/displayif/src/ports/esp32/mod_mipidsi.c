@@ -19,6 +19,7 @@
 #include "py/binary.h"
 #include "py/objtuple.h"
 #include "py/mphal.h"
+#include "py/mperrno.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
 
@@ -405,7 +406,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         { MP_QSTR_continuous_clock, MP_ARG_KW_ONLY | MP_ARG_BOOL, { .u_bool = false } },
         { MP_QSTR_output_color_depth, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
         { MP_QSTR_low_power_blanking, MP_ARG_KW_ONLY | MP_ARG_BOOL, { .u_bool = true } },
-        { MP_QSTR_double_buffer, MP_ARG_KW_ONLY | MP_ARG_BOOL, { .u_bool = true } },
+        { MP_QSTR_double_buffer, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
     };
     mp_arg_val_t vals[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all_kw_array(n_args, n_kw, args, MP_ARRAY_SIZE(allowed_args), allowed_args, vals);
@@ -525,14 +526,23 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     };
 
     /* Two scanout buffers let Python paint one while the panel scans the other.
-     * If they don't fit, one panel buffer fed from a staging buffer still works. */
+     * None asks for two and settles for one panel buffer fed from a staging
+     * buffer if they don't fit; True raises MemoryError instead; False asks for one. */
+    bool want_two = vals[ARG_double_buffer].u_obj == mp_const_none
+        || mp_obj_is_true(vals[ARG_double_buffer].u_obj);
+    bool require_two = vals[ARG_double_buffer].u_obj != mp_const_none
+        && mp_obj_is_true(vals[ARG_double_buffer].u_obj);
     esp_err_t panel_err = ESP_ERR_NO_MEM;
-    if (vals[ARG_double_buffer].u_bool) {
+    if (want_two) {
         dpi_config.num_fbs = 2;
         panel_err = esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &self->panel);
     }
     if (panel_err == ESP_OK) {
         self->num_fbs = 2;
+    } else if (panel_err == ESP_ERR_NO_MEM && require_two) {
+        self->panel = NULL;
+        mipidsi_display_deinit_internal(self);
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("MIPI DSI double_buffer=True: two framebuffers do not fit"));
     } else if (panel_err == ESP_ERR_NO_MEM) {
         self->panel = NULL;
         dpi_config.num_fbs = 1;
@@ -605,7 +615,8 @@ static void mipidsi_msync_rows(mipidsi_display_obj_t *self, int y, int h) {
 /* Finish a flip that present() started: wait until the DMA has finished a
  * frame since the promote, which is when the new buffer starts scanning, then
  * point painting at the other buffer. If no frame completes in time the flip is
- * dropped and painting stays on the same buffer; the next present retries it. */
+ * dropped, painting stays on the same buffer and OSError(ETIMEDOUT) is raised;
+ * the next present retries it. */
 static void mipidsi_finish_present(mipidsi_display_obj_t *self) {
     if (!self->present_pending) {
         return;
@@ -614,7 +625,7 @@ static void mipidsi_finish_present(mipidsi_display_obj_t *self) {
     while (s_mipidsi_frames == self->present_frames) {
         if (esp_timer_get_time() >= deadline) {
             self->present_pending = false;
-            return;
+            mp_raise_OSError(MP_ETIMEDOUT);
         }
         vTaskDelay(1);
     }
@@ -659,12 +670,12 @@ static mp_obj_t mipidsi_display_refresh(mp_obj_t self_in) {
         /* Flip, then bring the new back buffer up to date: whatever was painted
          * with fill_rect() and blit() stays on screen, as with one buffer. A
          * program that repaints every frame uses present() and wait(). */
-        uint8_t presented = self->draw_index;
-        if (mipidsi_start_present(self)) {
+        /* After present() the flip is already under way: finish it rather than
+         * flip a second time, which would show the older buffer again. */
+        if (self->present_pending || mipidsi_start_present(self)) {
             mipidsi_finish_present(self);
-            if (!self->present_pending && self->draw_index != presented) {
-                memcpy(self->fbs[self->draw_index], self->fbs[presented], self->buf_len);
-            }
+            /* self->presented is the buffer now on screen; painting moved to the other. */
+            memcpy(self->fbs[self->draw_index], self->fbs[self->presented], self->buf_len);
         }
         return mp_const_none;
     }

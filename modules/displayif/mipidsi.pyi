@@ -51,7 +51,11 @@ class Display:
     """A DSI panel in video mode, scanning a framebuffer.
 
     Supports the buffer protocol: the bytes are the framebuffer, RGB565 (RGB888
-    with ``color_depth=24``), ``row_stride`` bytes per row.
+    with ``color_depth=24``), ``row_stride`` bytes per row. With two buffers the
+    protocol hands out the back buffer as it is when you take it, so a cached
+    ``memoryview(display)`` or ``framebuf.FrameBuffer(display, ...)`` points at
+    the front buffer after every other flip. A program that paints directly
+    takes ``framebuffers()[0]`` after each flip instead.
 
     Args:
         bus: The `Bus` the panel is on.
@@ -87,9 +91,10 @@ class Display:
             some DSI-to-HDMI bridges need.
         double_buffer: ESP32-P4 only: scan out of two panel buffers, so a
             program can paint one while the panel shows the other and flip
-            with `present`. If the two do not fit in memory, or this is
-            ``False``, there is one panel buffer fed from a staging buffer,
-            and `buffer_count` reads 1.
+            with `present`. ``None`` (the default) asks for two and settles
+            for one panel buffer fed from a staging buffer if they do not
+            fit, and `buffer_count` reads 1. ``True`` raises `MemoryError`
+            if the two do not fit. ``False`` asks for one buffer.
     """
 
     width: int
@@ -123,7 +128,7 @@ class Display:
         continuous_clock: bool = False,
         output_color_depth: int | None = None,
         low_power_blanking: bool = True,
-        double_buffer: bool = True,
+        double_buffer: bool | None = None,
     ) -> None: ...
     def refresh(self, *args: Any) -> None:
         """Present what has been drawn into the framebuffer.
@@ -132,7 +137,7 @@ class Display:
         copies the shown frame into the buffer you paint next, so what
         ``fill_rect`` and ``blit`` drew stays on screen. A program that
         repaints the whole frame each time should use `present` and `wait`,
-        which skip that copy.
+        which skip that copy. Raises `OSError` (``ETIMEDOUT``) as `wait` does.
         """
     def present(self) -> None:
         """ESP32-P4 only: show the buffer you have painted, and return at once.
@@ -144,7 +149,9 @@ class Display:
     def wait(self) -> None:
         """ESP32-P4 only: return once the panel shows what `present` started
         on and painting has moved to the other buffer. Returns at once when
-        nothing is pending, and gives up after 100 ms if no frame completes.
+        nothing is pending. Raises `OSError` (``ETIMEDOUT``) if no frame
+        completes in 100 ms: the flip is dropped, painting stays on the same
+        buffer, and the next `present` retries it.
         """
     def framebuffers(self) -> tuple[Any, ...]:
         """ESP32-P4 only: the panel's buffers in paint order, as writable
