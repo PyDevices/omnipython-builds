@@ -36,19 +36,19 @@ sentences and prints how long each took.
   It adds about 170 KB of engine code to the image. MicroPython only: on
   CircuitPython, use Adafruit's library, which is the same engine as a
   native `.mpy`.
-- **The voice files in `/lib/picotts/`.** Two files, `en_US_ta.bin`
-  (650 KB) and `en_US_lh0_sg.bin` (777 KB). With the board on Wi-Fi, `mip`
-  fetches them from Adafruit's repository, at a pinned commit:
+- **The two en-US voice files.** Download `en_US_ta.bin` (650 KB) and
+  `en_US_lh0_sg.bin` (777 KB) from the pinned URLs in
+  [the voice manifest](voices/en-US.json). For picotts built into firmware,
+  copy the files to `/lib/picotts/` with `mpremote cp` or `mcuctl put`. On
+  a Wi-Fi board with picotts built into firmware, `mip` fetches both files
+  into that directory:
 
   ```python
   import mip
   mip.install("github:PyDevices/omnipython-builds/modules/picotts/voices/en-US.json")
   ```
 
-  Or download the two files from the URLs in
-  [`voices/en-US.json`](voices/en-US.json) and copy them to `/lib/picotts/`
-  with `mpremote cp` or `mcuctl put`. `TTS(audio, voice_dir="/sd/voice")`
-  reads them from another folder.
+  For a native install, use the separate voice directory below.
 - **An audio output at 16,000 Hz.** Speech comes out at 16 kHz mono, and
   `AudioOut` doesn't resample, so open it at that rate or the voice plays at
   the wrong pitch. `TTS` also accepts `audiobusio.I2SOut`, or a voice of your
@@ -56,12 +56,54 @@ sentences and prints how long each took.
 
 ## Native `.mpy`
 
-The native build targets MicroPython v1.29.0 and needs the same voice files
-and audio dependencies as the firmware build. The engine is available for
-x64 (186,013 bytes) and Xtensa Windowed, including ESP32-S3 (148,216 bytes).
-On a T-Embed S3 with 8 MB octal PSRAM, loading the engine and voices left
-4,634,992 bytes free during an offline render. A same-source CPython render
-matched all three example sentences in sample count and PCM checksum.
+On a board running stock MicroPython, use mcuctl v0.3.1rc18 or later:
+
+```sh
+mcuctl omip -d DEVICE picotts
+```
+
+On stock MicroPython Unix, use `omip` from OmniPython v0.10.0rc21 or later:
+
+```python
+import omip
+
+omip.install("picotts", prompt=False)
+```
+
+The index installs `_picotts.mpy` and its `picotts.mpy` wrapper together.
+Version 0.1.0 targets MicroPython v1.29.0 and provides x64 and Xtensa
+Windowed builds. The example also uses `audiocore`, `audiomixer`,
+`audiodev`, `multimer`, and a configured `board_peripherals.audio_out` role.
+
+On a stock board, copy both voice files to `/voices/picotts/`. On a
+Wi-Fi board you can install them there with `mip`:
+
+```python
+import mip
+
+mip.install(
+    "github:PyDevices/omnipython-builds/modules/picotts/voices/en-US.json",
+    target="/voices",
+)
+```
+
+On Unix, put both files in `voices/picotts/` under the directory where
+you run the example.
+
+Before running the example, add the parent of the `picotts/` voice
+directory to the end of `sys.path`. Use `sys.path.append("/voices")`
+on the board or `sys.path.append("voices")` on Unix. In your own program,
+you can pass the directory containing the files directly to `TTS` as
+`voice_dir`.
+
+Keep the voice directory separate from the wrapper. A `picotts/` folder
+beside `picotts.mpy` takes import precedence over the wrapper.
+
+The stock MicroPython v1.29.0 Unix example rendered all three sentences
+with a file-backed audio output. On a stock T-Embed S3 with 8 MB octal
+PSRAM, the engine rendered the same three sentences offline. The full
+example ran out of memory while loading the native mixer and engine
+together, so PSRAM capacity alone is insufficient for this setup.
 
 Build with a MicroPython v1.29.0 checkout and `pyelftools` and `ar` installed:
 
