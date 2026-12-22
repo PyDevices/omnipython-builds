@@ -327,7 +327,7 @@ cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 	space->preparing = cpTrue;
 	for(int i=0; i<bodies->num; i++){
 		cpBody *body = (cpBody *)bodies->arr[i];
-		struct cpBodyMotion motion = {body->p, body->v_bias, body->a, body->w_bias};
+		struct cpBodyMotion motion = {body->p, body->v_bias, body->a, body->w_bias, body->transform};
 		space->motions[i] = motion;
 		body->position_func(body, dt);
 	}

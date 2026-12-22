@@ -704,9 +704,6 @@ static mp_obj_t body_make_new(const mp_obj_type_t *type, size_t n_args, size_t n
         o->b = cpBodyNew(0, 0);
         cpBodySetType(o->b, (cpBodyType)a[2].u_int);
     }
-    if (o->b == NULL) {
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
-    }
     cpBodySetUserData(o->b, o);
     return MP_OBJ_FROM_PTR(o);
 }
@@ -1226,10 +1223,8 @@ MP_DEFINE_CONST_OBJ_TYPE(
 typedef enum { C_PIN, C_SLIDE, C_PIVOT, C_SPRING, C_MOTOR } cons_kind_t;
 
 static mp_obj_t cons_finish(const mp_obj_type_t *type, cpConstraint *c, mp_obj_t a, mp_obj_t b) {
-    if (c == NULL) {
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
-    }
-    pm_cons_t *o = mp_obj_malloc_with_finaliser(pm_cons_t, type);
+    pm_cons_t *o;
+    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = mp_obj_malloc_with_finaliser(pm_cons_t, type)), cpConstraintFree(c));
     o->c = c;
     o->tok = NULL;
     o->space = mp_const_none;

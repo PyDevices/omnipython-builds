@@ -11,6 +11,7 @@ never failed.
 
 import gc
 
+import micropython
 import pymunk as p
 
 
@@ -125,6 +126,14 @@ def step_teleport():
     space.step(DT)
     body.position = (100, 0)
     body.velocity = (-100 / DT, 0)
+    return space, lambda: space.step(DT), []
+
+
+def step_changed_center_of_gravity():
+    space = p.Space()
+    body = body_at(space, 10, 0)
+    body.center_of_gravity = (2, 0)
+    assert tuple(body.position) == (10, 0)
     return space, lambda: space.step(DT), []
 
 
@@ -338,6 +347,27 @@ def check_constructor(name, constructor):
     raise AssertionError("constructor allocation sweep did not finish")
 
 
+def check_joint_wrapper():
+    a, b = p.Body(1, 10), p.Body(1, 10)
+    b.position = (10, 0)
+    gc.collect()
+    before = p._native_allocations()
+    # Lock only the Python heap so the native joint can be allocated first.
+    micropython.heap_lock()
+    try:
+        p.PinJoint(a, b)
+    except MemoryError:
+        pass
+    else:
+        raise AssertionError("PinJoint wrapper allocation succeeded with the heap locked")
+    finally:
+        micropython.heap_unlock()
+    assert p._native_allocations() == before, "PinJoint leaked a native allocation"
+    p.PinJoint(a, b)
+    print("PinJoint: 1 allocation failure recovered")
+    return 1
+
+
 def check_filtered_pairs():
     # The tree already knows these 19,900 pairs. Only integration and the
     # first contact buffer should need an allocation during the step.
@@ -418,7 +448,8 @@ def check_multi_item_progress():
 if hasattr(p, "_fail_after"):
     scenarios = (
         step_contact, step_pair_and_contact_growth, step_changes_persistence, step_sleep, step_wake,
-        step_teleport, step_wake_twice, add_body_list_and_token, add_body_array, add_shape_pools, add_shape_resize,
+        step_teleport, step_changed_center_of_gravity, step_wake_twice,
+        add_body_list_and_token, add_body_array, add_shape_pools, add_shape_resize,
         add_static_under_shapes, add_constraint, remove_shape, remove_sleeping_floor, remove_body, remove_constraint,
         register_pair_and_resize, register_wildcard, register_handler_object,
     )
@@ -435,7 +466,8 @@ if hasattr(p, "_fail_after"):
     total += check_constructor("Space", p.Space)
     vertices = ((-1, -2), (1, -2), (2, -1), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1))
     total += check_constructor("Poly", lambda: p.Poly(None, vertices))
-    print("%d allocation failures recovered across %d scenarios" % (total, len(scenarios) + 2))
+    total += check_joint_wrapper()
+    print("%d allocation failures recovered across %d scenarios" % (total, len(scenarios) + 3))
     check_filtered_pairs()
     check_wrapper_pool_shrinks()
     check_multi_item_progress()

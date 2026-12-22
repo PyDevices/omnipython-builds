@@ -526,7 +526,7 @@ cpBodyRestoreMotion(cpBody *body, const struct cpBodyMotion *motion)
 	body->a = motion->a;
 	body->v_bias = motion->v_bias;
 	body->w_bias = motion->w_bias;
-	SetTransform(body, motion->p, motion->a);
+	body->transform = motion->transform;
 }
 #endif
 

@@ -410,6 +410,7 @@ struct cpCandidate {
 struct cpBodyMotion {
 	cpVect p, v_bias;
 	cpFloat a, w_bias;
+	cpTransform transform;
 };
 #endif
 
