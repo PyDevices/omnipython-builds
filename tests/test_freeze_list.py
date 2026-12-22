@@ -249,15 +249,17 @@ class Evaluate(unittest.TestCase):
             root = Path(tmp)
             lib = root / "library"
             manifests = {
-                "omnipython": ('metadata(version="1.0")\npackage("omnipython", files=("__init__.py",))',
-                               ("omnipython/__init__.py",)),
-                "omnipython-web": ('metadata(version="2.0")\nmodule("omnipython/webserver.py")\n'
-                                   'module("omnipython/ssdp.py")', ("omnipython/webserver.py", "omnipython/ssdp.py")),
+                "omnipython": ('metadata(version="1.0")\npackage("omnipython", files=("__init__.py",))\n'
+                               'include("boardweb.py.manifest", opt=options.opt)',
+                               ("omnipython/__init__.py", "boardweb.py")),
+                "omnipython-web": ('metadata(version="2.0")\n'
+                                   'include("../omnipython/boardweb.py.manifest", opt=options.opt)\n'
+                                   'package("omnipython", files=("ssdp.py",))', ("omnipython/ssdp.py",)),
                 "omnipython-mp4mux": ('metadata(version="3.0")\npackage("omnipython", files=("mp4mux/__init__.py",))',
                                       ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/unshipped.py")),
                 "palettes": ('with open("VERSION") as f:\n    metadata(version=f.read().strip())\n'
                              'package("palettes", base_path="lib")',
-                             ("lib/palettes/__init__.py", "lib/palettes/wheel.py")),
+                             ("lib/palettes/__init__.py", "lib/palettes/wheel.py", "lib/palettes/unused.py")),
             }
             for name, (body, files) in manifests.items():
                 folder = lib / name
@@ -267,20 +269,45 @@ class Evaluate(unittest.TestCase):
                     source = folder / file
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text("x = 1\n")
+            (lib / "omnipython" / "boardweb.py.manifest").write_text(
+                'options.defaults(opt=None)\nmodule("boardweb.py", opt=options.opt)\n'
+            )
             (lib / "palettes" / "VERSION").write_text("4.0\n")
             listing = root / "list.txt"
-            listing.write_text("omnipython.webserver\nomnipython.mp4mux\npalettes.wheel\n")
+            listing.write_text("boardweb\nomnipython.mp4mux\npalettes.wheel\nboardweb\n")
             manifest = root / "manifest.py"
             manifest.write_text(f"include({str(HERE / 'modules' / 'library_modules.py')!r}, listing={str(listing)!r})\n")
             env = {"OMNIPYTHON_LIBRARY": str(lib)}
-            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
-            self.assertEqual(doc["packages"], {"omnipython": "1.0", "omnipython-web": "2.0",
-                                               "omnipython-mp4mux": "3.0", "palettes": "4.0"})
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertEqual(doc["packages"], {"omnipython": "1.0", "omnipython-mp4mux": "3.0", "palettes": "4.0"})
             self.assertEqual(sorted(doc["files"]), [
-                "_omip_left_out.py", "omnipython/__init__.py", "omnipython/mp4mux/__init__.py",
-                "omnipython/webserver.py", "palettes/__init__.py", "palettes/wheel.py",
+                "_omip_left_out.py", "boardweb.py", "omnipython/__init__.py",
+                "omnipython/mp4mux/__init__.py", "palettes/__init__.py", "palettes/wheel.py",
             ])
-            self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(), "MODULES = ('omnipython-web',)\n")
+            self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython")
+            self.assertEqual(doc["files"]["boardweb.py"]["from"], str(lib / "omnipython" / "boardweb.py"))
+            self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(), "MODULES = ('palettes',)\n")
+
+            listing.write_text("omnipython.ssdp\n")
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertNotIn("boardweb.py", doc["files"])
+            self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(),
+                             "MODULES = ('omnipython', 'omnipython-web')\n")
+
+            listing.write_text("boardweb\nomnipython.ssdp\n")
+            with contextlib.redirect_stderr(stderr):
+                doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython")
+            self.assertEqual(doc["files"]["omnipython/ssdp.py"]["package"], "omnipython-web")
+            self.assertNotIn("_omip_left_out.py", doc["files"])
+
+            listing.write_text("omnipython.webserver\n")
+            with self.assertRaisesRegex(SystemExit, "names omnipython.webserver, which omnipython-lib doesn't hold"):
+                freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
 
     def test_a_listing_naming_a_module_the_library_lacks_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -305,11 +332,15 @@ class EvaluateFamilies(unittest.TestCase):
         self.root = Path(tmp.name)
         self.lib = self.root / "library"
         for name, version, needs, payload, files in (
-            ("omnipython", "2.0", ("omnipython-core", "omnipython-mp4mux", "hmilink", "endpointkit"), "", ()),
+            ("omnipython", "2.0", ("omnipython-core", "omnipython-mp4mux", "omnipython-web", "hmilink", "endpointkit"),
+             'include("boardweb.py.manifest", opt=options.opt)', ("boardweb.py",)),
             ("omnipython-core", "2.1", ("endpointkit",), 'package("omnipython")',
              ("omnipython/__init__.py", "omnipython/events.py")),
             ("omnipython-mp4mux", "2.2", ("omnipython-core",), 'package("omnipython/mp4mux")',
              ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/box.py")),
+            ("omnipython-web", "2.6", ("omnipython-core",),
+             'include("../omnipython/boardweb.py.manifest", opt=options.opt)\nmodule("omnipython/ssdp.py")',
+             ("omnipython/ssdp.py",)),
             ("hmilink", "2.3", ("omnipython-core",), 'package("hmilink")', ("hmilink/__init__.py",)),
             ("bledev", "2.4", ("omnipython-core", "hmilink"), 'package("bledev")',
              ("bledev/__init__.py", "bledev/cpble.py", "bledev/fake.py")),
@@ -324,6 +355,9 @@ class EvaluateFamilies(unittest.TestCase):
                 path = folder / file
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("x = 1\n")
+        (self.lib / "omnipython" / "boardweb.py.manifest").write_text(
+            'options.defaults(opt=None)\nmodule("boardweb.py", opt=options.opt)\n'
+        )
 
     def evaluate(self, *leave_out, before="", after="", target="", board_dir=None):
         manifest = self.root / "manifest.py"
@@ -417,6 +451,26 @@ class EvaluateFamilies(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
         self.assertNotIn("endpointkit/providers/lora.py", doc["files"])
         self.assertEqual(doc["files"]["endpointkit/providers/wifi.py"]["version"], "2.5")
+
+    def test_the_shared_boardweb_source_survives_excluding_the_ssdp_family(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            doc = self.evaluate(after='require("omnipython-web", library="omnipython-lib")\n')
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(doc["files"]["boardweb.py"]["from"], str(self.lib / "omnipython" / "boardweb.py"))
+        self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython-web")
+        self.assertEqual(doc["files"]["omnipython/ssdp.py"]["package"], "omnipython-web")
+        self.assertNotIn("omnipython/webserver.py", doc["files"])
+
+        doc = self.evaluate("omnipython-web")
+        self.assertIn("boardweb.py", doc["files"])
+        self.assertNotIn("omnipython/ssdp.py", doc["files"])
+        marker = self.root / "left-out" / "_omip_left_out.py"
+        self.assertEqual(marker.read_text(), "MODULES = ('bledev', 'omnipython')\n")
+
+        doc = self.evaluate("boardweb")
+        self.assertNotIn("boardweb.py", doc["files"])
+        self.assertIn("omnipython/ssdp.py", doc["files"])
 
 
 if __name__ == "__main__":
