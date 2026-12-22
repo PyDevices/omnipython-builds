@@ -157,12 +157,22 @@ ActivateBody(cpBody *body)
 	}
 }
 
+#ifdef PYMUNK_RESERVE
+static cpSpace *
+SpaceNeedingWakeReservation(cpBody *body)
+{
+	cpBody *root = ComponentRoot(body);
+	cpSpace *space = root ? root->space : NULL;
+	return (space && !space->stepping && !cpSpaceIsLocked(space)) ? space : NULL;
+}
+#endif
+
 void
 cpBodyActivate(cpBody *body)
 {
 #ifdef PYMUNK_RESERVE
-	cpBody *root = ComponentRoot(body);
-	if(root && !root->space->stepping && !cpSpaceIsLocked(root->space)) cpSpacePrepareTransitions(root->space, 0, 0);
+	cpSpace *space = SpaceNeedingWakeReservation(body);
+	if(space) cpSpacePrepareTransitions(space, 0, 0);
 #endif
 	ActivateBody(body);
 }
@@ -172,6 +182,20 @@ void
 cpBodyActivatePrepared(cpBody *body)
 {
 	ActivateBody(body);
+}
+
+void
+cpConstraintActivateBodies(cpConstraint *constraint)
+{
+	cpBody *a = constraint->a;
+	cpBody *b = constraint->b;
+	cpSpace *spaceA = SpaceNeedingWakeReservation(a);
+	cpSpace *spaceB = SpaceNeedingWakeReservation(b);
+	// A constraint that has yet to be added can reference two spaces.
+	if(spaceA) cpSpacePrepareTransitions(spaceA, 0, 0);
+	if(spaceB && spaceB != spaceA) cpSpacePrepareTransitions(spaceB, 0, 0);
+	ActivateBody(a);
+	ActivateBody(b);
 }
 #endif
 

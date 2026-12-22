@@ -368,6 +368,59 @@ def check_joint_wrapper():
     return 1
 
 
+def sleeping_with_active_bodies(count):
+    space = p.Space()
+    space.sleep_time_threshold = 1
+    sleeping = body_at(space, 0, 0)
+    sleeping.sleep()
+    # Add bodies after sleeping so waking needs to grow the transition arrays.
+    for i in range(count):
+        body_at(space, i + 1, 0)
+    return space, sleeping
+
+
+def check_gravity_wakes_body():
+    space, sleeping = sleeping_with_active_bodies(4)
+    before = tuple(space.gravity)
+    assert sleeping.is_sleeping
+    p._fail_after(0)
+    try:
+        space.gravity = (0, -10)
+    except MemoryError:
+        assert p._fail_after(-1) == -1
+        assert tuple(space.gravity) == before, "gravity changed after a failed reservation"
+        assert sleeping.is_sleeping
+    else:
+        raise AssertionError("setting gravity did not hit the forced allocation failure")
+    space.gravity = (0, -10)
+    assert tuple(space.gravity) == (0, -10)
+    assert not sleeping.is_sleeping
+    print("gravity: 1 allocation failure recovered")
+    return 1
+
+
+def check_joint_wakes_both_bodies():
+    # Only the second space needs to allocate when the joint wakes its bodies.
+    _, a = sleeping_with_active_bodies(0)
+    _, b = sleeping_with_active_bodies(4)
+    joint = p.PinJoint(a, b)
+    before = joint.max_force
+    p._fail_after(0)
+    try:
+        joint.max_force = 5
+    except MemoryError:
+        assert p._fail_after(-1) == -1
+        assert joint.max_force == before
+        assert a.is_sleeping and b.is_sleeping, "a joint body woke before reservation finished"
+    else:
+        raise AssertionError("setting joint force did not hit the forced allocation failure")
+    joint.max_force = 5
+    assert joint.max_force == 5
+    assert not a.is_sleeping and not b.is_sleeping
+    print("joint setter: 1 allocation failure recovered")
+    return 1
+
+
 def check_filtered_pairs():
     # The tree already knows these 19,900 pairs. Only integration and the
     # first contact buffer should need an allocation during the step.
@@ -453,7 +506,7 @@ if hasattr(p, "_fail_after"):
         add_static_under_shapes, add_constraint, remove_shape, remove_sleeping_floor, remove_body, remove_constraint,
         register_pair_and_resize, register_wildcard, register_handler_object,
     )
-    total = 0
+    total = check_gravity_wakes_body() + check_joint_wakes_both_bodies()
     for fixture in scenarios:
         expected = reference(fixture)
         for count in range(512):
@@ -467,7 +520,7 @@ if hasattr(p, "_fail_after"):
     vertices = ((-1, -2), (1, -2), (2, -1), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1))
     total += check_constructor("Poly", lambda: p.Poly(None, vertices))
     total += check_joint_wrapper()
-    print("%d allocation failures recovered across %d scenarios" % (total, len(scenarios) + 3))
+    print("%d allocation failures recovered across %d scenarios" % (total, len(scenarios) + 5))
     check_filtered_pairs()
     check_wrapper_pool_shrinks()
     check_multi_item_progress()

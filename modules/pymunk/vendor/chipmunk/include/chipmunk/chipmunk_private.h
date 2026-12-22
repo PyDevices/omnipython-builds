@@ -185,12 +185,16 @@ void cpLoopIndexes(const cpVect *verts, int count, int *start, int *end);
 
 void cpConstraintInit(cpConstraint *constraint, const struct cpConstraintClass *klass, cpBody *a, cpBody *b);
 
+#ifdef PYMUNK_RESERVE
+void cpConstraintActivateBodies(cpConstraint *constraint);
+#else
 static inline void
 cpConstraintActivateBodies(cpConstraint *constraint)
 {
 	cpBody *a = constraint->a; cpBodyActivate(a);
 	cpBody *b = constraint->b; cpBodyActivate(b);
 }
+#endif
 
 static inline cpVect
 relative_velocity(cpBody *a, cpBody *b, cpVect r1, cpVect r2){

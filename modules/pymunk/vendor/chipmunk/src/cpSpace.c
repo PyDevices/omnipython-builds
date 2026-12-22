@@ -269,12 +269,21 @@ cpSpaceGetGravity(const cpSpace *space)
 void
 cpSpaceSetGravity(cpSpace *space, cpVect gravity)
 {
+	cpArray *components = space->sleepingComponents;
+#ifdef PYMUNK_RESERVE
+	if(components->num && !space->stepping && !cpSpaceIsLocked(space)){
+		cpSpacePrepareTransitions(space, 0, 0);
+	}
+#endif
 	space->gravity = gravity;
 	
 	// Wake up all of the bodies since the gravity changed.
-	cpArray *components = space->sleepingComponents;
 	for(int i=0; i<components->num; i++){
+#ifdef PYMUNK_RESERVE
+		cpBodyActivatePrepared((cpBody *)components->arr[i]);
+#else
 		cpBodyActivate((cpBody *)components->arr[i]);
+#endif
 	}
 }
 
