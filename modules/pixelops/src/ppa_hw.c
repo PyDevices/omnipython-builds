@@ -9,7 +9,7 @@
 // YUY2 comes out as UYVY with each byte pair swapped afterwards.
 
 #include <stdlib.h>
-#if MICROPY_ENABLE_DYNRUNTIME
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
 #define calloc(n, size) m_malloc_maybe((n) * (size))
 #define free m_free
 #endif

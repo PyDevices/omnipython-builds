@@ -10,7 +10,7 @@
 // (chroma sampled as the PPA samples it).
 
 #include <stdlib.h>
-#if MICROPY_ENABLE_DYNRUNTIME
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
 #define malloc m_malloc_maybe
 #define free m_free
 #endif
