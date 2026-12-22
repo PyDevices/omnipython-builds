@@ -17,7 +17,9 @@
 #include "displayif/build.h"
 #include "py/obj.h"
 #include "py/binary.h"
+#include "py/objtuple.h"
 #include "py/mphal.h"
+#include "py/mperrno.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
 
@@ -35,6 +37,13 @@
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_idf_version.h"
+#include "esp_attr.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+/* How long wait() lets a flip take before it gives up on it. */
+#define MIPIDSI_PRESENT_TIMEOUT_US 100000
 
 /* Video mode, clock lane, and the rates the hardware really runs at: ESP-IDF's
  * DPI panel always sends burst-mode video
@@ -103,11 +112,37 @@ struct _mipidsi_display_obj_t {
     uint16_t row_stride;
     uint8_t bytes_per_pixel; /* 2 (RGB565) or 3 (RGB888) */
     uint32_t pixel_clock_frequency; /* Hz, the clock the DPI divider really gave */
-    uint8_t *buf;
+    uint8_t *buf; /* what Python paints: the back buffer, or the staging buffer */
     size_t buf_len;
     uint8_t virtual_channel;
     bool deinited;
+    /* Two panel-owned scanout buffers (num_fbs == 2), else one panel buffer fed
+     * from the staging buffer in buf. With two, buf is fbs[draw_index]. */
+    uint8_t num_fbs;
+    uint8_t *fbs[2];
+    uint8_t draw_index;
+    /* present() promoted fbs[presented] and returned: wait() finishes the flip
+     * once the frame counter moves past present_frames. */
+    bool present_pending;
+    uint8_t presented;
+    uint32_t present_frames;
+    /* framebuffers() hands back the same objects every call. */
+    mp_obj_t views[2];
+    mp_obj_t orders[2];
 };
+
+/* Frames the DPI DMA has finished, counted in the frame-complete interrupt.
+ * There is one live Display, so one counter. */
+static volatile uint32_t s_mipidsi_frames;
+
+static bool IRAM_ATTR mipidsi_on_frame_buf_complete(esp_lcd_panel_handle_t panel,
+    esp_lcd_dpi_panel_event_data_t *edata, void *user_ctx) {
+    (void)panel;
+    (void)edata;
+    (void)user_ctx;
+    s_mipidsi_frames++;
+    return false;
+}
 
 /* The one Bus that holds the DSI host. It stays reachable until deinit(), a new
  * Bus or the sweep at soft reset, and keeps its Display reachable, so neither is
@@ -197,16 +232,24 @@ static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
     }
     self->deinited = true;
     if (self->panel != NULL) {
+        /* No interrupt calls back into us once the panel is going. */
+        esp_lcd_dpi_panel_event_callbacks_t no_cbs = {0};
+        esp_lcd_dpi_panel_register_event_callbacks(self->panel, &no_cbs, NULL);
         esp_lcd_panel_del(self->panel);
         self->panel = NULL;
     }
+    self->present_pending = false;
     if (self->io != NULL) {
         esp_lcd_panel_io_del(self->io);
         self->io = NULL;
     }
-    /* After the panel: its DMA reads the framebuffer until it is deleted. */
-    heap_caps_free(self->buf);
+    /* After the panel: its DMA reads the framebuffer until it is deleted. The
+     * panel owns its own buffers; only the staging buffer is ours. */
+    if (self->num_fbs < 2) {
+        heap_caps_free(self->buf);
+    }
     self->buf = NULL;
+    self->fbs[0] = self->fbs[1] = NULL;
     if (self->bus->display == self) {
         self->bus->display = NULL;
     }
@@ -343,6 +386,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         ARG_continuous_clock,
         ARG_output_color_depth,
         ARG_low_power_blanking,
+        ARG_double_buffer,
     };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_bus, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
@@ -362,6 +406,7 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         { MP_QSTR_continuous_clock, MP_ARG_KW_ONLY | MP_ARG_BOOL, { .u_bool = false } },
         { MP_QSTR_output_color_depth, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
         { MP_QSTR_low_power_blanking, MP_ARG_KW_ONLY | MP_ARG_BOOL, { .u_bool = true } },
+        { MP_QSTR_double_buffer, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_obj = mp_const_none } },
     };
     mp_arg_val_t vals[MP_ARRAY_SIZE(allowed_args)];
     mp_arg_parse_all_kw_array(n_args, n_kw, args, MP_ARRAY_SIZE(allowed_args), allowed_args, vals);
@@ -432,6 +477,12 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
     self->io = NULL;
     self->panel = NULL;
     self->buf = NULL;
+    self->num_fbs = 0;
+    self->fbs[0] = self->fbs[1] = NULL;
+    self->draw_index = 0;
+    self->present_pending = false;
+    self->views[0] = self->views[1] = MP_OBJ_NULL;
+    self->orders[0] = self->orders[1] = MP_OBJ_NULL;
     self->width = vals[ARG_width].u_int;
     self->height = vals[ARG_height].u_int;
     self->bytes_per_pixel = color_depth / 8;
@@ -474,7 +525,36 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         },
     };
 
-    mipidsi_raise_esp_err(esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &self->panel));
+    /* Two scanout buffers let Python paint one while the panel scans the other.
+     * None asks for two and settles for one panel buffer fed from a staging
+     * buffer if they don't fit; True raises MemoryError instead; False asks for one. */
+    bool want_two = vals[ARG_double_buffer].u_obj == mp_const_none
+        || mp_obj_is_true(vals[ARG_double_buffer].u_obj);
+    bool require_two = vals[ARG_double_buffer].u_obj != mp_const_none
+        && mp_obj_is_true(vals[ARG_double_buffer].u_obj);
+    esp_err_t panel_err = ESP_ERR_NO_MEM;
+    if (want_two) {
+        dpi_config.num_fbs = 2;
+        panel_err = esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &self->panel);
+    }
+    if (panel_err == ESP_OK) {
+        self->num_fbs = 2;
+    } else if (panel_err == ESP_ERR_NO_MEM && require_two) {
+        self->panel = NULL;
+        mipidsi_display_deinit_internal(self);
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("MIPI DSI double_buffer=True: two framebuffers do not fit"));
+    } else if (panel_err == ESP_ERR_NO_MEM) {
+        self->panel = NULL;
+        dpi_config.num_fbs = 1;
+        mipidsi_raise_esp_err(esp_lcd_new_panel_dpi(bus->dsi_bus, &dpi_config, &self->panel));
+        self->num_fbs = 1;
+    } else {
+        mipidsi_raise_esp_err(panel_err);
+    }
+    esp_lcd_dpi_panel_event_callbacks_t cbs = {
+        .on_frame_buf_complete = mipidsi_on_frame_buf_complete,
+    };
+    mipidsi_raise_esp_err(esp_lcd_dpi_panel_register_event_callbacks(self->panel, &cbs, NULL));
     #if MIPIDSI_VIDEO_MODE_CTRL
     mipi_dsi_hal_context_t *hal = &((mipidsi_idf_dsi_bus_t *)bus->dsi_bus)->hal;
     /* The DPI divider is an integer: this is the clock it really gave. */
@@ -491,6 +571,18 @@ static mp_obj_t mipidsi_display_make(const mp_obj_type_t *type, size_t n_args, s
         mipi_dsi_host_ll_set_clock_lane_state(hal->host, MIPI_DSI_LL_CLOCK_LANE_STATE_HS);
     }
     #endif
+
+    if (self->num_fbs == 2) {
+        /* The panel zeroed both. Scanout starts on fbs[0]; paint fbs[1]. */
+        void *fb0 = NULL;
+        void *fb1 = NULL;
+        mipidsi_raise_esp_err(esp_lcd_dpi_panel_get_frame_buffer(self->panel, 2, &fb0, &fb1));
+        self->fbs[0] = fb0;
+        self->fbs[1] = fb1;
+        self->draw_index = 1;
+        self->buf = self->fbs[1];
+        return MP_OBJ_FROM_PTR(self);
+    }
 
     self->buf = mipidsi_alloc_framebuffer(self->buf_len);
     if (self->buf == NULL) {
@@ -520,10 +612,72 @@ static void mipidsi_msync_rows(mipidsi_display_obj_t *self, int y, int h) {
         self->buf + synced, sync_end - synced, ESP_CACHE_MSYNC_FLAG_DIR_C2M));
 }
 
-static mp_obj_t mipidsi_display_refresh(mp_obj_t self_in) {
-    mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
+/* Finish a flip that present() started: wait until the DMA has finished a
+ * frame since the promote, which is when the new buffer starts scanning, then
+ * point painting at the other buffer. If no frame completes in time the flip is
+ * dropped, painting stays on the same buffer and OSError(ETIMEDOUT) is raised;
+ * the next present retries it. */
+static void mipidsi_finish_present(mipidsi_display_obj_t *self) {
+    if (!self->present_pending) {
+        return;
+    }
+    int64_t deadline = esp_timer_get_time() + MIPIDSI_PRESENT_TIMEOUT_US;
+    while (s_mipidsi_frames == self->present_frames) {
+        if (esp_timer_get_time() >= deadline) {
+            self->present_pending = false;
+            mp_raise_OSError(MP_ETIMEDOUT);
+        }
+        vTaskDelay(1);
+    }
+    self->present_pending = false;
+    self->draw_index = (uint8_t)(1 - self->presented);
+    self->buf = self->fbs[self->draw_index];
+}
+
+/* Promote the back buffer without waiting for the scanout to take it. False
+ * when there is one buffer only: the caller has nothing to wait for. */
+static bool mipidsi_start_present(mipidsi_display_obj_t *self) {
+    if (self->num_fbs < 2) {
+        mipidsi_raise_esp_err(esp_cache_msync(
+            self->buf, mipidsi_align_up(self->buf_len), ESP_CACHE_MSYNC_FLAG_DIR_C2M));
+        mipidsi_raise_esp_err(esp_lcd_panel_draw_bitmap(self->panel, 0, 0, self->width, self->height, self->buf));
+        return false;
+    }
+    /* Until a pending flip finishes, the paint target is the buffer on screen. */
+    mipidsi_finish_present(self);
+    uint8_t presented = self->draw_index;
+    /* draw_bitmap with a panel buffer writes the cache back and switches the
+     * buffer the DMA restarts on, with no copy. The frame count is read after the
+     * promote, so a frame that ends between the two only makes wait() longer. */
+    mipidsi_raise_esp_err(esp_lcd_panel_draw_bitmap(
+        self->panel, 0, 0, self->width, self->height, self->fbs[presented]));
+    self->presented = presented;
+    self->present_frames = s_mipidsi_frames;
+    self->present_pending = true;
+    return true;
+}
+
+static void mipidsi_check_live(mipidsi_display_obj_t *self) {
     if (self->deinited || self->panel == NULL || self->buf == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("MIPI DSI display is deinited"));
+    }
+}
+
+static mp_obj_t mipidsi_display_refresh(mp_obj_t self_in) {
+    mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    mipidsi_check_live(self);
+    if (self->num_fbs == 2) {
+        /* Flip, then bring the new back buffer up to date: whatever was painted
+         * with fill_rect() and blit() stays on screen, as with one buffer. A
+         * program that repaints every frame uses present() and wait(). */
+        /* After present() the flip is already under way: finish it rather than
+         * flip a second time, which would show the older buffer again. */
+        if (self->present_pending || mipidsi_start_present(self)) {
+            mipidsi_finish_present(self);
+            /* self->presented is the buffer now on screen; painting moved to the other. */
+            memcpy(self->fbs[self->draw_index], self->fbs[self->presented], self->buf_len);
+        }
+        return mp_const_none;
     }
     /* Address and size must be cache-line aligned (see mipidsi_alloc_framebuffer). */
     mipidsi_raise_esp_err(esp_cache_msync(
@@ -532,6 +686,60 @@ static mp_obj_t mipidsi_display_refresh(mp_obj_t self_in) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_display_refresh_obj, mipidsi_display_refresh);
+
+/* present() promotes the back buffer and returns at once. Until wait() returns,
+ * the buffer just presented is on its way to the screen: don't paint it.
+ * blit(), fill_rect(), framebuffers() and refresh() wait for the flip
+ * themselves. With one buffer it is refresh(). */
+static mp_obj_t mipidsi_display_present(mp_obj_t self_in) {
+    mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    mipidsi_check_live(self);
+    mipidsi_start_present(self);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_display_present_obj, mipidsi_display_present);
+
+/* wait() returns once the screen shows the buffer present() started on and
+ * painting has moved to the other one. At once when nothing is pending. */
+static mp_obj_t mipidsi_display_wait(mp_obj_t self_in) {
+    mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    mipidsi_check_live(self);
+    mipidsi_finish_present(self);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_display_wait_obj, mipidsi_display_wait);
+
+/* The bytearray view of one panel buffer, made once. Panel buffers belong to
+ * the panel: the view borrows them and lasts until deinit. */
+static mp_obj_t mipidsi_view(mipidsi_display_obj_t *self, size_t i) {
+    if (self->views[i] == MP_OBJ_NULL) {
+        self->views[i] = mp_obj_new_bytearray_by_ref(self->buf_len, self->fbs[i]);
+    }
+    return self->views[i];
+}
+
+/* framebuffers() gives the buffers in paint order, the one to paint first at
+ * the front, as a tuple made once per order: (back, front) with two buffers,
+ * (buffer,) with one. */
+static mp_obj_t mipidsi_display_framebuffers(mp_obj_t self_in) {
+    mipidsi_display_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    mipidsi_check_live(self);
+    mipidsi_finish_present(self);
+    if (self->num_fbs < 2) {
+        if (self->orders[0] == MP_OBJ_NULL) {
+            mp_obj_t one = mp_obj_new_bytearray_by_ref(self->buf_len, self->buf);
+            self->orders[0] = mp_obj_new_tuple(1, &one);
+        }
+        return self->orders[0];
+    }
+    uint8_t back = self->draw_index;
+    if (self->orders[back] == MP_OBJ_NULL) {
+        mp_obj_t items[2] = { mipidsi_view(self, back), mipidsi_view(self, 1 - back) };
+        self->orders[back] = mp_obj_new_tuple(2, items);
+    }
+    return self->orders[back];
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mipidsi_display_framebuffers_obj, mipidsi_display_framebuffers);
 
 /* Present the rows LVGL changed: cache-sync them, then submit that row band.
  *
@@ -552,6 +760,7 @@ static mp_obj_t mipidsi_display_refresh_rect(size_t n_args, const mp_obj_t *args
     if (self->deinited || self->panel == NULL || self->buf == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("MIPI DSI display is deinited"));
     }
+    mipidsi_finish_present(self);
     int x = mp_obj_get_int(args[1]);
     int y = mp_obj_get_int(args[2]);
     int w = mp_obj_get_int(args[3]);
@@ -577,6 +786,7 @@ static mp_obj_t mipidsi_display_blit(size_t n_args, const mp_obj_t *args) {
     if (self->deinited || self->buf == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("MIPI DSI display is deinited"));
     }
+    mipidsi_finish_present(self);
     mp_buffer_info_t srcinfo;
     mp_get_buffer_raise(args[1], &srcinfo, MP_BUFFER_READ);
     int x = mp_obj_get_int(args[2]);
@@ -612,6 +822,7 @@ static mp_obj_t mipidsi_display_fill_rect(size_t n_args, const mp_obj_t *args) {
     if (self->deinited || self->buf == NULL) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("MIPI DSI display is deinited"));
     }
+    mipidsi_finish_present(self);
     int x = mp_obj_get_int(args[1]);
     int y = mp_obj_get_int(args[2]);
     int w = mp_obj_get_int(args[3]);
@@ -639,6 +850,7 @@ static mp_int_t mipidsi_display_get_buffer(mp_obj_t self_in, mp_buffer_info_t *b
         bufinfo->typecode = 'B';
         return 0;
     }
+    mipidsi_finish_present(self);
     bufinfo->buf = self->buf;
     bufinfo->len = self->buf_len;
     /* Byte-addressable for displaysys.FBDisplay (RGB565 packed). */
@@ -670,7 +882,20 @@ static void mipidsi_display_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         } else if (attr == MP_QSTR_refresh) {
             dest[0] = MP_OBJ_FROM_PTR(&mipidsi_display_refresh_obj);
             dest[1] = self_in;
-        } else if (attr == MP_QSTR_refresh_rect) {
+        } else if (attr == MP_QSTR_present) {
+            dest[0] = MP_OBJ_FROM_PTR(&mipidsi_display_present_obj);
+            dest[1] = self_in;
+        } else if (attr == MP_QSTR_wait) {
+            dest[0] = MP_OBJ_FROM_PTR(&mipidsi_display_wait_obj);
+            dest[1] = self_in;
+        } else if (attr == MP_QSTR_framebuffers) {
+            dest[0] = MP_OBJ_FROM_PTR(&mipidsi_display_framebuffers_obj);
+            dest[1] = self_in;
+        } else if (attr == MP_QSTR_buffer_count) {
+            dest[0] = mp_obj_new_int(self->num_fbs);
+        } else if (attr == MP_QSTR_refresh_rect && self->num_fbs < 2) {
+            /* With two buffers a band has no buffer of its own to promote: a GUI
+             * presents with present() instead. */
             dest[0] = MP_OBJ_FROM_PTR(&mipidsi_display_refresh_rect_obj);
             dest[1] = self_in;
         } else if (attr == MP_QSTR_blit) {
@@ -713,6 +938,9 @@ static MP_DEFINE_CONST_DICT(mipidsi_bus_locals_dict, mipidsi_bus_locals_dict_tab
 static const mp_rom_map_elem_t mipidsi_display_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_refresh), MP_ROM_PTR(&mipidsi_display_refresh_obj) },
     { MP_ROM_QSTR(MP_QSTR_refresh_rect), MP_ROM_PTR(&mipidsi_display_refresh_rect_obj) },
+    { MP_ROM_QSTR(MP_QSTR_present), MP_ROM_PTR(&mipidsi_display_present_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wait), MP_ROM_PTR(&mipidsi_display_wait_obj) },
+    { MP_ROM_QSTR(MP_QSTR_framebuffers), MP_ROM_PTR(&mipidsi_display_framebuffers_obj) },
     { MP_ROM_QSTR(MP_QSTR_blit), MP_ROM_PTR(&mipidsi_display_blit_obj) },
     { MP_ROM_QSTR(MP_QSTR_fill_rect), MP_ROM_PTR(&mipidsi_display_fill_rect_obj) },
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&mipidsi_display_deinit_obj) },
