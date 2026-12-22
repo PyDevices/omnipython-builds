@@ -105,12 +105,14 @@ Use the release file for your chip, rename it to `pymunk.mpy`, and copy it
 to a folder on `sys.path`, such as `/lib` on a board. A `pymunk` package
 folder or `pymunk.py` in the same folder takes precedence.
 
-The files target MicroPython v1.29.0 with object representation A. The
-Xtensa file needs the floating-point instructions on ESP32 and ESP32-S3.
-ESP32-S2 lacks those instructions. Chipmunk's allocations come from the
-MicroPython GC heap, so leave room there for bodies, shapes and contacts.
-Native modules can use a different math library from firmware. Individual
-floating-point results can differ in the last bits.
+The files target MicroPython v1.29.0 with object representation A. On
+ESP32 and ESP32-S3, import needs a contiguous block of about 66 KiB of
+executable memory. Classic ESP32 has limited instruction RAM, so import
+can raise `MemoryError` even when the Python heap has room. ESP32-S2 lacks
+the floating-point instructions this file uses. Chipmunk allocates bodies,
+shapes and contacts on the Python heap. Native modules can use a different
+math library from firmware, so floating-point results can differ in the
+last bits.
 
 To build the file yourself, install `pyelftools` and `ar` for Python and
 the compiler for your `ARCH`. Set `MPY_DIR` to a MicroPython v1.29.0 checkout.
@@ -121,11 +123,14 @@ make -C modules/pymunk/natmod MPY_DIR=/path/to/micropython ARCH=x64
 
 | `ARCH` | Chips | Size (bytes) | Toolchain |
 |---|---|---|---|
-| `x64` | Unix port on x86-64 | 99,745 | `gcc` |
-| `xtensawin` | ESP32, ESP32-S3 | 77,276 | `xtensa-esp-elf-gcc` |
-| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 110,930 | `riscv64-unknown-elf-gcc` with picolibc |
-| `armv6m` | RP2040 | 88,280 | `arm-none-eabi-gcc` |
-| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | 75,306 | `arm-none-eabi-gcc` |
+| `x64` | Unix port on x86-64, tested on stock v1.29.0 | 99,873 | `gcc` |
+| `xtensawin` | ESP32-S3 (tested on Feather S3 with stock v1.29.0), classic ESP32 (unproven) | 77,324 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-P4 (tested on stock v1.30.0-preview), ESP32-C3 and ESP32-C6 (unproven) | 111,058 | `riscv64-unknown-elf-gcc` with picolibc |
+| `armv6m` | RP2040 (unproven) | 88,264 | `arm-none-eabi-gcc` |
+| `armv7emsp` | STM32 with single-precision hard-float firmware, such as the STM32F405 on the Pyboard v1.1 (unproven) | 75,330 | `arm-none-eabi-gcc` |
+
+Stock v1.29.0 for RP2350 in Arm mode uses `-mfloat-abi=softfp`. The
+`armv7emsp` file requires the hard-float calling convention.
 
 When you publish a `pymunk-vX.Y.Z` release, untick **Set as latest**.
 

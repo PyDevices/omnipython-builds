@@ -112,6 +112,13 @@ def test_vec2d():
     check("vec angle", near(Vec2d(0, 1).angle, 1.5707964, 1e-5))
     check("vec distance", near(Vec2d(0, 0).get_distance((3, 4)), 5, 1e-5))
     check("vec zero div", raises(ZeroDivisionError, lambda: v / 0))
+    if getattr(pymunk, "__file__", "").endswith(".mpy"):
+        exception_type = ZeroDivisionError
+        globals()["ZeroDivisionError"] = ValueError
+        try:
+            check("vec zero div with shadowed builtin", raises(exception_type, lambda: v / 0))
+        finally:
+            del globals()["ZeroDivisionError"]
     check("vec immutable", raises((AttributeError, TypeError), setattr, v, "x", 1))
     check("vec ne", Vec2d(1, 2) != Vec2d(1, 3) and not (Vec2d(1, 2) != Vec2d(1, 2)))
     check("vec bad index", raises(IndexError, lambda: v[2]))

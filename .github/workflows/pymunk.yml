@@ -120,7 +120,7 @@ jobs:
       # A release's files are built from the source its tag names.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.release-ref || '' }}
+          ref: ${{ (github.event.release.tag_name || inputs.release-ref) && format('refs/tags/{0}', github.event.release.tag_name || inputs.release-ref) || '' }}
           # The Makefile stamps the module with `git describe`.
           fetch-depth: 0
 
