@@ -46,7 +46,7 @@ Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
  ports/webassembly/api.js         |   71 +++++++++++++++-------
  ports/webassembly/library.h      |    2 +
- ports/webassembly/library.js     |   78 ++++++++++++++++++++++++
+ ports/webassembly/library.js     |   82 +++++++++++++++++++++++++
  ports/webassembly/main.c         |  121 +++++++++++++++++++++++++++++---------
  ports/webassembly/mpconfigport.h |   24 +++++++-
  ports/webassembly/mphalport.c    |   20 ++++++
@@ -56,7 +56,7 @@ Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
  ports/webassembly/proxy_js.js    |   39 +++++++++---
  py/scheduler.c                   |    5 +-
  shared/runtime/interrupt_char.c  |    3 +
- 12 files changed, 319 insertions(+), 71 deletions(-)
+ 12 files changed, 323 insertions(+), 71 deletions(-)
 
 diff --git a/ports/webassembly/api.js b/ports/webassembly/api.js
 index f9e557be..72a7b2eb 100644
@@ -181,10 +181,10 @@ index 13f3d11f4..80d9bf8a9 100644
  extern double mp_js_time_ms(void);
  extern uint32_t mp_js_random_u32(void);
 diff --git a/ports/webassembly/library.js b/ports/webassembly/library.js
-index ebac04714..f800fafe7 100644
+index ebac04714..f510b7f68 100644
 --- a/ports/webassembly/library.js
 +++ b/ports/webassembly/library.js
-@@ -73,6 +73,84 @@ mergeInto(LibraryManager.library, {
+@@ -73,6 +73,88 @@ mergeInto(LibraryManager.library, {
  
      mp_js_time_ms: () => Date.now(),
  
@@ -218,7 +218,11 @@ index ebac04714..f800fafe7 100644
 +        return () => clearTimeout(handle);
 +    },
 +
-+    mp_js_set_interrupt_char: (chr) => { Module.mpAsyncifyInterruptChar = chr; },
++    mp_js_set_interrupt_char: (chr) => {
++        Module.mpAsyncifyInterruptChar = chr;
++        // An explicit setting takes precedence over the idle timer default.
++        delete Module.mpAsyncifyIdleInterruptChar;
++    },
 +
 +    $mp_js_suspend__deps: ["$Asyncify", "$mp_js_schedule_yield"],
 +    $mp_js_suspend__postset: "Module.mpAsyncifySuspended = () => !!Asyncify.currData; Module.mpAsyncifyInterruptChar = -1;",

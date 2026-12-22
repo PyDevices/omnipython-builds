@@ -427,6 +427,27 @@ print(idle_ended)
         check("Ctrl-C in an idle callback ends it and leaves the next program alone",
             idle.stdout.trim() === "False" && idle.stderr === "",
             `stdout=${idle.stdout} stderr=${idle.stderr}`);
+
+        const idleStart = rawOut.length;
+        await execRaw(`
+import micropython
+idle_protected_done = False
+def idle_protected_cb():
+    global idle_protected_done
+    micropython.kbd_intr(-1)
+    print("idle callback with interrupts disabled")
+    _wasm_bridge.sleep_ms(400)
+    idle_protected_done = True
+_wasm_bridge.timer_start(34, 20, False, idle_protected_cb)
+`);
+        while (!rawOut.slice(idleStart).includes("idle callback with interrupts disabled")) {
+            await wait(5);
+        }
+        await mp.replProcessCharWithAsyncify(0x03);
+        const protectedIdle = await execRaw(`print(idle_protected_done)\n`);
+        check("Ctrl-C leaves an idle callback running when it disables interrupts",
+            protectedIdle.stdout.trim() === "True" && protectedIdle.stderr === "",
+            `stdout=${protectedIdle.stdout} stderr=${protectedIdle.stderr}`);
     } finally {
         for (const t of slowTimers) {
             clearTimeout(t);

@@ -112,6 +112,16 @@ await wait(300);
 check("and runs once the program has returned", /main done\r?\n6\*7\r?\n42\r?\n>>> $/.test(out()));
 await mp.runPythonAsync("_wasm_bridge.timer_cancel(20)");
 
+await mp.runPythonAsync(`
+term.push(b"7*8\\r")
+_wasm_bridge.timer_start(21, 10, False, lambda: None)
+_wasm_bridge.sleep_ms(150)
+print("one-shot sleep done")
+`);
+await wait(200);
+check("a single timer firing during a sleep feeds the pending line after the sleep",
+    /one-shot sleep done\r?\n7\*8\r?\n56\r?\n>>> $/.test(out()));
+
 const paste = "x = [" + "7, ".repeat(300) + "]\r";
 await type(paste, 600);
 await type("len(x)\r");

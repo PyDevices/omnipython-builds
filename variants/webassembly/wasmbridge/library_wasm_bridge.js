@@ -424,9 +424,12 @@ mergeInto(LibraryManager.library, {
         if (state.feedingRepl || !Module._mp_js_stdin_pending) return;
         state.feedingRepl = true;
         try {
-            await mp_js_when_ready(() => {
+            const pending = await mp_js_when_ready(() => {
+                if (!Module._mp_js_stdin_pending()) return false;
                 if (!Module._mp_js_repl_started()) Module.ccall('mp_js_repl_init', 'null', [], []);
+                return true;
             });
+            if (!pending) return;
             const feedChar = async () => {
                 const c = Module._mp_js_stdin_rx_chr();
                 if (c < 0) return false;
@@ -444,18 +447,20 @@ mergeInto(LibraryManager.library, {
     $omnipython_dispatch_timer: (id) => {
         // An idle timer callback can suspend in the bridge's sleep or fetch.
         // Use the same async entry tracking as the REPL and the Python proxies.
-        const done = Module.ccall('omnipython_timer_dispatch', 'null', ['number'], [id], {async: true});
-        if (Asyncify.currData) {
-            // Ctrl-C can wake an idle timer without changing the port's
-            // interrupt character, which also controls dupterm buffering.
-            Module.mpAsyncifyIdleInterruptChar = 0x03;
-            const clear = () => { delete Module.mpAsyncifyIdleInterruptChar; };
-            done.then(clear, clear);
+        // Ctrl-C can wake an idle timer without changing dupterm buffering.
+        // Set the default before entering Python so kbd_intr can override it.
+        Module.mpAsyncifyIdleInterruptChar = 0x03;
+        const clear = () => { delete Module.mpAsyncifyIdleInterruptChar; };
+        let done;
+        try {
+            done = Module.ccall('omnipython_timer_dispatch', 'null', ['number'], [id], {async: true});
+        } finally {
+            if (done && Asyncify.currData) done.then(clear, clear);
+            else clear();
         }
         const deliveries = omnipython_state.timerDeliveries;
         deliveries.push({id, at:performance.now()});
         if (deliveries.length > 512) deliveries.shift();
-        return done;
     },
     omnipython_timer_start__deps: ['$omnipython_state', '$omnipython_drop_fired', '$omnipython_feed_repl',
         '$omnipython_dispatch_timer', 'omnipython_timer_flush_later'],
@@ -470,9 +475,8 @@ mergeInto(LibraryManager.library, {
             // Firings already waiting go first, so a timer whose callback takes
             // longer than its period can't keep every other timer out.
             const idle = typeof Asyncify === 'undefined' || !Asyncify.currData;
-            let done;
             if (idle && !state.firedTimers.length && Module._omnipython_timer_dispatch) {
-                done = omnipython_dispatch_timer(id);
+                omnipython_dispatch_timer(id);
             } else if (!state.firedTimers.includes(id)) {
                 // Like a board's soft timer, one that is already waiting doesn't
                 // queue a second firing.
@@ -480,13 +484,11 @@ mergeInto(LibraryManager.library, {
                 if (idle) _omnipython_timer_flush_later();
             }
             if (!periodic) state.timers.delete(id);
-            const checkStdin = () => {
-                if (!Asyncify.currData && !state.feedingRepl && Module._mp_js_stdin_pending?.()) {
-                    setTimeout(omnipython_feed_repl, 0);
-                }
-            };
-            if (done) done.then(checkStdin);
-            else checkStdin();
+            // A one-shot firing during a sleep may be the last chance to
+            // schedule the feed. It checks stdin once Python can run again.
+            if (!state.feedingRepl && (Asyncify.currData || Module._mp_js_stdin_pending?.())) {
+                setTimeout(omnipython_feed_repl, 0);
+            }
         };
         const handle = periodic ? setInterval(fire, delay) : setTimeout(fire, delay);
         state.timers.set(id, {handle, periodic});
