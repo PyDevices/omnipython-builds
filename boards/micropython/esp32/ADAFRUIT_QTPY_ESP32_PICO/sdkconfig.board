@@ -16,7 +16,7 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=n
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240
 
-# The libc time functions (gmtime, gmtime_r, time, mktime, asctime and the rest
+# This moves the libc time functions (gmtime, gmtime_r, time, mktime, asctime and the rest
 # of the group) out of instruction RAM and into flash. The IDF keeps them in
 # IRAM so a handler that runs with the flash cache off can call them. Nothing
 # here does: in the linked image their only callers are mbedTLS's platform
