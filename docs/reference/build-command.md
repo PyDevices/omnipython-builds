@@ -49,7 +49,8 @@ LVGL and the library at their `DEPENDENCIES.lock` commits. The build populates
 the submodules it needs. A toolchain comes from `--sources` if it's there, and
 otherwise from beside the main checkout. `--library-siblings` still takes the
 library's packages from the sibling checkouts. In the main checkout, sibling links still take
-precedence with or without `--sources`.
+precedence with or without `--sources`, and an omnipython sibling off its pin
+still stops the build unless you pass `--allow-unpinned-omnipython`.
 
 Existing links in `micropython`, `modules/<name>` and
 `modules/.omnipython-lvgl` take precedence in either checkout. If you link
