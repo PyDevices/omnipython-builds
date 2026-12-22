@@ -71,8 +71,7 @@ make -C modules/picotts/natmod MPY_DIR=/path/to/micropython ARCH=x64
 
 The x64 build uses the host compiler; `ARCH=xtensawin` needs Espressif's
 Xtensa toolchain. A `picotts` package folder or `picotts.py` earlier on the
-module path takes precedence over the compiled wrapper. Module releases use
-`picotts-v` tags; leave **Set as latest** unchecked when publishing one.
+module path takes precedence over the compiled wrapper. Look for releases tagged `picotts-v` to find the native assets.
 
 ## On a desktop
 

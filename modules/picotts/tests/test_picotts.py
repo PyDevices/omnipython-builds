@@ -129,6 +129,15 @@ for piece in (1000, 7):
     other.deinit()
     other = None
 
+# Sentence and paragraph markup both read the prosody domain. Exercise an
+# empty domain and a full domain value, then reuse the engine for plain text.
+for tag in ("s", "p"):
+    for domain in ("", "example-domain-value"):
+        spoken = render(engine, '<%s prosodydomain="%s">Hello.</%s>' % (tag, domain, tag))
+        assert peak(spoken) > 3000, (tag, domain)
+assert peak(render(engine, "Hello again.")) > 3000
+print("sentence and paragraph markup: OK")
+
 # stop() drops the rest of a text.
 engine.start(TEXT.encode() + b"\0")
 engine.render(_picotts.samples(160))
