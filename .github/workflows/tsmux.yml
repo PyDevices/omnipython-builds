@@ -83,7 +83,7 @@ jobs:
         run: |
           python3 extract_castio_ref.py
           git diff --exit-code castio_ref.inc
-          cc -O2 -Wall -Wno-unused-function -I../src -o compare_castio compare_castio.c
+          cc -O2 -Wall -Werror=undef -Wno-unused-function -I../src -o compare_castio compare_castio.c
           ./compare_castio
           ! ./compare_castio --plant
 
