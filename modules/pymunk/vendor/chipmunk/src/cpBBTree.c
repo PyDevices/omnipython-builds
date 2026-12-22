@@ -24,7 +24,7 @@
 
 #include "chipmunk/chipmunk_private.h"
 
-static inline cpSpatialIndexClass *Klass(void);
+static inline const cpSpatialIndexClass *Klass(void);
 
 typedef struct Node Node;
 typedef struct Pair Pair;
@@ -239,6 +239,7 @@ PairInsert(Node *a, Node *b, cpBBTree *tree)
 static void
 NodeRecycle(cpBBTree *tree, Node *node)
 {
+	PYMUNK_CLEAR_GC_REFS(&node->obj, 1);
 	node->parent = tree->pooledNodes;
 	tree->pooledNodes = node;
 }
@@ -915,7 +916,7 @@ cpBBTreeEach(cpBBTree *tree, cpSpatialIndexIteratorFunc func, void *data)
 	cpHashSetEach(tree->leaves, (cpHashSetIteratorFunc)each_helper, &context);
 }
 
-static cpSpatialIndexClass klass = {
+static const cpSpatialIndexClass klass = {
 	(cpSpatialIndexDestroyImpl)cpBBTreeDestroy,
 	
 	(cpSpatialIndexCountImpl)cpBBTreeCount,
@@ -933,7 +934,7 @@ static cpSpatialIndexClass klass = {
 	(cpSpatialIndexSegmentQueryImpl)cpBBTreeSegmentQuery,
 };
 
-static inline cpSpatialIndexClass *Klass(){return &klass;}
+static inline const cpSpatialIndexClass *Klass(){return &klass;}
 
 
 //MARK: Tree Optimization

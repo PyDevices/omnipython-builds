@@ -86,7 +86,7 @@ void cpBodyRemoveConstraint(cpBody *body, cpConstraint *constraint);
 
 //MARK: Spatial Index Functions
 
-cpSpatialIndex *cpSpatialIndexInit(cpSpatialIndex *index, cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex);
+cpSpatialIndex *cpSpatialIndexInit(cpSpatialIndex *index, const cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex);
 
 
 #ifdef PYMUNK_RESERVE
@@ -305,7 +305,7 @@ bias_coef(cpFloat errorBias, cpFloat dt)
 
 void cpSpaceSetStaticBody(cpSpace *space, cpBody *body);
 
-extern cpCollisionHandler cpCollisionHandlerDoNothing;
+extern const cpCollisionHandler cpCollisionHandlerDoNothing;
 
 void cpSpaceProcessComponents(cpSpace *space, cpFloat dt);
 

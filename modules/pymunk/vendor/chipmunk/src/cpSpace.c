@@ -50,7 +50,7 @@ handlerSetEql(cpCollisionHandler *check, cpCollisionHandler *pair)
 
 // Transformation function for collisionHandlers.
 static void *
-handlerSetTrans(cpCollisionHandler *handler, void *unused)
+handlerSetTrans(const cpCollisionHandler *handler, void *unused)
 {
 	cpCollisionHandler *copy = (cpCollisionHandler *)cpcalloc(1, sizeof(cpCollisionHandler));
 	memcpy(copy, handler, sizeof(cpCollisionHandler));
@@ -89,7 +89,7 @@ DefaultSeparate(cpArbiter *arb, cpSpace *space, cpDataPointer data){
 }
 
 // Use the wildcard identifier since  the default handler should never match any type pair.
-static cpCollisionHandler cpCollisionHandlerDefault = {
+static const cpCollisionHandler cpCollisionHandlerDefault = {
 	CP_WILDCARD_COLLISION_TYPE, CP_WILDCARD_COLLISION_TYPE,
 	DefaultBegin, DefaultPreSolve, DefaultPostSolve, DefaultSeparate, NULL
 };
@@ -97,7 +97,7 @@ static cpCollisionHandler cpCollisionHandlerDefault = {
 static cpBool AlwaysCollide(cpArbiter *arb, cpSpace *space, cpDataPointer data){return cpTrue;}
 static void DoNothing(cpArbiter *arb, cpSpace *space, cpDataPointer data){}
 
-cpCollisionHandler cpCollisionHandlerDoNothing = {
+const cpCollisionHandler cpCollisionHandlerDoNothing = {
 	CP_WILDCARD_COLLISION_TYPE, CP_WILDCARD_COLLISION_TYPE,
 	AlwaysCollide, AlwaysCollide, DoNothing, DoNothing, NULL
 };
@@ -555,13 +555,14 @@ cachedArbitersFilter(cpArbiter *arb, struct arbiterFilterContext *context)
 			// Invalidate the arbiter since one of the shapes was removed.
 			arb->state = CP_ARBITER_STATE_INVALIDATED;
 			
-			cpCollisionHandler *handler = arb->handler;
+			const cpCollisionHandler *handler = arb->handler;
 			handler->separateFunc(arb, context->space, handler->userData);
 		}
 		
 		cpArbiterUnthread(arb);
 		cpArrayDeleteObj(context->space->arbiters, arb);
 		cpArrayPush(context->space->pooledArbiters, arb);
+		PYMUNK_CLEAR_GC_REFS(arb, 1);
 		
 		return cpFalse;
 	}

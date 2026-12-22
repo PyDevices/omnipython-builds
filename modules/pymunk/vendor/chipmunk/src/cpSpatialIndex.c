@@ -31,7 +31,7 @@ cpSpatialIndexFree(cpSpatialIndex *index)
 }
 
 cpSpatialIndex *
-cpSpatialIndexInit(cpSpatialIndex *index, cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex)
+cpSpatialIndexInit(cpSpatialIndex *index, const cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex)
 {
 	index->klass = klass;
 	index->bbfunc = bbfunc;

@@ -137,7 +137,7 @@ struct cpArbiter {
 	cpVect n;
 	
 	// Regular, wildcard A and wildcard B collision handlers.
-	cpCollisionHandler *handler, *handlerA, *handlerB;
+	const cpCollisionHandler *handler, *handlerA, *handlerB;
 	cpBool swapped;
 	
 	cpTimestamp stamp;

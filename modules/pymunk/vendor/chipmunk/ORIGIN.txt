@@ -10,6 +10,10 @@ Changed:
                    src/mod_pymunk.c, which raises a Python exception where
                    upstream prints to stderr and calls abort().
 
+  Native MicroPython uses const spatial index tables and built-in collision
+  handlers for relocation, and clears unused shape and body references in
+  the tree, arbiter pool and candidate array so the GC can reclaim them.
+
   src/cpArray.c, src/cpHashSet.c
                    Reserve array and hash storage before insertion. Hash
                    tables still rehash at the original insertion point.

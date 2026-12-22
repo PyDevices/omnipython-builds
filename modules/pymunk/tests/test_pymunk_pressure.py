@@ -6,16 +6,19 @@
 
 Build the unix port with PYMUNK_FAULT_INJECT=1, then run this file. It fails
 each allocation of each operation in turn and compares the space with one that
-never failed.
+never failed. Run with --heap-lock on stock MicroPython unix to force a
+real GC-heap allocation failure in the release module.
 """
 
 import gc
+import sys
 
 import micropython
 import pymunk as p
 
 
 DT = 1 / 60
+IS_NATMOD = getattr(p, "__file__", "").endswith(".mpy")
 
 
 def body_at(space, x, y):
@@ -332,13 +335,14 @@ def check_failure(fixture, count, expected):
 def check_constructor(name, constructor):
     gc.collect()
     for count in range(128):
-        before = p._native_allocations()
+        before = None if IS_NATMOD else p._native_allocations()
         p._fail_after(count)
         try:
             constructor()
         except MemoryError:
             assert p._fail_after(-1) == -1
-            assert p._native_allocations() == before, (name, count)
+            if not IS_NATMOD:
+                assert p._native_allocations() == before, (name, count)
             gc.collect()
         else:
             assert p._fail_after(-1) == 0
@@ -498,7 +502,103 @@ def check_multi_item_progress():
     print("multi-item add/remove: earlier changes kept")
 
 
-if hasattr(p, "_fail_after"):
+def check_gc_heap_step():
+    space, step, calls = step_changes_persistence()
+    before = fingerprint(space)
+    # The fixture has a cold collision pool. The Python call and its arguments
+    # are already prepared, so the first attempted allocation is in step().
+    micropython.heap_lock()
+    try:
+        step()
+    except MemoryError:
+        pass
+    else:
+        raise AssertionError("step did not allocate with its cold collision pool")
+    finally:
+        micropython.heap_unlock()
+    gc.collect()
+    assert fingerprint(space) == before
+    assert not calls
+    step()
+    assert (positions(space), calls) == reference(step_changes_persistence)
+    print("GC heap locked: MemoryError in step(), rollback and retry passed")
+
+
+def remove_gc_shapes(space):
+    bodies = [body_at(space, i / 4, 0) for i in range(18)]
+    shapes = [p.Circle(body, 3) for body in bodies]
+    space.add(*shapes)
+    space.step(DT)
+    gc.collect()
+    with_shapes = gc.mem_alloc()
+    space.remove(*shapes)
+    space.remove(*bodies)
+    return with_shapes
+
+
+def check_gc_reclaims_shapes():
+    space = p.Space()
+    with_shapes = remove_gc_shapes(space)
+    gc.collect()
+    reclaimed = with_shapes - gc.mem_alloc()
+    # Even without the space's spare capacity, each body and shape together
+    # occupy at least 256 bytes on the x64 unix port.
+    assert reclaimed >= 18 * 256, reclaimed
+    assert not space.shapes and not space.bodies
+    print("GC reclaimed %d bytes after removing 18 bodies and shapes" % reclaimed)
+
+
+def check_zero_persistence():
+    space = p.Space()
+    space.collision_persistence = 0
+    space.add(p.Circle(body_at(space, 0, 0), 2), p.Circle(body_at(space, 1, 0), 2))
+    for _ in range(3):
+        space.step(DT)
+    print("three steps with zero collision persistence passed")
+
+
+def remove_zero_persistence_pair(space, sensor):
+    calls = []
+
+    def begin(arb, sp, data):
+        calls.append(True)
+        return sensor
+
+    space.on_collision(1, 2, begin=begin)
+    a, b = body_at(space, 0, 0), body_at(space, 1, 0)
+    first, second = p.Circle(a, 2), p.Circle(b, 2)
+    first.collision_type, second.collision_type = 1, 2
+    first.sensor = sensor
+    space.add(first, second)
+    space.step(DT)
+    assert len(calls) == 1
+    gc.collect()
+    with_shapes = gc.mem_alloc()
+    space.remove(first, second, a, b)
+    return with_shapes
+
+
+def check_zero_persistence_gc(sensor):
+    space = p.Space()
+    space.collision_persistence = 0
+    with_shapes = remove_zero_persistence_pair(space, sensor)
+    gc.collect()
+    reclaimed = with_shapes - gc.mem_alloc()
+    pair = "sensor" if sensor else "begin-rejected"
+    assert not space.shapes and not space.bodies
+    # Each body and shape together occupy at least 256 bytes on x64 unix.
+    assert reclaimed >= 2 * 256, (pair, reclaimed)
+    print("GC reclaimed %d bytes from a zero-persistence %s pair" % (reclaimed, pair))
+
+
+if "--heap-lock" in sys.argv:
+    check_gc_heap_step()
+    check_gc_reclaims_shapes()
+    check_zero_persistence()
+    if IS_NATMOD:
+        check_zero_persistence_gc(sensor=True)
+        check_zero_persistence_gc(sensor=False)
+elif hasattr(p, "_fail_after"):
     scenarios = (
         step_contact, step_pair_and_contact_growth, step_changes_persistence, step_sleep, step_wake,
         step_teleport, step_changed_center_of_gravity, step_wake_twice,
@@ -519,10 +619,16 @@ if hasattr(p, "_fail_after"):
     total += check_constructor("Space", p.Space)
     vertices = ((-1, -2), (1, -2), (2, -1), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1))
     total += check_constructor("Poly", lambda: p.Poly(None, vertices))
-    total += check_joint_wrapper()
-    print("%d allocation failures recovered across %d scenarios" % (total, len(scenarios) + 5))
+    scenario_count = len(scenarios) + 4
+    # Only firmware puts the joint's C allocation outside the GC heap.
+    if not IS_NATMOD:
+        total += check_joint_wrapper()
+        scenario_count += 1
+    print("%d allocation failures recovered across %d scenarios" % (total, scenario_count))
     check_filtered_pairs()
     check_wrapper_pool_shrinks()
     check_multi_item_progress()
+elif "--require-fault-hook" in sys.argv:
+    raise AssertionError("rebuild pymunk with PYMUNK_FAULT_INJECT=1")
 else:
     print("skipped: build with PYMUNK_FAULT_INJECT=1")
