@@ -1,12 +1,15 @@
 # picotts from a bare clone: the unix port renders speech with the real voice
 # files, and an ESP32-S3 firmware compiles it under the esp32 port's
-# -Werror=all, which the unix build doesn't use.
+# -Werror=all, which the unix build doesn't use. Native assets are attached
+# to picotts-v releases.
 name: picotts
 
 on:
   push:
     branches: [main]
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/picotts/**'
       - '!modules/picotts/*.md'
       - '!modules/picotts/examples/**'
@@ -19,6 +22,8 @@ on:
       - '.github/workflows/picotts.yml'
   pull_request:
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/picotts/**'
       - '!modules/picotts/*.md'
       - '!modules/picotts/examples/**'
@@ -32,7 +37,14 @@ on:
   # Everything, weekly: the path filters skip what a change can't reach.
   schedule:
     - cron: '45 6 * * 1'
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release-ref:
+        description: Exact picotts-vX.Y.Z tag whose release gets the native files (empty builds only)
+        required: false
+        type: string
 
 # A new push to a pull request cancels the run it supersedes. A push to main is
 # never cancelled: each one keeps its own record.
@@ -45,6 +57,7 @@ permissions:
 
 jobs:
   unix:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'picotts-v')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -75,6 +88,7 @@ jobs:
   # same test as the unix port, through the same picotts.py. omnipython-audiodsp
   # packages it into its wheels.
   cpython:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'picotts-v')
     strategy:
       fail-fast: false
       matrix:
@@ -123,6 +137,7 @@ jobs:
         run: python modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
 
   esp32s3:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'picotts-v')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -178,3 +193,133 @@ jobs:
           map=builds/esp32/ESP32_GENERIC_S3/SPIRAM_OCT/micropython.map
           grep -q 'pico_initialize' "$map"
           grep -q 'picotts_user_cmodule' "$map"
+
+  # picotts as a native .mpy for stock MicroPython, one file per architecture.
+  # The .mpy format is tied to the MicroPython release it's built against.
+  natmod:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'picotts-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, xtensawin]
+    env:
+      MPY_TAG: v1.29.0
+      XTENSA_GCC: esp-15.2.0_20251204
+      # Keep native linker output reproducible.
+      PYTHONHASHSEED: '0'
+    steps:
+      # A release's files are built from the source its tag names.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release-ref || '' }}
+
+      - name: MicroPython ${{ env.MPY_TAG }} and its mpy-cross
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          make -C mpy/mpy-cross -j4
+          python3 -m pip install pyelftools ar
+
+      - name: Toolchain for ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          case "${{ matrix.arch }}" in
+            xtensawin)
+              curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
+              echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Check generated binding tables
+        if: matrix.arch == 'x64'
+        run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
+
+      - name: Check the tokenizer bounds under sanitizers
+        if: matrix.arch == 'x64'
+        run: |
+          svox=modules/picotts/third_party/svox
+          cc -O1 -g -DPICO_PLATFORM=PICO_CIRCUITPY -ffunction-sections -fdata-sections \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,--gc-sections \
+            modules/picotts/tests/test_markup_bounds.c "$svox/picobase.c" "$svox/picoos.c" "$svox/picopal.c" \
+            -lm -o "$RUNNER_TEMP/test_picotts_markup_bounds"
+          timeout 30 "$RUNNER_TEMP/test_picotts_markup_bounds"
+
+      - name: Build _picotts.mpy
+        run: |
+          make -C modules/picotts/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/_picotts-${{ matrix.arch }}.mpy"
+          ls -l dist
+
+      - name: Check the header against package.json
+        run: |
+          python3 - "${{ matrix.arch }}" modules/picotts/natmod/_picotts.mpy modules/picotts/package.json <<'EOF'
+          import json, sys
+          arch, path, spec = sys.argv[1:]
+          names = ["", "x86", "x64", "armv6", "armv6m", "armv7m", "armv7em", "armv7emsp", "armv7emdp", "xtensa", "xtensawin", "rv32imc", "rv64imc"]
+          header = open(path, "rb").read(4)
+          found = "%d.%d" % (header[1], header[2] & 3)
+          want = json.load(open(spec))["native_release"]
+          if header[:1] != b"M" or found != want["mpy"] or names[(header[2] >> 2) & 0x2F] != arch or arch not in want["archs"]:
+              sys.exit("%s: header says .mpy %s for %s; package.json says %s for %s" % (path, found, names[(header[2] >> 2) & 0x2F], want["mpy"], arch))
+          print("%s: .mpy %s for %s" % (path, found, arch))
+          EOF
+
+      - name: Build the stock unix port
+        if: matrix.arch == 'x64'
+        run: |
+          sudo apt-get install -y libffi-dev pkg-config
+          make -C mpy/ports/unix submodules
+          make -C mpy/ports/unix -j4
+
+      - name: Fetch the voice files named in voices/en-US.json
+        if: matrix.arch == 'x64'
+        run: |
+          mkdir -p "$RUNNER_TEMP/voice"
+          python3 - "$RUNNER_TEMP/voice" <<'PY'
+          import json, sys, urllib.request
+          for dest, url in json.load(open("modules/picotts/voices/en-US.json"))["urls"]:
+              urllib.request.urlretrieve(url, sys.argv[1] + "/" + dest.split("/")[-1])
+          PY
+          ls -l "$RUNNER_TEMP/voice"
+
+      - name: Test the staged native asset and compiled wrapper on stock unix
+        if: matrix.arch == 'x64'
+        run: |
+          mkdir -p natrun
+          cp dist/_picotts-x64.mpy natrun/_picotts.mpy
+          mpy/mpy-cross/build/mpy-cross -s picotts.py -o natrun/picotts.mpy modules/picotts/py/picotts.py
+          MICROPYPATH="$PWD/natrun" timeout 120 mpy/ports/unix/build-standard/micropython -X heapsize=12M modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: picotts-natmod-${{ matrix.arch }}
+          path: |
+            dist/_picotts-${{ matrix.arch }}.mpy
+            dist/_picotts-${{ matrix.arch }}.mpy.json
+
+  attach:
+    needs: natmod
+    if: (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'picotts-v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release-ref, 'picotts-v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release-ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: picotts-natmod-*
+          merge-multiple: true
+          path: out
+      - name: Include licences and notices
+        run: |
+          cp modules/picotts/NOTICE out/picotts-NOTICE.txt
+          cp modules/picotts/third_party/svox/NOTICE out/picotts-SVOX-NOTICE.txt
+          cp modules/picotts/third_party/svox/ORIGIN.txt out/picotts-SVOX-ORIGIN.txt
+          cp modules/picotts/third_party/svox/LICENSE out/picotts-Apache-2.0.txt
+          { printf 'Copyright (c) 2026 Mikey Sklar and Adafruit Industries\n\n'; cat LICENSE; } > out/picotts-MIT.txt
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release-ref }}
+        run: gh release upload "$TAG" out/*.mpy out/*.mpy.json out/*.txt --clobber -R "$GITHUB_REPOSITORY"

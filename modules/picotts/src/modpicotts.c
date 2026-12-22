@@ -112,8 +112,17 @@ static mp_obj_t picotts_samples(mp_obj_t n_in) {
     if (n <= 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("n must be > 0"));
     }
-    int16_t *items = m_new0(int16_t, n);
+    int16_t *items = m_new(int16_t, n);
+    memset(items, 0, (size_t)n * sizeof(*items));
+    #ifdef PICOTTS_NATMOD
+    mp_obj_t view = natmod_new_memoryview((size_t)n * sizeof(*items), items);
+    mp_obj_array_t *array = MP_OBJ_TO_PTR(view);
+    array->typecode = 'h' | MP_OBJ_ARRAY_TYPECODE_FLAG_RW;
+    array->len = n;
+    return view;
+    #else
     return mp_obj_new_memoryview('h' | MP_OBJ_ARRAY_TYPECODE_FLAG_RW, n, items);
+    #endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(picotts_samples_obj, picotts_samples);
 
@@ -287,6 +296,7 @@ static void picotts_engine_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     dest[1] = MP_OBJ_SENTINEL;  // look in locals_dict
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t picotts_engine_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&picotts_engine_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&picotts_engine_start_obj) },
@@ -295,6 +305,9 @@ static const mp_rom_map_elem_t picotts_engine_locals_dict_table[] = {
 };
 static MP_DEFINE_CONST_DICT(picotts_engine_locals_dict, picotts_engine_locals_dict_table);
 
+#endif
+
+#if !MICROPY_ENABLE_DYNRUNTIME
 static MP_DEFINE_CONST_OBJ_TYPE(
     picotts_engine_type,
     MP_QSTR_Engine,
@@ -304,12 +317,15 @@ static MP_DEFINE_CONST_OBJ_TYPE(
     locals_dict, &picotts_engine_locals_dict
     );
 
+#endif
+
 // _picotts.__revision__: which picotts this firmware was built from. The build
 // passes PICOTTS_REVISION (git describe) as a compile definition; a build with
 // no git says "unknown" rather than guessing. picotts.py passes it on.
 #ifndef PICOTTS_REVISION
 #define PICOTTS_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(picotts_revision_obj, PICOTTS_REVISION);
 
 static const mp_rom_map_elem_t picotts_module_globals_table[] = {
@@ -328,3 +344,4 @@ const mp_obj_module_t picotts_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR__picotts, picotts_user_cmodule);
+#endif

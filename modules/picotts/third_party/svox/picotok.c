@@ -329,7 +329,7 @@ static void tok_endIgnore (tok_subobj_t * tok)
 }
 
 
-static void tok_getParamIntVal (MarkupParams params, picoos_uchar paramId[], picoos_int32 * paramVal, picoos_bool * paramFound)
+static void tok_getParamIntVal (struct MarkupParam *params, picoos_uchar paramId[], picoos_int32 * paramVal, picoos_bool * paramFound)
 {
     int i=0;
 
@@ -347,7 +347,7 @@ static void tok_getParamIntVal (MarkupParams params, picoos_uchar paramId[], pic
 
 
 
-static void tok_getParamStrVal (MarkupParams params, picoos_uchar paramId[], picoos_uchar paramStrVal[], picoos_bool * paramFound)
+static void tok_getParamStrVal (struct MarkupParam *params, picoos_uchar paramId[], picoos_uchar paramStrVal[], picoos_int32 capacity, picoos_bool * paramFound)
 {
     int i=0;
 
@@ -355,8 +355,10 @@ static void tok_getParamStrVal (MarkupParams params, picoos_uchar paramId[], pic
         i++;
     }
     if (i < MAX_NR_MARKUP_PARAMS) {
-        picoos_strcpy((picoos_char*)paramStrVal, (picoos_char*)params[i].paramVal);
-        (*paramFound) = TRUE;
+        (*paramFound) = picoos_strlcpy((picoos_char*)paramStrVal, (picoos_char*)params[i].paramVal, capacity) < capacity;
+        if (!*paramFound) {
+            paramStrVal[0] = 0;
+        }
     } else {
         paramStrVal[0] = 0;
         (*paramFound) = FALSE;
@@ -364,7 +366,7 @@ static void tok_getParamStrVal (MarkupParams params, picoos_uchar paramId[], pic
 }
 
 
-static void tok_getParamPhonesStr (MarkupParams params, picoos_uchar paramId[], picoos_uchar alphabet[], picoos_uchar phones[], picoos_int32 phoneslen, picoos_bool * paramFound)
+static void tok_getParamPhonesStr (struct MarkupParam *params, picoos_uchar paramId[], picoos_uchar alphabet[], picoos_uchar phones[], picoos_int32 phoneslen, picoos_bool * paramFound)
 {
 
     int i;
@@ -676,7 +678,7 @@ static void tok_interpretMarkup (picodata_ProcessingUnit this, tok_subobj_t * to
     picoos_int32 ival;
     picoos_uint32 uval;
     picoos_int32 ival2;
-    picoos_uchar valStr[VAL_STR_LEN];
+    picoos_uchar valStr[IN_BUF_SIZE];
     picoos_uchar valStr2[VAL_STR_LEN];
     picoos_uchar valStr3[VAL_STR_LEN];
     picoos_int32 i2;
@@ -796,7 +798,7 @@ static void tok_interpretMarkup (picodata_ProcessingUnit this, tok_subobj_t * to
             break;
         case MISentence:
             if (isStartTag) {
-                tok_getParamStrVal(tok->markupParams, KWProsDomain, (picoos_uchar*)valStr, & paramFound);
+                tok_getParamStrVal(tok->markupParams, KWProsDomain, (picoos_uchar*)valStr, sizeof(valStr), & paramFound);
                 tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_FLUSH, PICODATA_ITEMINFO2_NA, 0, (picoos_uchar*)"");
                 tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_PROSDOMAIN, 2, 0, valStr);
                 done = TRUE;
@@ -808,7 +810,7 @@ static void tok_interpretMarkup (picodata_ProcessingUnit this, tok_subobj_t * to
             break;
         case MIParagraph:
             if (isStartTag) {
-                tok_getParamStrVal(tok->markupParams, KWProsDomain, (picoos_uchar*)valStr, & paramFound);
+                tok_getParamStrVal(tok->markupParams, KWProsDomain, (picoos_uchar*)valStr, sizeof(valStr), & paramFound);
                 tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_FLUSH, PICODATA_ITEMINFO2_NA, 0, (picoos_uchar*)"");
                 tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_PROSDOMAIN, 1, 0, valStr);
                 done = TRUE;
@@ -880,7 +882,7 @@ static void tok_interpretMarkup (picodata_ProcessingUnit this, tok_subobj_t * to
                 if (picoos_FileExists(this->common, (picoos_char*)tok->markupParams[0].paramVal)) {
                     tok_getParamIntVal(tok->markupParams,KWF0Beg,& ival,& paramFound);
                     tok_getParamIntVal(tok->markupParams,KWF0End,& ival2,& paramFound);
-                    tok_getParamStrVal(tok->markupParams,KWAlphabet,valStr3,& paramFound);
+                    tok_getParamStrVal(tok->markupParams,KWAlphabet,valStr3,sizeof(valStr3),& paramFound);
                     tok_getParamPhonesStr(tok->markupParams,KWXFadeBeg,valStr3,valStr,VAL_STR_LEN,& paramFound);
                     tok_getParamPhonesStr(tok->markupParams,KWXFadeEnd,valStr3,valStr2,VAL_STR_LEN,& paramFound);
                     tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_PLAY,
@@ -904,7 +906,7 @@ static void tok_interpretMarkup (picodata_ProcessingUnit this, tok_subobj_t * to
                 if (picoos_FileExists(this->common, (picoos_char*)tok->markupParams[0].paramVal)) {
                     tok_getParamIntVal(tok->markupParams,KWF0Beg,& ival,& paramFound);
                     tok_getParamIntVal(tok->markupParams,KWF0End,& ival2,& paramFound);
-                    tok_getParamStrVal(tok->markupParams,KWAlphabet,valStr3, & paramFound);
+                    tok_getParamStrVal(tok->markupParams,KWAlphabet,valStr3,sizeof(valStr3), & paramFound);
                     tok_getParamPhonesStr(tok->markupParams,KWXFadeBeg,valStr3,valStr,VAL_STR_LEN,& paramFound);
                     tok_getParamPhonesStr(tok->markupParams,KWXFadeEnd,valStr3,valStr2,VAL_STR_LEN,& paramFound);
                     tok_putItem(this, tok, PICODATA_ITEM_CMD, PICODATA_ITEMINFO1_CMD_PLAY,
@@ -1036,9 +1038,28 @@ static picoos_bool tok_idChar (picoos_uchar ch, picoos_bool first)
 }
 
 
-static void tok_setIsFileAttr (picoos_uchar name[], picoos_bool * isFile)
+static void tok_appendMarkupTagName (tok_subobj_t * tok, picoos_uchar ch)
 {
-    (*isFile) = tok_strEqual(name, KWFile);
+    if (tok->strPos >= (picoos_int32)sizeof(tok->markupTagName) - 1) {
+        tok->markupTagErr = MEIdent;
+        tok->markupState = MSError;
+        return;
+    }
+    tok->markupTagName[tok->strPos++] = ch;
+    tok->markupTagName[tok->strPos] = 0;
+    tok->markupState = MSInmarkupTagName;
+}
+
+
+static void tok_finishMarkupAttrName (tok_subobj_t * tok)
+{
+    tok->isFileAttr = FALSE;
+    if (tok->nrMarkupParams < MAX_NR_MARKUP_PARAMS) {
+        picoos_uint8 ok;
+        picoos_uchar *name = tok->markupParams[tok->nrMarkupParams].paramId;
+        picobase_lowercase_utf8_str(name, (picoos_char*)name, IN_BUF_SIZE, &ok);
+        tok->isFileAttr = tok_strEqual(name, KWFile);
+    }
 }
 
 /* *****************************************************************************/
@@ -1109,10 +1130,7 @@ static void tok_putToMarkup (picodata_ProcessingUnit this, tok_subobj_t * tok, p
                         tok->markupState = MSExpectingmarkupTagName;
                     } else if (tok_idChar(str[i],TRUE)) {
                         tok->markupTagType = MTStart;
-                        tok->markupTagName[tok->strPos] = str[i];
-                        tok->strPos++;
-                        tok->markupTagName[tok->strPos] = 0;
-                        tok->markupState = MSInmarkupTagName;
+                        tok_appendMarkupTagName(tok, str[i]);
                     } else {
                         tok->markupTagErr = MEUnexpectedChar;
                         tok->markupState = MSError;
@@ -1120,10 +1138,7 @@ static void tok_putToMarkup (picodata_ProcessingUnit this, tok_subobj_t * tok, p
                     break;
                 case MSInmarkupTagName:   case MSExpectingmarkupTagName:
                     if (tok_idChar(str[i],tok->markupState == MSExpectingmarkupTagName)) {
-                        tok->markupTagName[tok->strPos] = str[i];
-                        tok->strPos++;
-                        tok->markupTagName[(tok->strPos)] = 0;
-                        tok->markupState = MSInmarkupTagName;
+                        tok_appendMarkupTagName(tok, str[i]);
                     } else if ((tok->markupState == MSInmarkupTagName) && (str[i] == (picoos_uchar)' ')) {
                         tok->markupState = MSGotmarkupTagName;
                         picobase_lowercase_utf8_str(tok->markupTagName, (picoos_char*)tok->markupTagName, IN_BUF_SIZE, &ok);
@@ -1161,14 +1176,9 @@ static void tok_putToMarkup (picodata_ProcessingUnit this, tok_subobj_t * tok, p
                             tok->markupParams[tok->nrMarkupParams].paramId[tok->strPos] = 0;
                         }
                         tok->markupState = MSInAttrName;
-                    } else if (str[i] == (picoos_uchar)' ') {
-                        picobase_lowercase_utf8_str(tok->markupParams[tok->nrMarkupParams].paramId, (picoos_char*)tok->markupParams[tok->nrMarkupParams].paramId, IN_BUF_SIZE, &ok);
-                        tok_setIsFileAttr(tok->markupParams[tok->nrMarkupParams].paramId, & tok->isFileAttr);
-                        tok->markupState = MSGotAttrName;
-                    } else if (str[i] == (picoos_uchar)'=') {
-                        picobase_lowercase_utf8_str(tok->markupParams[tok->nrMarkupParams].paramId, (picoos_char*)tok->markupParams[tok->nrMarkupParams].paramId, IN_BUF_SIZE, &ok);
-                        tok_setIsFileAttr(tok->markupParams[tok->nrMarkupParams].paramId, & tok->isFileAttr);
-                        tok->markupState = MSGotEqual;
+                    } else if (str[i] == (picoos_uchar)' ' || str[i] == (picoos_uchar)'=') {
+                        tok_finishMarkupAttrName(tok);
+                        tok->markupState = str[i] == (picoos_uchar)' ' ? MSGotAttrName : MSGotEqual;
                     } else {
                         tok->markupTagErr = MEMissingEqual;
                         tok->markupState = MSError;

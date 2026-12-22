@@ -161,6 +161,7 @@ picopal_objsize_t picopal_strlcpy(picopal_char *dst, const picopal_char *src, pi
 }
 
 
+#ifndef PICOTTS_NATMOD
 picopal_int16 picopal_sprintf(picopal_char * dst, const picopal_char *fmt, ...)
 {
     picopal_int16 i;
@@ -172,6 +173,7 @@ picopal_int16 picopal_sprintf(picopal_char * dst, const picopal_char *fmt, ...)
     return i;
 }
 
+#endif
 
 picopal_objsize_t picopal_vslprintf(picopal_char * dst, picopal_objsize_t siz, const picopal_char *fmt, va_list args) {
     picopal_char buf[21];
@@ -192,13 +194,30 @@ picopal_objsize_t picopal_vslprintf(picopal_char * dst, picopal_objsize_t siz, c
                 case 'i':
                     f++;
                     ival = va_arg(args,int);
+#ifdef PICOTTS_NATMOD
+                    {
+                        unsigned int magnitude = ival < 0 ? 0u - (unsigned int)ival : (unsigned int)ival;
+                        picopal_char reverse[10];
+                        unsigned int count = 0, pos = 0;
+                        do { reverse[count++] = '0' + magnitude % 10; magnitude /= 10; } while (magnitude);
+                        if (ival < 0) buf[pos++] = '-';
+                        while (count) buf[pos++] = reverse[--count];
+                        buf[pos] = 0;
+                    }
+#else
                     picopal_sprintf(buf,(picopal_char *)"%i",ival);
+#endif
                     b = buf;
                     break;
                 case 'c':
                     f++;
                     cval = va_arg(args,int);
+#ifdef PICOTTS_NATMOD
+                    buf[0] = cval;
+                    buf[1] = 0;
+#else
                     picopal_sprintf(buf,(picopal_char *)"%c",cval);
+#endif
                     b = buf;
                     break;
                 case 's':

@@ -1,0 +1,17 @@
+{
+  "description": "SVOX Pico text to speech for MicroPython",
+  "stands_in_for": "picotts",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin"
+    ],
+    "asset": "_picotts-{arch}.mpy",
+    "module": "_picotts.mpy",
+    "with": [
+      "picotts.py"
+    ]
+  }
+}
