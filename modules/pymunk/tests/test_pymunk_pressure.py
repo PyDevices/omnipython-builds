@@ -586,8 +586,10 @@ def check_zero_persistence_gc(sensor):
     reclaimed = with_shapes - gc.mem_alloc()
     pair = "sensor" if sensor else "begin-rejected"
     assert not space.shapes and not space.bodies
-    # Each body and shape together occupy at least 256 bytes on x64 unix.
-    assert reclaimed >= 2 * 256, (pair, reclaimed)
+    # Both bodies and shapes come back as 1,344 bytes on x64 unix. About 224
+    # bytes of callback wrappers are freed either way, so the floor sits high
+    # enough to fail if even one body and its shape stay reachable.
+    assert reclaimed >= 1024, (pair, reclaimed)
     print("GC reclaimed %d bytes from a zero-persistence %s pair" % (reclaimed, pair))
 
 
