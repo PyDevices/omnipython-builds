@@ -19,6 +19,16 @@ including nested conditions. Use `NATMOD_GLOBALS` if your globals table is
 named differently from `<module>_module_globals_table`. Include headers with
 table fragments and any source with their string objects in `NATMOD_BINDINGS`.
 
+`NATMOD_BINDINGS` does two jobs: the generator reads its tables from those
+files, and the qstr scan reads their strings. A source the scan has to see
+but whose tables the generator must not read, such as one with tables only a
+firmware build uses, stays out of the list and gets its own line after the
+include, as the [jpegio Makefile](../modules/jpegio/natmod/Makefile) does:
+
+```make
+$(CONFIG_H): ../src/jpegio_enc.c
+```
+
 The [pngio Makefile](../modules/pngio/natmod/Makefile) builds a native module
 for x64, Xtensa Windowed, RV32IMC, ARMv6-M and ARMv7E-M with single-precision
 floating point.
