@@ -154,7 +154,7 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0102 | esp32 | `BLE().active(True)` raises `ENOMEM` rather than let the controller run short | fix | upstream |
 | 0103 | py | A heap added for one large allocation is big enough to hold it | fix | gone at the next pin |
 | 0104 | extmod/btstack | `BLE().active()` raises `EBUSY` rather than hang with the scheduler locked | fix | upstream |
-| 0105 | webassembly | `time.sleep` and tight loops yield to the event loop and wake on Ctrl-C under Asyncify | fix | upstream |
+| 0105 | webassembly | `time.sleep` and tight loops yield to the event loop and wake on Ctrl-C under Asyncify. JavaScript callbacks wait for the suspended call to finish | fix | upstream |
 | 0106 | shared/tinyusb | Failed IN stream packets are sent again, and `stream_stats` counts bus errors | fix | here |
 | 0107 | shared/tinyusb | The high-speed CDC REPL keeps answering when a host opens it | fix | upstream |
 | 0108 | shared/tinyusb | `stream_stats` counts missed isochronous IN intervals on the ESP32-P4 | feature | here |

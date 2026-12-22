@@ -86,6 +86,7 @@ check("entered raw REPL", rawOut.includes("raw REPL; CTRL-B to exit") && rawOut.
 import time
 cleaned = False
 steps = 0
+print("sleep_loop_started")
 try:
     while True:
         steps += 1
@@ -94,8 +95,12 @@ finally:
     cleaned = True
     print("finally_sleep_ms", steps)
 `);
+    while (!run.chunk().includes("sleep_loop_started")) {
+        await wait(5);
+    }
+    const startTicks = ticks;
     await wait(140);
-    const beforeTicks = ticks;
+    const beforeTicks = ticks - startTicks;
     const t0 = performance.now();
     await mp.replProcessCharWithAsyncify(0x03);
     await run.done;

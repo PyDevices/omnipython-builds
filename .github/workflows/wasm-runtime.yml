@@ -97,6 +97,9 @@ jobs:
       - name: Its Ctrl-C interrupt and event-loop yield
         run: node --no-concurrent-recompilation variants/webassembly/tests/interrupt.mjs builds/webassembly/omnipython
 
+      - name: Its JavaScript callbacks during Asyncify suspension
+        run: node --no-concurrent-recompilation variants/webassembly/tests/asyncify_reentry.mjs builds/webassembly/omnipython
+
       - name: Its os.dupterm
         run: node --no-concurrent-recompilation variants/webassembly/tests/dupterm.mjs builds/webassembly/omnipython
 
