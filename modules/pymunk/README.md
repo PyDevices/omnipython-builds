@@ -131,9 +131,8 @@ make -C modules/pymunk/natmod MPY_DIR=/path/to/micropython ARCH=x64
 | `armv7emsp` | STM32 with single-precision hard-float firmware, such as the STM32F405 on the Pyboard v1.1 (unproven) | 75,270 | `arm-none-eabi-gcc` |
 
 Stock v1.29.0 for RP2350 in Arm mode uses `-mfloat-abi=softfp`. The
-`armv7emsp` file requires the hard-float calling convention.
-
-When you publish a `pymunk-vX.Y.Z` release, untick **Set as latest**.
+`armv7emsp` file requires the hard-float calling convention and raises
+`ImportError` if it detects a mismatch.
 
 ## Tests
 

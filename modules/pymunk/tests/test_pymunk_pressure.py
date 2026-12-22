@@ -503,25 +503,29 @@ def check_multi_item_progress():
 
 
 def check_gc_heap_step():
-    space, step, calls = step_changes_persistence()
+    space, _, calls = step_changes_persistence()
     before = fingerprint(space)
-    # The fixture has a cold collision pool. The Python call and its arguments
-    # are already prepared, so the first attempted allocation is in step().
+    builtin_memory_error = MemoryError
+    globals()["MemoryError"] = ValueError
+    # The cold collision pool must allocate during step(). Call it here so
+    # the native method sees the globals with the shadowed builtin.
     micropython.heap_lock()
     try:
-        step()
-    except MemoryError:
-        pass
+        space.step(DT)
+    except Exception as exc:
+        error_type = type(exc)
     else:
-        raise AssertionError("step did not allocate with its cold collision pool")
+        error_type = None
     finally:
         micropython.heap_unlock()
+        del globals()["MemoryError"]
+    assert error_type is builtin_memory_error, ("expected builtin MemoryError from step()", error_type)
     gc.collect()
     assert fingerprint(space) == before
     assert not calls
-    step()
+    space.step(DT)
     assert (positions(space), calls) == reference(step_changes_persistence)
-    print("GC heap locked: MemoryError in step(), rollback and retry passed")
+    print("GC heap locked: builtin MemoryError in step() with shadowed name, rollback and retry passed")
 
 
 def remove_gc_shapes(space):

@@ -41,6 +41,7 @@ on:
         required: false
         default: ''
   release:
+    # Untick Set as latest when publishing a pymunk-vX.Y.Z release.
     types: [published]
 
 # A new push to a pull request cancels the run it supersedes. A push to main is

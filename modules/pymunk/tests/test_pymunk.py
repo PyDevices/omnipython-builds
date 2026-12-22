@@ -125,6 +125,35 @@ def test_vec2d():
     check("vec bad arg", raises((TypeError, ValueError), lambda: Vec2d(1, 2) + 5))
 
 
+def test_shadowed_float():
+    if not getattr(pymunk, "__file__", "").endswith(".mpy"):
+        return
+    globals()["float"] = int
+    try:
+        scaled = tuple(Vec2d(1.5, 2) * 2.5)
+    except Exception as exc:
+        check("vec scale with shadowed float", False, repr(exc))
+    else:
+        check("vec scale with shadowed float", scaled == (3.75, 5.0), scaled)
+    finally:
+        del globals()["float"]
+
+
+def test_shadowed_type_error():
+    if not getattr(pymunk, "__file__", "").endswith(".mpy"):
+        return
+    builtin_type_error = TypeError
+    globals()["TypeError"] = ValueError
+    try:
+        pymunk.Vec2d(object())
+    except Exception as exc:
+        check("vec bad arg with shadowed TypeError", type(exc) is builtin_type_error, type(exc))
+    else:
+        check("vec bad arg with shadowed TypeError", False, "no exception")
+    finally:
+        del globals()["TypeError"]
+
+
 # --- Bodies and integration ------------------------------------------------------
 
 
