@@ -692,13 +692,29 @@ def lvgl_checkout(ws):
 LIBRARY = "omnipython-lib"
 
 
-def library_checkout(ws):
+def require_pinned_library(checkout, commit):
+    """Refuse a linked omnipython checkout that isn't at the commit DEPENDENCIES.lock
+    pins: its packages would be frozen into the firmware without a word."""
+    head = git_out(checkout, "rev-parse", "HEAD")
+    if head != commit:
+        die(f"the omnipython checkout {checkout.resolve()} is at {head or '(no git commit)'}, but "
+            f"{pins.LOCK} pins {LIBRARY} at {commit}. Check out the pinned commit there, or pass "
+            f"--allow-unpinned-omnipython to freeze this checkout's packages anyway.")
+    if git_out(checkout, "status", "--porcelain", "--untracked-files=no"):
+        say(f"warning: the omnipython checkout {checkout.resolve()} has uncommitted changes; "
+            f"they are frozen into the firmware")
+
+
+def library_checkout(ws, allow_unpinned=False):
     """modules/.omnipython-lib: the library repository, at its DEPENDENCIES.lock commit
-    (or the workspace's own checkout of it)."""
+    (or the workspace's own checkout of it, when that is at the same commit or
+    allow_unpinned says to take it whatever commit it is on)."""
     url, commit = pin(LIBRARY)[1:3]
     dest = MODULES_DIR / f".{LIBRARY}"
     if dest.is_symlink():
         if (dest / "tools" / "libbuild.py").is_file():
+            if not allow_unpinned:
+                require_pinned_library(dest, commit)
             return dest
         dest.unlink()
     elif dest.is_dir():
@@ -710,6 +726,8 @@ def library_checkout(ws):
     ws = sibling_trees(ws)
     for sibling in ((ws / LIBRARY, ws / "omnipython", ws / "pydevices") if ws else ()):
         if (sibling / "tools" / "libbuild.py").is_file():
+            if not allow_unpinned:
+                require_pinned_library(sibling, commit)
             link(dest, sibling)
             return dest
     clone_at(url, commit, dest, source=local_source(LIBRARY, url))
@@ -719,8 +737,9 @@ def library_checkout(ws):
 class Library:
     """The library tree, assembled the first time a build asks for it."""
 
-    def __init__(self, ws, siblings=False, checkout=None, sources=()):
+    def __init__(self, ws, siblings=False, checkout=None, sources=(), allow_unpinned=False):
         self.ws = ws
+        self.allow_unpinned = allow_unpinned
         self.siblings = siblings
         # --library-checkout and --library-source: a build of other refs than
         # the pins, such as the all-apps browser build of an apps commit.
@@ -736,7 +755,7 @@ class Library:
                 if not (self.source / "tools" / "libbuild.py").is_file():
                     die(f"--library-checkout: {self.source} has no tools/libbuild.py; it isn't an {LIBRARY} checkout")
             else:
-                self.source = library_checkout(self.ws)
+                self.source = library_checkout(self.ws, self.allow_unpinned)
             out = DEPS / LIBRARY
             DEPS.mkdir(exist_ok=True)
             say(f"assembling the {LIBRARY} tree from {self.source.resolve()}")
@@ -1385,6 +1404,9 @@ def main():
     ap.add_argument("--library-checkout", metavar="PATH",
                     help="build the omnipython-lib tree from this checkout of the omnipython repository, "
                     "whatever commit it is on, instead of the one DEPENDENCIES.lock pins")
+    ap.add_argument("--allow-unpinned-omnipython", action="store_true",
+                    help="in a workspace, freeze the omnipython checkout beside this one even when it is not at the "
+                    "commit DEPENDENCIES.lock pins; without it the build stops and names both commits")
     ap.add_argument("--library-source", action="append", default=[], metavar="NAME=PATH",
                     help="freeze a package the library pins from another repository (applibs, audioinstruments...) "
                     "from this checkout instead of its lib-lock.json tag; repeat for more")

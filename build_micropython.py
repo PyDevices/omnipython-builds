@@ -1164,7 +1164,8 @@ def build_micropython(args, make_extra, ws, msys2):
         say("Modules: " + ", ".join(module_choices()))
         spec = input('Which (comma list; full paths for others; "all"; empty for none)? ').strip()
     spec = desktop_all(spec, port)
-    library = Library(ws, args.library_siblings, args.library_checkout, args.library_source)
+    library = Library(ws, args.library_siblings, args.library_checkout, args.library_source,
+                      args.allow_unpinned_omnipython)
     spec, module_dirs, library_packages = resolve_modules(spec, library, "micropython", lambda: lvgl_checkout(ws))
     lvgl_root = lvgl_in(module_dirs)
     if library_packages or uses_library(module_dirs, frozen_manifest(port, board, variant)):

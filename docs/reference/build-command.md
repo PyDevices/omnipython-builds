@@ -4,7 +4,8 @@
 ./build.py [--interpreter {micropython,circuitpython}] [--port PORT]
               [--board BOARD] [--variant VARIANT] [--modules MODULES]
               [--flash FLASH] [--no-autosize] [--keep-fs SIZE] [--coredump] [--clean]
-              [--library-checkout PATH] [--library-source NAME=PATH]
+              [--library-checkout PATH] [--allow-unpinned-omnipython]
+              [--library-source NAME=PATH]
               [--sources DIR] [--venv-cache DIR]
               [make arguments]
 ```
@@ -28,6 +29,7 @@ optional. Leave out `--modules` and it lists [`modules/`](https://github.com/PyD
 | `--coredump` | esp32: a troubleshooting build that writes a core dump to flash on a crash. Standard builds don't. |
 | `--clean` | Delete this target's build directory first. |
 | `--library-checkout` | Build the library of Python-only packages from this checkout of the omnipython repository, at whatever commit it's on, instead of the pinned one. |
+| `--allow-unpinned-omnipython` | In a workspace the build links the omnipython checkout beside it, and stops if that checkout isn't at the commit `DEPENDENCIES.lock` pins, naming both commits and the checkout. This option freezes the checkout's packages anyway, whatever commit it's on. Uncommitted edits in a checkout at the pinned commit don't stop the build; it warns that they are frozen in. |
 | `--library-source` | `NAME=PATH`: freeze a package the library takes from another repository (`applibs`, `audioinstruments`...) from this checkout instead of its pinned tag. Repeat it for more. |
 | `--sources` | A directory of checkouts you already have, each named as `DEPENDENCIES.lock` names it (`micropython`, `circuitpython`, `emsdk`, `esp-idf`...). The build uses local Git objects for [pinned clones](#local-checkouts) and fetches missing objects from upstream. It links toolchains and stops if their versions differ from the lock. Repeat for more directories. |
 | `--venv-cache` | Keep CircuitPython's build venvs in this directory, one for each set of requirements, shared by every tree that builds, instead of one in each tree's `deps/`. |

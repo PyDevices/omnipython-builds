@@ -443,7 +443,8 @@ def build_circuitpython(args, make_extra, ws):
             die("--modules: not given, and there is no terminal to ask on")
         say("Modules: " + ", ".join(module_choices()))
         spec = input('Which (comma list; full paths for others; empty for none)? ').strip()
-    library = Library(ws, args.library_siblings, args.library_checkout, args.library_source)
+    library = Library(ws, args.library_siblings, args.library_checkout, args.library_source,
+                      args.allow_unpinned_omnipython)
     spec, module_dirs, library_packages = resolve_modules(spec, library, "circuitpython", lambda: lvgl_checkout(ws))
     module_dirs = cp_supported(module_dirs, port)
     if library_packages or any(LIBRARY in (d.resolve() / "manifest.py").read_text()
