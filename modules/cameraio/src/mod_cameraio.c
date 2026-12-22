@@ -89,6 +89,7 @@
 // The hardware singleton survives soft reset. Its imported tables must not.
 typedef struct {
     mp_obj_base_t base;
+    module_api_owner_t jpeg_owner, pixels_owner;
     const jpegio_api_t *jpeg;
     const pixelops_api_t *pixels;
     ppa_mod_client_t *ppa;
@@ -105,7 +106,7 @@ static const jpegio_api_t *cameraio_jpeg(cameraio_api_obj_t *api) {
     return NULL;
     #else
     if (api->jpeg == NULL) {
-        api->jpeg = module_api_find(MP_QSTR_jpegio, JPEGIO_API_VERSION, sizeof(jpegio_api_t));
+        api->jpeg = module_api_find_owned(MP_QSTR_jpegio, JPEGIO_API_VERSION, sizeof(jpegio_api_t), &api->jpeg_owner);
     }
     return api->jpeg;
     #endif
@@ -116,7 +117,7 @@ static const pixelops_api_t *cameraio_pixels(cameraio_api_obj_t *api) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("camera is deinited"));
     }
     if (api->pixels == NULL) {
-        api->pixels = module_api_find(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t));
+        api->pixels = module_api_find_owned(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t), &api->pixels_owner);
     }
     return api->pixels;
 }
@@ -1344,6 +1345,8 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     int take_size = args[ARG_frame_size].u_obj == mp_const_none ? -1
         : mp_obj_get_int(args[ARG_frame_size].u_obj);
     cameraio_api_obj_t *api = mp_obj_malloc_with_finaliser(cameraio_api_obj_t, &cameraio_api_type);
+    api->jpeg_owner = (module_api_owner_t){0};
+    api->pixels_owner = (module_api_owner_t){0};
     api->jpeg = NULL;
     api->pixels = NULL;
     api->ppa = NULL;

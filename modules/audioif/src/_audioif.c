@@ -3551,7 +3551,7 @@ bool audiopump_i2s_rx_held(void) {
 
 // Published on `audiopump` as `audiopump._api`, without changing audiodsp's own
 // globals table: castio reads the output tap and btclassic pulls the capture
-// ring through this table, looked up with audiopump_api_find().
+// ring through the firmware functions.
 static const audiopump_api_t audiopump_api = {
     .head = MODULE_API_HEAD(audiopump_api_t, AUDIOPUMP_API_VERSION),
     .tap_position = audiopump_tap_position,
@@ -3559,6 +3559,9 @@ static const audiopump_api_t audiopump_api = {
     .tap_read_since = audiopump_tap_read_since,
     .i2s_rx_pull = audiopump_i2s_rx_pull,
 };
+const audiopump_api_t *audiopump_firmware_api(void) {
+    return &audiopump_api;
+}
 MODULE_API_DEFINE_OBJ(audiopump_api_obj, audiopump_api);
 
 void audiopump_api_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest);

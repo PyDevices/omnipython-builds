@@ -60,9 +60,9 @@ type 0x83. LPCM is not an HLS audio format: a Roku plays it silent.
 ## For C
 
 [`src/tsmux_core.h`](src/tsmux_core.h) is the muxer with no MicroPython in it, writing each
-188-byte packet to a callback. castio's cast task uses it on core 0 through
-`tsmux._api`, a `tsmux_api_t` it looks up with
-[`module_api.h`](../module_api.h), so castio still builds without tsmux.
+188-byte packet to a callback. castio uses the firmware-resident `tsmux_api_t`
+through an optional accessor, so it still builds without tsmux. Other C modules
+can look up `tsmux._api` with [`module_api.h`](../module_api.h).
 
 ## Tests
 

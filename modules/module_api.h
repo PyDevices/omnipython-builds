@@ -33,6 +33,12 @@
 #define MODULE_API_DEFINE_OBJ(name, table) \
     static const MP_DEFINE_BYTES_OBJ(name, &(table), sizeof(table))
 
+// Keep this pair in GC-visible storage for as long as the table is in use.
+typedef struct {
+    mp_obj_t module;
+    mp_obj_t backing;
+} module_api_owner_t;
+
 // The table in an imported module, or NULL if it has none this caller can use.
 static inline const void *module_api_check(const mp_buffer_info_t *buf, uint16_t version, size_t size) {
     const module_api_head_t *head = (const module_api_head_t *)buf->buf;
@@ -44,7 +50,7 @@ static inline const void *module_api_check(const mp_buffer_info_t *buf, uint16_t
     return head;
 }
 
-static inline const void *module_api_lookup(mp_obj_t mod, qstr module, uint16_t version, size_t size) {
+static inline const void *module_api_lookup_owned(mp_obj_t mod, qstr module, uint16_t version, size_t size, module_api_owner_t *owner) {
     mp_obj_t dest[2];
     mp_load_method_maybe(mod, MP_QSTR__api, dest);
     mp_buffer_info_t buf;
@@ -59,7 +65,15 @@ static inline const void *module_api_lookup(mp_obj_t mod, qstr module, uint16_t 
         mp_raise_msg_varg(&mp_type_ImportError, MP_ERROR_TEXT("%q: C module version mismatch"), module);
         #endif
     }
+    if (owner != NULL) {
+        owner->module = mod;
+        owner->backing = dest[0];
+    }
     return api;
+}
+
+static inline const void *module_api_lookup(mp_obj_t mod, qstr module, uint16_t version, size_t size) {
+    return module_api_lookup_owned(mod, module, version, size, NULL);
 }
 
 static inline const void *module_api_require(qstr module, uint16_t version, size_t size) {
@@ -84,10 +98,13 @@ static inline mp_obj_t module_api_import(qstr module) {
 
 // The same, for a module the caller can do without: NULL when it isn't
 // installed. A version mismatch still raises, so it can't pass for "absent".
-static inline const void *module_api_find(qstr module, uint16_t version, size_t size) {
+static inline const void *module_api_find_owned(qstr module, uint16_t version, size_t size, module_api_owner_t *owner) {
     mp_obj_t mod = module_api_import(module);
     // Only import failure means absent. An installed provider must have a usable table.
-    return mod == MP_OBJ_NULL ? NULL : module_api_lookup(mod, module, version, size);
+    return mod == MP_OBJ_NULL ? NULL : module_api_lookup_owned(mod, module, version, size, owner);
+}
+static inline const void *module_api_find(qstr module, uint16_t version, size_t size) {
+    return module_api_find_owned(module, version, size, NULL);
 }
 #endif
 

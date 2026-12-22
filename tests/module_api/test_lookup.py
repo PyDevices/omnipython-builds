@@ -8,13 +8,16 @@ Build with --modules tsmux,jpegio,pixelops,$PWD/tests/module_api and run
 builds/unix/standard/micropython tests/module_api/test_lookup.py.
 """
 
+import gc
 import struct
 import sys
 
 import jpegio
 import pixelops
 import tsmux
-from module_api_test import lookup
+from module_api_test import (
+    fake_pump_api, lookup, retain_api, retained_call, retained_owners,
+)
 
 
 def refused(name, version, size, required):
@@ -70,5 +73,51 @@ try:
     refused("test_provider", 1, 8, False)
 finally:
     del sys.modules["test_provider"]
+
+# Keep the exact buffer even when the provider replaces its attribute.
+class TransientProvider:
+    pass
+
+
+TransientProvider._api = bytearray(fake_pump_api)
+sys.modules["transient_provider"] = TransientProvider
+retained = retain_api("transient_provider")
+expected_provider = id(TransientProvider)
+expected_backing = id(TransientProvider._api)
+TransientProvider._api = None
+del sys.modules["transient_provider"]
+del TransientProvider
+gc.collect()
+
+
+def owners_match(value):
+    owner, backing = retained_owners(value)
+    return id(owner) == expected_provider and id(backing) == expected_backing
+
+
+assert owners_match(retained)
+owner, backing = retained_owners(retained)
+assert owner._api is None and bytes(backing) == fake_pump_api
+assert retained_call(retained) == 4
+
+# Plant each field independently after a real collection. Conservative GC can
+# retain otherwise unreachable objects, so this checks the fields, not death.
+for drop in (1, 2):
+    class IndependentProvider:
+        pass
+
+    IndependentProvider._api = bytearray(fake_pump_api)
+    sys.modules["independent_provider"] = IndependentProvider
+    witness = retain_api("independent_provider", drop)
+    expected_module = id(IndependentProvider)
+    expected_buffer = id(IndependentProvider._api)
+    IndependentProvider._api = None
+    del sys.modules["independent_provider"]
+    del IndependentProvider
+    gc.collect()
+    owner, backing = retained_owners(witness)
+    assert (owner is None if drop == 1 else id(owner) == expected_module)
+    assert (backing is None if drop == 2 else id(backing) == expected_buffer)
+    del witness, owner, backing
 
 print("module API checks passed")
