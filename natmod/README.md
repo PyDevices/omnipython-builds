@@ -167,7 +167,7 @@ mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *a
 record it, and every file the kit builds is for representation A. Firmware
 built for another one has no way to refuse the file, and it can load it and
 misread objects. The Arduino Giga, Portenta H7, Nicla Vision and Opta, the
-OpenMV N6 and the Unix `longlong` variant all use C. The release evidence
+OpenMV N6 and AE3, and the Unix `longlong` variant all use C. The release evidence
 writes the representation a file was built for into its `.json`, but the
 loader never looks at it. Have `mpy_init` check, as
 [`qrio_natmod.c`](../modules/qrio/natmod/qrio_natmod.c) does, and raise
