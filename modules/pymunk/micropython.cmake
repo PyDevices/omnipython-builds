@@ -50,9 +50,6 @@ target_compile_definitions(usermod_pymunk INTERFACE
 target_include_directories(usermod_pymunk INTERFACE ${PYMUNK_DIR})
 # Chipmunk's headers as system headers, as in micropython.mk: a board built under
 # -Werror=undef refuses the macros they test that only Apple defines.
-target_include_directories(usermod_pymunk SYSTEM INTERFACE
-    ${PYMUNK_CP_DIR}/include
-    ${PYMUNK_CP_DIR}/src
-)
+target_include_directories(usermod_pymunk SYSTEM INTERFACE ${PYMUNK_CP_DIR}/include)
 target_sources(usermod_pymunk INTERFACE ${PYMUNK_DIR}/mod_pymunk.c ${PYMUNK_CP_WRAPPED})
 target_link_libraries(usermod INTERFACE usermod_pymunk)
