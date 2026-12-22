@@ -101,6 +101,21 @@ void natmod_map_init_fixed_table(mp_map_t *map, size_t n, const mp_obj_t *table)
     map->table = (mp_map_elem_t *)table;
 }
 
+void natmod_obj_get_array(mp_obj_t obj, size_t *len, mp_obj_t **items) {
+    const mp_obj_type_t *type = mp_obj_get_type(obj);
+    if (type == &mp_type_tuple) {
+        mp_obj_tuple_t *tuple = MP_OBJ_TO_PTR(obj);
+        *len = tuple->len;
+        *items = tuple->items;
+    } else if (type == &mp_type_list) {
+        mp_obj_list_t *list = MP_OBJ_TO_PTR(obj);
+        *len = list->len;
+        *items = list->items;
+    } else {
+        mp_raise_TypeError(MP_ERROR_TEXT("expected tuple/list"));
+    }
+}
+
 bool natmod_obj_get_int_maybe(mp_const_obj_t arg, mp_int_t *value) {
     const mp_obj_type_t *type = mp_obj_get_type((mp_obj_t)arg);
     if (type != &mp_type_int && type != &mp_type_bool) {

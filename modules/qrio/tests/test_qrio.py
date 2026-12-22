@@ -1004,6 +1004,32 @@ def t_outlives_module():
     import qrio
 
 
+def t_shadowed_builtins():
+    print("== 10. caller globals shadow builtins")
+    decoder = qrio.QRDecoder(21, 21)
+    pixels = bytes(21 * 21)
+    builtin_type_error = TypeError
+    builtin_value_error = ValueError
+    errors = []
+    # Native methods see the calling module's globals.
+    scope = globals()
+    scope["float"] = int
+    scope["TypeError"] = builtin_value_error
+    scope["ValueError"] = builtin_type_error
+    try:
+        for policy in (2.5, -1):
+            try:
+                decoder.decode(pixels, policy)
+            except Exception as exc:
+                errors.append(type(exc))
+    finally:
+        del scope["float"]
+        del scope["TypeError"]
+        del scope["ValueError"]
+        decoder.deinit()
+    assert errors == [builtin_type_error, builtin_value_error], errors
+
+
 def main():
     t0 = time.time()
     assert FIXTURES, "run make_fixtures.py"
@@ -1019,6 +1045,7 @@ def main():
     t_fuzz()
     t_heap()
     t_outlives_module()
+    t_shadowed_builtins()
     print("qrio tests passed, %.1f s" % (time.time() - t0))
 
 

@@ -1,0 +1,3 @@
+build-*/
+*.mpy
+.mpy_ld_cache-*/

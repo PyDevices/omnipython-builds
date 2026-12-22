@@ -60,6 +60,9 @@ mp_obj_t natmod_load_builtin(qstr name);
 #define mp_map_init_fixed_table natmod_map_init_fixed_table
 #define mp_obj_get_float_maybe natmod_obj_get_float_maybe
 #define mp_obj_get_int_maybe natmod_obj_get_int_maybe
+// The dynruntime inline binds its TypeError lookup before the aliases above.
+#undef mp_obj_get_array
+#define mp_obj_get_array natmod_obj_get_array
 #undef mp_obj_len
 #define mp_obj_len(o) natmod_call_1(natmod_load_builtin(MP_QSTR_len), (o))
 #define mp_obj_float_get mp_obj_get_float
@@ -118,6 +121,7 @@ mp_obj_t natmod_call_2(mp_obj_t fun, mp_obj_t a, mp_obj_t b);
 mp_map_elem_t *natmod_map_lookup(mp_map_t *map, mp_obj_t index, mp_map_lookup_kind_t kind);
 qstr natmod_obj_str_get_qstr(mp_obj_t o);
 void natmod_map_init_fixed_table(mp_map_t *map, size_t n, const mp_obj_t *table);
+void natmod_obj_get_array(mp_obj_t obj, size_t *len, mp_obj_t **items);
 bool natmod_obj_get_int_maybe(mp_const_obj_t arg, mp_int_t *value);
 #if MICROPY_PY_BUILTINS_FLOAT
 bool natmod_obj_get_float_maybe(mp_obj_t arg, mp_float_t *value);
