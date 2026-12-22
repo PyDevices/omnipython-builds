@@ -132,6 +132,30 @@ own client. h264enc's colour conversion and cameraio's `capture_scaled` and
 look that up with `module_api_find()` in [`module_api.h`](../module_api.h),
 which gives `NULL` in a firmware without pixelops.
 
+## Native `.mpy`
+
+Build pixelops for stock MicroPython v1.29.0 without rebuilding firmware:
+
+```bash
+make -C modules/pixelops/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+The native module uses the software paths. `HARDWARE` is false, and `fill`,
+`blend` and `hardware=True` raise `OSError`. The firmware C API is unavailable.
+Install the file as `pixelops.mpy` on `sys.path`; a package folder or `.py`
+of the same name takes precedence.
+
+| `ARCH` | Chips | Size (bytes) | Toolchain |
+|---|---|---|---|
+| `x64` | Linux/macOS x86-64 unix port | 9317 | host `gcc` |
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 7743 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, RP2350 (RISC-V) | 9003 | `riscv64-unknown-elf-gcc` |
+| `armv6m` | RP2040 | 8299 | `arm-none-eabi-gcc` |
+| `armv7emsp` | STM32F4/F7/H7, nRF52, RP2350 (Arm) | 7683 | `arm-none-eabi-gcc` |
+
+When publishing a `pixelops-vX.Y.Z` release, untick **Set as latest** so
+firmware releases remain the latest release.
+
 ## Tests
 
 [`tests/test_pixelops.py`](tests/test_pixelops.py) runs anywhere. On unix it proves the software path against

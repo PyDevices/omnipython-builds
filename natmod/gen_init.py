@@ -15,7 +15,7 @@ from pathlib import Path
 
 COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|//[^\n]*|/\*.*?\*/""", re.S)
 TABLE = re.compile(r"static\s+const\s+mp_rom_map_elem_t\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)^\s*\};", re.S | re.M)
-ENTRY = re.compile(r"\{\s*MP_ROM_QSTR\(MP_QSTR_(\w+)\)\s*,\s*MP_ROM_(PTR|INT|QSTR)\((.*?)\)\s*\}\s*,?", re.S)
+ENTRY = re.compile(r"\{\s*MP_ROM_QSTR\(MP_QSTR_(\w+)\)\s*,\s*MP_ROM_(?:(PTR|INT|QSTR)\((.*?)\)|(TRUE|FALSE))\s*\}\s*,?", re.S)
 DIRECTIVE = re.compile(r"#[ \t]*(?:if|ifdef|ifndef|elif|else|endif)\b[^\n]*")
 FRAGMENT = re.compile(r"^\s*#[ \t]*define[ \t]+(\w+)[ \t]+(\{[^\n]*)", re.M)
 TYPE = re.compile(r"MP_DEFINE_CONST_OBJ_TYPE\(\s*(\w+)\s*,\s*(MP_QSTR_\w+)\s*,\s*([^;]*?)\)\s*;", re.S | re.M)
@@ -32,9 +32,11 @@ def table_lines(body: str, fragments: dict[str, str], strings: dict[str, str]) -
             lines.append(directive[0])
             body = body[directive.end():]
         elif entry := ENTRY.match(body):
-            name, kind, value = entry.groups()
-            value = value.strip()
-            if kind == "PTR":
+            name, kind, value, boolean = entry.groups()
+            value = value.strip() if value is not None else None
+            if boolean:
+                value = f"mp_const_{boolean.lower()}"
+            elif kind == "PTR":
                 string = strings.get(value[1:].strip()) if value.startswith("&") else None
                 value = f"mp_obj_new_str({string}, sizeof({string}) - 1)" if string else f"MP_OBJ_FROM_PTR({value})"
             elif kind == "INT":

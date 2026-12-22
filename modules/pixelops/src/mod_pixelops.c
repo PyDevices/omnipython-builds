@@ -22,13 +22,22 @@
 #include "ppa_mod.h"
 #include "ppa_sw.h"
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static ppa_mod_client_t *ppa_py_clients[3];     // hardware: auto, never, insist
+#endif
 
 static ppa_mod_client_t *ppa_py_client(mp_obj_t hw) {
     int mode = hw == mp_const_none ? -1 : (mp_obj_is_true(hw) ? 1 : 0);
     if (mode > 0 && !PPA_HW) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("pixelops: no PPA on this chip"));
     }
+    #if MICROPY_ENABLE_DYNRUNTIME
+    ppa_mod_client_t *client = ppa_mod_open(mode);
+    if (client == NULL) {
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pixelops: client"));
+    }
+    return client;
+    #else
     ppa_mod_client_t **slot = &ppa_py_clients[mode + 1];
     if (*slot == NULL) {
         *slot = ppa_mod_open(mode);
@@ -37,6 +46,7 @@ static ppa_mod_client_t *ppa_py_client(mp_obj_t hw) {
         }
     }
     return *slot;
+    #endif
 }
 
 static void ppa_py_check(const char *why) {
@@ -51,10 +61,14 @@ static mp_obj_t ppa_py_run(ppa_mod_client_t *c, ppa_mod_srm_t *op, size_t src_le
     MP_THREAD_GIL_EXIT();
     const char *why = ppa_mod_srm(c, op);
     MP_THREAD_GIL_ENTER();
+    bool used_hw = ppa_mod_used_hw(c);
+    #if MICROPY_ENABLE_DYNRUNTIME
+    ppa_mod_close(c);
+    #endif
     if (why != NULL) {
         mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("pixelops: %s"), why);
     }
-    return mp_obj_new_bool(ppa_mod_used_hw(c));
+    return mp_obj_new_bool(used_hw);
 }
 
 // srm(src, src_w, src_h, dst, dst_w, dst_h, *, src_fmt, dst_fmt, src_rect, x, y, w, h,
@@ -62,7 +76,11 @@ static mp_obj_t ppa_py_run(ppa_mod_client_t *c, ppa_mod_srm_t *op, size_t src_le
 static mp_obj_t ppa_py_srm(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { A_src, A_src_w, A_src_h, A_dst, A_dst_w, A_dst_h, A_src_fmt, A_dst_fmt, A_src_rect,
            A_x, A_y, A_w, A_h, A_rotate, A_mirror_x, A_mirror_y, A_swap, A_limited, A_approx, A_hardware };
+    #if MICROPY_ENABLE_DYNRUNTIME
+    const mp_arg_t allowed[] = {
+    #else
     static const mp_arg_t allowed[] = {
+    #endif
         { MP_QSTR_src, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_src_w, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_src_h, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -100,7 +118,15 @@ static mp_obj_t ppa_py_srm(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     };
     if (a[A_src_rect].u_obj != mp_const_none) {
         mp_obj_t *r;
+        #if MICROPY_ENABLE_DYNRUNTIME
+        size_t rect_len;
+        mp_obj_get_array(a[A_src_rect].u_obj, &rect_len, &r);
+        if (rect_len != 4) {
+            mp_raise_ValueError(MP_ERROR_TEXT("pixelops: src_rect needs four values"));
+        }
+        #else
         mp_obj_get_array_fixed_n(a[A_src_rect].u_obj, 4, &r);
+        #endif
         op.sx = mp_obj_get_int(r[0]);
         op.sy = mp_obj_get_int(r[1]);
         op.sw = mp_obj_get_int(r[2]);
@@ -113,7 +139,11 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(ppa_py_srm_obj, 6, ppa_py_srm);
 // convert(src, w, h, dst, src_fmt, dst_fmt, *, swap, limited, hardware) -> bool
 static mp_obj_t ppa_py_convert(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { A_src, A_w, A_h, A_dst, A_src_fmt, A_dst_fmt, A_swap, A_limited, A_hardware };
+    #if MICROPY_ENABLE_DYNRUNTIME
+    const mp_arg_t allowed[] = {
+    #else
     static const mp_arg_t allowed[] = {
+    #endif
         { MP_QSTR_src, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_w, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_h, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -141,7 +171,11 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(ppa_py_convert_obj, 6, ppa_py_convert);
 // fill(dst, dst_w, dst_h, color, *, x, y, w, h, fmt) -- color is 0xRRGGBB (0xAARRGGBB for BGRA8888)
 static mp_obj_t ppa_py_fill(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { A_dst, A_dst_w, A_dst_h, A_color, A_x, A_y, A_w, A_h, A_fmt };
+    #if MICROPY_ENABLE_DYNRUNTIME
+    const mp_arg_t allowed[] = {
+    #else
     static const mp_arg_t allowed[] = {
+    #endif
         { MP_QSTR_dst, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_dst_w, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
         { MP_QSTR_dst_h, MP_ARG_REQUIRED | MP_ARG_INT, {.u_int = 0} },
@@ -213,8 +247,11 @@ static MP_DEFINE_CONST_FUN_OBJ_3(ppa_py_size_obj, ppa_py_size);
 #ifndef PPA_REVISION
 #define PPA_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(ppa_revision_obj, PPA_REVISION);
+#endif
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const pixelops_api_t pixelops_api = {
     .head = MODULE_API_HEAD(pixelops_api_t, PIXELOPS_API_VERSION),
     .open = ppa_mod_open,
@@ -228,17 +265,25 @@ const pixelops_api_t *pixelops_firmware_api(void) {
     return &pixelops_api;
 }
 MODULE_API_DEFINE_OBJ(pixelops_api_obj, pixelops_api);
+#endif
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t ppa_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pixelops) },
+    #if !MICROPY_ENABLE_DYNRUNTIME
     { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&pixelops_api_obj) },
+    #endif
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&ppa_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_srm), MP_ROM_PTR(&ppa_py_srm_obj) },
     { MP_ROM_QSTR(MP_QSTR_convert), MP_ROM_PTR(&ppa_py_convert_obj) },
     { MP_ROM_QSTR(MP_QSTR_fill), MP_ROM_PTR(&ppa_py_fill_obj) },
     { MP_ROM_QSTR(MP_QSTR_blend), MP_ROM_PTR(&ppa_py_blend_obj) },
     { MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&ppa_py_size_obj) },
-    { MP_ROM_QSTR(MP_QSTR_HARDWARE), PPA_HW ? MP_ROM_TRUE : MP_ROM_FALSE },   // a PPA in this chip
+    #if PPA_HW
+    { MP_ROM_QSTR(MP_QSTR_HARDWARE), MP_ROM_TRUE },
+    #else
+    { MP_ROM_QSTR(MP_QSTR_HARDWARE), MP_ROM_FALSE },
+    #endif
     { MP_ROM_QSTR(MP_QSTR_RGB565), MP_ROM_INT(PPA_MOD_RGB565) },
     { MP_ROM_QSTR(MP_QSTR_BGR888), MP_ROM_INT(PPA_MOD_BGR888) },
     { MP_ROM_QSTR(MP_QSTR_BGRA8888), MP_ROM_INT(PPA_MOD_BGRA8888) },
@@ -254,3 +299,4 @@ const mp_obj_module_t ppa_user_cmodule = {
     .globals = (mp_obj_dict_t *)&ppa_module_globals,
 };
 MP_REGISTER_MODULE(MP_QSTR_pixelops, ppa_user_cmodule);
+#endif
