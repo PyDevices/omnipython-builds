@@ -28,6 +28,10 @@ CFLAGS += -DNDEBUG -Wno-unused-function -Wno-sign-compare -fno-math-errno -fno-b
 
 include $(NATMOD_DIR)/natmod.mk
 
+# Refresh the shared output from the selected build directory, even when
+# switching back to an architecture whose linked file is already current.
+.PHONY: $(MOD).mpy
+
 $(addprefix $(BUILD)/,$(SRC:.c=.o)): $(wildcard $(CHIPMUNK)/include/chipmunk/*.h)
 $(addprefix $(BUILD)/,$(SRC:.c=.o)): ../src/pymunk_alloc.h
 $(addprefix $(BUILD)/,$(CHIPMUNK_SRC:.c=.o)): CFLAGS += -include ../src/pymunk_alloc.h
