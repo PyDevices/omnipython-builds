@@ -234,6 +234,16 @@ jobs:
         if: matrix.arch == 'x64'
         run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
 
+      - name: Check the tokenizer bounds under sanitizers
+        if: matrix.arch == 'x64'
+        run: |
+          svox=modules/picotts/third_party/svox
+          cc -O1 -g -DPICO_PLATFORM=PICO_CIRCUITPY -ffunction-sections -fdata-sections \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,--gc-sections \
+            modules/picotts/tests/test_markup_bounds.c "$svox/picobase.c" "$svox/picoos.c" "$svox/picopal.c" \
+            -lm -o "$RUNNER_TEMP/test_picotts_markup_bounds"
+          timeout 30 "$RUNNER_TEMP/test_picotts_markup_bounds"
+
       - name: Build _picotts.mpy
         run: |
           make -C modules/picotts/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/_picotts-${{ matrix.arch }}.mpy"
