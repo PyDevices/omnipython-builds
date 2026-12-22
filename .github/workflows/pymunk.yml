@@ -1,0 +1,84 @@
+# pymunk from a bare clone on the unix port, MicroPython and CircuitPython:
+# the API test, the 50-body step time, then the example.
+name: pymunk
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'modules/pymunk/**'
+      - '!modules/pymunk/*.md'
+      - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - '.github/workflows/pymunk.yml'
+  pull_request:
+    paths:
+      - 'modules/pymunk/**'
+      - '!modules/pymunk/*.md'
+      - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - '.github/workflows/pymunk.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '25 7 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  micropython:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with pymunk
+        run: python3 build_mp.py --port unix --modules pymunk
+
+      - name: The API test and the 50-body step time
+        run: timeout 300 ./builds/unix/standard/micropython -X heapsize=16M modules/pymunk/tests/test_pymunk.py
+
+      - name: The example runs
+        run: timeout 60 ./builds/unix/standard/micropython modules/pymunk/examples/pymunk_simpletest.py
+
+      - name: The stub type-checks
+        run: |
+          python3 -m pip install mypy
+          python3 -m mypy modules/pymunk/pymunk.pyi
+
+  circuitpython:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the CircuitPython unix port with pymunk
+        run: python3 build_mp.py --interpreter circuitpython --port unix --modules pymunk
+
+      - name: The API test and the 50-body step time
+        run: timeout 300 ./builds/circuitpython/unix/coverage/micropython modules/pymunk/tests/test_pymunk.py

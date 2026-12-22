@@ -34,6 +34,7 @@
 !/modules/pixelops/
 !/modules/gifio/
 !/modules/qrio/
+!/modules/pymunk/
 /modules/qrio/build/
 /modules/qrio/*.egg-info/
 !/modules/jpegio/
