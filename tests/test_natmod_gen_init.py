@@ -74,6 +74,22 @@ static const mp_rom_map_elem_t demo_module_globals_table[] = {
 """, "demo_module_globals_table", "")
         self.assertIn("mp_store_global(MP_QSTR_ping, MP_OBJ_FROM_PTR(&ping_obj));", source)
 
+    def test_pixelops_hardware_branches(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        binding = (root / "modules/pixelops/src/mod_pixelops.c").read_text()
+        source = generate(binding, "ppa_module_globals_table", "")
+        for hardware, dynamic in ((1, 0), (0, 1)):
+            with self.subTest(hardware=hardware, dynamic=dynamic):
+                active = subprocess.run(
+                    ["cc", "-E", "-P", "-x", "c", f"-DPPA_HW={hardware}",
+                     f"-DMICROPY_ENABLE_DYNRUNTIME={dynamic}", "-"],
+                    input=source, capture_output=True, text=True, check=True, timeout=10,
+                ).stdout
+                expected = "mp_const_true" if hardware else "mp_const_false"
+                self.assertIn(f"mp_store_global(MP_QSTR_HARDWARE, {expected});", active)
+                self.assertEqual(active.count("mp_store_global(MP_QSTR_HARDWARE,"), 1)
+                self.assertEqual("mp_store_global(MP_QSTR__api," in active, not dynamic)
+
     def test_tsmux_c_api_is_firmware_only(self) -> None:
         root = Path(__file__).resolve().parents[1]
         binding = (root / "modules/tsmux/src/mod_tsmux.c").read_text()

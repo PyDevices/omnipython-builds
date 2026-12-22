@@ -9,6 +9,10 @@
 // YUY2 comes out as UYVY with each byte pair swapped afterwards.
 
 #include <stdlib.h>
+#if MICROPY_ENABLE_DYNRUNTIME
+#define calloc(n, size) m_malloc_maybe((n) * (size))
+#define free m_free
+#endif
 #include <string.h>
 
 #include "ppa_mod.h"
@@ -38,6 +42,7 @@ struct ppa_mod_client {
 ppa_mod_client_t *ppa_mod_open(int hw) {
     ppa_mod_client_t *c = calloc(1, sizeof(*c));
     if (c != NULL) {
+        memset(c, 0, sizeof(*c));
         c->hw = hw;
     }
     return c;
