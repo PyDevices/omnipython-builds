@@ -122,14 +122,11 @@ ComponentRoot(cpBody *body)
 	return (body ? body->sleeping.root : NULL);
 }
 
-void
-cpBodyActivate(cpBody *body)
+static void
+ActivateBody(cpBody *body)
 {
 	if(body != NULL && cpBodyGetType(body) == CP_BODY_TYPE_DYNAMIC){
 		cpBody *root = ComponentRoot(body);
-#ifdef PYMUNK_RESERVE
-		if(root && !root->space->stepping && !cpSpaceIsLocked(root->space)) cpSpacePrepareTransitions(root->space, 0, 0);
-#endif
 		body->sleeping.idleTime = 0.0f;
 		if(root && cpBodyIsSleeping(root)){
 			// TODO should cpBodyIsSleeping(root) be an assertion?
@@ -161,13 +158,39 @@ cpBodyActivate(cpBody *body)
 }
 
 void
+cpBodyActivate(cpBody *body)
+{
+#ifdef PYMUNK_RESERVE
+	cpBody *root = ComponentRoot(body);
+	if(root && !root->space->stepping && !cpSpaceIsLocked(root->space)) cpSpacePrepareTransitions(root->space, 0, 0);
+#endif
+	ActivateBody(body);
+}
+
+#ifdef PYMUNK_RESERVE
+void
+cpBodyActivatePrepared(cpBody *body)
+{
+	ActivateBody(body);
+}
+#endif
+
+void
 cpBodyActivateStatic(cpBody *body, cpShape *filter)
 {
 	cpAssertHard(cpBodyGetType(body) == CP_BODY_TYPE_STATIC, "cpBodyActivateStatic() called on a non-static body.");
-	
+#ifdef PYMUNK_RESERVE
+	cpSpace *space = body->space;
+	if(space && space->sleepingComponents->num && !space->stepping && !cpSpaceIsLocked(space)){
+		// Include every sleeping component, including ones a separate
+		// callback may wake during the removal that follows.
+		cpSpacePrepareTransitions(space, 0, 0);
+	}
+#endif
+
 	CP_BODY_FOREACH_ARBITER(body, arb){
 		if(!filter || filter == arb->a || filter == arb->b){
-			cpBodyActivate(arb->body_a == body ? arb->body_b : arb->body_a);
+			ActivateBody(arb->body_a == body ? arb->body_b : arb->body_a);
 		}
 	}
 	

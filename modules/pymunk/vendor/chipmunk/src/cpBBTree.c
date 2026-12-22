@@ -622,7 +622,7 @@ TryAddPairs(Node *leaf, cpBBTree *tree)
 {
 	LeafContext context = {leaf, tree};
 	if(pymunk_try(AddPairsWork, &context)) return;
-	
+
 	cpSpatialIndex *dynamicIndex = tree->spatialIndex.dynamicIndex;
 	if(dynamicIndex){
 		// Only the dynamic tree's leaves are revisited.
@@ -650,9 +650,7 @@ typedef struct CollectContext {
 static cpCollisionID
 CollectPair(cpShape *a, cpShape *b, cpCollisionID id, CollectContext *context)
 {
-	// The narrow phase rejects these two cases before it does anything, and
-	// neither can change while it runs.
-	if(a->body != b->body && cpBBIntersects(a->bb, b->bb)){
+	if(!QueryReject(a, b)){
 		cpSpace *space = context->space;
 		if(space->candidateCount == space->candidateMax) cpSpaceGrowCandidates(space);
 		struct cpCandidate *candidate = &space->candidates[space->candidateCount++];
@@ -690,8 +688,6 @@ leafSetTrans(void *obj, cpBBTree *tree)
 cpSpatialIndex *
 cpBBTreeInit(cpBBTree *tree, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex)
 {
-	cpSpatialIndexInit((cpSpatialIndex *)tree, Klass(), bbfunc, staticIndex);
-	
 	tree->velocityFunc = NULL;
 	
 	tree->leaves = cpHashSetNew(0, (cpHashSetEqlFunc)leafSetEql);
@@ -701,8 +697,8 @@ cpBBTreeInit(cpBBTree *tree, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *static
 	tree->allocatedBuffers = cpArrayNew(0);
 	
 	tree->stamp = 0;
-	
-	return (cpSpatialIndex *)tree;
+
+	return cpSpatialIndexInit((cpSpatialIndex *)tree, Klass(), bbfunc, staticIndex);
 }
 
 void
@@ -716,12 +712,6 @@ cpBBTreeSetVelocityFunc(cpSpatialIndex *index, cpBBTreeVelocityFunc func)
 	((cpBBTree *)index)->velocityFunc = func;
 }
 
-cpSpatialIndex *
-cpBBTreeNew(cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex)
-{
-	return cpBBTreeInit(cpBBTreeAlloc(), bbfunc, staticIndex);
-}
-
 static void
 cpBBTreeDestroy(cpBBTree *tree)
 {
@@ -729,6 +719,19 @@ cpBBTreeDestroy(cpBBTree *tree)
 	
 	if(tree->allocatedBuffers) cpArrayFreeEach(tree->allocatedBuffers, cpfree);
 	cpArrayFree(tree->allocatedBuffers);
+}
+
+cpSpatialIndex *
+cpBBTreeNew(cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex)
+{
+	cpBBTree *tree = cpBBTreeAlloc();
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(cpBBTreeInit(tree, bbfunc, staticIndex),
+		(cpBBTreeDestroy(tree), cpfree(tree)));
+#else
+	cpBBTreeInit(tree, bbfunc, staticIndex);
+#endif
+	return (cpSpatialIndex *)tree;
 }
 
 //MARK: Insert/Remove
@@ -835,9 +838,9 @@ cpBBTreeCollect(cpSpace *space)
 	space->candidateCount = 0;
 	space->candidateContacts = 0;
 	if(!tree->root) return;
-	
+
 	cpHashSetEach(tree->leaves, (cpHashSetIteratorFunc)LeafUpdateWrap, tree);
-	
+
 	CollectContext context = {space, {tree, ((cpBBTree *)space->staticShapes)->root, NULL, NULL, NULL}};
 	context.mark.func = (cpSpatialIndexQueryFunc)CollectPair;
 	context.mark.data = &context;
@@ -855,12 +858,15 @@ cpBBTreeFinishCollect(cpSpatialIndex *index)
 static void
 AbortLeaf(Node *leaf, cpBBTree *tree)
 {
-	if(leaf->STAMP != GetMasterTree(tree)->stamp) return;
-	
-	// Cover where the shape is again, so queries find it before the next step.
-	leaf->bb = cpBBMerge(leaf->bb, tree->spatialIndex.bbfunc(leaf->obj));
-	MergeAncestors(leaf);
-	MarkStale(leaf, tree);
+	cpBB restored = tree->spatialIndex.bbfunc(leaf->obj);
+	cpBool outside = !cpBBContainsBB(leaf->bb, restored);
+	if(outside){
+		// A teleport can leave the restored shape outside even a leaf that
+		// did not move during collection.
+		leaf->bb = cpBBMerge(leaf->bb, restored);
+		MergeAncestors(leaf);
+	}
+	if(outside || leaf->STAMP == GetMasterTree(tree)->stamp) MarkStale(leaf, tree);
 }
 
 // Pymunk: undo cpBBTreeCollect(), once the shapes are back where they were.

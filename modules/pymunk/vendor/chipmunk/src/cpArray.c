@@ -31,7 +31,11 @@ cpArrayNew(int size)
 	
 	arr->num = 0;
 	arr->max = (size ? size : 4);
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(arr->arr = (void **)cpcalloc(arr->max, sizeof(void*)), cpfree(arr));
+#else
 	arr->arr = (void **)cpcalloc(arr->max, sizeof(void*));
+#endif
 	
 	return arr;
 }

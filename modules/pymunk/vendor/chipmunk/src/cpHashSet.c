@@ -59,18 +59,16 @@ cpHashSetFree(cpHashSet *set)
 			cpfree(table);
 		}
 		
-		cpArrayFreeEach(set->allocatedBuffers, cpfree);
+		if(set->allocatedBuffers) cpArrayFreeEach(set->allocatedBuffers, cpfree);
 		cpArrayFree(set->allocatedBuffers);
 		
 		cpfree(set);
 	}
 }
 
-cpHashSet *
-cpHashSetNew(int size, cpHashSetEqlFunc eqlFunc)
+static void
+HashSetInit(cpHashSet *set, int size, cpHashSetEqlFunc eqlFunc)
 {
-	cpHashSet *set = (cpHashSet *)cpcalloc(1, sizeof(cpHashSet));
-	
 	set->size = next_prime(size);
 	set->entries = 0;
 	
@@ -83,7 +81,17 @@ cpHashSetNew(int size, cpHashSetEqlFunc eqlFunc)
 	set->pooledBins = NULL;
 	
 	set->allocatedBuffers = cpArrayNew(0);
-	
+}
+
+cpHashSet *
+cpHashSetNew(int size, cpHashSetEqlFunc eqlFunc)
+{
+	cpHashSet *set = (cpHashSet *)cpcalloc(1, sizeof(cpHashSet));
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(HashSetInit(set, size, eqlFunc), cpHashSetFree(set));
+#else
+	HashSetInit(set, size, eqlFunc);
+#endif
 	return set;
 }
 

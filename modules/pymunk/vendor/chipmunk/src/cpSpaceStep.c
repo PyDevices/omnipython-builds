@@ -292,10 +292,10 @@ cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint)
 	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
 	size_t newArbiters = space->stepping && (size_t)space->stepArbiterLimit > existing ?
 		(size_t)space->stepArbiterLimit - existing : 0;
-	// Waking copies each sleeping arbiter's contacts, and a callback can put
-	// an arbiter to sleep and wake it again.
-	ReserveArbiters(space, newArbiters, space->stepping ? space->stepContactLimit : 0, cpTrue,
-		2*(existing + newArbiters), cpFalse);
+	size_t sleeping = existing - cpHashSetCount(space->cachedArbiters);
+	// A step can also wake arbiters that go to sleep during component processing.
+	size_t woken = sleeping + (space->stepping ? existing + newArbiters : 0);
+	ReserveArbiters(space, newArbiters, space->stepping ? space->stepContactLimit : 0, cpTrue, woken, cpFalse);
 }
 
 void
@@ -313,7 +313,7 @@ size_t
 cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 {
 	if(dt == 0.0f) return 0;
-	
+
 	cpArray *bodies = space->dynamicBodies;
 	if(bodies->num > space->motionMax){
 		int max = 3*(space->motionMax + 1)/2;
@@ -321,7 +321,7 @@ cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 		space->motions = (struct cpBodyMotion *)cprealloc(space->motions, max*sizeof(struct cpBodyMotion));
 		space->motionMax = max;
 	}
-	
+
 	// Integrate positions. Everything from here to the end of this function
 	// can be undone.
 	space->preparing = cpTrue;
@@ -331,11 +331,11 @@ cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 		space->motions[i] = motion;
 		body->position_func(body, dt);
 	}
-	
+
 	// Find colliding pairs.
 	cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
 	cpBBTreeCollect(space);
-	
+
 	// A pair needs a new arbiter only if it has none, but looking each one up
 	// costs more than keeping a pooled arbiter per candidate. Callback objects
 	// are sized from the answer, so look then.
@@ -349,14 +349,15 @@ cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 			if(!cpHashSetFind(space->cachedArbiters, hash, pair)) newArbiters++;
 		}
 	}
-	
+
 	cpBool transitions = space->sleepTimeThreshold != INFINITY || space->sleepingComponents->num != 0;
 	size_t woken = 0;
 	if(transitions){
 		ReserveTransitions(space, 0, 0);
-		// Only arbiters already asleep can wake, unless a callback runs: it
-		// can wake one that fell asleep during this step.
-		woken = callbacks ? existing + newArbiters : existing - cpHashSetCount(space->cachedArbiters);
+		// Sleeping arbiters can be restored before component processing.
+		// After it puts bodies to sleep, a callback can wake them again.
+		woken = existing - cpHashSetCount(space->cachedArbiters);
+		if(callbacks) woken += existing + newArbiters;
 	}
 	size_t total = ReserveArbiters(space, newArbiters, contacts, transitions, woken, cpTrue);
 	space->stepArbiterLimit = (int)total;
@@ -385,38 +386,8 @@ cpSpaceArbiterSetTrans(cpShape **shapes, cpSpace *space)
 	if(space->pooledArbiters->num == 0){
 		cpSpaceAllocArbiters(space);
 	}
-	
+
 	return cpArbiterInit((cpArbiter *)cpArrayPop(space->pooledArbiters), shapes[0], shapes[1]);
-}
-
-static inline cpBool
-QueryRejectConstraint(cpBody *a, cpBody *b)
-{
-	CP_BODY_FOREACH_CONSTRAINT(a, constraint){
-		if(
-			!constraint->collideBodies && (
-				(constraint->a == a && constraint->b == b) ||
-				(constraint->a == b && constraint->b == a)
-			)
-		) return cpTrue;
-	}
-	
-	return cpFalse;
-}
-
-static inline cpBool
-QueryReject(cpShape *a, cpShape *b)
-{
-	return (
-		// BBoxes must overlap
-		!cpBBIntersects(a->bb, b->bb)
-		// Don't collide shapes attached to the same body.
-		|| a->body == b->body
-		// Don't collide shapes that are filtered.
-		|| cpShapeFilterReject(a->filter, b->filter)
-		// Don't collide bodies if they have a constraint with collideBodies == cpFalse.
-		|| QueryRejectConstraint(a->body, b->body)
-	);
 }
 
 // Callback from the spatial hash.
@@ -573,8 +544,17 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 		cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
 		cpSpatialIndexReindexQuery(space->dynamicShapes, (cpSpatialIndexQueryFunc)cpSpaceCollideShapes, space);
 #endif
-	} cpSpaceUnlock(space, cpFalse);
-	
+	}
+#ifdef PYMUNK_RESERVE
+	int detected = arbiters->num;
+#endif
+	cpSpaceUnlock(space, cpFalse);
+#ifdef PYMUNK_RESERVE
+	// The first unlock appends contacts from bodies woken by begin/pre-solve.
+	// They are still threaded and component processing is about to link them again.
+	for(int i=detected; i<arbiters->num; i++) cpArbiterUnthread((cpArbiter *)arbiters->arr[i]);
+#endif
+
 	// Rebuild the contact graph (and detect sleeping components if sleeping is enabled)
 	cpSpaceProcessComponents(space, dt);
 	

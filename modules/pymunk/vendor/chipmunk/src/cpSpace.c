@@ -180,7 +180,13 @@ cpSpaceInit(cpSpace *space)
 cpSpace*
 cpSpaceNew(void)
 {
-	return cpSpaceInit(cpSpaceAlloc());
+	cpSpace *space = cpSpaceAlloc();
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(cpSpaceInit(space), cpSpaceFree(space));
+#else
+	cpSpaceInit(space);
+#endif
+	return space;
 }
 
 #ifndef PYMUNK_RESERVE
@@ -444,8 +450,10 @@ cpSpaceAddShape(cpSpace *space, cpShape *shape)
 		cpSpatialIndex *index = isStatic ? space->staticShapes : space->dynamicShapes;
 		cpBBTreeReserveLeaves(index, cpSpatialIndexCount(index) + 1);
 	}
-#endif
+	if(!isStatic) cpBodyActivatePrepared(body);
+#else
 	if(!isStatic) cpBodyActivate(body);
+#endif
 	cpBodyAddShape(body, shape);
 	
 	shape->hashid = space->shapeIDCounter++;
@@ -485,9 +493,12 @@ cpSpaceAddConstraint(cpSpace *space, cpConstraint *constraint)
 #ifdef PYMUNK_RESERVE
 	if(cpBodyIsSleeping(a) || cpBodyIsSleeping(b)) cpSpacePrepareTransitions(space, 0, 1);
 	cpArrayReserve(space->constraints, space->constraints->num + 1);
-#endif
+	cpBodyActivatePrepared(a);
+	cpBodyActivatePrepared(b);
+#else
 	cpBodyActivate(a);
 	cpBodyActivate(b);
+#endif
 	cpArrayPush(space->constraints, constraint);
 #ifdef PYMUNK_RESERVE
 	space->constraintCount++;
@@ -556,12 +567,16 @@ cpSpaceRemoveShape(cpSpace *space, cpShape *shape)
 	
 	cpBool isStatic = (cpBodyGetType(body) == CP_BODY_TYPE_STATIC);
 #ifdef PYMUNK_RESERVE
-	if(space->sleepingComponents->num) cpSpacePrepareTransitions(space, 0, 0);
+	if(!isStatic && space->sleepingComponents->num) cpSpacePrepareTransitions(space, 0, 0);
 #endif
 	if(isStatic){
 		cpBodyActivateStatic(body, shape);
 	} else {
+#ifdef PYMUNK_RESERVE
+		cpBodyActivatePrepared(body);
+#else
 		cpBodyActivate(body);
+#endif
 	}
 
 	cpBodyRemoveShape(body, shape);
@@ -598,9 +613,12 @@ cpSpaceRemoveConstraint(cpSpace *space, cpConstraint *constraint)
 #ifdef PYMUNK_RESERVE
 	if(cpBodyIsSleeping(constraint->a) || cpBodyIsSleeping(constraint->b)) cpSpacePrepareTransitions(space, 0, 0);
 	space->constraintCount--;
-#endif
+	cpBodyActivatePrepared(constraint->a);
+	cpBodyActivatePrepared(constraint->b);
+#else
 	cpBodyActivate(constraint->a);
 	cpBodyActivate(constraint->b);
+#endif
 	cpArrayDeleteObj(space->constraints, constraint);
 	
 	cpBodyRemoveConstraint(constraint->a, constraint);

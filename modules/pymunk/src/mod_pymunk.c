@@ -97,6 +97,19 @@ cpBool pymunk_try(void (*work)(void *), void *data) {
 #ifdef PYMUNK_FAULT_INJECT
 // Fails the Nth allocation from now; zero disables.
 static mp_uint_t pm_allocations_left;
+static size_t pm_native_allocations;
+
+void pymunk_free(void *ptr) {
+    if (ptr != NULL) {
+        pm_native_allocations--;
+    }
+    free(ptr);
+}
+
+static mp_obj_t fault_native_allocations(void) {
+    return mp_obj_new_int_from_uint(pm_native_allocations);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(fault_native_allocations_obj, fault_native_allocations);
 
 static void allocation_checkpoint(void) {
     if (pm_allocations_left != 0 && --pm_allocations_left == 0) {
@@ -121,15 +134,24 @@ void *pymunk_calloc(size_t count, size_t size) {
     if (ptr == NULL && count != 0 && size != 0) {
         pymunk_allocation_failed();
     }
+    #ifdef PYMUNK_FAULT_INJECT
+    pm_native_allocations += ptr != NULL;
+    #endif
     return ptr;
 }
 
 void *pymunk_realloc(void *ptr, size_t size) {
     PM_ALLOC_CHECK();
+    #ifdef PYMUNK_FAULT_INJECT
+    bool new_block = ptr == NULL;
+    #endif
     void *result = realloc(ptr, size);
     if (result == NULL && size != 0) {
         pymunk_allocation_failed();
     }
+    #ifdef PYMUNK_FAULT_INJECT
+    pm_native_allocations += new_block && result != NULL;
+    #endif
     return result;
 }
 
@@ -605,9 +627,6 @@ static void tok_reserve(pm_token_t *t) {
     if (t->n == t->cap) {
         size_t cap = t->cap ? t->cap * 2 : 16;
         pm_ent_t *e = cprealloc(t->ents, cap * sizeof(pm_ent_t));
-        if (e == NULL) {
-            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
-        }
         memset(e + t->cap, 0, (cap - t->cap) * sizeof(*e));
         t->ents = e;
         t->cap = cap;
@@ -874,10 +893,8 @@ MP_DEFINE_CONST_OBJ_TYPE(
 // --- Shapes -------------------------------------------------------------------
 
 static mp_obj_t shape_finish(const mp_obj_type_t *type, cpShape *s, mp_obj_t body) {
-    if (s == NULL) {
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
-    }
-    pm_shape_t *o = mp_obj_malloc_with_finaliser(pm_shape_t, type);
+    pm_shape_t *o;
+    PYMUNK_INIT_OR_CLEANUP((PM_ALLOC_CHECK(), o = mp_obj_malloc_with_finaliser(pm_shape_t, type)), cpShapeFree(s));
     o->s = s;
     o->tok = NULL;
     o->space = mp_const_none;
@@ -1650,24 +1667,16 @@ static mp_obj_t space_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
     o->exc = MP_OBJ_NULL;
     o->spare_arbiters = NULL;
     o->spare_arbiter_count = 0;
-    cpSpace *sp = cpSpaceNew();
-    pm_token_t *t = cpcalloc(1, sizeof(pm_token_t));
-    if (sp == NULL || t == NULL) {
-        if (sp != NULL) {
-            cpSpaceFree(sp);
-        }
-        cpfree(t);
-        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("pymunk: out of memory"));
-    }
-    t->sp = sp;
-    t->live = 1;
-    o->sp = sp;
-    o->tok = t;
     o->bodies = mp_obj_new_list(0, NULL);
     o->shapes = mp_obj_new_list(0, NULL);
     o->constraints = mp_obj_new_list(0, NULL);
     o->handlers = mp_obj_new_list(0, NULL);
-    cpSpaceSetUserData(sp, o);
+    pm_token_t *t = cpcalloc(1, sizeof(pm_token_t));
+    PYMUNK_INIT_OR_CLEANUP(t->sp = cpSpaceNew(), cpfree(t));
+    t->live = 1;
+    o->sp = t->sp;
+    o->tok = t;
+    cpSpaceSetUserData(o->sp, o);
     return MP_OBJ_FROM_PTR(o);
 }
 
@@ -1700,7 +1709,10 @@ static void list_remove(mp_obj_t list, mp_obj_t item) {
     mp_obj_list_t *l = MP_OBJ_TO_PTR(list);
     for (size_t i = 0; i < l->len; i++) {
         if (l->items[i] == item) {
-            mp_obj_list_remove(list, item);
+            // The native removal is already committed. Keep this allocation-free.
+            l->len--;
+            memmove(l->items + i, l->items + i + 1, (l->len - i) * sizeof(*l->items));
+            l->items[l->len] = MP_OBJ_NULL;
             return;
         }
     }
@@ -1715,6 +1727,12 @@ static void check_unlocked(cpSpace *sp) {
 static void reserve_callback_arbiters(pm_space_t *space, size_t count) {
     if (((mp_obj_list_t *)MP_OBJ_TO_PTR(space->handlers))->len == 0) {
         return;
+    }
+    // Keep unused wrappers up to this operation's demand, so a small
+    // step after a large one lets the Python heap reclaim the difference.
+    while (space->spare_arbiter_count > count) {
+        space->spare_arbiters = space->spare_arbiters->next;
+        space->spare_arbiter_count--;
     }
     while (space->spare_arbiter_count < count) {
         PM_ALLOC_CHECK();
@@ -1883,6 +1901,8 @@ static mp_obj_t space_step(mp_obj_t self_in, mp_obj_t dt) {
         nlr_pop();
     } else {
         cpSpaceAbortStep(sp);
+        s->spare_arbiters = NULL;
+        s->spare_arbiter_count = 0;
         nlr_jump(nlr.ret_val);
     }
     cpSpaceStep(sp, seconds);
@@ -2002,6 +2022,11 @@ static mp_obj_t space_reindex_static(mp_obj_t self_in) {
 static MP_DEFINE_CONST_FUN_OBJ_1(space_reindex_static_obj, space_reindex_static);
 
 static void space_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
+    if (attr == MP_QSTR___del__ && dest[0] == MP_OBJ_NULL) {
+        // GC also looks up the finaliser on a partially constructed Space.
+        dest[1] = MP_OBJ_SENTINEL;
+        return;
+    }
     pm_space_t *o = MP_OBJ_TO_PTR(self_in);
     cpSpace *sp = space_of(self_in);
     bool load = dest[0] == MP_OBJ_NULL;
@@ -2163,6 +2188,7 @@ static const MP_DEFINE_STR_OBJ(pm_chipmunk_version_obj, "7.0.3");
 static const mp_rom_map_elem_t pm_module_globals_table[] = {
     #ifdef PYMUNK_FAULT_INJECT
     {MP_ROM_QSTR(MP_QSTR__fail_after), MP_ROM_PTR(&fault_after_obj)},
+    {MP_ROM_QSTR(MP_QSTR__native_allocations), MP_ROM_PTR(&fault_native_allocations_obj)},
     #endif
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pymunk)},
     {MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&pm_revision_obj)},

@@ -156,7 +156,7 @@ cpBodySetType(cpBody *body, cpBodyType type)
 	if(attached){
 		cpAssertSpaceUnlocked(attached);
 		cpSpacePrepareTransitions(attached, 0, 0);
-		if(cpBodyIsSleeping(body)) cpBodyActivate(body);
+		if(cpBodyIsSleeping(body)) cpBodyActivatePrepared(body);
 	}
 #endif
 	
