@@ -8,11 +8,36 @@
 
 #include "natmod_prefix.h"
 
+mp_obj_t natmod_load_builtin(qstr name) {
+    mp_obj_t builtins = mp_import_name(MP_QSTR_builtins, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+    return mp_load_attr(builtins, name);
+}
+
+MP_NORETURN void natmod_malloc_fail(size_t num_bytes) {
+    (void)num_bytes;
+    const mp_obj_type_t *type = MP_OBJ_TO_PTR(natmod_load_builtin(MP_QSTR_MemoryError));
+    mp_raise_msg(type, MP_ERROR_TEXT("memory allocation failed"));
+}
+
+void *natmod_realloc_checked(void *ptr, size_t num_bytes, bool allow_move) {
+    ptr = m_realloc_maybe(ptr, num_bytes, allow_move);
+    if (ptr == NULL && num_bytes != 0) {
+        m_malloc_fail(num_bytes);
+    }
+    return ptr;
+}
+
+void *natmod_obj_malloc_helper(size_t num_bytes, const mp_obj_type_t *type) {
+    mp_obj_base_t *base = m_malloc(num_bytes);
+    base->type = type;
+    return base;
+}
+
 mp_obj_t natmod_open(size_t n_args, const mp_obj_t *args, mp_map_t *kw) {
     if (kw != NULL && kw->used != 0) {
         mp_raise_TypeError(MP_ERROR_TEXT("open shim requires positional arguments"));
     }
-    return mp_call_function_n_kw(mp_load_global(MP_QSTR_open), n_args, 0, args);
+    return mp_call_function_n_kw(natmod_load_builtin(MP_QSTR_open), n_args, 0, args);
 }
 
 mp_obj_t natmod_stream_close(mp_obj_t stream) {
@@ -144,7 +169,7 @@ MP_NORETURN void natmod_raise_msg_varg(const mp_obj_type_t *type, const char *fm
 
 void natmod_obj_print_helper(const mp_print_t *print, mp_obj_t o, mp_print_kind_t kind) {
     mp_obj_t text = mp_call_function_1(
-        mp_load_global(kind == PRINT_STR ? MP_QSTR_str : MP_QSTR_repr), o);
+        natmod_load_builtin(kind == PRINT_STR ? MP_QSTR_str : MP_QSTR_repr), o);
     mp_printf(print, "%s", mp_obj_str_get_str(text));
 }
 
@@ -157,11 +182,11 @@ void natmod_vstr_init_len(vstr_t *vstr, size_t len) {
 
 mp_obj_t natmod_new_bytearray(size_t n, const void *items) {
     mp_obj_t bytes = mp_obj_new_bytes((const byte *)items, n);
-    return mp_call_function_1(mp_load_global(MP_QSTR_bytearray), bytes);
+    return mp_call_function_1(natmod_load_builtin(MP_QSTR_bytearray), bytes);
 }
 
 mp_obj_t natmod_new_memoryview(size_t n, void *items) {
-    return mp_call_function_1(mp_load_global(MP_QSTR_memoryview),
+    return mp_call_function_1(natmod_load_builtin(MP_QSTR_memoryview),
         mp_obj_new_bytearray_by_ref(n, items));
 }
 

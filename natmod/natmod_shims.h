@@ -7,12 +7,38 @@
 #ifndef NATMOD_SHIMS_H
 #define NATMOD_SHIMS_H
 
+mp_obj_t natmod_load_builtin(qstr name);
+
 #ifndef NATMOD_PATCH_TABLES
-#define mp_type_MemoryError (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_MemoryError)))
-#define mp_type_ImportError (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_ImportError)))
-#define mp_type_slice (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_slice)))
-#define mp_type_staticmethod (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_staticmethod)))
-#define mp_type_float (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_float)))
+#define NATMOD_BUILTIN_TYPE(name) (*(const mp_obj_type_t *)MP_OBJ_TO_PTR(natmod_load_builtin(name)))
+
+// Replace the dynruntime aliases that look in the calling module's globals.
+#undef mp_type_int
+#undef mp_type_bytes
+#undef mp_type_bytearray
+#undef mp_type_EOFError
+#undef mp_type_IndexError
+#undef mp_type_KeyError
+#undef mp_type_NotImplementedError
+#undef mp_type_RuntimeError
+#undef mp_type_TypeError
+#undef mp_type_ValueError
+#define mp_type_int NATMOD_BUILTIN_TYPE(MP_QSTR_int)
+#define mp_type_bytes NATMOD_BUILTIN_TYPE(MP_QSTR_bytes)
+#define mp_type_bytearray NATMOD_BUILTIN_TYPE(MP_QSTR_bytearray)
+#define mp_type_EOFError NATMOD_BUILTIN_TYPE(MP_QSTR_EOFError)
+#define mp_type_IndexError NATMOD_BUILTIN_TYPE(MP_QSTR_IndexError)
+#define mp_type_KeyError NATMOD_BUILTIN_TYPE(MP_QSTR_KeyError)
+#define mp_type_NotImplementedError NATMOD_BUILTIN_TYPE(MP_QSTR_NotImplementedError)
+#define mp_type_RuntimeError NATMOD_BUILTIN_TYPE(MP_QSTR_RuntimeError)
+#define mp_type_TypeError NATMOD_BUILTIN_TYPE(MP_QSTR_TypeError)
+#define mp_type_ValueError NATMOD_BUILTIN_TYPE(MP_QSTR_ValueError)
+#define mp_type_ZeroDivisionError NATMOD_BUILTIN_TYPE(MP_QSTR_ZeroDivisionError)
+#define mp_type_MemoryError NATMOD_BUILTIN_TYPE(MP_QSTR_MemoryError)
+#define mp_type_ImportError NATMOD_BUILTIN_TYPE(MP_QSTR_ImportError)
+#define mp_type_slice NATMOD_BUILTIN_TYPE(MP_QSTR_slice)
+#define mp_type_staticmethod NATMOD_BUILTIN_TYPE(MP_QSTR_staticmethod)
+#define mp_type_float NATMOD_BUILTIN_TYPE(MP_QSTR_float)
 
 // Let the binding keep its leading static while the generator owns the storage.
 #undef MP_DEFINE_CONST_STATICMETHOD_OBJ
@@ -34,7 +60,11 @@
 #define mp_map_init_fixed_table natmod_map_init_fixed_table
 #define mp_obj_get_float_maybe natmod_obj_get_float_maybe
 #define mp_obj_get_int_maybe natmod_obj_get_int_maybe
+#undef mp_obj_len
+#define mp_obj_len(o) natmod_call_1(natmod_load_builtin(MP_QSTR_len), (o))
 #define mp_obj_float_get mp_obj_get_float
+#undef mp_raise_OSError
+#define mp_raise_OSError(er) nlr_raise(natmod_call_1(natmod_load_builtin(MP_QSTR_OSError), MP_OBJ_NEW_SMALL_INT(er)))
 #define mp_raise_msg_varg natmod_raise_msg_varg
 #define mp_obj_new_exception_msg_vlist natmod_new_exception_msg_vlist
 #define mp_print_str(print, s) (mp_printf((print), "%s", (s)))
@@ -45,7 +75,7 @@
 #define mp_stream_rw natmod_stream_rw
 #define mp_stream_seek natmod_stream_seek
 #undef mp_builtin_open_obj
-#define mp_builtin_open_obj (*(const mp_obj_base_t *)MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_open)))
+#define mp_builtin_open_obj (*(const mp_obj_base_t *)MP_OBJ_TO_PTR(natmod_load_builtin(MP_QSTR_open)))
 #undef mp_const_empty_map
 #define mp_const_empty_map ((const mp_map_t){ .all_keys_are_qstrs = 1, .is_fixed = 1, .is_ordered = 1 })
 #define mp_builtin_open natmod_open
@@ -58,11 +88,23 @@
 #define vstr_init_len natmod_vstr_init_len
 #define mp_obj_new_bytes_from_vstr(v) (mp_obj_new_bytes((const byte *)(v)->buf, (v)->len))
 #define mp_identity_obj natmod_identity_obj
+// The inline dynruntime allocators bind their own MemoryError lookup.
+#undef m_malloc_fail
+#define m_malloc_fail natmod_malloc_fail
+#undef m_malloc
+#define m_malloc(n) natmod_realloc_checked(NULL, (n), false)
+#undef m_realloc
+#define m_realloc(ptr, n) natmod_realloc_checked((ptr), (n), true)
+#undef mp_obj_malloc_helper
+#define mp_obj_malloc_helper natmod_obj_malloc_helper
 #undef m_malloc_maybe
 #define m_malloc_maybe(n) (mp_fun_table.realloc_(NULL, (n), false))
 // Leaves the lookup to the interpreter, which does the same thing next.
 #define mp_convert_member_lookup(self, type, member, dest) ((dest)[1] = MP_OBJ_SENTINEL)
 
+MP_NORETURN void natmod_malloc_fail(size_t num_bytes);
+void *natmod_realloc_checked(void *ptr, size_t num_bytes, bool allow_move);
+void *natmod_obj_malloc_helper(size_t num_bytes, const mp_obj_type_t *type);
 mp_obj_t natmod_open(size_t n_args, const mp_obj_t *args, mp_map_t *kw);
 mp_obj_t natmod_stream_close(mp_obj_t stream);
 #if MICROPY_PY_BUILTINS_SLICE
