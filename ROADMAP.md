@@ -115,6 +115,9 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
 - **btclassic firmware for the Pico W and Pico 2 W.** The Pimoroni Pico Plus 2
   W's firmware has it today; a plain Pico W or Pico 2 W gets Bluetooth Classic
   from the firmware page too, without building its own.
+- **Browse a device's files from an ESP32.** btclassic's `FileTransfer`
+  browses and pulls files from a phone or PC on the RP2350 today; a classic
+  ESP32 or ESP32-S31 does the same.
 - **Two Bluetooth speakers at once.** A classic ESP32 or ESP32-S31 plays the
   same sound through two speakers or headphones, as a phone's dual audio does.
 - **Wi-Fi or Bluetooth first, from Python.** Set which radio wins when both
