@@ -38,20 +38,17 @@ sentences and prints how long each took.
   native `.mpy`.
 - **The two en-US voice files.** Download `en_US_ta.bin` (650 KB) and
   `en_US_lh0_sg.bin` (777 KB) from the pinned URLs in
-  [the voice manifest](voices/en-US.json). For the native install, use the
-  separate voice directory below. For a firmware build with picotts built in,
-  install the files under `/lib/picotts/`. On a board with Wi-Fi, `mip`
-  fetches both files:
+  [the voice manifest](voices/en-US.json). For picotts built into firmware,
+  copy the files to `/lib/picotts/` with `mpremote cp` or `mcuctl put`. On
+  a Wi-Fi board with picotts built into firmware, `mip` fetches both files
+  into that directory:
 
   ```python
   import mip
   mip.install("github:PyDevices/omnipython-builds/modules/picotts/voices/en-US.json")
   ```
 
-  Or download the two files from the URLs in
-  [`voices/en-US.json`](voices/en-US.json) and copy them to `/lib/picotts/`
-  with `mpremote cp` or `mcuctl put`. `TTS(audio, voice_dir="/sd/voice")`
-  reads them from another folder.
+  For a native install, use the separate voice directory below.
 - **An audio output at 16,000 Hz.** Speech comes out at 16 kHz mono, and
   `AudioOut` doesn't resample, so open it at that rate or the voice plays at
   the wrong pitch. `TTS` also accepts `audiobusio.I2SOut`, or a voice of your
@@ -78,15 +75,26 @@ Version 0.1.0 targets MicroPython v1.29.0 and provides x64 and Xtensa
 Windowed builds. The example also uses `audiocore`, `audiomixer`,
 `audiodev`, `multimer`, and a configured `board_peripherals.audio_out` role.
 
-On the board, copy both voice files to `/voices/picotts/` and add their
-parent directory after the module directory on `sys.path` before running
-the example:
+On a stock board, copy both voice files to `/voices/picotts/`. On a
+Wi-Fi board you can install them there with `mip`:
 
 ```python
-import sys
+import mip
 
-sys.path.append("/voices")
+mip.install(
+    "github:PyDevices/omnipython-builds/modules/picotts/voices/en-US.json",
+    target="/voices",
+)
 ```
+
+On Unix, put both files in `voices/picotts/` under the directory where
+you run the example.
+
+Before running the example, add the parent of the `picotts/` voice
+directory to the end of `sys.path`. Use `sys.path.append("/voices")`
+on the board or `sys.path.append("voices")` on Unix. In your own program,
+you can pass the directory containing the files directly to `TTS` as
+`voice_dir`.
 
 Keep the voice directory separate from the wrapper. A `picotts/` folder
 beside `picotts.mpy` takes import precedence over the wrapper.
