@@ -23,11 +23,11 @@ optional. Leave out `--modules` and it lists [`modules/`](https://github.com/PyD
 | `--board` | The board, by upstream's directory name. |
 | `--variant` | A variant of the board or port: upstream's, or one of ours in [`variants/`](https://github.com/PyDevices/omnipython-builds/tree/main/variants). |
 | `--modules` | A comma list of short names, full paths, or `all`. See [Modules](modules.md). |
-| `--flash` | esp32 flash size, such as `16MB`. |
+| `--flash` | ESP32 flash size, such as `16MB`. If you pass `--port esp32` and omit `--flash`, a rerun uses the size recorded for that build directory. A fresh build uses the board's own size. |
 | `--no-autosize` | esp32, rp2 and the Arduino GIGA: refuse instead of growing the firmware's share of flash. |
 | `--keep-fs` | esp32 and rp2: build beside the filesystem a board already has, its size in bytes or KB (`576K`), and stop instead of moving it. See [Keep a board's files through an update](../guides/fit-firmware-on-a-small-flash.md#keep-a-boards-files-through-an-update). |
 | `--coredump` | esp32: a troubleshooting build that writes a core dump to flash on a crash. Standard builds don't. |
-| `--clean` | Delete this target's build directory first. |
+| `--clean` | Delete this target's build directory first. With `--port esp32` and no `--flash`, use the board's own flash size. |
 | `--library-checkout` | Build the library of Python-only packages from this checkout of the omnipython repository, at whatever commit it's on, instead of the pinned one. |
 | `--allow-unpinned-omnipython` | In a workspace the build links the omnipython checkout beside it, and stops if that checkout isn't at the commit `DEPENDENCIES.lock` pins, naming both commits and the checkout. This option freezes the checkout's packages anyway, whatever commit it's on. Uncommitted edits in a checkout at the pinned commit don't stop the build; it warns that they are frozen in. |
 | `--library-source` | `NAME=PATH`: freeze a package the library takes from another repository (`applibs`, `audioinstruments`...) from this checkout instead of its pinned tag. Repeat it for more. |
