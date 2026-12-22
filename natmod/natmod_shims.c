@@ -8,9 +8,14 @@
 
 #include "natmod_prefix.h"
 
+// Native .mpy BSS is zeroed at load and rooted for this VM's lifetime.
+mp_obj_t natmod_builtins;
+
 mp_obj_t natmod_load_builtin(qstr name) {
-    mp_obj_t builtins = mp_import_name(MP_QSTR_builtins, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
-    return mp_load_attr(builtins, name);
+    if (natmod_builtins == MP_OBJ_NULL) {
+        natmod_builtins = mp_import_name(MP_QSTR_builtins, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+    }
+    return mp_load_attr(natmod_builtins, name);
 }
 
 MP_NORETURN void natmod_malloc_fail(size_t num_bytes) {
