@@ -124,11 +124,11 @@ make -C modules/pymunk/natmod MPY_DIR=/path/to/micropython ARCH=x64
 
 | `ARCH` | Chips | Size (bytes) | Toolchain |
 |---|---|---|---|
-| `x64` | Unix port on x86-64, tested on stock v1.29.0 | 99,745 | `gcc` |
-| `xtensawin` | ESP32-S3 (an earlier build tested on Feather S3 with stock v1.29.0), classic ESP32 (unproven) | 77,256 | `xtensa-esp-elf-gcc` |
-| `rv32imc` | ESP32-P4 (an earlier build tested on stock v1.30.0-preview), ESP32-C3 and ESP32-C6 (unproven) | 111,010 | `riscv64-unknown-elf-gcc` with picolibc |
-| `armv6m` | RP2040 (unproven) | 88,148 | `arm-none-eabi-gcc` |
-| `armv7emsp` | STM32 with single-precision hard-float firmware, such as the STM32F405 on the Pyboard v1.1 (unproven) | 75,270 | `arm-none-eabi-gcc` |
+| `x64` | Unix port on x86-64, tested on stock v1.29.0 | 99,817 | `gcc` |
+| `xtensawin` | ESP32-S3 (an earlier build tested on Feather S3 with stock v1.29.0), classic ESP32 (unproven) | 77,268 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-P4 (an earlier build tested on stock v1.30.0-preview), ESP32-C3 and ESP32-C6 (unproven) | 111,034 | `riscv64-unknown-elf-gcc` with picolibc |
+| `armv6m` | RP2040 (unproven) | 87,712 | `arm-none-eabi-gcc` |
+| `armv7emsp` | STM32 with single-precision hard-float firmware, such as the STM32F405 on the Pyboard v1.1 (unproven) | 75,570 | `arm-none-eabi-gcc` |
 
 Stock v1.29.0 for RP2350 in Arm mode uses `-mfloat-abi=softfp`. The
 `armv7emsp` file requires the hard-float calling convention and raises

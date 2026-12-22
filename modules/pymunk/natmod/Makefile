@@ -23,6 +23,8 @@ PYMUNK_REVISION := $(shell git -C .. describe --always --dirty --abbrev=7 2>/dev
 CFLAGS += -isystem $(CHIPMUNK)/include -DCP_USE_DOUBLES=0 -DCP_BUFFER_BYTES=1024 -DPYMUNK_REVISION='"$(PYMUNK_REVISION)"'
 ifeq ($(PYMUNK_FAULT_INJECT),1)
 CFLAGS += -DPYMUNK_FAULT_INJECT=1
+# Keep fault-injection objects apart from a normal build of the same ARCH.
+BUILD ?= build-fault-$(ARCH)
 endif
 CFLAGS += -DNDEBUG -Wno-unused-function -Wno-sign-compare -fno-math-errno -fno-builtin-sinf -fno-builtin-cosf
 
