@@ -322,6 +322,38 @@ forces the decision. Without LVGL nothing links against LVGL
 `register_lvgl_decoder()` and `lvgl_decoders()`; see *Why these two names
 are unconditional* below.
 
+## A native .mpy for stock MicroPython
+
+[`natmod/`](natmod) builds `jpegio.mpy` against the matching MicroPython
+release. The release workflow uses v1.29.0. It carries `JpegDecoder` and
+`JpegEncoder`, both in software.
+
+```sh
+make -C modules/jpegio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+Install pyelftools and the compiler for your target, and put that compiler
+on your `PATH`.
+
+| `ARCH` | Target | Compiler | Size |
+|---|---|---|---|
+| `x64` | MicroPython unix on x86-64 | `gcc` | 23,972 bytes |
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | `xtensa-esp-elf-gcc` | 20,298 bytes |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | `riscv64-unknown-elf-gcc` with picolibc | 26,106 bytes |
+| `armv6m` | RP2040 | `arm-none-eabi-gcc` | 25,258 bytes |
+| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | `arm-none-eabi-gcc` | 19,330 bytes |
+
+Copy the file to `/lib/jpegio.mpy`. A `jpegio` package folder or `jpegio.py`
+in the same directory takes precedence over the native file.
+
+The native file has no hardware decoder and no LVGL decoder, the same as a
+firmware build without them: `JpegDecoder(hardware=True)` raises `OSError`,
+`register_lvgl_decoder()` raises `RuntimeError` and `lvgl_decoders()` is
+empty. It leaves out `jpegio._api`, the table other firmware modules use to
+call the encoder from C.
+
+When you publish a `jpegio-vX.Y.Z` release, untick **Set as latest**.
+
 ## Credits
 
 The decoder is ChaN's TJpgDec and the software encoder is the JPEG writer

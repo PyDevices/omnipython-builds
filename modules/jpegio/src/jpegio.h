@@ -10,6 +10,14 @@
 
 #include "py/obj.h"
 
+// 1 when this is built as a native .mpy (natmod/). Firmware builds compile with
+// -Werror=undef, so the interpreter's own flag is tested only through this.
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+#define JPEGIO_NATIVE 1
+#else
+#define JPEGIO_NATIVE 0
+#endif
+
 // encode()'s format= values, also jpegio.RGB565 and jpegio.GS8: framebuf's
 // numbers, so framebuf.RGB565 and framebuf.GS8 mean the same here.
 #define JPEGIO_FORMAT_RGB565 1

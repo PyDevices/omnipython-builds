@@ -25,6 +25,14 @@
 #include "jpegio_hw.h"
 #include "jpegenc.h"
 
+// Argument tables for mp_arg_parse_all. Constant in a firmware build; a native
+// .mpy builds them on the stack, because its qstrs aren't constants.
+#if JPEGIO_NATIVE
+#define JPEGIO_ARG_TABLE const
+#else
+#define JPEGIO_ARG_TABLE static const
+#endif
+
 typedef struct _jpegio_jpegencoder_obj_t {
     mp_obj_base_t base;
     uint8_t quality;
@@ -129,7 +137,7 @@ mp_obj_t jpegio_encode(const void *pixels, size_t len, int width, int height, si
 
 static mp_obj_t jpegio_jpegencoder_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_quality, ARG_subsampling, ARG_hardware, ARG_exact };
-    static const mp_arg_t allowed_args[] = {
+    JPEGIO_ARG_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_quality, MP_ARG_INT, {.u_int = 80} },
         { MP_QSTR_subsampling, MP_ARG_INT, {.u_int = 420} },
         { MP_QSTR_hardware, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_rom_obj = MP_ROM_NONE} },
@@ -161,7 +169,7 @@ static mp_obj_t jpegio_jpegencoder_make_new(const mp_obj_type_t *type, size_t n_
 static mp_obj_t jpegio_jpegencoder_encode(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     jpegio_jpegencoder_obj_t *self = MP_OBJ_TO_PTR(pos_args[0]);
     enum { ARG_buffer, ARG_width, ARG_height, ARG_format, ARG_stride, ARG_swap };
-    static const mp_arg_t allowed_args[] = {
+    JPEGIO_ARG_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_buffer, MP_ARG_OBJ | MP_ARG_REQUIRED, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_width, MP_ARG_INT | MP_ARG_REQUIRED, {.u_int = 0} },
         { MP_QSTR_height, MP_ARG_INT | MP_ARG_REQUIRED, {.u_int = 0} },
@@ -211,20 +219,12 @@ static void jpegio_jpegencoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest)
     }
 }
 
-static const mp_rom_map_elem_t jpegio_jpegencoder_locals_dict_table[] = {
-    { MP_ROM_QSTR(MP_QSTR_encode), MP_ROM_PTR(&jpegio_jpegencoder_encode_obj) },
-};
-static MP_DEFINE_CONST_DICT(jpegio_jpegencoder_locals_dict, jpegio_jpegencoder_locals_dict_table);
+// Left to the native module's generated init, which reads the header itself.
+#if !JPEGIO_NATIVE
+#include "jpegio_enc_type.h"
+#endif
 
-MP_DEFINE_CONST_OBJ_TYPE(
-    jpegio_jpegencoder_type,
-    MP_QSTR_JpegEncoder,
-    MP_TYPE_FLAG_NONE,
-    make_new, jpegio_jpegencoder_make_new,
-    attr, jpegio_jpegencoder_attr,
-    locals_dict, &jpegio_jpegencoder_locals_dict
-    );
-
+#if !JPEGIO_NATIVE
 static const jpegio_api_t jpegio_api = {
     .head = MODULE_API_HEAD(jpegio_api_t, JPEGIO_API_VERSION),
     .encode = jpegio_encode,
@@ -253,3 +253,4 @@ const mp_obj_module_t jpegio_enc_module = {
 };
 MP_REGISTER_MODULE(MP_QSTR_jpegio, jpegio_enc_module);
 #endif
+#endif // !JPEGIO_NATIVE
