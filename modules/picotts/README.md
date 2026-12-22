@@ -58,7 +58,7 @@ sentences and prints how long each took.
 
 The native build targets MicroPython v1.29.0 and needs the same voice files
 and audio dependencies as the firmware build. The engine is available for
-x64 (186,109 bytes) and Xtensa Windowed, including ESP32-S3 (148,252 bytes).
+x64 (186,013 bytes) and Xtensa Windowed, including ESP32-S3 (148,216 bytes).
 On a T-Embed S3 with 8 MB octal PSRAM, loading the engine and voices left
 4,634,992 bytes free during an offline render. A same-source CPython render
 matched all three example sentences in sample count and PCM checksum.
