@@ -180,15 +180,27 @@ cpSpaceInit(cpSpace *space)
 cpSpace*
 cpSpaceNew(void)
 {
-	return cpSpaceInit(cpSpaceAlloc());
+	cpSpace *space = cpSpaceAlloc();
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(cpSpaceInit(space), cpSpaceFree(space));
+#else
+	cpSpaceInit(space);
+#endif
+	return space;
 }
 
+#ifndef PYMUNK_RESERVE
 static void cpBodyActivateWrap(cpBody *body, void *unused){cpBodyActivate(body);}
+#endif
 
 void
 cpSpaceDestroy(cpSpace *space)
 {
+#ifndef PYMUNK_RESERVE
 	cpSpaceEachBody(space, (cpSpaceBodyIteratorFunc)cpBodyActivateWrap, NULL);
+#endif
+	// Pymunk's reserved build keeps sleeping contacts inside the arbiters,
+	// so destruction need not wake bodies or allocate.
 	
 	cpSpatialIndexFree(space->staticShapes);
 	cpSpatialIndexFree(space->dynamicShapes);
@@ -204,6 +216,10 @@ cpSpaceDestroy(cpSpace *space)
 	
 	cpArrayFree(space->arbiters);
 	cpArrayFree(space->pooledArbiters);
+#ifdef PYMUNK_RESERVE
+	cpfree(space->candidates);
+	cpfree(space->motions);
+#endif
 	
 	if(space->allocatedBuffers){
 		cpArrayFreeEach(space->allocatedBuffers, cpfree);
@@ -253,12 +269,21 @@ cpSpaceGetGravity(const cpSpace *space)
 void
 cpSpaceSetGravity(cpSpace *space, cpVect gravity)
 {
+	cpArray *components = space->sleepingComponents;
+#ifdef PYMUNK_RESERVE
+	if(components->num && !space->stepping && !cpSpaceIsLocked(space)){
+		cpSpacePrepareTransitions(space, 0, 0);
+	}
+#endif
 	space->gravity = gravity;
 	
 	// Wake up all of the bodies since the gravity changed.
-	cpArray *components = space->sleepingComponents;
 	for(int i=0; i<components->num; i++){
+#ifdef PYMUNK_RESERVE
+		cpBodyActivatePrepared((cpBody *)components->arr[i]);
+#else
 		cpBodyActivate((cpBody *)components->arr[i]);
+#endif
 	}
 }
 
@@ -405,11 +430,12 @@ cpCollisionHandler *cpSpaceAddCollisionHandler(cpSpace *space, cpCollisionType a
 cpCollisionHandler *
 cpSpaceAddWildcardHandler(cpSpace *space, cpCollisionType type)
 {
-	cpSpaceUseWildcardDefaultHandler(space);
-	
 	cpHashValue hash = CP_HASH_PAIR(type, CP_WILDCARD_COLLISION_TYPE);
 	cpCollisionHandler handler = {type, CP_WILDCARD_COLLISION_TYPE, AlwaysCollide, AlwaysCollide, DoNothing, DoNothing, NULL};
-	return (cpCollisionHandler*)cpHashSetInsert(space->collisionHandlers, hash, &handler, (cpHashSetTransFunc)handlerSetTrans, NULL);
+	cpCollisionHandler *result = (cpCollisionHandler*)cpHashSetInsert(space->collisionHandlers, hash, &handler, (cpHashSetTransFunc)handlerSetTrans, NULL);
+	// Pymunk: set the default only after registering the wildcard succeeds.
+	cpSpaceUseWildcardDefaultHandler(space);
+	return result;
 }
 
 
@@ -426,7 +452,17 @@ cpSpaceAddShape(cpSpace *space, cpShape *shape)
 	cpBody *body = shape->body;
 	
 	cpBool isStatic = (cpBodyGetType(body) == CP_BODY_TYPE_STATIC);
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(body)){
+		cpSpacePrepareTransitions(space, 1, 0);
+	}else{
+		cpSpatialIndex *index = isStatic ? space->staticShapes : space->dynamicShapes;
+		cpBBTreeReserveLeaves(index, cpSpatialIndexCount(index) + 1);
+	}
+	if(!isStatic) cpBodyActivatePrepared(body);
+#else
 	if(!isStatic) cpBodyActivate(body);
+#endif
 	cpBodyAddShape(body, shape);
 	
 	shape->hashid = space->shapeIDCounter++;
@@ -446,7 +482,9 @@ cpSpaceAddBody(cpSpace *space, cpBody *body)
 	
 	cpArrayPush(cpSpaceArrayForBodyType(space, cpBodyGetType(body)), body);
 	body->space = space;
-	
+#ifdef PYMUNK_RESERVE
+	space->bodyCount++;
+#endif
 	return body;
 }
 
@@ -461,9 +499,19 @@ cpSpaceAddConstraint(cpSpace *space, cpConstraint *constraint)
 	cpAssertHard(a != NULL && b != NULL, "Constraint is attached to a NULL body.");
 //	cpAssertHard(a->space == space && b->space == space, "The constraint's bodies must be added to the space before the constraint.");
 	
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(a) || cpBodyIsSleeping(b)) cpSpacePrepareTransitions(space, 0, 1);
+	cpArrayReserve(space->constraints, space->constraints->num + 1);
+	cpBodyActivatePrepared(a);
+	cpBodyActivatePrepared(b);
+#else
 	cpBodyActivate(a);
 	cpBodyActivate(b);
+#endif
 	cpArrayPush(space->constraints, constraint);
+#ifdef PYMUNK_RESERVE
+	space->constraintCount++;
+#endif
 	
 	// Push onto the heads of the bodies' constraint lists
 	constraint->next_a = a->constraintList; a->constraintList = constraint;
@@ -527,10 +575,17 @@ cpSpaceRemoveShape(cpSpace *space, cpShape *shape)
 	cpAssertSpaceUnlocked(space);
 	
 	cpBool isStatic = (cpBodyGetType(body) == CP_BODY_TYPE_STATIC);
+#ifdef PYMUNK_RESERVE
+	if(!isStatic && space->sleepingComponents->num) cpSpacePrepareTransitions(space, 0, 0);
+#endif
 	if(isStatic){
 		cpBodyActivateStatic(body, shape);
 	} else {
+#ifdef PYMUNK_RESERVE
+		cpBodyActivatePrepared(body);
+#else
 		cpBodyActivate(body);
+#endif
 	}
 
 	cpBodyRemoveShape(body, shape);
@@ -553,6 +608,9 @@ cpSpaceRemoveBody(cpSpace *space, cpBody *body)
 //	cpSpaceFilterArbiters(space, body, NULL);
 	cpArrayDeleteObj(cpSpaceArrayForBodyType(space, cpBodyGetType(body)), body);
 	body->space = NULL;
+#ifdef PYMUNK_RESERVE
+	space->bodyCount--;
+#endif
 }
 
 void
@@ -561,8 +619,15 @@ cpSpaceRemoveConstraint(cpSpace *space, cpConstraint *constraint)
 	cpAssertHard(cpSpaceContainsConstraint(space, constraint), "Cannot remove a constraint that was not added to the space. (Removed twice maybe?)");
 	cpAssertSpaceUnlocked(space);
 	
+#ifdef PYMUNK_RESERVE
+	if(cpBodyIsSleeping(constraint->a) || cpBodyIsSleeping(constraint->b)) cpSpacePrepareTransitions(space, 0, 0);
+	space->constraintCount--;
+	cpBodyActivatePrepared(constraint->a);
+	cpBodyActivatePrepared(constraint->b);
+#else
 	cpBodyActivate(constraint->a);
 	cpBodyActivate(constraint->b);
+#endif
 	cpArrayDeleteObj(space->constraints, constraint);
 	
 	cpBodyRemoveConstraint(constraint->a, constraint);

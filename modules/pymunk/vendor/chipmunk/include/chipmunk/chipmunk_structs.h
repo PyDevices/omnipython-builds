@@ -142,6 +142,11 @@ struct cpArbiter {
 	
 	cpTimestamp stamp;
 	enum cpArbiterState state;
+#ifdef PYMUNK_RESERVE
+	// Pymunk: keep sleeping contacts in the arbiter without allocating. Last,
+	// so the fields the solver reads stay together.
+	struct cpContact sleepingContacts[CP_MAX_CONTACTS_PER_ARBITER];
+#endif
 };
 
 struct cpShapeMassInfo {
@@ -393,6 +398,22 @@ struct cpSimpleMotor {
 typedef struct cpContactBufferHeader cpContactBufferHeader;
 typedef void (*cpSpaceArbiterApplyImpulseFunc)(cpArbiter *arb);
 
+#ifdef PYMUNK_RESERVE
+// Pymunk: a pair of shapes for the narrow phase, with the tree's collision id
+// when the pair has one.
+struct cpCandidate {
+	cpShape *a, *b;
+	cpCollisionID *id;
+};
+
+// Pymunk: what moving a body changes.
+struct cpBodyMotion {
+	cpVect p, v_bias;
+	cpFloat a, w_bias;
+	cpTransform transform;
+};
+#endif
+
 struct cpSpace {
 	int iterations;
 	
@@ -428,6 +449,18 @@ struct cpSpace {
 	cpArray *pooledArbiters;
 	
 	cpArray *allocatedBuffers;
+#ifdef PYMUNK_RESERVE
+	cpContactBufferHeader *spareContacts;
+	size_t spareContactCount, stepContactLimit, candidateContacts;
+	int bodyCount, constraintCount, arbiterCapacity, stepArbiterLimit;
+	cpBool stepping;
+	// Pymunk: what cpSpacePrepareStep() hands to cpSpaceStep(), and what
+	// cpSpaceAbortStep() puts back.
+	struct cpCandidate *candidates;
+	struct cpBodyMotion *motions;
+	int candidateCount, candidateMax, motionMax;
+	cpBool preparing;
+#endif
 	int locked;
 	
 	cpBool usesWildcards;

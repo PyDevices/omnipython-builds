@@ -10,5 +10,15 @@ Changed:
                    src/mod_pymunk.c, which raises a Python exception where
                    upstream prints to stderr and calls abort().
 
+  src/cpArray.c, src/cpHashSet.c
+                   Reserve array and hash storage before insertion. Hash
+                   tables still rehash at the original insertion point.
+  include/chipmunk/ and src/cp{BBTree,Body,PolyShape,Shape,Space,SpaceComponent,
+  SpaceStep}.c     Reserve native pools before space mutations. The step is
+                   split after the broad phase, so it can be undone while it
+                   still allocates. Tree pairs that don't fit are found again
+                   by the next step. Store sleeping contacts in their arbiters
+                   and keep spare buffers outside the live ring.
+
 Built with CP_USE_DOUBLES=0 (single precision), NDEBUG and no warnings; see
 micropython.mk.

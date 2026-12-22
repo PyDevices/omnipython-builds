@@ -150,6 +150,15 @@ cpBodySetType(cpBody *body, cpBodyType type)
 {
 	cpBodyType oldType = cpBodyGetType(body);
 	if(oldType == type) return;
+#ifdef PYMUNK_RESERVE
+	// Pymunk: wake and reserve both destination arrays before changing type.
+	cpSpace *attached = body->space;
+	if(attached){
+		cpAssertSpaceUnlocked(attached);
+		cpSpacePrepareTransitions(attached, 0, 0);
+		if(cpBodyIsSleeping(body)) cpBodyActivatePrepared(body);
+	}
+#endif
 	
 	// Static bodies have their idle timers set to infinity.
 	// Non-static bodies should have their idle timer reset.
@@ -507,6 +516,19 @@ cpBodyUpdateVelocity(cpBody *body, cpVect gravity, cpFloat damping, cpFloat dt)
 	
 	cpAssertSaneBody(body);
 }
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: undo cpBodyUpdatePosition().
+void
+cpBodyRestoreMotion(cpBody *body, const struct cpBodyMotion *motion)
+{
+	body->p = motion->p;
+	body->a = motion->a;
+	body->v_bias = motion->v_bias;
+	body->w_bias = motion->w_bias;
+	body->transform = motion->transform;
+}
+#endif
 
 void
 cpBodyUpdatePosition(cpBody *body, cpFloat dt)

@@ -23,6 +23,9 @@
 #define CHIPMUNK_PRIVATE_H
 
 #include "chipmunk/chipmunk.h"
+#if CP_USE_DOUBLES != 0
+#error "Pymunk requires single-precision Chipmunk"
+#endif
 #include "chipmunk/chipmunk_structs.h"
 
 #define CP_HASH_COEF (3344921057ul)
@@ -38,6 +41,7 @@ cpArray *cpArrayNew(int size);
 
 void cpArrayFree(cpArray *arr);
 
+void cpArrayReserve(cpArray *arr, int count); // Pymunk
 void cpArrayPush(cpArray *arr, void *object);
 void *cpArrayPop(cpArray *arr);
 void cpArrayDeleteObj(cpArray *arr, void *obj);
@@ -56,6 +60,7 @@ void cpHashSetSetDefaultValue(cpHashSet *set, void *default_value);
 
 void cpHashSetFree(cpHashSet *set);
 
+void cpHashSetReserve(cpHashSet *set, unsigned int count); // Pymunk
 int cpHashSetCount(cpHashSet *set);
 const void *cpHashSetInsert(cpHashSet *set, cpHashValue hash, const void *ptr, cpHashSetTransFunc trans, void *data);
 const void *cpHashSetRemove(cpHashSet *set, cpHashValue hash, const void *ptr);
@@ -83,6 +88,24 @@ void cpBodyRemoveConstraint(cpBody *body, cpConstraint *constraint);
 
 cpSpatialIndex *cpSpatialIndexInit(cpSpatialIndex *index, cpSpatialIndexClass *klass, cpSpatialIndexBBFunc bbfunc, cpSpatialIndex *staticIndex);
 
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: native heap allocations must finish before the narrow phase.
+void cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves);
+void cpBBTreeCollect(cpSpace *space);
+void cpBBTreeFinishCollect(cpSpatialIndex *index);
+void cpBBTreeAbortCollect(cpSpatialIndex *index);
+void cpSpaceGrowCandidates(cpSpace *space);
+void cpBodyRestoreMotion(cpBody *body, const struct cpBodyMotion *motion);
+void pymunk_allocation_failed(void) __attribute__((noreturn));
+cpBool pymunk_try(void (*work)(void *), void *data);
+// Moves the bodies and reserves everything cpSpaceStep() needs. If it raises,
+// call cpSpaceAbortStep(). Returns the most arbiters the step can have.
+size_t cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks);
+void cpSpaceAbortStep(cpSpace *space);
+void cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint);
+void cpBodyActivatePrepared(cpBody *body);
+#endif
 
 //MARK: Arbiters
 
@@ -162,12 +185,16 @@ void cpLoopIndexes(const cpVect *verts, int count, int *start, int *end);
 
 void cpConstraintInit(cpConstraint *constraint, const struct cpConstraintClass *klass, cpBody *a, cpBody *b);
 
+#ifdef PYMUNK_RESERVE
+void cpConstraintActivateBodies(cpConstraint *constraint);
+#else
 static inline void
 cpConstraintActivateBodies(cpConstraint *constraint)
 {
 	cpBody *a = constraint->a; cpBodyActivate(a);
 	cpBody *b = constraint->b; cpBodyActivate(b);
 }
+#endif
 
 static inline cpVect
 relative_velocity(cpBody *a, cpBody *b, cpVect r1, cpVect r2){
@@ -325,6 +352,36 @@ cpConstraintNext(cpConstraint *node, cpBody *body)
 
 #define CP_BODY_FOREACH_CONSTRAINT(bdy, var)\
 	for(cpConstraint *var = bdy->constraintList; var; var = cpConstraintNext(var, bdy))
+
+static inline cpBool
+QueryRejectConstraint(cpBody *a, cpBody *b)
+{
+	CP_BODY_FOREACH_CONSTRAINT(a, constraint){
+		if(
+			!constraint->collideBodies && (
+				(constraint->a == a && constraint->b == b) ||
+				(constraint->a == b && constraint->b == a)
+			)
+		) return cpTrue;
+	}
+
+	return cpFalse;
+}
+
+static inline cpBool
+QueryReject(cpShape *a, cpShape *b)
+{
+	return (
+		// BBoxes must overlap
+		!cpBBIntersects(a->bb, b->bb)
+		// Don't collide shapes attached to the same body.
+		|| a->body == b->body
+		// Don't collide shapes that are filtered.
+		|| cpShapeFilterReject(a->filter, b->filter)
+		// Don't collide bodies if they have a constraint with collideBodies == cpFalse.
+		|| QueryRejectConstraint(a->body, b->body)
+	);
+}
 
 static inline cpArbiter *
 cpArbiterNext(cpArbiter *node, cpBody *body)

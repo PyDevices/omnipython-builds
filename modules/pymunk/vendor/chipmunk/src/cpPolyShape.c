@@ -213,13 +213,25 @@ cpPolyShapeInitRaw(cpPolyShape *poly, cpBody *body, int count, const cpVect *ver
 cpShape *
 cpPolyShapeNew(cpBody *body, int count, const cpVect *verts, cpTransform transform, cpFloat radius)
 {
-	return (cpShape *)cpPolyShapeInit(cpPolyShapeAlloc(), body, count, verts, transform, radius);
+	cpPolyShape *poly = cpPolyShapeAlloc();
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(cpPolyShapeInit(poly, body, count, verts, transform, radius), cpfree(poly));
+#else
+	cpPolyShapeInit(poly, body, count, verts, transform, radius);
+#endif
+	return (cpShape *)poly;
 }
 
 cpShape *
 cpPolyShapeNewRaw(cpBody *body, int count, const cpVect *verts, cpFloat radius)
 {
-	return (cpShape *)cpPolyShapeInitRaw(cpPolyShapeAlloc(), body, count, verts, radius);
+	cpPolyShape *poly = cpPolyShapeAlloc();
+#ifdef PYMUNK_RESERVE
+	PYMUNK_INIT_OR_CLEANUP(cpPolyShapeInitRaw(poly, body, count, verts, radius), cpfree(poly));
+#else
+	cpPolyShapeInitRaw(poly, body, count, verts, radius);
+#endif
+	return (cpShape *)poly;
 }
 
 cpPolyShape *
@@ -312,6 +324,11 @@ cpPolyShapeSetVertsRaw(cpShape *shape, int count, cpVect *verts)
 void
 cpPolyShapeSetRadius(cpShape *shape, cpFloat radius)
 {
+#ifdef PYMUNK_RESERVE
+	if(shape->massInfo.m > 0.0f && shape->body && cpBodyIsSleeping(shape->body)){
+		cpBodyActivate(shape->body);
+	}
+#endif
 	cpAssertHard(shape->klass == &polyClass, "Shape is not a poly shape.");
 	cpPolyShape *poly = (cpPolyShape *)shape;
 	poly->r = radius;

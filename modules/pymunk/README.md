@@ -73,13 +73,30 @@ A callback that raises stops nothing mid-step: the exception comes out of
 ## Speed
 
 On the unix port, one `step()` of 50 falling bodies took 27 to 29 µs on the
-build machine. [`tests/test_pymunk.py`](tests/test_pymunk.py) prints it. No
-board has been timed.
+build machine. [`tests/test_pymunk.py`](tests/test_pymunk.py) prints it. On an
+ESP32-P4-WIFI6-Touch-LCD-4B, one step took 0.8 ms with 50 falling balls and
+4.2 ms with 200.
 
 ## Memory
 
 Dropping a space, its bodies, shapes and constraints in any order, or a soft
 reset, frees them safely: the test makes and discards 50 spaces.
+
+When a reservation raises `MemoryError`, the space remains usable. A failed
+step reservation leaves the bodies where they were before the step. Adding
+or removing several objects processes them in argument order. Changes to
+earlier objects stay in effect if a later object fails.
+
+If memory runs out while the collision tree records a shape's neighbours,
+adding the shape can still succeed. The next step finds those neighbours
+again. Contacts can then be solved in a different order, which can change
+rounding.
+
+Each step selects collision candidates before running callbacks. If a callback
+changes a shape's filter or cached bounding box, or enables collision through
+a constraint, a pair excluded at the start can first collide on the next
+step. Exceptions from Python callbacks are raised after the step or removal
+finishes.
 
 ## Tests
 
