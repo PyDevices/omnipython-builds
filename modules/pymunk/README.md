@@ -15,7 +15,8 @@ Chipmunk2D, with desktop pymunk's API, so a script written for pymunk runs here.
 
 ## Install
 
-Name the module when you build:
+On stock MicroPython, copy a [native `.mpy`](#native-mpy) to your device.
+To include pymunk in your own firmware, name it when you build.
 
 ```bash
 python3 build_mp.py --port unix --modules pymunk
@@ -97,6 +98,36 @@ changes a shape's filter or cached bounding box, or enables collision through
 a constraint, a pair excluded at the start can first collide on the next
 step. Exceptions from Python callbacks are raised after the step or removal
 finishes.
+
+## Native `.mpy`
+
+Use the release file for your chip, rename it to `pymunk.mpy`, and copy it
+to a folder on `sys.path`, such as `/lib` on a board. A `pymunk` package
+folder or `pymunk.py` in the same folder takes precedence.
+
+The files target MicroPython v1.29.0 with object representation A. The
+Xtensa file needs the floating-point instructions on ESP32 and ESP32-S3.
+ESP32-S2 lacks those instructions. Chipmunk's allocations come from the
+MicroPython GC heap, so leave room there for bodies, shapes and contacts.
+Native modules can use a different math library from firmware. Individual
+floating-point results can differ in the last bits.
+
+To build the file yourself, install `pyelftools` and `ar` for Python and
+the compiler for your `ARCH`. Set `MPY_DIR` to a MicroPython v1.29.0 checkout.
+
+```bash
+make -C modules/pymunk/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+| `ARCH` | Chips | Size (bytes) | Toolchain |
+|---|---|---|---|
+| `x64` | Unix port on x86-64 | 99,745 | `gcc` |
+| `xtensawin` | ESP32, ESP32-S3 | 77,276 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 110,930 | `riscv64-unknown-elf-gcc` with picolibc |
+| `armv6m` | RP2040 | 88,280 | `arm-none-eabi-gcc` |
+| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | 75,306 | `arm-none-eabi-gcc` |
+
+When you publish a `pymunk-vX.Y.Z` release, untick **Set as latest**.
 
 ## Tests
 
