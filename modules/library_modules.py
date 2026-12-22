@@ -61,10 +61,15 @@ with open(options.listing) as f:
             _select(_name)
 
 _partial = []
+_selected = {
+    (_path, _packages[_name].files[_path])
+    for _name, _files in _wanted.items()
+    for _path in _files
+}
 _out = os.path.join(os.path.dirname(_tree), "library-modules")
 for _name, _files in sorted(_wanted.items()):
     _package = _packages[_name]
-    if _files != _package.files.keys():
+    if not _package.files.items() <= _selected:
         _partial.append(_name)
     # The manifest's folder names the package in firmware_info.
     _folder = os.path.join(_out, _name)

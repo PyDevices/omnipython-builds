@@ -9,22 +9,24 @@ from pathlib import Path
 
 
 class _Options:
-    def __init__(self, opt):
-        self.opt = opt
+    def __init__(self, **kwargs):
+        self._kwargs = kwargs
         self._defaults = {}
 
     def defaults(self, **kwargs):
         self._defaults = kwargs
 
     def __getattr__(self, name):
-        return self._defaults.get(name)
+        return self._kwargs.get(name, self._defaults.get(name))
 
 
 class Package:
     def __init__(self, folder, opt=None):
+        self.folder = Path(folder).resolve()
         self.files = {}  # frozen path -> base_path
         self.metadata = {}
         self.requires = set()
+        visited = set()
 
         def metadata(**kwargs):
             self.metadata.update(kwargs)
@@ -47,20 +49,32 @@ class Package:
         def module(path, base_path=".", opt=None):
             self.files[Path(path).as_posix()] = Path(base_path).resolve()
 
-        manifest = Path(folder).resolve() / "manifest.py"
-        cwd = os.getcwd()
-        os.chdir(manifest.parent)
-        try:
-            exec(compile(manifest.read_bytes(), str(manifest), "exec"), {
-                "metadata": metadata,
-                "package": package,
-                "module": module,
-                "require": require,
-                "include": lambda *args, **kwargs: None,
-                "options": _Options(opt),
-            })
-        finally:
-            os.chdir(cwd)
+        def include(path, **kwargs):
+            if not isinstance(path, (str, os.PathLike)):
+                for item in path:
+                    include(item, **kwargs)
+                return
+            manifest = Path(path).resolve()
+            if manifest.is_dir():
+                manifest /= "manifest.py"
+            if manifest in visited:
+                return
+            visited.add(manifest)
+            cwd = os.getcwd()
+            os.chdir(manifest.parent)
+            try:
+                exec(compile(manifest.read_bytes(), str(manifest), "exec"), {
+                    "metadata": metadata,
+                    "package": package,
+                    "module": module,
+                    "require": require,
+                    "include": include,
+                    "options": _Options(**kwargs),
+                })
+            finally:
+                os.chdir(cwd)
+
+        include(self.folder, opt=opt)
 
 
 def library_packages(tree, opt=None):
@@ -70,12 +84,20 @@ def library_packages(tree, opt=None):
 def import_paths(packages):
     """Map each dotted import to the packages and frozen paths that provide it."""
     found = {}
+    # Two manifests can include the same file from the package that ships it.
+    source_owners = {
+        (path, base): name
+        for name, package in packages.items()
+        for path, base in package.files.items()
+        if base.is_relative_to(package.folder)
+    }
     for name, package in packages.items():
-        for path in package.files:
+        for path, base in package.files.items():
             parts = Path(path).with_suffix("").parts
             if parts[-1] == "__init__":
                 parts = parts[:-1]
-            found.setdefault(".".join(parts), {})[name] = path
+            owner = source_owners.get((path, base), name)
+            found.setdefault(".".join(parts), {})[owner] = path
     return found
 
 
