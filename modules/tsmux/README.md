@@ -4,8 +4,7 @@
 segments with a playlist, so a board can serve live video to anything that
 plays HLS: VLC, a browser with hls.js, or any other HLS player. Portable C for firmware builds.
 
-
-On stock MicroPython with `omip` installed, once the native package is published, install it with
+On stock MicroPython with `omip` and `requests` installed, install it with
 `import omip; omip.install("tsmux")`. Firmware that uses castio must include
 `tsmux` in the firmware build: the standalone native module does not supply
 castio's C interface.

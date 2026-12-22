@@ -61,7 +61,11 @@ port that is still missing something stops and says so.
 
 The first run of each port fetches what it needs. Where the repositories are
 already checked out side by side, `build.py` links those sibling checkouts
-instead of fetching. A linked Git worktree gets a private MicroPython clone.
+instead of fetching. The omnipython checkout has to be at the commit
+`DEPENDENCIES.lock` pins, or the build stops and names both commits: check out
+the pinned commit there, or pass
+[`--allow-unpinned-omnipython`](../reference/build-command.md#options) to build
+from it anyway. A linked Git worktree gets a private MicroPython clone.
 Use [`--sources`](../reference/build-command.md#local-checkouts) there to
 build pinned copies of the modules and library too.
 
