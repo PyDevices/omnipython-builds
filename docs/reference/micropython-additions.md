@@ -18,6 +18,7 @@ whose header describes it in full.
 | Name | Ports | Patch |
 |---|---|---|
 | `machine.I2S.PDM_RX`, and `ws=` optional in that mode | esp32 | 0028 |
+| `machine.CAN`, with `tx=` and `rx=` pins | esp32 with a TWAI controller (other ports have the class upstream, with fixed pins) | 0112, 0113 |
 | `machine.USBDevice.speed()`, `USBDevice.SPEED_FULL`, `USBDevice.SPEED_HIGH` | esp32 | 0031 |
 | `machine.USBDevice.stream()`, `USBDevice.feedback()`, `USBDevice.stream_stats` | esp32 | 0033, 0106, 0108 |
 | `machine.USBDevice.Ring`, with `any()`, `readinto()`, `write()` and `stats()` | esp32 | 0033 |

@@ -12,6 +12,7 @@
 # sys.path, so it shadows a copy installed with mip.
 import ast
 import os
+import re
 from pathlib import Path
 
 include("../library.py")
@@ -25,13 +26,60 @@ include("../library.py")
 # module names the top-level packages left partial, for omip.
 options.defaults(leave_out=())
 _gone = set(options.leave_out)
+_tree = os.environ["OMNIPYTHON_LIBRARY"]
+
+
+def _board_has_can(target, variables):
+    port, _, board = target.partition("/")
+    board_dir = variables.get("BOARD_DIR")
+    if port == "esp32":
+        # ESP32-C2 has no TWAI controller. The other supported chips do.
+        cmake = Path(board_dir or "") / "mpconfigboard.cmake"
+        return not (board == "ESP32_GENERIC_C2" or (cmake.is_file() and "esp32c2" in cmake.read_text()))
+    if port == "stm32":
+        # STM32 exposes machine.CAN only when the board defines CAN pins.
+        port_dir = variables.get("PORT_DIR")
+        if not board_dir or not port_dir:
+            return False
+        pending = [Path(board_dir) / "mpconfigboard.h"]
+        seen = set()
+        while pending:
+            header = pending.pop()
+            if header in seen or not header.is_file():
+                continue
+            seen.add(header)
+            text = header.read_text()
+            # Board headers sometimes retain disabled pin assignments under #if 0.
+            text = re.sub(r"(?ms)^\s*#\s*if\s+0\b.*?^\s*#\s*endif\b[^\n]*", "", text)
+            if re.search(r"^\s*#\s*define\s+MICROPY_HW_CAN[123]_TX\b", text, re.MULTILINE):
+                return True
+            for name in re.findall(r'^\s*#\s*include\s+"(boards/[^" ]+/mpconfigboard\.h)"', text, re.MULTILINE):
+                pending.append(Path(port_dir) / name)
+        return False
+    if port == "mimxrt":
+        # This is the list in the port Makefile that enables its CAN backend.
+        mk = Path(board_dir or "") / "mpconfigboard.mk"
+        if not mk.is_file():
+            return False
+        match = re.search(r"^\s*MCU_SERIES\s*[:?+]?=\s*(\w+)", mk.read_text(), re.MULTILINE)
+        return bool(match and match.group(1) in {"MIMXRT1021", "MIMXRT1052", "MIMXRT1062", "MIMXRT1064", "MIMXRT1176"})
+    if port == "alif":
+        return True
+    return False
+
+
+_target = os.environ.get("OMNIPYTHON_TARGET", "")
+_can_board = (os.environ.get("OMNIPYTHON_PLATFORM") == "board"
+              and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython" and bool(_target))
+_has_can = _can_board and _board_has_can(_target, module.__self__._path_vars)
+if _can_board and not _has_can and os.path.isfile(os.path.join(_tree, "canio", "manifest.py")):
+    _gone.add("canio")
 # A MicroPython board also leaves two of bledev's modules out: cpble, the
 # backend for CircuitPython's _bleio, which MicroPython never picks, and fake,
 # the stand-in radio that tests choose by name. That's about 22 KB of every
 # image. CircuitPython and the desktop builds keep them.
 if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
     _gone |= {"bledev.cpble", "bledev.fake"}
-_tree = os.environ["OMNIPYTHON_LIBRARY"]
 _split_library = os.path.isfile(os.path.join(_tree, "omnipython-core", "manifest.py"))
 _libraries = {}  # library package -> the names left out of it
 if _gone and not _split_library:
@@ -126,6 +174,10 @@ if "endpointkit" in _libraries:
     _freeze("endpointkit", _libraries["endpointkit"])
 else:
     require("endpointkit", library="omnipython-lib", opt=3)
+# canbus opens a canio bus from GPIO numbers. canio is frozen for every board
+# with machine.CAN (above), and canbus goes with it.
+if _has_can and os.path.isfile(os.path.join(_tree, "canbus", "manifest.py")):
+    require("canbus", library="omnipython-lib", opt=3)
 # MIDI ports for a program or app: UART, USB device and host, Bluetooth LE.
 # Frozen where the image has room for them, a flash of 8 MB or more as
 # --flash gives it; a smaller board installs midiports with omip.

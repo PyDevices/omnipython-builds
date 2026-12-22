@@ -325,7 +325,7 @@ class EvaluateFamilies(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("x = 1\n")
 
-    def evaluate(self, *leave_out, before="", after=""):
+    def evaluate(self, *leave_out, before="", after="", target="", board_dir=None):
         manifest = self.root / "manifest.py"
         manifest.write_text(
             f'include({str(HERE / "modules" / "library.py")!r})\n'
@@ -333,8 +333,57 @@ class EvaluateFamilies(unittest.TestCase):
             + f'include({str(HERE / "modules" / "omnipython" / "manifest.py")!r}, leave_out={leave_out!r})\n'
             + after
         )
-        env = {"OMNIPYTHON_LIBRARY": str(self.lib), "OMNIPYTHON_PLATFORM": "board", "OMNIPYTHON_INTERPRETER": "micropython"}
-        return freeze_list.evaluate(str(MICROPYTHON), str(self.root), None, None, env, str(manifest))
+        env = {"OMNIPYTHON_LIBRARY": str(self.lib), "OMNIPYTHON_PLATFORM": "board", "OMNIPYTHON_INTERPRETER": "micropython", "OMNIPYTHON_TARGET": target}
+        port = target.split("/", 1)[0]
+        port_dir = MICROPYTHON / "ports" / port if port else self.root
+        return freeze_list.evaluate(str(MICROPYTHON), str(port_dir), str(board_dir) if board_dir else None, None, env, str(manifest))
+
+    def test_canio_is_frozen_only_for_boards_with_can(self):
+        canio = self.lib / "canio"
+        canio.mkdir()
+        (canio / "manifest.py").write_text('module("canio.py")\n')
+        (canio / "canio.py").write_text("x = 1\n")
+        core = self.lib / "omnipython-core" / "manifest.py"
+        core.write_text(core.read_text() + 'require("canio", library="omnipython-lib")\n')
+        for target, expected in (
+            ("rp2/RPI_PICO2", False),
+            ("esp32/ESP32_GENERIC_C2", False),
+            ("esp32/ESP32_GENERIC_S3", True),
+            ("stm32/ARDUINO_GIGA", False),
+            ("stm32/NUCLEO_U5A5ZJ_Q", False),
+            ("stm32/ARDUINO_PORTENTA_H7", True),
+            ("stm32/NUCLEO_H753ZI", True),
+            ("mimxrt/MIMXRT1010_EVK", False),
+            ("mimxrt/MIMXRT1060_EVK", True),
+            ("alif/ALIF_ENSEMBLE", True),
+        ):
+            port, board = target.split("/")
+            board_dir = MICROPYTHON / "ports" / port / "boards" / board
+            with self.subTest(target=target):
+                doc = self.evaluate(target=target, board_dir=board_dir)
+                self.assertEqual("canio.py" in doc["files"], expected)
+
+    def test_canbus_is_frozen_with_canio_on_boards_with_can(self):
+        for name in ("canio", "canbus"):
+            folder = self.lib / name
+            folder.mkdir()
+            (folder / "manifest.py").write_text(f'module("{name}.py")\n')
+            (folder / f"{name}.py").write_text("x = 1\n")
+        core = self.lib / "omnipython-core" / "manifest.py"
+        core.write_text(core.read_text() + 'require("canio", library="omnipython-lib")\n')
+        for target, expected in (
+            ("rp2/RPI_PICO2", False),
+            ("esp32/ESP32_GENERIC_C2", False),
+            ("esp32/ESP32_GENERIC_S3", True),
+            ("stm32/ARDUINO_GIGA", False),
+            ("stm32/NUCLEO_H753ZI", True),
+        ):
+            port, board = target.split("/")
+            board_dir = MICROPYTHON / "ports" / port / "boards" / board
+            with self.subTest(target=target):
+                doc = self.evaluate(target=target, board_dir=board_dir)
+                self.assertEqual("canbus.py" in doc["files"], expected)
+                self.assertEqual("canio.py" in doc["files"], expected)
 
     def test_leaving_out_a_family_stays_in_effect_through_other_requires(self):
         doc = self.evaluate("hmilink", after='require("hmilink", library="omnipython-lib")\n')

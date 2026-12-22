@@ -1,0 +1,658 @@
+Subject: esp32: Choose CAN pins at run time
+
+Enable CAN on TWAI-capable ESP32 chips and allow applications to choose pins. A pin that is one of the chip's USB pads is
+taken from the USB peripheral while the controller is open, and given back on
+deinit, a failed open and soft reset.
+
+A TWAI-FD controller (the S31's) waits at enable, with no timeout, for 11 recessive bits on rx, so an open on a
+bus held dominant locked the interpreter until a watchdog. The open now looks for that idle for about 100 ms first
+and raises OSError when rx never stays high, and the pads go back. A busy bus is low only for moments, so it opens.
+
+At start-up the Serial/JTAG pad enable is put back to its power-on value, because a reset keeps whatever the last
+program set and a controller that took the pads would otherwise leave USB off until a power cycle.
+
+The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
+says, which costs the classic ESP32 about 250 bytes of instruction RAM its
+flash-resident interrupt handler never needs. A linker fragment puts it back in
+flash, unless the driver's interrupt path is asked for in IRAM.
+
+diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
+--- a/docs/library/machine.CAN.rst
++++ b/docs/library/machine.CAN.rst
+@@ -26,10 +26,10 @@ errors.
+ 
+ Availability: **STM32, MIMXRT, Alif, ESP32**
+ 
+-On ESP32, CAN requires a TWAI-capable chip, ESP-IDF v5.5 or later, and board
+-configuration enabling ``MICROPY_HW_ENABLE_CAN`` and defining
+-``MICROPY_HW_CAN1_TX`` and ``MICROPY_HW_CAN1_RX``. An external CAN transceiver
+-is required unless one is included on the board.
++On ESP32, CAN requires a TWAI-capable chip and ESP-IDF v5.5 or later.
++Pass ``tx`` and ``rx`` pins when constructing or initialising a controller.
++Boards may define default pins. An external CAN transceiver is required for a
++physical CAN bus unless one is included on the board.
+ 
+ Constructor
+ -----------
+@@ -42,9 +42,19 @@ Constructor
+    - All other arguments are passed to :func:`CAN.init`. At least one argument (``bitrate``)
+      must be provided.
+ 
+-   Future versions of this class may also accept port-specific keyword arguments
+-   here which configure the hardware. Currently no such keyword arguments are
+-   implemented.
++   On ESP32, the keyword arguments ``tx`` and ``rx`` select pins by number or
++   ``Pin`` object. Both are required unless the board defines defaults. Calling
++   ``init()`` without them keeps the pins previously selected on the object.
++
++   If a pin is one of the chip's USB pads (GPIO19 and 20 on the ESP32-S2 and
++   ESP32-S3, GPIO18 and 19 on the ESP32-C3, GPIO13 and 14 on the ESP32-C5,
++   GPIO12 and 13 on the ESP32-C6, GPIO26 and 27 on the ESP32-H2, GPIO33 and 34
++   on the ESP32-S31), the controller takes the pads from the USB peripheral
++   while it is open, and native USB stops until :meth:`CAN.deinit` or a soft
++   reset gives them back. The ESP32-P4 has two pairs: GPIO24 and 25 belong to USB
++   Serial/JTAG and GPIO26 and 27 to the USB OTG controller, and only the one
++   whose pair a pin is on stops. A build whose console is on USB Serial/JTAG
++   raises ``ValueError`` rather than cut it off.
+ 
+    Example
+    ^^^^^^^
+diff --git a/extmod/machine_can.c b/extmod/machine_can.c
+--- a/extmod/machine_can.c
++++ b/extmod/machine_can.c
+@@ -249,7 +249,11 @@ static MP_DEFINE_CONST_FUN_OBJ_1(machine_can_deinit_obj, machine_can_deinit);
+ 
+ static void machine_can_init_helper(machine_can_obj_t *self, size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+     CAN_CHECK_RECONFIGURE();
+-    enum { ARG_bitrate, ARG_mode, ARG_sample_point, ARG_sjw, ARG_tseg1, ARG_tseg2};
++    enum { ARG_bitrate, ARG_mode, ARG_sample_point, ARG_sjw, ARG_tseg1, ARG_tseg2
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        , ARG_tx, ARG_rx
++        #endif
++    };
+     static const mp_arg_t allowed_args[] = {
+         { MP_QSTR_bitrate, MP_ARG_INT | MP_ARG_REQUIRED },
+         { MP_QSTR_mode, MP_ARG_INT, {.u_int = MP_CAN_MODE_NORMAL} },
+@@ -257,6 +261,10 @@ static void machine_can_init_helper(machine_can_obj_t *self, size_t n_args, cons
+         { MP_QSTR_sjw, MP_ARG_INT, {.u_int = CAN_SJW_MIN } },
+         { MP_QSTR_tseg1, MP_ARG_INT, {.u_int = -1} },
+         { MP_QSTR_tseg2, MP_ARG_INT, {.u_int = -1} },
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        { MP_QSTR_tx, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
++        { MP_QSTR_rx, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
++        #endif
+     };
+ 
+     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+@@ -302,6 +310,10 @@ static void machine_can_init_helper(machine_can_obj_t *self, size_t n_args, cons
+     // This function will also set tseg1 and tseg2 if they are -1
+     int brp = calculate_brp(bitrate_nom, f_clock, &tseg1, &tseg2, sample_point, false);
+ 
++    #if MICROPY_HW_CAN_RUNTIME_PINS
++    machine_can_port_set_pins(self, args[ARG_tx].u_obj, args[ARG_rx].u_obj);
++    #endif
++
+     // Set up the hardware
+     self->bitrate = bitrate_nom;
+     self->tseg1 = tseg1;
+@@ -371,6 +383,9 @@ static mp_obj_t machine_can_make_new(const mp_obj_type_t *type, size_t n_args, s
+     if (self == NULL) {
+         self = mp_obj_malloc(machine_can_obj_t, &machine_can_type);
+         self->can_idx = can_idx;
++        #if MICROPY_HW_CAN_RUNTIME_PINS
++        self->pins_set = false;
++        #endif
+         MP_STATE_PORT(machine_can_objs)[can_idx] = self;
+     }
+ 
+diff --git a/extmod/machine_can_port.h b/extmod/machine_can_port.h
+--- a/extmod/machine_can_port.h
++++ b/extmod/machine_can_port.h
+@@ -92,6 +92,11 @@ typedef struct {
+ typedef struct _machine_can_obj_t {
+     mp_obj_base_t base;
+     mp_uint_t can_idx;
++    #if MICROPY_HW_CAN_RUNTIME_PINS
++    int tx_pin;
++    int rx_pin;
++    bool pins_set;
++    #endif
+     uint32_t bitrate;
+     // Timing register settings
+     byte tseg1;
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -179,6 +179,7 @@ list(APPEND IDF_COMPONENTS
+     esp_mm
+     esp_common
+     esp_driver_gptimer
++    esp_driver_twai
+     esp_eth
+     esp_event
+     esp_hw_support
+@@ -267,6 +268,11 @@ foreach(_dir IN LISTS MICROPY_INC_USERMOD)
+ endforeach()
+ set(MICROPY_INC_USERMOD ${_micropy_inc_usermod})
+ 
++# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
++# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
++# flash-resident interrupt handler never needs. Put it back in flash.
++list(APPEND MICROPY_LDFRAGMENTS "${MICROPY_PORT_DIR}/twai_frame_queue_flash.lf")
++
+ # Register the main IDF component.
+ idf_component_register(
+     SRCS
+diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
+--- a/ports/esp32/machine_can.c
++++ b/ports/esp32/machine_can.c
+@@ -58,12 +58,34 @@
+ #include "esp_clk_tree.h"
+ #include "soc/soc_caps.h"
+ 
++#if SOC_USB_OTG_SUPPORTED && __has_include("hal/usb_wrap_ll.h")
++#include "hal/usb_wrap_ll.h"
++#define CAN_USB_WRAP (1)
++#endif
++#if SOC_USB_SERIAL_JTAG_SUPPORTED && __has_include("hal/usb_serial_jtag_ll.h")
++#include "hal/usb_serial_jtag_ll.h"
++#define CAN_USB_SERIAL_JTAG (1)
++#endif
++#if CONFIG_IDF_TARGET_ESP32P4 && defined(CAN_USB_WRAP) && defined(CAN_USB_SERIAL_JTAG)
++#include "soc/io_mux_reg.h"
++#define CAN_USB_TWO_PHY (1)
++#endif
++
+ // Classic-CAN timing limits. brp comes from soc_caps; tseg/sjw are the classic
+ // SJA1000 controller limits. These bound the timing maths in extmod.
++#if SOC_TWAI_FD_SUPPORTED
++#include "hal/twaifd_ll.h"
++#define CAN_BRP_MIN TWAI_LL_BRP_MIN
++#define CAN_BRP_MAX TWAI_LL_BRP_MAX
++#else
+ #define CAN_BRP_MIN SOC_TWAI_BRP_MIN
+ #define CAN_BRP_MAX SOC_TWAI_BRP_MAX
+-// The TWAI controller only supports an even prescaler.
++#endif
++#if SOC_TWAI_FD_SUPPORTED || SOC_TWAI_SUPPORT_FD
++#define CAN_BRP_GRANULARITY 1
++#else
+ #define CAN_BRP_GRANULARITY 2
++#endif
+ #define CAN_TSEG1_MIN 1
+ #define CAN_TSEG1_MAX 16
+ #define CAN_TSEG2_MIN 1
+@@ -100,35 +122,62 @@ MP_STATIC_ASSERT(CAN_TX_QUEUE_LEN < 32); // one bit per slot in tx_free
+ // half for Python. Boards enabling hard CAN callbacks must opt into this stack.
+ #define CAN_HARD_IRQ_STACK_SIZE (4096)
+ 
+-// TX/RX pins per controller, indexed by can_idx (0-based). A board defines
+-// MICROPY_HW_CANn_TX / MICROPY_HW_CANn_RX (n is the 1-based controller id) and
+-// sets MICROPY_HW_NUM_CAN to the number of controllers it exposes. The node
+-// driver auto-allocates a free hardware controller from these pins, so no
+-// chip-specific selection is needed.
+-typedef struct {
+-    gpio_num_t tx;
+-    gpio_num_t rx;
+-} machine_can_pins_t;
+-
+-static const machine_can_pins_t machine_can_pins[] = {
+-    #if defined(MICROPY_HW_CAN1_TX)
+-    { MICROPY_HW_CAN1_TX, MICROPY_HW_CAN1_RX },
+-    #endif
+-    #if defined(MICROPY_HW_CAN2_TX)
+-    { MICROPY_HW_CAN2_TX, MICROPY_HW_CAN2_RX },
+-    #endif
+-    #if defined(MICROPY_HW_CAN3_TX)
+-    { MICROPY_HW_CAN3_TX, MICROPY_HW_CAN3_RX },
+-    #endif
+-};
+-
+-// The board must provide exactly one pin pair per controller, and the chip must
+-// have at least that many TWAI controllers.
+-MP_STATIC_ASSERT(MP_ARRAY_SIZE(machine_can_pins) == MICROPY_HW_NUM_CAN);
+ #if MICROPY_HW_NUM_CAN > SOC_TWAI_CONTROLLER_NUM
+ #error "MICROPY_HW_NUM_CAN exceeds the number of TWAI controllers on this chip"
+ #endif
+ 
++static void machine_can_port_set_pins(machine_can_obj_t *self, mp_obj_t tx, mp_obj_t rx) {
++    int tx_pin = -1;
++    int rx_pin = -1;
++    if (self->pins_set) {
++        tx_pin = self->tx_pin;
++        rx_pin = self->rx_pin;
++    } else {
++        switch (self->can_idx) {
++            case 0:
++                #if defined(MICROPY_HW_CAN1_TX)
++                tx_pin = MICROPY_HW_CAN1_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN1_RX)
++                rx_pin = MICROPY_HW_CAN1_RX;
++                #endif
++                break;
++            case 1:
++                #if defined(MICROPY_HW_CAN2_TX)
++                tx_pin = MICROPY_HW_CAN2_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN2_RX)
++                rx_pin = MICROPY_HW_CAN2_RX;
++                #endif
++                break;
++            case 2:
++                #if defined(MICROPY_HW_CAN3_TX)
++                tx_pin = MICROPY_HW_CAN3_TX;
++                #endif
++                #if defined(MICROPY_HW_CAN3_RX)
++                rx_pin = MICROPY_HW_CAN3_RX;
++                #endif
++                break;
++            default: break;
++        }
++    }
++    if (tx != MP_OBJ_NULL) {
++        tx_pin = mp_hal_get_pin_obj(tx);
++    }
++    if (rx != MP_OBJ_NULL) {
++        rx_pin = mp_hal_get_pin_obj(rx);
++    }
++    if (tx_pin < 0 || rx_pin < 0) {
++        mp_raise_ValueError(MP_ERROR_TEXT("tx and rx are needed"));
++    }
++    if (!GPIO_IS_VALID_OUTPUT_GPIO(tx_pin) || !GPIO_IS_VALID_GPIO(rx_pin)) {
++        mp_raise_ValueError(MP_ERROR_TEXT("invalid CAN pins"));
++    }
++    self->tx_pin = tx_pin;
++    self->rx_pin = rx_pin;
++    self->pins_set = true;
++}
++
+ typedef struct {
+     uint32_t id;
+     uint16_t flags;
+@@ -180,6 +229,11 @@ typedef struct machine_can_port {
+     twai_node_handle_t node;
+     gpio_num_t tx_io;
+     gpio_num_t rx_io;
++    #if CAN_USB_TWO_PHY
++    uint8_t usb_pads_held; // the USB peripherals (CAN_USB_*_BIT) whose pads this controller has taken
++    #else
++    bool usb_pads_held; // this controller has taken its pins from USB
++    #endif
+     bool enabled;
+     volatile bool bus_off;
+ 
+@@ -228,6 +282,213 @@ typedef struct machine_can_port {
+ } machine_can_port_t;
+ 
+ static void can_hw_create(machine_can_obj_t *self);
++
++// The chip's USB D- and D+ pads, as GPIO numbers. While a USB peripheral's pad enable is set the pads belong to its
++// PHY, and the GPIO matrix cannot drive them.
++#if CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
++#define CAN_USB_DM (19)
++#define CAN_USB_DP (20)
++#elif CONFIG_IDF_TARGET_ESP32C3
++#define CAN_USB_DM (18)
++#define CAN_USB_DP (19)
++#elif CONFIG_IDF_TARGET_ESP32C5
++#define CAN_USB_DM (13)
++#define CAN_USB_DP (14)
++#elif CONFIG_IDF_TARGET_ESP32C6
++#define CAN_USB_DM (12)
++#define CAN_USB_DP (13)
++#elif CONFIG_IDF_TARGET_ESP32H2
++#define CAN_USB_DM (26)
++#define CAN_USB_DP (27)
++#elif CONFIG_IDF_TARGET_ESP32S31
++#define CAN_USB_DM (33)
++#define CAN_USB_DP (34)
++#endif
++
++#if CAN_USB_TWO_PHY
++#define CAN_RELEASES_USB_PADS (1)
++
++// The ESP32-P4 has two full-speed PHYs: PHY0 on GPIO24 and 25, PHY1 on GPIO26 and 27. Serial/JTAG has PHY0 and OTG has
++// PHY1 unless LP_SYS swaps them, and each peripheral's pad enable frees only its own pair.
++#define CAN_USB_JTAG_BIT (1)
++#define CAN_USB_WRAP_BIT (2)
++
++// Pad enables as found by the first controller to take each peripheral's pads, and how many controllers hold them,
++// so the last one to let go restores them. Index 0 is Serial/JTAG, 1 is OTG.
++static struct {
++    uint8_t users[2];
++    bool was_enabled[2];
++} can_usb;
++
++// The peripherals whose pads this pin is on: none, or one.
++static uint8_t can_usb_pad_owner(int pin) {
++    bool swapped = LP_SYS.usb_ctrl.sw_hw_usb_phy_sel && LP_SYS.usb_ctrl.sw_usb_phy_sel;
++    if (pin == USB_INT_PHY0_DM_GPIO_NUM || pin == USB_INT_PHY0_DP_GPIO_NUM) {
++        return swapped ? CAN_USB_WRAP_BIT : CAN_USB_JTAG_BIT;
++    }
++    if (pin == USB_INT_PHY1_DM_GPIO_NUM || pin == USB_INT_PHY1_DP_GPIO_NUM) {
++        return swapped ? CAN_USB_JTAG_BIT : CAN_USB_WRAP_BIT;
++    }
++    return 0;
++}
++
++// Returns false, changing nothing, when the pads carry the REPL.
++static bool can_usb_pads_release(machine_can_port_t *port) {
++    uint8_t owners = can_usb_pad_owner(port->tx_io) | can_usb_pad_owner(port->rx_io);
++    if (port->usb_pads_held || owners == 0) {
++        return true;
++    }
++    if ((owners & CAN_USB_JTAG_BIT) && can_usb.users[0] == 0) {
++        can_usb.was_enabled[0] = usb_serial_jtag_ll_phy_is_pad_enabled();
++        #if MICROPY_HW_ESP_USB_SERIAL_JTAG
++        // The REPL is on this peripheral: refuse rather than cut it off.
++        if (can_usb.was_enabled[0]) {
++            return false;
++        }
++        #endif
++    }
++    if ((owners & CAN_USB_JTAG_BIT) && can_usb.users[0]++ == 0) {
++        usb_serial_jtag_ll_phy_enable_pad(false);
++    }
++    if ((owners & CAN_USB_WRAP_BIT) && can_usb.users[1]++ == 0) {
++        can_usb.was_enabled[1] = usb_wrap_ll_phy_is_pad_enabled(&USB_WRAP);
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, false);
++    }
++    port->usb_pads_held = owners;
++    return true;
++}
++
++static void can_usb_pads_restore(machine_can_port_t *port) {
++    uint8_t held = port->usb_pads_held;
++    port->usb_pads_held = 0;
++    if ((held & CAN_USB_JTAG_BIT) && --can_usb.users[0] == 0) {
++        usb_serial_jtag_ll_phy_enable_pad(can_usb.was_enabled[0]);
++    }
++    if ((held & CAN_USB_WRAP_BIT) && --can_usb.users[1] == 0) {
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, can_usb.was_enabled[1]);
++    }
++}
++
++#if CONFIG_USJ_ENABLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
++// A reset leaves the Serial/JTAG pad enable as the last program set it, so a controller that took the pads and then
++// met a reset, watchdog or panic left USB off until a power cycle. Put it back to its power-on value, 1 on every chip
++// with this peripheral, before boot.py and any Python run. This is the state IDF itself starts a build that keeps
++// Serial/JTAG in, and its startup code (clk.c) turns the pad off only for a build that uses neither Serial/JTAG
++// nor its console. The OTG pad needs no restore: TinyUSB's PHY setup enables it when it starts.
++static void __attribute__((constructor)) can_usb_pads_startup(void) {
++    usb_serial_jtag_ll_phy_enable_pad(true);
++}
++#endif
++#elif defined(CAN_USB_DM) && (defined(CAN_USB_WRAP) || defined(CAN_USB_SERIAL_JTAG))
++#define CAN_RELEASES_USB_PADS (1)
++
++// Pad enables as found by the first controller to take the pads, and how many
++// controllers hold them, so the last one to let go restores them.
++static struct {
++    uint8_t users;
++    bool wrap_was_enabled;
++    bool jtag_was_enabled;
++} can_usb;
++
++static bool can_is_usb_pad(int pin) {
++    return pin == CAN_USB_DM || pin == CAN_USB_DP;
++}
++
++// Returns false, changing nothing, when the pads carry the REPL.
++static bool can_usb_pads_release(machine_can_port_t *port) {
++    if (port->usb_pads_held || !(can_is_usb_pad(port->tx_io) || can_is_usb_pad(port->rx_io))) {
++        return true;
++    }
++    if (can_usb.users == 0) {
++        #if CAN_USB_WRAP
++        can_usb.wrap_was_enabled = usb_wrap_ll_phy_is_pad_enabled(&USB_WRAP);
++        #endif
++        #if CAN_USB_SERIAL_JTAG
++        can_usb.jtag_was_enabled = usb_serial_jtag_ll_phy_is_pad_enabled();
++        #if MICROPY_HW_ESP_USB_SERIAL_JTAG
++        // The REPL is on this peripheral: refuse rather than cut it off.
++        if (can_usb.jtag_was_enabled) {
++            return false;
++        }
++        #endif
++        #endif
++        #if CAN_USB_WRAP
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, false);
++        #endif
++        #if CAN_USB_SERIAL_JTAG
++        usb_serial_jtag_ll_phy_enable_pad(false);
++        #endif
++    }
++    can_usb.users++;
++    port->usb_pads_held = true;
++    return true;
++}
++
++static void can_usb_pads_restore(machine_can_port_t *port) {
++    if (!port->usb_pads_held) {
++        return;
++    }
++    port->usb_pads_held = false;
++    if (--can_usb.users == 0) {
++        #if CAN_USB_WRAP
++        usb_wrap_ll_phy_enable_pad(&USB_WRAP, can_usb.wrap_was_enabled);
++        #endif
++        #if CAN_USB_SERIAL_JTAG
++        usb_serial_jtag_ll_phy_enable_pad(can_usb.jtag_was_enabled);
++        #endif
++    }
++}
++
++#if CAN_USB_SERIAL_JTAG && (CONFIG_USJ_ENABLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED)
++// A reset leaves the Serial/JTAG pad enable as the last program set it, so a controller that took the pads and then
++// met a reset, watchdog or panic left USB off until a power cycle. Put it back to its power-on value, 1 on every chip
++// with this peripheral, before boot.py and any Python run. This is the state IDF itself starts a build that keeps
++// Serial/JTAG in, and its startup code (clk.c) turns the pad off only for a build that uses neither Serial/JTAG
++// nor its console. The OTG pad needs no restore: TinyUSB's PHY setup enables it when it starts.
++static void __attribute__((constructor)) can_usb_pads_startup(void) {
++    usb_serial_jtag_ll_phy_enable_pad(true);
++}
++#endif
++#else
++#define can_usb_pads_release(port) (true)
++#define can_usb_pads_restore(port) ((void)0)
++#endif
++
++#if SOC_TWAI_FD_SUPPORTED
++#include "driver/gpio.h"
++#include "esp_timer.h"
++
++// The TWAI-FD controller's enable waits, with no timeout (twaifd_ll_waiting_state_change), until it has seen 11
++// recessive bits on rx. A bus held dominant, by a short or a transceiver with no power, would lock the interpreter.
++// Look for that idle first, for about 100 ms. A busy bus is low for moments at a time, so only an rx that never
++// stays high for 12 bit times counts as stuck.
++static esp_err_t can_rx_wait_idle(machine_can_obj_t *self) {
++    if (self->mode == MP_CAN_MODE_LOOPBACK) {
++        return ESP_OK; // the controller listens to itself, not to the pin
++    }
++    int64_t need = 12 * 1000000LL / self->bitrate + 1;
++    int64_t start = esp_timer_get_time();
++    int64_t now = start;
++    int64_t high = -1;
++    while (now - start < 100000 + 2 * need) {
++        if (gpio_get_level(self->port->rx_io)) {
++            if (high < 0) {
++                high = now;
++            }
++            if (now - high >= need) {
++                return ESP_OK;
++            }
++        } else {
++            high = -1;
++        }
++        now = esp_timer_get_time();
++    }
++    return ESP_ERR_TIMEOUT;
++}
++#else
++#define can_rx_wait_idle(self) (ESP_OK)
++#endif
++
+ static void can_hw_delete(machine_can_obj_t *self);
+ static esp_err_t can_hw_apply_filter(machine_can_obj_t *self);
+ static esp_err_t can_tx_kick(machine_can_port_t *port, bool from_isr);
+@@ -529,7 +790,7 @@ static bool can_on_state_change(twai_node_handle_t node, const twai_state_change
+ static void machine_can_update_irqs(machine_can_obj_t *self) {
+     // Callbacks are always registered (on_rx_done must run to fill the ring);
+     // the trigger mask in self->mp_irq_trigger gates whether the handler runs.
+-    bool invalid_stack = self->mp_irq_trigger && self->mp_irq_obj->ishard
++    bool invalid_stack = self->mp_irq_obj != NULL && self->mp_irq_obj->ishard
+         && CONFIG_FREERTOS_ISR_STACKSIZE < 2 * CAN_HARD_IRQ_STACK_SIZE;
+     if (invalid_stack) {
+         self->mp_irq_trigger = 0;
+@@ -653,6 +914,10 @@ static void can_hw_create(machine_can_obj_t *self) {
+ 
+     // Enable may fail after starting the hardware. Cleanup must attempt to
+     // stop it even when the API did not return success.
++    err = can_rx_wait_idle(self);
++    if (err != ESP_OK) {
++        goto error;
++    }
+     port->enabled = true;
+     err = twai_node_enable(port->node);
+     if (err != ESP_OK) {
+@@ -662,6 +927,7 @@ static void can_hw_create(machine_can_obj_t *self) {
+ 
+ error:
+     can_hw_delete(self);
++    can_usb_pads_restore(port);
+     // The shared layer uses a NULL port to identify a stopped controller.
+     // Do not expose a half-initialised object to subsequent Python calls.
+     self->port = NULL;
+@@ -695,13 +961,18 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+         // sentinel, not zero), so initialise the spinlocks explicitly.
+         port->rx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+         port->tx_mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+-        // Select this controller's pins by index (see machine_can_pins).
+-        port->tx_io = machine_can_pins[self->can_idx].tx;
+-        port->rx_io = machine_can_pins[self->can_idx].rx;
+     } else {
+         // Reconfiguring: tear down the existing node first.
+         can_hw_delete(self);
+     }
++    // A reconfigure may move the pins: give the old ones back first.
++    can_usb_pads_restore(port);
++    port->tx_io = self->tx_pin;
++    port->rx_io = self->rx_pin;
++    if (!can_usb_pads_release(port)) {
++        self->port = NULL;
++        mp_raise_ValueError(MP_ERROR_TEXT("tx or rx is the USB console pin"));
++    }
+     // Reset queues/counters for the fresh node.
+     port->bus_off = false;
+     port->filter_count = port->stage_count = 0;
+@@ -725,6 +996,7 @@ static void machine_can_port_init(machine_can_obj_t *self) {
+ static void machine_can_port_deinit(machine_can_obj_t *self) {
+     if (self->port != NULL) {
+         can_hw_delete(self);
++        can_usb_pads_restore(self->port);
+     }
+ }
+ 
+@@ -812,12 +1084,16 @@ static void machine_can_port_set_filter_done(machine_can_obj_t *self) {
+         port->filter_count = port->stage_count;
+         portEXIT_CRITICAL_SAFE(&port->rx_mux);
+         esp_err_t err = can_hw_apply_filter(self);
++        if (err == ESP_OK && was_enabled) {
++            err = can_rx_wait_idle(self);
++        }
+         if (err == ESP_OK && was_enabled) {
+             port->enabled = true;
+             err = twai_node_enable(port->node);
+         }
+         if (err != ESP_OK) {
+             can_hw_delete(self);
++            can_usb_pads_restore(port);
+             self->port = NULL;
+             can_check_esp_err(err);
+         }
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -9,6 +9,7 @@
+ #include "esp_random.h"
+ #include "esp_system.h"
+ #include "freertos/FreeRTOS.h"
++#include "soc/soc_caps.h"
+ 
+ #ifndef MICROPY_CONFIG_ROM_LEVEL
+ #define MICROPY_CONFIG_ROM_LEVEL            (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
+@@ -198,18 +199,19 @@
+ #define MICROPY_PY_MACHINE_UART_SENDBREAK   (1)
+ #define MICROPY_PY_MACHINE_UART_IRQ         (1)
+ // machine.CAN uses the node-based TWAI driver (esp_twai_onchip.h), available
+-// from ESP-IDF v5.5. A board opts in with MICROPY_HW_ENABLE_CAN and defines its
+-// CAN pins (see machine_can.c).
++// from ESP-IDF v5.5. It is on for every chip with a TWAI controller, and an
++// application chooses the pins at run time (see machine_can.c).
+ #ifndef MICROPY_HW_ENABLE_CAN
+-#define MICROPY_HW_ENABLE_CAN              (0)
++#define MICROPY_HW_ENABLE_CAN              (SOC_TWAI_SUPPORTED)
+ #endif
+ #ifndef MICROPY_PY_MACHINE_CAN
+ #define MICROPY_PY_MACHINE_CAN              (MICROPY_HW_ENABLE_CAN && SOC_TWAI_SUPPORTED && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0))
+ #endif
+ #if MICROPY_PY_MACHINE_CAN
+ #define MICROPY_PY_MACHINE_CAN_INCLUDEFILE  "ports/esp32/machine_can.c"
++#define MICROPY_HW_CAN_RUNTIME_PINS         (1)
+ #ifndef MICROPY_HW_NUM_CAN
+-#define MICROPY_HW_NUM_CAN                  (1)
++#define MICROPY_HW_NUM_CAN                  (SOC_TWAI_CONTROLLER_NUM)
+ #endif
+ #ifndef MICROPY_HW_CAN_IS_RESERVED
+ #define MICROPY_HW_CAN_IS_RESERVED(can_id)  (false)
+diff --git a/ports/esp32/twai_frame_queue_flash.lf b/ports/esp32/twai_frame_queue_flash.lf
+new file mode 100644
+--- /dev/null
++++ b/ports/esp32/twai_frame_queue_flash.lf
+@@ -0,0 +1,14 @@
++# The TWAI driver's frame queue is marked IRAM_ATTR whatever TWAI_ISR_IN_IRAM
++# says, and costs the classic ESP32 about 250 bytes of instruction RAM that its
++# flash-resident interrupt handler never needs. Put it back in flash, unless
++# the application asked for the driver's interrupt path in IRAM.
++[scheme:twai_frame_queue_flash]
++entries:
++    iram -> flash_text
++
++[mapping:twai_frame_queue_flash]
++archive: libesp_driver_twai.a
++entries:
++    if TWAI_ISR_IN_IRAM = n:
++        if TWAI_IO_FUNC_IN_IRAM = n:
++            twai_frame_queue (twai_frame_queue_flash)
+diff --git a/tests/ports/esp32/machine_can_irq_reconfigure.py b/tests/ports/esp32/machine_can_irq_reconfigure.py
+--- a/tests/ports/esp32/machine_can_irq_reconfigure.py
++++ b/tests/ports/esp32/machine_can_irq_reconfigure.py
+@@ -1,5 +1,6 @@
+ # Task-only driver operations must fail before mutating state in a hard IRQ.
+ # Requires a CAN-enabled board and a transceiver for bus-connected loopback.
++# requires: target-wiring
+ try:
+     from machine import CAN
+ except ImportError:
+@@ -9,9 +10,10 @@ except ImportError:
+ import errno
+ import micropython
+ import time
++from target_wiring import can_args, can_kwargs
+ 
+ micropython.alloc_emergency_exception_buf(512)
+-can = CAN(1, 500_000, mode=CAN.MODE_LOOPBACK)
++can = CAN(*can_args, bitrate=500_000, mode=CAN.MODE_LOOPBACK, **can_kwargs)
+ can.set_filters([(0x123, 0x7FF, 0)])
+ filters = [(0x124, 0x7FF, 0)]
+ frame = [None, memoryview(bytearray(8)), None, None]
+diff --git a/tests/target_wiring/esp32.py b/tests/target_wiring/esp32.py
+--- a/tests/target_wiring/esp32.py
++++ b/tests/target_wiring/esp32.py
+@@ -62,4 +62,4 @@ i2c_loopback_target_kwargs = {"scl": pin_1b, "sda": pin_2b}
+ 
+ # CAN args assume no connection for single device tests
+ can_args = (1,)
+-can_kwargs = {}
++can_kwargs = {"tx": pin_1a, "rx": pin_1b}
