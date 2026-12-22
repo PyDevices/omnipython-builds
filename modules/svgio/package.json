@@ -1,0 +1,17 @@
+{
+  "description": "SVG rendering to RGB565 and alpha as a native module for stock MicroPython",
+  "stands_in_for": "svgio",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin",
+      "rv32imc",
+      "armv6m",
+      "armv7emsp"
+    ],
+    "asset": "svgio-{arch}.mpy",
+    "module": "svgio.mpy"
+  }
+}

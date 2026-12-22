@@ -1342,11 +1342,16 @@ static unsigned int nsvg__parseColorRGB(const char* str)
 }
 
 typedef struct NSVGNamedColor {
-	const char* name;
+	// svgio: fixed-size name so the table holds no pointers and stays in .rodata.
+#ifdef NANOSVG_ALL_COLOR_KEYWORDS
+	char name[24];
+#else
+	char name[12];
+#endif
 	unsigned int color;
 } NSVGNamedColor;
 
-NSVGNamedColor nsvg__colors[] = {
+static const NSVGNamedColor nsvg__colors[] = {
 
 	{ "red", NSVG_RGB(255, 0, 0) },
 	{ "green", NSVG_RGB( 0, 128, 0) },

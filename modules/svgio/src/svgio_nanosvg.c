@@ -27,9 +27,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "py/gc.h"
 #include "py/mpconfig.h"
+#if !MICROPY_ENABLE_DYNRUNTIME
+#include "py/gc.h"
 #include "py/mphal.h"
+#endif
 
 #include "svgio_core.h"
 
@@ -39,7 +41,7 @@
 // it, the C library's on a desktop or in a browser. Other ports give all of
 // their memory to MicroPython, and CircuitPython manages its own. Without
 // finalisers a decoder that was never closed couldn't give its block back.
-#if defined(CIRCUITPY) || !MICROPY_ENABLE_FINALISER
+#if defined(CIRCUITPY) || MICROPY_ENABLE_DYNRUNTIME || !MICROPY_ENABLE_FINALISER
 #define SVGIO_OUTSIDE 0
 #elif defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
@@ -82,8 +84,13 @@ void svgio_outside_free(void *p) {
     #endif
 }
 
-static size_t svgio_held, svgio_peak;
-static svgio_arena_t *svgio_arena;      // whose memory is in use, or NULL
+#if MICROPY_ENABLE_DYNRUNTIME
+#define SVGIO_BSS
+#else
+#define SVGIO_BSS static
+#endif
+SVGIO_BSS size_t svgio_held, svgio_peak;
+SVGIO_BSS svgio_arena_t *svgio_arena;      // whose memory is in use, or NULL
 
 // A block that spilled from an arena whose memory is outside the heap: its
 // size, and its place in the arena's list, ahead of its bytes.
@@ -121,9 +128,148 @@ static void svgio_spill_free(svgio_arena_t *a, void *p) {
     svgio_outside_free(b);
 }
 
+#if MICROPY_ENABLE_DYNRUNTIME
+// Native modules can't query gc_nbytes, and returning an interior pointer past
+// a header would let the collector free live blocks. Return the exact GC block
+// head and record live block sizes in an open-addressed table keyed by
+// inverted addresses so the table never pins freed blocks.
+typedef struct {
+    uintptr_t key;      // ~(uintptr_t)p, 0 empty, 1 tombstone
+    size_t n;
+} svgio_size_ent_t;
+
+#define SVGIO_SZ_EMPTY ((uintptr_t)0)
+#define SVGIO_SZ_DEAD  ((uintptr_t)1)
+
+SVGIO_BSS svgio_size_ent_t *svgio_sizes;
+SVGIO_BSS size_t svgio_sizes_cap;
+SVGIO_BSS size_t svgio_sizes_used;
+SVGIO_BSS size_t svgio_sizes_dead;
+
+static size_t svgio_size_slot(const void *p, size_t cap) {
+    return (size_t)((((uintptr_t)p >> 3) * 2654435761u) & (cap - 1));
+}
+
+static bool svgio_sizes_grow(size_t new_cap) {
+    svgio_size_ent_t *t = mp_fun_table.realloc_(NULL, new_cap * sizeof(*t), false);
+    if (t == NULL) {
+        return false;
+    }
+    memset(t, 0, new_cap * sizeof(*t));
+    for (size_t i = 0; i < svgio_sizes_cap; i++) {
+        uintptr_t k = svgio_sizes[i].key;
+        if (k != SVGIO_SZ_EMPTY && k != SVGIO_SZ_DEAD) {
+            size_t j = svgio_size_slot((const void *)(~k), new_cap);
+            while (t[j].key != SVGIO_SZ_EMPTY) {
+                j = (j + 1) & (new_cap - 1);
+            }
+            t[j] = svgio_sizes[i];
+        }
+    }
+    if (svgio_sizes != NULL) {
+        mp_fun_table.realloc_(svgio_sizes, 0, false);
+    }
+    svgio_sizes = t;
+    svgio_sizes_cap = new_cap;
+    svgio_sizes_dead = 0;
+    return true;
+}
+
+static void svgio_size_set(const void *p, size_t n) {
+    if (svgio_sizes_cap == 0 || (svgio_sizes_used + svgio_sizes_dead + 1) * 4 >= svgio_sizes_cap * 3) {
+        size_t next = svgio_sizes_cap == 0 ? 64 : svgio_sizes_used * 2 >= svgio_sizes_cap ? svgio_sizes_cap * 2 : svgio_sizes_cap;
+        if (!svgio_sizes_grow(next)) {
+            return;
+        }
+    }
+    uintptr_t key = ~(uintptr_t)p;
+    size_t j = svgio_size_slot(p, svgio_sizes_cap);
+    size_t dead = (size_t)-1;
+    for (;;) {
+        uintptr_t k = svgio_sizes[j].key;
+        if (k == key) {
+            svgio_sizes[j].n = n;
+            return;
+        }
+        if (k == SVGIO_SZ_EMPTY) {
+            if (dead != (size_t)-1) {
+                j = dead;
+                svgio_sizes_dead--;
+            }
+            svgio_sizes[j].key = key;
+            svgio_sizes[j].n = n;
+            svgio_sizes_used++;
+            return;
+        }
+        if (k == SVGIO_SZ_DEAD && dead == (size_t)-1) {
+            dead = j;
+        }
+        j = (j + 1) & (svgio_sizes_cap - 1);
+    }
+}
+
+static size_t svgio_size_get(const void *p, bool remove) {
+    if (svgio_sizes_cap == 0) {
+        return 0;
+    }
+    uintptr_t key = ~(uintptr_t)p;
+    size_t j = svgio_size_slot(p, svgio_sizes_cap);
+    for (size_t step = 0; step < svgio_sizes_cap; step++) {
+        uintptr_t k = svgio_sizes[j].key;
+        if (k == key) {
+            size_t n = svgio_sizes[j].n;
+            if (remove) {
+                svgio_sizes[j].key = SVGIO_SZ_DEAD;
+                svgio_sizes_used--;
+                svgio_sizes_dead++;
+            }
+            return n;
+        }
+        if (k == SVGIO_SZ_EMPTY) {
+            return 0;
+        }
+        j = (j + 1) & (svgio_sizes_cap - 1);
+    }
+    return 0;
+}
+
+static void *svgio_heap_alloc(size_t n) {
+    void *p = mp_fun_table.realloc_(NULL, n, false);
+    if (p != NULL) {
+        svgio_size_set(p, n);
+    }
+    return p;
+}
+
+static void svgio_heap_free(void *p) {
+    svgio_size_get(p, true);
+    mp_fun_table.realloc_(p, 0, false);
+}
+
+static void *svgio_heap_realloc(void *p, size_t n) {
+    size_t old_n = svgio_size_get(p, true);
+    void *q = mp_fun_table.realloc_(p, n, true);
+    if (q != NULL) {
+        svgio_size_set(q, n);
+    } else {
+        svgio_size_set(p, old_n);
+    }
+    return q;
+}
+
+static size_t svgio_heap_nbytes(void *p) {
+    return svgio_size_get(p, false);
+}
+#else
+#define svgio_heap_alloc(n) gc_alloc((n), 0)
+#define svgio_heap_free(p) gc_free(p)
+#define svgio_heap_realloc(p, n) gc_realloc((p), (n), true)
+#define svgio_heap_nbytes(p) gc_nbytes(p)
+#endif
+
 // How many bytes the block p, which isn't in an arena, holds.
 static size_t svgio_block_bytes(svgio_arena_t *a, void *p) {
-    return a != NULL && a->outside ? ((svgio_spill_t *)p - 1)->n : gc_nbytes(p);
+    return a != NULL && a->outside ? ((svgio_spill_t *)p - 1)->n : svgio_heap_nbytes(p);
 }
 
 static void svgio_count(size_t n, int sign) {
@@ -252,7 +398,7 @@ static void *svgio_malloc(size_t n) {
             return p;
         }
     }
-    void *p = a != NULL && a->outside ? svgio_spill_alloc(a, n) : gc_alloc(n, 0);
+    void *p = a != NULL && a->outside ? svgio_spill_alloc(a, n) : svgio_heap_alloc(n);
     if (p != NULL) {
         if (a != NULL) {
             a->spill += svgio_block_bytes(a, p);
@@ -278,7 +424,7 @@ static void svgio_free(void *p) {
     if (a != NULL && a->outside) {
         svgio_spill_free(a, p);
     } else {
-        gc_free(p);
+        svgio_heap_free(p);
     }
 }
 
@@ -338,14 +484,14 @@ static void *svgio_realloc(void *p, size_t n) {
         }
         return q;
     }
-    size_t was = gc_nbytes(p);
-    void *q = gc_realloc(p, n, true);
+    size_t was = svgio_heap_nbytes(p);
+    void *q = svgio_heap_realloc(p, n);
     if (q != NULL) {
         if (a != NULL) {
-            a->spill = a->spill - was + gc_nbytes(q);
+            a->spill = a->spill - was + svgio_heap_nbytes(q);
         }
         svgio_count(was, -1);
-        svgio_count(gc_nbytes(q), 1);
+        svgio_count(svgio_heap_nbytes(q), 1);
     }
     return q;
 }

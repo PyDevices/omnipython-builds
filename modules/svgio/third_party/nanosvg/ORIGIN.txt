@@ -32,6 +32,10 @@ Changes:
    "svgio:" and guarded by SVGIO_OPT(bit), which is always on unless a
    profiling build (SVGIO_BENCH in svgio_core.h) switches it at run time.
 
+4. nanosvg.h, nsvg__colors: fixed-size char name array and static const so the
+   table contains no pointers and stays in .rodata without relocations (required
+   for native .mpy builds). Marked "svgio:".
+
 src/svgio_nanosvg.c compiles both headers with the C library calls they make
 pointed at svgio's own (the MicroPython heap for memory, and small number,
 colour and sort routines that every port can link), by macros defined before
