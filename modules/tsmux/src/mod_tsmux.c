@@ -356,9 +356,12 @@ MODULE_API_DEFINE_OBJ(tsmux_api_obj, tsmux_api);
 #endif
 
 #if !MICROPY_ENABLE_DYNRUNTIME
+// The native binding generator reads this table, so the _api entry needs its own guard.
 static const mp_rom_map_elem_t tsmux_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_tsmux) },
+#if !MICROPY_ENABLE_DYNRUNTIME
     { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&tsmux_api_obj) },
+#endif
     { MP_ROM_QSTR(MP_QSTR___revision__), MP_ROM_PTR(&tsmux_revision_obj) },
     { MP_ROM_QSTR(MP_QSTR_Muxer), MP_ROM_PTR(&tsmux_muxer_type) },
     { MP_ROM_QSTR(MP_QSTR_Segmenter), MP_ROM_PTR(&tsmux_segmenter_type) },

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Check the binding-table generator against the C preprocessor."""
 
+from pathlib import Path
 import subprocess
 import unittest
 
@@ -72,3 +73,15 @@ static const mp_rom_map_elem_t demo_module_globals_table[] = {
 };
 """, "demo_module_globals_table", "")
         self.assertIn("mp_store_global(MP_QSTR_ping, MP_OBJ_FROM_PTR(&ping_obj));", source)
+
+    def test_tsmux_c_api_is_firmware_only(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        binding = (root / "modules/tsmux/src/mod_tsmux.c").read_text()
+        source = generate(binding, "tsmux_module_globals_table", "")
+        for dynamic in (0, 1):
+            with self.subTest(dynamic=dynamic):
+                active = subprocess.run(
+                    ["cc", "-E", "-P", "-x", "c", f"-DMICROPY_ENABLE_DYNRUNTIME={dynamic}", "-"],
+                    input=source, capture_output=True, text=True, check=True, timeout=10,
+                ).stdout
+                self.assertEqual("mp_store_global(MP_QSTR__api," in active, not dynamic)
