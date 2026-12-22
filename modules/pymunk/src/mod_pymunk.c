@@ -38,6 +38,15 @@
 #include "py/objtuple.h"
 #include "py/runtime.h"
 
+// Chipmunk is always single precision with debug asserts off here, even on
+// CMake ports where per-file compile definitions do not cross directory scope.
+#ifndef NDEBUG
+#define NDEBUG 1
+#endif
+#ifndef CP_USE_DOUBLES
+#define CP_USE_DOUBLES 0
+#endif
+
 // Chipmunk's headers compare floats and mix precisions in inline functions.
 // They are not ours, so the warnings the rest of this file is built under stop
 // at the include.
