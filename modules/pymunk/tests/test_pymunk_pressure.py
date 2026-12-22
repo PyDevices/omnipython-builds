@@ -557,10 +557,47 @@ def check_zero_persistence():
     print("three steps with zero collision persistence passed")
 
 
+def remove_zero_persistence_pair(space, sensor):
+    calls = []
+
+    def begin(arb, sp, data):
+        calls.append(True)
+        return sensor
+
+    space.on_collision(1, 2, begin=begin)
+    a, b = body_at(space, 0, 0), body_at(space, 1, 0)
+    first, second = p.Circle(a, 2), p.Circle(b, 2)
+    first.collision_type, second.collision_type = 1, 2
+    first.sensor = sensor
+    space.add(first, second)
+    space.step(DT)
+    assert len(calls) == 1
+    gc.collect()
+    with_shapes = gc.mem_alloc()
+    space.remove(first, second, a, b)
+    return with_shapes
+
+
+def check_zero_persistence_gc(sensor):
+    space = p.Space()
+    space.collision_persistence = 0
+    with_shapes = remove_zero_persistence_pair(space, sensor)
+    gc.collect()
+    reclaimed = with_shapes - gc.mem_alloc()
+    pair = "sensor" if sensor else "begin-rejected"
+    assert not space.shapes and not space.bodies
+    # Each body and shape together occupy at least 256 bytes on x64 unix.
+    assert reclaimed >= 2 * 256, (pair, reclaimed)
+    print("GC reclaimed %d bytes from a zero-persistence %s pair" % (reclaimed, pair))
+
+
 if "--heap-lock" in sys.argv:
     check_gc_heap_step()
     check_gc_reclaims_shapes()
     check_zero_persistence()
+    if IS_NATMOD:
+        check_zero_persistence_gc(sensor=True)
+        check_zero_persistence_gc(sensor=False)
 elif hasattr(p, "_fail_after"):
     scenarios = (
         step_contact, step_pair_and_contact_growth, step_changes_persistence, step_sleep, step_wake,

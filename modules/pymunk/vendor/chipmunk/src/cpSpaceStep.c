@@ -474,12 +474,12 @@ cpSpaceArbiterSetFilter(cpArbiter *arb, cpSpace *space)
 	}
 	
 	if(ticks >= space->collisionPersistence){
+		// A current arbiter with contacts is still on the solver list.
+		if(ticks != 0 || arb->contacts == NULL) PYMUNK_CLEAR_GC_REFS(arb, 1);
 		arb->contacts = NULL;
 		arb->count = 0;
 		
 		cpArrayPush(space->pooledArbiters, arb);
-		// With zero persistence the solver can still read a current arbiter.
-		if(ticks != 0) PYMUNK_CLEAR_GC_REFS(arb, 1);
 		return cpFalse;
 	}
 	
