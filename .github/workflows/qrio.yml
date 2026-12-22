@@ -11,6 +11,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_*.py'
+      - 'tests/natmod/**'
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
       - 'build.py'
@@ -23,6 +24,7 @@ on:
     paths:
       - 'natmod/**'
       - 'tests/test_natmod_*.py'
+      - 'tests/natmod/**'
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
       - 'build.py'
@@ -220,6 +222,12 @@ jobs:
           timeout 60 $mp modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
           timeout 300 $mp -X heapsize=16M modules/qrio/tests/test_qrio.py
           timeout 120 $mp -X heapsize=16M modules/qrio/tests/check_eci.py
+
+      - name: Check the native array helper
+        if: matrix.arch == 'x64'
+        run: |
+          timeout 60 make -C tests/natmod MPY_DIR="$PWD/mpy"
+          MICROPYPATH="$PWD/tests/natmod" timeout 60 mpy/ports/unix/build-standard/micropython tests/natmod/check_get_array.py
 
       - uses: actions/upload-artifact@v7
         with:

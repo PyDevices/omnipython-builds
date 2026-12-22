@@ -39,6 +39,10 @@ extern int natmod_errno;
 typedef struct {
     union {
         nlr_buf_t nlr;
+        #if defined(MICROPY_NLR_THUMB) && !MICROPY_NLR_SETJMP
+        // Thumb modules can run on firmware that saves FP registers too.
+        byte thumb_frame[offsetof(nlr_buf_t, regs) + MICROPY_NLR_NUM_REGS_ARM_THUMB_FP * sizeof(void *)];
+        #endif
         struct {
             nlr_buf_t *prev;
             void *ret_val;
