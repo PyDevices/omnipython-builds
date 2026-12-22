@@ -689,6 +689,7 @@ static const h264enc_api_t h264enc_api = {
     .timing = h264enc_timing,
     .close = h264enc_close,
 };
+const h264enc_api_t *h264enc_firmware_api(void);
 const h264enc_api_t *h264enc_firmware_api(void) {
     return &h264enc_api;
 }

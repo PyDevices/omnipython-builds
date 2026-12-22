@@ -62,6 +62,19 @@ static mp_obj_t mic_pull_count(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mic_pull_count_obj, mic_pull_count);
 
+typedef uint32_t (*btc_mic_pull_t)(uint8_t *, uint32_t);
+extern btc_mic_pull_t btc_mic_pull_hook __attribute__((weak));
+
+static mp_obj_t mic_pull_enable(mp_obj_t enabled) {
+    if (&btc_mic_pull_hook == NULL) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("btclassic unavailable"));
+    }
+    btc_mic_pull_hook = mp_obj_is_true(enabled) ? fake_rx_pull : NULL;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mic_pull_enable_obj, mic_pull_enable);
+
+
 // Whether audiopump_api_find() finds a table.
 static mp_obj_t audiopump_found(void) {
     return mp_obj_new_bool(audiopump_api_find() != NULL);
@@ -116,6 +129,7 @@ static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_lookup), MP_ROM_PTR(&lookup_obj) },
     { MP_ROM_QSTR(MP_QSTR_audiopump_probe), MP_ROM_PTR(&audiopump_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_audiopump_found), MP_ROM_PTR(&audiopump_found_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_pull_enable), MP_ROM_PTR(&mic_pull_enable_obj) },
     { MP_ROM_QSTR(MP_QSTR_mic_pull_count), MP_ROM_PTR(&mic_pull_count_obj) },
     { MP_ROM_QSTR(MP_QSTR_fake_pump_api), MP_ROM_PTR(&fake_pump_obj) },
 };

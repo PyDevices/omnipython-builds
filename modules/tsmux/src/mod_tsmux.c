@@ -352,6 +352,7 @@ static const tsmux_api_t tsmux_api = {
     .lpcm = tsmux_lpcm,
     .pcr = tsmux_pcr,
 };
+const tsmux_api_t *tsmux_firmware_api(void);
 const tsmux_api_t *tsmux_firmware_api(void) {
     return &tsmux_api;
 }

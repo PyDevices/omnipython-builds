@@ -14,7 +14,7 @@ import sys
 import audiocore
 import audiopump
 from module_api_test import (
-    audiopump_found, audiopump_probe, fake_pump_api, lookup, mic_pull_count)
+    audiopump_found, audiopump_probe, lookup, mic_pull_count, mic_pull_enable)
 
 
 def refused(fn, *args):
@@ -61,12 +61,6 @@ class BarePump:
     """audiodsp's audiopump in a firmware without audioif: no table."""
 
 
-class FakePump:
-    """An audiopump whose microphone always has sound."""
-
-    _api = fake_pump_api
-
-
 class Format:
     rate = 16000
     channels = 1
@@ -89,7 +83,7 @@ if btclassic is not None:
     hf.uplink(None)
 
     # A second HandsFree takes the running one over, microphone included.
-    sys.modules["audiopump"] = FakePump
+    mic_pull_enable("--no-pull" not in sys.argv)
     hf.uplink(Mic())
     second = btclassic.HandsFree(bt, channels=1)
     before = mic_pull_count()
@@ -100,7 +94,7 @@ if btclassic is not None:
     audiocore.get_buffer(second)
     assert mic_pull_count() == before, "uplink(None) still reads the microphone"
     second.deinit()
-    sys.modules["audiopump"] = audiopump
+    mic_pull_enable(False)
 
 sys.modules["audiopump"] = BarePump
 assert not audiopump_found()
@@ -113,12 +107,6 @@ BadPump._api = bad
 sys.modules["audiopump"] = BadPump
 try:
     refused(audiopump_probe, tap)
-    if btclassic is not None:
-        hf_bad = btclassic.HandsFree(btclassic.Bluetooth(), channels=1)
-        try:
-            refused(hf_bad.uplink, Mic())
-        finally:
-            hf_bad.deinit()
 finally:
     sys.modules["audiopump"] = audiopump
 

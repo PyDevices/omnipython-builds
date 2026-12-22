@@ -3559,6 +3559,7 @@ static const audiopump_api_t audiopump_api = {
     .tap_read_since = audiopump_tap_read_since,
     .i2s_rx_pull = audiopump_i2s_rx_pull,
 };
+const audiopump_api_t *audiopump_firmware_api(void);
 const audiopump_api_t *audiopump_firmware_api(void) {
     return &audiopump_api;
 }

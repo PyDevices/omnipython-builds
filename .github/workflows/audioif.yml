@@ -70,6 +70,15 @@ jobs:
       - name: The function table audiopump publishes for other C modules
         run: ./builds/unix/standard/micropython tests/module_api/test_audiopump.py
 
+      - name: The takeover test catches a missing microphone pull
+        run: |
+          if ./builds/unix/standard/micropython tests/module_api/test_audiopump.py --no-pull > no-pull.log 2>&1; then
+            cat no-pull.log
+            exit 1
+          fi
+          cat no-pull.log
+          grep -F "the second HandsFree doesn't read the microphone" no-pull.log
+
       - name: The driver bound, and it has a thread
         run: |
           ./builds/unix/standard/micropython -c "
