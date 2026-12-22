@@ -210,6 +210,10 @@ cpSpaceDestroy(cpSpace *space)
 	
 	cpArrayFree(space->arbiters);
 	cpArrayFree(space->pooledArbiters);
+#ifdef PYMUNK_RESERVE
+	cpfree(space->candidates);
+	cpfree(space->motions);
+#endif
 	
 	if(space->allocatedBuffers){
 		cpArrayFreeEach(space->allocatedBuffers, cpfree);
@@ -438,13 +442,7 @@ cpSpaceAddShape(cpSpace *space, cpShape *shape)
 		cpSpacePrepareTransitions(space, 1, 0);
 	}else{
 		cpSpatialIndex *index = isStatic ? space->staticShapes : space->dynamicShapes;
-		cpBB bb = cpShapePreviewBB(shape, body->transform);
-		cpBBTreePrepareInsert(index, shape, bb);
-		if(!isStatic && shape->massInfo.m > 0.0f){
-			// Recomputing the center of gravity can round the final bounds.
-			size_t shapes = (size_t)cpSpatialIndexCount(space->dynamicShapes) + cpSpatialIndexCount(space->staticShapes);
-			cpBBTreeReservePairs(index, shapes, cpTrue);
-		}
+		cpBBTreeReserveLeaves(index, cpSpatialIndexCount(index) + 1);
 	}
 #endif
 	if(!isStatic) cpBodyActivate(body);
@@ -695,10 +693,6 @@ cpSpaceReindexStatic(cpSpace *space)
 {
 	cpAssertHard(!space->locked, "You cannot manually reindex objects while the space is locked. Wait until the current query or step is complete.");
 	
-#ifdef PYMUNK_RESERVE
-	size_t shapes = cpSpatialIndexCount(space->staticShapes);
-	cpBBTreeReservePairs(space->staticShapes, cpPairCount(shapes), cpTrue);
-#endif
 	cpSpatialIndexEach(space->staticShapes, (cpSpatialIndexIteratorFunc)&cpShapeUpdateFunc, NULL);
 	cpSpatialIndexReindex(space->staticShapes);
 }

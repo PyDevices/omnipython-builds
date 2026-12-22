@@ -83,6 +83,17 @@ void pymunk_allocation_failed(void) {
     m_malloc_fail(0);
 }
 
+// For work Chipmunk can do without: true if it finished.
+cpBool pymunk_try(void (*work)(void *), void *data) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        work(data);
+        nlr_pop();
+        return cpTrue;
+    }
+    return cpFalse;
+}
+
 #ifdef PYMUNK_FAULT_INJECT
 // Fails the Nth allocation from now; zero disables.
 static mp_uint_t pm_allocations_left;
@@ -1863,8 +1874,17 @@ static mp_obj_t space_step(mp_obj_t self_in, mp_obj_t dt) {
     cpSpace *sp = space_of(self_in);
     check_unlocked(sp);
     cpFloat seconds = get_f(dt);
-    // Begin, pre-solve, post-solve and separate can each call two wildcards.
-    reserve_callback_arbiters(s, 8 * cpSpacePrepareStep(sp, seconds));
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        bool callbacks = ((mp_obj_list_t *)MP_OBJ_TO_PTR(s->handlers))->len != 0;
+        size_t arbiters = cpSpacePrepareStep(sp, seconds, callbacks);
+        // Begin, pre-solve, post-solve and separate can each call two wildcards.
+        reserve_callback_arbiters(s, 8 * arbiters);
+        nlr_pop();
+    } else {
+        cpSpaceAbortStep(sp);
+        nlr_jump(nlr.ret_val);
+    }
     cpSpaceStep(sp, seconds);
     raise_pending(s);
     return mp_const_none;

@@ -37,7 +37,7 @@ cpPolyShapeDestroy(cpPolyShape *poly)
 }
 
 static cpBB
-PolyBounds(cpPolyShape *poly, cpTransform transform, cpBool cache)
+cpPolyShapeCacheData(cpPolyShape *poly, cpTransform transform)
 {
 	int count = poly->count;
 	struct cpSplittingPlane *dst = poly->planes;
@@ -48,10 +48,10 @@ PolyBounds(cpPolyShape *poly, cpTransform transform, cpBool cache)
 	
 	for(int i=0; i<count; i++){
 		cpVect v = cpTransformPoint(transform, src[i].v0);
-		if(cache){
-			dst[i].v0 = v;
-			dst[i].n = cpTransformVect(transform, src[i].n);
-		}
+		cpVect n = cpTransformVect(transform, src[i].n);
+		
+		dst[i].v0 = v;
+		dst[i].n = n;
 		
 		l = cpfmin(l, v.x);
 		r = cpfmax(r, v.x);
@@ -60,23 +60,8 @@ PolyBounds(cpPolyShape *poly, cpTransform transform, cpBool cache)
 	}
 	
 	cpFloat radius = poly->r;
-	return cpBBNew(l - radius, b - radius, r + radius, t + radius);
+	return (poly->shape.bb = cpBBNew(l - radius, b - radius, r + radius, t + radius));
 }
-
-static cpBB
-cpPolyShapeCacheData(cpPolyShape *poly, cpTransform transform)
-{
-	return (poly->shape.bb = PolyBounds(poly, transform, cpTrue));
-}
-
-#ifdef PYMUNK_RESERVE
-// Pymunk: calculate the next bounds without overwriting the cached planes.
-cpBB
-cpPolyShapePreviewBB(cpPolyShape *poly, cpTransform transform)
-{
-	return PolyBounds(poly, transform, cpFalse);
-}
-#endif
 
 static void
 cpPolyShapePointQuery(cpPolyShape *poly, cpVect p, cpPointQueryInfo *info){

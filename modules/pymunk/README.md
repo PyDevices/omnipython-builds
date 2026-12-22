@@ -73,8 +73,9 @@ A callback that raises stops nothing mid-step: the exception comes out of
 ## Speed
 
 On the unix port, one `step()` of 50 falling bodies took 27 to 29 µs on the
-build machine. [`tests/test_pymunk.py`](tests/test_pymunk.py) prints it. No
-board has been timed.
+build machine. [`tests/test_pymunk.py`](tests/test_pymunk.py) prints it. On an
+ESP32-P4-WIFI6-Touch-LCD-4B, one step took 0.8 ms with 50 falling balls and
+4.2 ms with 200.
 
 ## Memory
 
@@ -84,9 +85,7 @@ reset, frees them safely: the test makes and discards 50 spaces.
 When memory runs out, `space.add()`, `remove()`, `step()` and handler
 registration raise `MemoryError` and leave the space as it was, so you can
 remove something and carry on. To make that possible they reserve storage
-before they change anything. With `sleep_time_threshold` set, that includes
-room for every pair of shapes that could wake at once, which grows with the
-square of the shape count.
+before they change anything.
 
 ## Tests
 

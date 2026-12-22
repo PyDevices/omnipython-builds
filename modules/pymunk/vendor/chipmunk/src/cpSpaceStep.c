@@ -250,7 +250,7 @@ ReserveContacts(cpSpace *space, size_t contacts, cpBool advance)
 #define PYMUNK_MAX_ARBITERS (INT_MAX/16)
 
 static size_t
-ReserveArbiters(cpSpace *space, size_t newArbiters, size_t contacts, cpBool transitions, cpBool advance)
+ReserveArbiters(cpSpace *space, size_t newArbiters, size_t contacts, cpBool transitions, size_t woken, cpBool advance)
 {
 	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
 	if(existing > PYMUNK_MAX_ARBITERS || newArbiters > PYMUNK_MAX_ARBITERS - existing) pymunk_allocation_failed();
@@ -260,7 +260,7 @@ ReserveArbiters(cpSpace *space, size_t newArbiters, size_t contacts, cpBool tran
 		cpArrayReserve(space->arbiters, (int)total);
 		cpHashSetReserve(space->cachedArbiters, (unsigned int)total);
 	}
-	if(transitions) contacts += 2*total*CP_MAX_CONTACTS_PER_ARBITER;
+	contacts += woken*CP_MAX_CONTACTS_PER_ARBITER;
 	// The next narrow-phase check can ask for scratch contacts even when
 	// it produces no contacts of its own.
 	ReserveContacts(space, contacts ? contacts + CP_MAX_CONTACTS_PER_ARBITER - 1 : 0, advance);
@@ -273,12 +273,9 @@ ReserveTransitions(cpSpace *space, int extraShape, int extraConstraint)
 	size_t shapes = (size_t)cpSpatialIndexCount(space->dynamicShapes) + cpSpatialIndexCount(space->staticShapes) + extraShape;
 	// A binary tree needs up to two nodes per shape.
 	if(shapes > INT_MAX/2) pymunk_allocation_failed();
-	size_t pairs = cpPairCount(shapes);
-	// During sleeping/waking, shapes can move into either tree, and callback
-	// setters can change awake fat bounds. Budget all possible pairs here.
+	// During sleeping and waking, shapes can move into either tree.
 	cpBBTreeReserveLeaves(space->dynamicShapes, shapes);
 	cpBBTreeReserveLeaves(space->staticShapes, shapes);
-	cpBBTreeReservePairs(space->dynamicShapes, pairs, cpFalse);
 	cpArrayReserve(space->dynamicBodies, space->bodyCount + 1);
 	cpArrayReserve(space->staticBodies, space->bodyCount + 1);
 	cpArrayReserve(space->rousedBodies, space->bodyCount + 1);
@@ -290,26 +287,95 @@ void
 cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint)
 {
 	ReserveTransitions(space, extraShape, extraConstraint);
-	// A setter can enable sleeping during a step. Broad-phase storage for
-	// the step is already reserved, but contacts may be copied on waking.
+	// A setter can enable sleeping during a step. The step's pairs are already
+	// listed, but contacts may be copied on waking.
 	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
 	size_t newArbiters = space->stepping && (size_t)space->stepArbiterLimit > existing ?
 		(size_t)space->stepArbiterLimit - existing : 0;
-	ReserveArbiters(space, newArbiters, space->stepping ? space->stepContactLimit : 0, cpTrue, cpFalse);
+	// Waking copies each sleeping arbiter's contacts, and a callback can put
+	// an arbiter to sleep and wake it again.
+	ReserveArbiters(space, newArbiters, space->stepping ? space->stepContactLimit : 0, cpTrue,
+		2*(existing + newArbiters), cpFalse);
 }
 
+void
+cpSpaceGrowCandidates(cpSpace *space)
+{
+	if(space->candidateMax > INT_MAX/32) pymunk_allocation_failed();
+	int max = space->candidateMax ? 2*space->candidateMax : 32;
+	space->candidates = (struct cpCandidate *)cprealloc(space->candidates, max*sizeof(struct cpCandidate));
+	space->candidateMax = max;
+}
+
+void cpShapeUpdateFunc(cpShape *shape, void *unused);
+
 size_t
-cpSpacePrepareStep(cpSpace *space, cpFloat dt)
+cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks)
 {
 	if(dt == 0.0f) return 0;
-	cpSpaceForecast forecast = cpBBTreePlanStep(space, dt);
+	
+	cpArray *bodies = space->dynamicBodies;
+	if(bodies->num > space->motionMax){
+		int max = 3*(space->motionMax + 1)/2;
+		if(max < bodies->num) max = bodies->num;
+		space->motions = (struct cpBodyMotion *)cprealloc(space->motions, max*sizeof(struct cpBodyMotion));
+		space->motionMax = max;
+	}
+	
+	// Integrate positions. Everything from here to the end of this function
+	// can be undone.
+	space->preparing = cpTrue;
+	for(int i=0; i<bodies->num; i++){
+		cpBody *body = (cpBody *)bodies->arr[i];
+		struct cpBodyMotion motion = {body->p, body->v_bias, body->a, body->w_bias};
+		space->motions[i] = motion;
+		body->position_func(body, dt);
+	}
+	
+	// Find colliding pairs.
+	cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
+	cpBBTreeCollect(space);
+	
+	// A pair needs a new arbiter only if it has none, but looking each one up
+	// costs more than keeping a pooled arbiter per candidate. Callback objects
+	// are sized from the answer, so look then.
+	size_t existing = space->arbiterCapacity - space->pooledArbiters->num;
+	size_t contacts = space->candidateContacts, newArbiters = space->candidateCount;
+	if(callbacks){
+		newArbiters = 0;
+		for(int i=0; i<space->candidateCount; i++){
+			const cpShape *pair[] = {space->candidates[i].a, space->candidates[i].b};
+			cpHashValue hash = CP_HASH_PAIR((cpHashValue)pair[0], (cpHashValue)pair[1]);
+			if(!cpHashSetFind(space->cachedArbiters, hash, pair)) newArbiters++;
+		}
+	}
+	
 	cpBool transitions = space->sleepTimeThreshold != INFINITY || space->sleepingComponents->num != 0;
-	if(transitions) ReserveTransitions(space, 0, 0);
-	else cpBBTreeReservePairs(space->dynamicShapes, forecast.pairs, cpFalse);
-	size_t total = ReserveArbiters(space, forecast.newArbiters, forecast.contacts, transitions, cpTrue);
+	size_t woken = 0;
+	if(transitions){
+		ReserveTransitions(space, 0, 0);
+		// Only arbiters already asleep can wake, unless a callback runs: it
+		// can wake one that fell asleep during this step.
+		woken = callbacks ? existing + newArbiters : existing - cpHashSetCount(space->cachedArbiters);
+	}
+	size_t total = ReserveArbiters(space, newArbiters, contacts, transitions, woken, cpTrue);
 	space->stepArbiterLimit = (int)total;
-	space->stepContactLimit = forecast.contacts;
+	space->stepContactLimit = contacts;
 	return total;
+}
+
+void
+cpSpaceAbortStep(cpSpace *space)
+{
+	if(!space->preparing) return;
+	cpArray *bodies = space->dynamicBodies;
+	for(int i=0; i<bodies->num; i++){
+		cpBodyRestoreMotion((cpBody *)bodies->arr[i], &space->motions[i]);
+	}
+	cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
+	cpBBTreeAbortCollect(space->dynamicShapes);
+	space->candidateCount = 0;
+	space->preparing = cpFalse;
 }
 #endif
 
@@ -462,6 +528,7 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 	
 #ifdef PYMUNK_RESERVE
 	space->stepping = cpTrue;
+	space->preparing = cpFalse;
 #endif
 	space->stamp++;
 	
@@ -485,6 +552,16 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 	arbiters->num = 0;
 
 	cpSpaceLock(space); {
+#ifdef PYMUNK_RESERVE
+		// Pymunk: cpSpacePrepareStep() has moved the bodies and listed the pairs.
+		cpSpacePushFreshContactBuffer(space);
+		for(int i=0; i<space->candidateCount; i++){
+			struct cpCandidate *c = &space->candidates[i];
+			cpCollisionID id = cpSpaceCollideShapes(c->a, c->b, c->id ? *c->id : 0, space);
+			if(c->id) *c->id = id;
+		}
+		cpBBTreeFinishCollect(space->dynamicShapes);
+#else
 		// Integrate positions
 		for(int i=0; i<bodies->num; i++){
 			cpBody *body = (cpBody *)bodies->arr[i];
@@ -495,6 +572,7 @@ cpSpaceStep(cpSpace *space, cpFloat dt)
 		cpSpacePushFreshContactBuffer(space);
 		cpSpatialIndexEach(space->dynamicShapes, (cpSpatialIndexIteratorFunc)cpShapeUpdateFunc, NULL);
 		cpSpatialIndexReindexQuery(space->dynamicShapes, (cpSpatialIndexQueryFunc)cpSpaceCollideShapes, space);
+#endif
 	} cpSpaceUnlock(space, cpFalse);
 	
 	// Rebuild the contact graph (and detect sleeping components if sleeping is enabled)

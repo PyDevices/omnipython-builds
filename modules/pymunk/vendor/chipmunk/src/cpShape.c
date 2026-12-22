@@ -219,25 +219,6 @@ cpShapeUpdate(cpShape *shape, cpTransform transform)
 	return (shape->bb = shape->klass->cacheData(shape, transform));
 }
 
-#ifdef PYMUNK_RESERVE
-// Pymunk: preview the bounds without changing the shape.
-cpBB
-cpShapePreviewBB(cpShape *shape, cpTransform transform)
-{
-	switch(shape->klass->type){
-		case CP_CIRCLE_SHAPE: {
-			cpCircleShape copy = *(cpCircleShape *)shape;
-			return shape->klass->cacheData((cpShape *)&copy, transform);
-		}
-		case CP_SEGMENT_SHAPE: {
-			cpSegmentShape copy = *(cpSegmentShape *)shape;
-			return shape->klass->cacheData((cpShape *)&copy, transform);
-		}
-		default: return cpPolyShapePreviewBB((cpPolyShape *)shape, transform);
-	}
-}
-#endif
-
 cpFloat
 cpShapePointQuery(const cpShape *shape, cpVect p, cpPointQueryInfo *info)
 {

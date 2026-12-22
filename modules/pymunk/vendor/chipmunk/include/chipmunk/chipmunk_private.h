@@ -90,26 +90,19 @@ cpSpatialIndex *cpSpatialIndexInit(cpSpatialIndex *index, cpSpatialIndexClass *k
 
 
 #ifdef PYMUNK_RESERVE
-// Pymunk: native heap allocations must finish before entering the solver.
-cpBB cpShapePreviewBB(cpShape *shape, cpTransform transform);
-cpBB cpPolyShapePreviewBB(cpPolyShape *poly, cpTransform transform);
+// Pymunk: native heap allocations must finish before the narrow phase.
 void cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves);
-void cpBBTreeReservePairs(cpSpatialIndex *index, size_t count, cpBool additional);
-typedef struct cpSpaceForecast {
-	size_t pairs, contacts, newArbiters;
-} cpSpaceForecast;
-cpSpaceForecast cpBBTreePlanStep(cpSpace *space, cpFloat dt);
-void cpBBTreePrepareInsert(cpSpatialIndex *index, cpShape *shape, cpBB bb);
+void cpBBTreeCollect(cpSpace *space);
+void cpBBTreeFinishCollect(cpSpatialIndex *index);
+void cpBBTreeAbortCollect(cpSpatialIndex *index);
+void cpSpaceGrowCandidates(cpSpace *space);
+void cpBodyRestoreMotion(cpBody *body, const struct cpBodyMotion *motion);
 void pymunk_allocation_failed(void) __attribute__((noreturn));
-static inline size_t cpPairCount(size_t count)
-{
-	if(count < 2) return 0;
-	size_t a = (count & 1) ? count : count/2;
-	size_t b = (count & 1) ? (count - 1)/2 : count - 1;
-	if(a > SIZE_MAX/b) pymunk_allocation_failed();
-	return a*b;
-}
-size_t cpSpacePrepareStep(cpSpace *space, cpFloat dt);
+cpBool pymunk_try(void (*work)(void *), void *data);
+// Moves the bodies and reserves everything cpSpaceStep() needs. If it raises,
+// call cpSpaceAbortStep(). Returns the most arbiters the step can have.
+size_t cpSpacePrepareStep(cpSpace *space, cpFloat dt, cpBool callbacks);
+void cpSpaceAbortStep(cpSpace *space);
 void cpSpacePrepareTransitions(cpSpace *space, int extraShape, int extraConstraint);
 #endif
 

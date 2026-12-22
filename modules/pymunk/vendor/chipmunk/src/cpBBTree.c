@@ -40,7 +40,7 @@ struct cpBBTree {
 	Pair *pooledPairs;
 	cpArray *allocatedBuffers;
 #ifdef PYMUNK_RESERVE
-	size_t nodeCapacity, pairCapacity, freePairs;
+	size_t nodeCapacity;
 #endif
 	
 	cpTimestamp stamp;
@@ -49,10 +49,6 @@ struct cpBBTree {
 struct Node {
 	void *obj;
 	cpBB bb;
-#ifdef PYMUNK_RESERVE
-	cpBB planned;
-	cpBool dynamic;
-#endif
 	Node *parent;
 	
 	union {
@@ -147,9 +143,6 @@ PairRecycle(cpBBTree *tree, Pair *pair)
 	// TODO: would be lovely to move the pairs stuff into an external data structure.
 	tree = GetMasterTree(tree);
 	
-#ifdef PYMUNK_RESERVE
-	tree->freePairs++;
-#endif
 	pair->a.next = tree->pooledPairs;
 	tree->pooledPairs = pair;
 }
@@ -162,9 +155,6 @@ AllocatePairs(cpBBTree *tree)
 	cpArrayReserve(tree->allocatedBuffers, tree->allocatedBuffers->num + 1);
 	Pair *buffer = (Pair *)cpcalloc(1, CP_BUFFER_BYTES);
 	cpArrayPush(tree->allocatedBuffers, buffer);
-#ifdef PYMUNK_RESERVE
-	tree->pairCapacity += count;
-#endif
 	for(int i=1; i<count; i++) PairRecycle(tree, buffer + i);
 	return buffer;
 }
@@ -180,9 +170,6 @@ PairFromPool(cpBBTree *tree)
 	
 	if(pair){
 		tree->pooledPairs = pair->a.next;
-#ifdef PYMUNK_RESERVE
-		tree->freePairs--;
-#endif
 		return pair;
 	} else {
 		return AllocatePairs(tree);
@@ -449,6 +436,9 @@ typedef struct MarkContext {
 	Node *staticRoot;
 	cpSpatialIndexQueryFunc func;
 	void *data;
+#ifdef PYMUNK_RESERVE
+	cpCollisionID *id; // Pymunk: where func's result is kept, if anywhere.
+#endif
 } MarkContext;
 
 static void
@@ -474,6 +464,9 @@ MarkLeaf(Node *leaf, MarkContext *context)
 {
 	cpBBTree *tree = context->tree;
 	if(leaf->STAMP == GetMasterTree(tree)->stamp){
+#ifdef PYMUNK_RESERVE
+		context->id = NULL;
+#endif
 		Node *staticRoot = context->staticRoot;
 		if(staticRoot) MarkLeafQuery(staticRoot, leaf, cpFalse, context);
 		
@@ -488,6 +481,9 @@ MarkLeaf(Node *leaf, MarkContext *context)
 		Pair *pair = leaf->PAIRS;
 		while(pair){
 			if(leaf == pair->b.leaf){
+#ifdef PYMUNK_RESERVE
+				context->id = &pair->id;
+#endif
 				pair->id = context->func(pair->a.leaf->obj, leaf->obj, pair->id, context->data);
 				pair = pair->b.next;
 			} else {
@@ -524,9 +520,38 @@ LeafNew(cpBBTree *tree, void *obj, cpBB bb)
 	return node;
 }
 
+#ifdef PYMUNK_RESERVE
+// Pymunk: a leaf whose pairs are incomplete. The next step treats it as moved.
+#define STALE ((cpTimestamp)-1)
+
+static void
+MarkStale(Node *leaf, cpBBTree *tree)
+{
+	PairsClear(leaf, tree);
+	leaf->STAMP = STALE;
+}
+
+static void
+MergeAncestors(Node *leaf)
+{
+	for(Node *node = leaf->parent; node; node = node->parent){
+		node->bb = cpBBMerge(node->A->bb, node->B->bb);
+	}
+}
+#endif
+
 static cpBool
 LeafUpdate(Node *leaf, cpBBTree *tree)
 {
+#ifdef PYMUNK_RESERVE
+	if(leaf->STAMP == STALE){
+		leaf->bb = GetBB(tree, leaf->obj);
+		MergeAncestors(leaf);
+		PairsClear(leaf, tree);
+		leaf->STAMP = GetMasterTree(tree)->stamp;
+		return cpTrue;
+	}
+#endif
 	Node *root = tree->root;
 	cpBB bb = tree->spatialIndex.bbfunc(leaf->obj);
 	
@@ -566,7 +591,48 @@ LeafAddPairs(Node *leaf, cpBBTree *tree)
 }
 
 #ifdef PYMUNK_RESERVE
-// Pymunk: reserve pools separately from changes to tree topology and pair order.
+// Pymunk: pairs only remember what a moved leaf finds again, so running out of
+// memory while adding them needn't fail the change that was being made.
+typedef struct LeafContext {
+	Node *leaf;
+	cpBBTree *tree;
+} LeafContext;
+
+static void
+AddPairsWork(void *data)
+{
+	LeafContext *context = (LeafContext *)data;
+	LeafAddPairs(context->leaf, context->tree);
+}
+
+static void
+MarkStaleOverlaps(Node *node, cpBB bb, cpBBTree *tree)
+{
+	if(!node || !cpBBIntersects(node->bb, bb)) return;
+	if(NodeIsLeaf(node)){
+		MarkStale(node, tree);
+	}else{
+		MarkStaleOverlaps(node->A, bb, tree);
+		MarkStaleOverlaps(node->B, bb, tree);
+	}
+}
+
+static void
+TryAddPairs(Node *leaf, cpBBTree *tree)
+{
+	LeafContext context = {leaf, tree};
+	if(pymunk_try(AddPairsWork, &context)) return;
+	
+	cpSpatialIndex *dynamicIndex = tree->spatialIndex.dynamicIndex;
+	if(dynamicIndex){
+		// Only the dynamic tree's leaves are revisited.
+		MarkStaleOverlaps(GetRootIfTree(dynamicIndex), leaf->bb, GetTree(dynamicIndex));
+	}else{
+		MarkStale(leaf, tree);
+	}
+}
+
+// Pymunk: room for the nodes of this many leaves.
 void
 cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves)
 {
@@ -576,124 +642,28 @@ cpBBTreeReserveLeaves(cpSpatialIndex *index, int leaves)
 	cpHashSetReserve(tree->leaves, leaves);
 }
 
-void
-cpBBTreeReservePairs(cpSpatialIndex *index, size_t count, cpBool additional)
+typedef struct CollectContext {
+	cpSpace *space;
+	MarkContext mark;
+} CollectContext;
+
+static cpCollisionID
+CollectPair(cpShape *a, cpShape *b, cpCollisionID id, CollectContext *context)
 {
-	cpBBTree *tree = GetMasterTree((cpBBTree *)index);
-	while((additional ? tree->freePairs : tree->pairCapacity) < count){
-		PairRecycle(tree, AllocatePairs(tree));
+	// The narrow phase rejects these two cases before it does anything, and
+	// neither can change while it runs.
+	if(a->body != b->body && cpBBIntersects(a->bb, b->bb)){
+		cpSpace *space = context->space;
+		if(space->candidateCount == space->candidateMax) cpSpaceGrowCandidates(space);
+		struct cpCandidate *candidate = &space->candidates[space->candidateCount++];
+		candidate->a = a;
+		candidate->b = b;
+		candidate->id = context->mark.id;
+		// A circle touches anything at one point.
+		space->candidateContacts += a->klass->type == CP_CIRCLE_SHAPE || b->klass->type == CP_CIRCLE_SHAPE ?
+			1 : CP_MAX_CONTACTS_PER_ARBITER;
 	}
-}
-
-static size_t
-CountOverlaps(Node *node, cpBB bounds)
-{
-	if(!node || !cpBBIntersects(node->bb, bounds)) return 0;
-	if(NodeIsLeaf(node)) return 1;
-	return CountOverlaps(node->A, bounds) + CountOverlaps(node->B, bounds);
-}
-
-void
-cpBBTreePrepareInsert(cpSpatialIndex *index, cpShape *shape, cpBB bb)
-{
-	cpBBTree *tree = (cpBBTree *)index;
-	cpBBTreeReserveLeaves(index, cpHashSetCount(tree->leaves) + 1);
-	cpBB bounds = FattenBB(tree, shape, bb);
-	cpBBTree *other = GetTree(index->dynamicIndex ? index->dynamicIndex : index->staticIndex);
-	size_t pairs = other ? CountOverlaps(other->root, bounds) : 0;
-	if(!index->dynamicIndex) pairs += CountOverlaps(tree->root, bounds);
-	cpBBTreeReservePairs(index, pairs, cpTrue);
-}
-
-// Pymunk: the body and shape copies stay out of the recursive frame, which has
-// to fit a deep tree on a small task stack.
-static __attribute__((noinline)) void
-PlanLeaf(cpSpace *space, cpBBTree *tree, Node *node, cpFloat dt, cpBool dynamic)
-{
-	cpShape *shape = (cpShape *)node->obj;
-	node->dynamic = dynamic;
-	shape->plannedBB = shape->bb;
-	if(dynamic){
-		cpBody body = *shape->body;
-		if(body.space == space) cpBodyUpdatePosition(&body, dt);
-		shape->plannedBB = cpShapePreviewBB(shape, body.transform);
-	}
-	node->planned = !dynamic || cpBBContainsBB(node->bb, shape->plannedBB) ?
-		node->bb : FattenBB(tree, shape, shape->plannedBB);
-}
-
-static void
-PlanBounds(cpSpace *space, cpBBTree *tree, Node *node, cpFloat dt, cpBool dynamic)
-{
-	if(!node) return;
-	if(NodeIsLeaf(node)){
-		PlanLeaf(space, tree, node, dt, dynamic);
-	}else{
-		PlanBounds(space, tree, node->A, dt, dynamic);
-		PlanBounds(space, tree, node->B, dt, dynamic);
-		node->planned = cpBBMerge(node->A->planned, node->B->planned);
-	}
-}
-
-static void
-CountPlannedPairs(Node *a, Node *b, cpHashSet *cached, cpSpaceForecast *forecast)
-{
-	if(!a || !b || !cpBBIntersects(a->planned, b->planned)) return;
-	if(!NodeIsLeaf(a)){
-		CountPlannedPairs(a->A, b, cached, forecast);
-		CountPlannedPairs(a->B, b, cached, forecast);
-	}else if(!NodeIsLeaf(b)){
-		CountPlannedPairs(a, b->A, cached, forecast);
-		CountPlannedPairs(a, b->B, cached, forecast);
-	}else{
-		forecast->pairs++;
-		cpShape *sa = a->obj, *sb = b->obj;
-		if(sa->body == sb->body || !cpBBIntersects(sa->plannedBB, sb->plannedBB)) return;
-		forecast->contacts += sa->klass->type == CP_CIRCLE_SHAPE || sb->klass->type == CP_CIRCLE_SHAPE ? 1 : CP_MAX_CONTACTS_PER_ARBITER;
-		const cpShape *pair[] = {sa, sb};
-		cpHashValue hash = CP_HASH_PAIR((cpHashValue)sa, (cpHashValue)sb);
-		if(!cpHashSetFind(cached, hash, pair)) forecast->newArbiters++;
-	}
-}
-
-static void
-CountTreePairs(Node *node, cpHashSet *cached, cpSpaceForecast *forecast)
-{
-	if(node && !NodeIsLeaf(node)){
-		CountPlannedPairs(node->A, node->B, cached, forecast);
-		CountTreePairs(node->A, cached, forecast);
-		CountTreePairs(node->B, cached, forecast);
-	}
-}
-
-static size_t
-CountStaticPairs(Node *node)
-{
-	if(!node) return 0;
-	if(!NodeIsLeaf(node)) return CountStaticPairs(node->A) + CountStaticPairs(node->B);
-	size_t count = 0;
-	for(Pair *pair = node->PAIRS; pair; ){
-		if(pair->b.leaf == node){
-			count += !pair->a.leaf->dynamic;
-			pair = pair->b.next;
-		}else{
-			pair = pair->a.next;
-		}
-	}
-	return count;
-}
-
-cpSpaceForecast
-cpBBTreePlanStep(cpSpace *space, cpFloat dt)
-{
-	cpBBTree *dynamic = (cpBBTree *)space->dynamicShapes;
-	cpBBTree *staticTree = (cpBBTree *)space->staticShapes;
-	PlanBounds(space, staticTree, staticTree->root, dt, cpFalse);
-	PlanBounds(space, dynamic, dynamic->root, dt, cpTrue);
-	cpSpaceForecast forecast = {CountStaticPairs(staticTree->root), 0, 0};
-	CountTreePairs(dynamic->root, space->cachedArbiters, &forecast);
-	CountPlannedPairs(dynamic->root, staticTree->root, space->cachedArbiters, &forecast);
-	return forecast;
+	return id;
 }
 #endif
 
@@ -772,7 +742,11 @@ cpBBTreeInsert(cpBBTree *tree, void *obj, cpHashValue hashid)
 	tree->root = SubtreeInsert(root, leaf, tree);
 	
 	leaf->STAMP = GetMasterTree(tree)->stamp;
+#ifdef PYMUNK_RESERVE
+	TryAddPairs(leaf, tree);
+#else
 	LeafAddPairs(leaf, tree);
+#endif
 	IncrementStamp(tree);
 }
 
@@ -814,21 +788,89 @@ cpBBTreeReindexQuery(cpBBTree *tree, cpSpatialIndexQueryFunc func, void *data)
 	IncrementStamp(tree);
 }
 
+#ifdef PYMUNK_RESERVE
+static void
+ReindexWork(void *data)
+{
+	cpBBTreeReindexQuery((cpBBTree *)data, VoidQueryFunc, NULL);
+}
+
+static void
+cpBBTreeReindex(cpBBTree *tree)
+{
+	// Pymunk: reindexing only fails while adding pairs between the leaves of
+	// this tree, which nothing reads. Finish the stamp it skipped.
+	if(!pymunk_try(ReindexWork, tree)) IncrementStamp(tree);
+}
+#else
 static void
 cpBBTreeReindex(cpBBTree *tree)
 {
 	cpBBTreeReindexQuery(tree, VoidQueryFunc, NULL);
 }
+#endif
 
 static void
 cpBBTreeReindexObject(cpBBTree *tree, void *obj, cpHashValue hashid)
 {
 	Node *leaf = (Node *)cpHashSetFind(tree->leaves, hashid, obj);
 	if(leaf){
+#ifdef PYMUNK_RESERVE
+		if(LeafUpdate(leaf, tree)) TryAddPairs(leaf, tree);
+#else
 		if(LeafUpdate(leaf, tree)) LeafAddPairs(leaf, tree);
+#endif
 		IncrementStamp(tree);
 	}
 }
+
+#ifdef PYMUNK_RESERVE
+// Pymunk: the first half of cpBBTreeReindexQuery(). It moves the leaves and
+// lists the pairs for the narrow phase, in the order it takes them, without
+// changing anything the solver reads.
+void
+cpBBTreeCollect(cpSpace *space)
+{
+	cpBBTree *tree = (cpBBTree *)space->dynamicShapes;
+	space->candidateCount = 0;
+	space->candidateContacts = 0;
+	if(!tree->root) return;
+	
+	cpHashSetEach(tree->leaves, (cpHashSetIteratorFunc)LeafUpdateWrap, tree);
+	
+	CollectContext context = {space, {tree, ((cpBBTree *)space->staticShapes)->root, NULL, NULL, NULL}};
+	context.mark.func = (cpSpatialIndexQueryFunc)CollectPair;
+	context.mark.data = &context;
+	MarkSubtree(tree->root, &context.mark);
+}
+
+// Pymunk: the end of cpBBTreeReindexQuery().
+void
+cpBBTreeFinishCollect(cpSpatialIndex *index)
+{
+	cpBBTree *tree = (cpBBTree *)index;
+	if(tree->root) IncrementStamp(tree);
+}
+
+static void
+AbortLeaf(Node *leaf, cpBBTree *tree)
+{
+	if(leaf->STAMP != GetMasterTree(tree)->stamp) return;
+	
+	// Cover where the shape is again, so queries find it before the next step.
+	leaf->bb = cpBBMerge(leaf->bb, tree->spatialIndex.bbfunc(leaf->obj));
+	MergeAncestors(leaf);
+	MarkStale(leaf, tree);
+}
+
+// Pymunk: undo cpBBTreeCollect(), once the shapes are back where they were.
+void
+cpBBTreeAbortCollect(cpSpatialIndex *index)
+{
+	cpBBTree *tree = (cpBBTree *)index;
+	cpHashSetEach(tree->leaves, (cpHashSetIteratorFunc)AbortLeaf, tree);
+}
+#endif
 
 //MARK: Query
 

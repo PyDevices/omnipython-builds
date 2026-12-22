@@ -14,9 +14,11 @@ Changed:
                    Reserve array and hash storage before insertion. Hash
                    tables still rehash at the original insertion point.
   include/chipmunk/ and src/cp{BBTree,Body,PolyShape,Shape,Space,SpaceComponent,
-  SpaceStep}.c     Preview broad-phase bounds and reserve native pools before
-                   space mutations. Store sleeping contacts in their
-                   arbiters and keep spare buffers outside the live ring.
+  SpaceStep}.c     Reserve native pools before space mutations. The step is
+                   split after the broad phase, so it can be undone while it
+                   still allocates. Tree pairs that don't fit are found again
+                   by the next step. Store sleeping contacts in their arbiters
+                   and keep spare buffers outside the live ring.
 
 Built with CP_USE_DOUBLES=0 (single precision), NDEBUG and no warnings; see
 micropython.mk.

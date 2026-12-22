@@ -517,6 +517,19 @@ cpBodyUpdateVelocity(cpBody *body, cpVect gravity, cpFloat damping, cpFloat dt)
 	cpAssertSaneBody(body);
 }
 
+#ifdef PYMUNK_RESERVE
+// Pymunk: undo cpBodyUpdatePosition().
+void
+cpBodyRestoreMotion(cpBody *body, const struct cpBodyMotion *motion)
+{
+	body->p = motion->p;
+	body->a = motion->a;
+	body->v_bias = motion->v_bias;
+	body->w_bias = motion->w_bias;
+	SetTransform(body, motion->p, motion->a);
+}
+#endif
+
 void
 cpBodyUpdatePosition(cpBody *body, cpFloat dt)
 {

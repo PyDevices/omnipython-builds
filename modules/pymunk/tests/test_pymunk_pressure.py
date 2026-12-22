@@ -46,6 +46,11 @@ def fingerprint(space):
     )
 
 
+def queries_find_shapes(space):
+    static = space.static_body
+    return all(space.point_query_nearest(s.body.position, 0) for s in space.shapes if s.body is not static)
+
+
 def positions(space):
     for _ in range(5):
         space.step(DT)
@@ -141,6 +146,15 @@ def add_shape_resize():
     return space, lambda: space.add(shape), []
 
 
+def add_static_under_shapes():
+    space = p.Space()
+    space.gravity = (0, -100)
+    for i in range(12):
+        space.add(p.Circle(body_at(space, i * 2, 3), 4))
+    floor = p.Segment(space.static_body, (-50, 0), (60, 0), 1)
+    return space, lambda: space.add(floor), []
+
+
 def add_constraint():
     space = p.Space()
     a = body_at(space, 0, 0)
@@ -221,12 +235,16 @@ def check_failure(fixture, count, expected):
         assert p._fail_after(-1) == -1, "unexpected heap exhaustion"
         gc.collect()
         assert fingerprint(space) == before, (fixture.__name__, count)
+        assert queries_find_shapes(space), (fixture.__name__, count)
         assert not calls, (fixture.__name__, count, calls)
         operation()
         failed = True
     else:
-        assert p._fail_after(-1) == 0, (fixture.__name__, count)
-        failed = False
+        # -1: a pair could not be added to the tree. The operation finishes and
+        # the next step finds the pair again.
+        left = p._fail_after(-1)
+        assert left in (0, -1), (fixture.__name__, count, left)
+        failed = left == -1
     assert (positions(space), calls) == expected, (fixture.__name__, count)
     return failed
 
@@ -235,7 +253,7 @@ if hasattr(p, "_fail_after"):
     scenarios = (
         step_contact, step_pair_and_contact_growth, step_changes_persistence, step_sleep, step_wake,
         add_body_list_and_token, add_body_array, add_shape_pools, add_shape_resize,
-        add_constraint, remove_shape, remove_body, remove_constraint,
+        add_static_under_shapes, add_constraint, remove_shape, remove_body, remove_constraint,
         register_pair_and_resize, register_wildcard, register_handler_object,
     )
     total = 0
