@@ -1135,7 +1135,17 @@ def build_micropython(args, make_extra, ws, msys2):
         die(f"--keep-fs takes a size in whole 4 KB sectors, in bytes or KB (576K), not '{args.keep_fs}'")
     if args.flash and args.flash.upper() not in FLASH_SIZES:
         die(f"--flash takes one of {', '.join(FLASH_SIZES)}")
+
+    # A troubleshooting build has its own folder, so it never replaces the
+    # standard image beside it.
+    build = OUT_DIR / port / (board or "") / ((variant or DEFAULT_VARIANT.get(port, "default")) + ("-coredump" if args.coredump else ""))
+    build = Path(os.path.normpath(build))
+    rec_path = build / "omnipython-build.json"
+
     flash = args.flash.upper() if args.flash else None
+    if port == "esp32" and args.port and args.flash is None and not args.clean and rec_path.is_file():
+        # Keep the flash configuration when resuming an existing build.
+        flash = json.loads(rec_path.read_text()).get("flash")
     if keep_fs and port == "esp32" and not flash:
         die("--keep-fs on esp32 needs --flash: the filesystem is the end of the flash, so its place depends on the flash size")
     if port == "esp32" and flash is None and not args.port:
@@ -1171,11 +1181,6 @@ def build_micropython(args, make_extra, ws, msys2):
     if library_packages or uses_library(module_dirs, frozen_manifest(port, board, variant)):
         library.build()
 
-    # A troubleshooting build has its own folder, so it never replaces the
-    # standard image beside it.
-    build = OUT_DIR / port / (board or "") / ((variant or DEFAULT_VARIANT.get(port, "default")) + ("-coredump" if args.coredump else ""))
-    build = Path(os.path.normpath(build))
-    rec_path = build / "omnipython-build.json"
     # The set --modules resolved to, not just its spelling: "all" grows when a
     # module is added, and a build dir from before would otherwise be reused,
     # its frozen content generated against a qstr pool the new module has
@@ -1226,7 +1231,7 @@ def build_micropython(args, make_extra, ws, msys2):
     env["OMNIPYTHON_FIRMWARE_INFO"] = (build / "firmware-info").as_posix()
     # Which target this is, for a module whose manifest freezes something for one board family only.
     env["OMNIPYTHON_TARGET"] = f"{port}/{board}" if board else port
-    # The flash size --flash asked for, for a manifest that freezes something
+    # The selected flash size, for a manifest that freezes something
     # only where the image has room for it. Unset when the board keeps its own.
     if flash:
         env["OMNIPYTHON_FLASH"] = flash
