@@ -6,15 +6,15 @@
 
 The API is Adafruit's ``adafruit_picotts`` (Adafruit_CircuitPython_PicoTTS),
 so its guide applies: ``tts = picotts.TTS(audio); tts.say("Hello.")``. The
-engine is the ``_picotts`` C module built into the firmware. The en-US voice is
-two files on the filesystem, by default in ``/lib/picotts/``; see the module's
-README for installing them.
+engine is the ``_picotts`` C module, available built into firmware or as a
+native ``.mpy``. The en-US voice uses two files, by default in
+``/lib/picotts/``. See the module README for installing them.
 
 It needs about 2.5 MB of RAM for the voice and the engine, so on a
 microcontroller it needs PSRAM. Speech is 16 kHz mono, so open the audio output
 at 16,000 Hz: it is not resampled.
 
-Changed from Adafruit's: the engine is a C module, not a native ``.mpy``; the
+Changed from Adafruit's: the engine is a C module; the
 voice is read from a folder on the filesystem; ``TTS()`` checks for PSRAM
 first; and the speech ring comes from ``_picotts.samples()``, since MicroPython
 has no ``array("h", [0]) * n``.
@@ -26,7 +26,7 @@ import sys
 
 import _picotts as _native
 
-__revision__ = _native.__revision__  # which source the firmware was built from
+__revision__ = _native.__revision__  # which source the engine was built from
 
 _SAMPLE_RATE = 16000
 _NATURAL_WPM = 206  # Pico's speaking rate at <speed level="100">, measured

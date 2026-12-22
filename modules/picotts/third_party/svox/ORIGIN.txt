@@ -11,7 +11,7 @@ That copy came from the ESP-IDF component esp32_picotts
 
 Files: every .c and .h of pico/lib.
 
-Changes, none of them made here:
+Changes:
 
 1. esp32_picotts added pico_loadMemoryResource() and pico_defineVoice() to
    picoapi.c and picoapi.h, which load a voice from memory instead of a file,
@@ -21,6 +21,9 @@ Changes, none of them made here:
    picoapi.h behind PICO_PLATFORM == PICO_ESP; made IMPLEMENT_TIMER's test
    tolerate an undefined macro in picopal.c; and turned a debug-only static
    counter in picosig.c into a local.
+
+3. PyDevices bounded markup attribute and tag-name handling in picotok.c
+   and added formatting for the MicroPython native runtime in picopal.c.
 
 picotts builds with PICO_PLATFORM=PICO_CIRCUITPY on every port: the voice is
 read into memory by the Python side and handed to the engine, so nothing in

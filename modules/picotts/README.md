@@ -27,7 +27,7 @@ sentences and prints how long each took.
   `MemoryError` saying so before it allocates anything. An ESP32-S3 or P4
   with 8 MB or more is comfortable, and so is an RP2350 board with 8 MB of
   PSRAM, such as the Pimoroni Pico Plus 2 W, whose release firmware has it.
-- **Firmware built with picotts.** It is opt-in, so `all` leaves it out:
+- **Firmware built with picotts, or a native `.mpy` on stock MicroPython.** To build it into firmware, name the opt-in module:
 
   ```bash
   ./build.py --port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --modules all,picotts
@@ -53,6 +53,26 @@ sentences and prints how long each took.
   `AudioOut` doesn't resample, so open it at that rate or the voice plays at
   the wrong pitch. `TTS` also accepts `audiobusio.I2SOut`, or a voice of your
   own `audiomixer.Mixer` running at 16 kHz.
+
+## Native `.mpy`
+
+The native build targets MicroPython v1.29.0 and needs the same voice files
+and audio dependencies as the firmware build. The engine is available for
+x64 (186,109 bytes) and Xtensa Windowed, including ESP32-S3 (148,252 bytes).
+On a T-Embed S3 with 8 MB octal PSRAM, loading the engine and voices left
+4,634,992 bytes free during an offline render. A same-source CPython render
+matched all three example sentences in sample count and PCM checksum.
+
+Build with a MicroPython v1.29.0 checkout and `pyelftools` and `ar` installed:
+
+```sh
+make -C modules/picotts/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+The x64 build uses the host compiler; `ARCH=xtensawin` needs Espressif's
+Xtensa toolchain. A `picotts` package folder or `picotts.py` earlier on the
+module path takes precedence over the compiled wrapper. Module releases use
+`picotts-v` tags; leave **Set as latest** unchecked when publishing one.
 
 ## On a desktop
 
