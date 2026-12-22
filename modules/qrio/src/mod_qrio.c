@@ -16,7 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 #include "py/gc.h"
+#endif
 #include "py/obj.h"
 #include "py/objstr.h"
 #include "py/objtuple.h"
@@ -25,10 +27,20 @@
 #include "qrio_alloc.h"
 #include "qrio_core.h"
 
+// Native qstrs are assigned at import, so argument and field tables that
+// contain them need automatic storage.
+#if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+#define QRIO_QSTR_TABLE const
+#else
+#define QRIO_QSTR_TABLE static const
+#endif
+
 // Keep pointers at the start of GC allocations so the collector can follow
 // the decoder's pointers. The engine unwinds partial allocations on failure.
 void *qrio_alloc(size_t size) {
-    #if MICROPY_ENABLE_GC
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    return m_malloc_maybe(size);
+    #elif MICROPY_ENABLE_GC
     return gc_alloc(size, 0);
     #else
     return malloc(size);
@@ -36,7 +48,11 @@ void *qrio_alloc(size_t size) {
 }
 
 void qrio_free(void *ptr) {
-    #if MICROPY_ENABLE_GC
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    if (ptr != NULL) {
+        m_free(ptr);
+    }
+    #elif MICROPY_ENABLE_GC
     if (ptr != NULL) {
         gc_free(ptr);
     }
@@ -86,7 +102,7 @@ static long qrio_dimension(mp_obj_t o) {
 
 static mp_obj_t qrio_decoder_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args_in) {
     enum { ARG_width, ARG_height };
-    static const mp_arg_t allowed_args[] = {
+    QRIO_QSTR_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_width, MP_ARG_OBJ | MP_ARG_REQUIRED, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_height, MP_ARG_OBJ | MP_ARG_REQUIRED, {.u_obj = MP_OBJ_NULL} },
     };
@@ -113,9 +129,25 @@ static mp_obj_t qrio_decoder_make_new(const mp_obj_type_t *type, size_t n_args, 
 // qrio.PixelPolicy.*. They are plain numbers here: the pixel-format numbers.
 static int qrio_policy_of(mp_obj_t o) {
     mp_int_t v;
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    // The native ABI's integer conversion truncates long integers. Check
+    // the round trip to preserve the firmware's OverflowError.
+    if (!mp_obj_is_int(o)) {
+        o = mp_unary_op(MP_UNARY_OP_INT_MAYBE, o);
+    }
+    if (o == MP_OBJ_NULL) {
+        mp_raise_TypeError(MP_ERROR_TEXT("pixel_policy must be a qrio.PixelPolicy"));
+    }
+    v = mp_obj_get_int(o);
+    if (!mp_obj_is_small_int(o) && !mp_obj_is_true(mp_binary_op(MP_BINARY_OP_EQUAL, o, mp_obj_new_int(v)))) {
+        const mp_obj_type_t *type = MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_OverflowError));
+        mp_raise_msg(type, MP_ERROR_TEXT("overflow converting long int to machine word"));
+    }
+    #else
     if (!mp_obj_get_int_maybe(o, &v)) {
         mp_raise_TypeError(MP_ERROR_TEXT("pixel_policy must be a qrio.PixelPolicy"));
     }
+    #endif
     return (v < 0 || v > 1000) ? -1 : (int)v;
 }
 
@@ -124,7 +156,7 @@ static int qrio_policy_of(mp_obj_t o) {
 // returns, so a camera frame is the caller's again as soon as the call is over.
 static int qrio_scan_args(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     enum { ARG_buffer, ARG_pixel_policy };
-    static const mp_arg_t allowed_args[] = {
+    QRIO_QSTR_TABLE mp_arg_t allowed_args[] = {
         { MP_QSTR_buffer, MP_ARG_OBJ | MP_ARG_REQUIRED, {.u_obj = MP_OBJ_NULL} },
         { MP_QSTR_pixel_policy, MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
     };
@@ -148,19 +180,33 @@ static int qrio_scan_args(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_
 }
 
 static mp_obj_t qrio_attrtuple(const qstr *fields, size_t n, mp_obj_t *items) {
-    #if MICROPY_PY_ATTRTUPLE
+    #if defined(MICROPY_ENABLE_DYNRUNTIME) && MICROPY_ENABLE_DYNRUNTIME
+    // Stock v1.29 uses an attrtuple for sys.implementation. Use its type
+    // and keep the field names in the same allocation as the result.
+    mp_obj_t sys = mp_import_name(MP_QSTR_sys, mp_const_none, MP_OBJ_NEW_SMALL_INT(0));
+    const mp_obj_type_t *type = mp_obj_get_type(mp_load_attr(sys, MP_QSTR_implementation));
+    if (type == &mp_type_tuple) {
+        return mp_obj_new_tuple(n, items);
+    }
+    if (type->name != MP_QSTR_tuple || MP_OBJ_TYPE_HAS_SLOT(type, make_new)
+        || !MP_OBJ_TYPE_HAS_SLOT(type, attr)
+        || MP_OBJ_TYPE_GET_SLOT_OR_NULL(type, iter) != MP_OBJ_TYPE_GET_SLOT(&mp_type_tuple, iter)) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("unexpected sys.implementation type"));
+    }
+    mp_obj_tuple_t *tuple = mp_obj_malloc_helper(
+        sizeof(*tuple) + (n + 1) * sizeof(mp_obj_t) + n * sizeof(qstr), type);
+    tuple->len = n;
+    memcpy(tuple->items, items, n * sizeof(mp_obj_t));
+    qstr *names = (qstr *)&tuple->items[n + 1];
+    memcpy(names, fields, n * sizeof(qstr));
+    tuple->items[n] = MP_OBJ_FROM_PTR(names);
+    return MP_OBJ_FROM_PTR(tuple);
+    #elif MICROPY_PY_ATTRTUPLE
     return mp_obj_new_attrtuple(fields, n, items);
     #else
     return mp_obj_new_tuple(n, items);
     #endif
 }
-
-static const qstr qrio_info_fields[] = { MP_QSTR_payload, MP_QSTR_data_type };
-static const qstr qrio_position_fields[] = {
-    MP_QSTR_top_left_x, MP_QSTR_top_left_y, MP_QSTR_top_right_x, MP_QSTR_top_right_y,
-    MP_QSTR_bottom_right_x, MP_QSTR_bottom_right_y, MP_QSTR_bottom_left_x, MP_QSTR_bottom_left_y,
-    MP_QSTR_size,
-};
 
 static mp_obj_t qrio_decoder_decode(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     int n = qrio_scan_args(n_args, pos_args, kw_args);
@@ -185,7 +231,8 @@ static mp_obj_t qrio_decoder_decode(size_t n_args, const mp_obj_t *pos_args, mp_
         } else {
             items[1] = mp_obj_new_int_from_uint(r.eci);
         }
-        mp_obj_list_append(list, qrio_attrtuple(qrio_info_fields, 2, items));
+        QRIO_QSTR_TABLE qstr fields[] = { MP_QSTR_payload, MP_QSTR_data_type };
+        mp_obj_list_append(list, qrio_attrtuple(fields, 2, items));
     }
     return list;
 }
@@ -206,7 +253,12 @@ static mp_obj_t qrio_decoder_find(size_t n_args, const mp_obj_t *pos_args, mp_ma
             items[2 * k + 1] = MP_OBJ_NEW_SMALL_INT(p.y[k]);
         }
         items[8] = MP_OBJ_NEW_SMALL_INT(p.size);
-        mp_obj_list_append(list, qrio_attrtuple(qrio_position_fields, 9, items));
+        QRIO_QSTR_TABLE qstr fields[] = {
+            MP_QSTR_top_left_x, MP_QSTR_top_left_y, MP_QSTR_top_right_x, MP_QSTR_top_right_y,
+            MP_QSTR_bottom_right_x, MP_QSTR_bottom_right_y, MP_QSTR_bottom_left_x, MP_QSTR_bottom_left_y,
+            MP_QSTR_size,
+        };
+        mp_obj_list_append(list, qrio_attrtuple(fields, 9, items));
     }
     return list;
 }
@@ -255,6 +307,7 @@ static void qrio_decoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !defined(MICROPY_ENABLE_DYNRUNTIME) || !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t qrio_decoder_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_decode), MP_ROM_PTR(&qrio_decoder_decode_obj) },
     { MP_ROM_QSTR(MP_QSTR_find), MP_ROM_PTR(&qrio_decoder_find_obj) },
@@ -310,3 +363,4 @@ const mp_obj_module_t qrio_user_cmodule = {
     .globals = (mp_obj_dict_t *)&qrio_module_globals,
 };
 MP_REGISTER_MODULE(MP_QSTR_qrio, qrio_user_cmodule);
+#endif

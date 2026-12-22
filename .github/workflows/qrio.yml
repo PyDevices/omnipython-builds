@@ -9,6 +9,8 @@ on:
   push:
     branches: [main]
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
       - 'build.py'
@@ -19,6 +21,8 @@ on:
       - '.github/workflows/qrio.yml'
   pull_request:
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/qrio/**'
       - '!modules/qrio/*.md'
       - 'build.py'
@@ -31,6 +35,13 @@ on:
   schedule:
     - cron: '52 6 * * 1'
   workflow_dispatch:
+    inputs:
+      release-ref:
+        description: Exact qrio-vX.Y.Z tag whose release gets the native files (empty builds only)
+        required: false
+        default: ''
+  release:
+    types: [published]
 
 # A new push to a pull request cancels the run it supersedes. A push to main is
 # never cancelled: each one keeps its own record.
@@ -43,6 +54,7 @@ permissions:
 
 jobs:
   unix:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qrio-v')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -68,6 +80,7 @@ jobs:
           grep -q '^0123456789012345$' example.out
 
   sanitizer:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qrio-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -82,6 +95,7 @@ jobs:
           "$RUNNER_TEMP/fuzz_core"
 
   cpython:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qrio-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -104,6 +118,7 @@ jobs:
           "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/examples/qrio_simpletest.py" | grep -q '^0123456789012345$'
 
   circuitpython-p4:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -123,3 +138,123 @@ jobs:
           path: out
           if-no-files-found: error
           retention-days: 14
+
+  # qrio as a native .mpy for stock MicroPython, one file per architecture.
+  # The .mpy format is tied to the MicroPython release it's built against.
+  natmod:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qrio-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, xtensawin, rv32imc, armv6m, armv7emsp]
+    env:
+      MPY_TAG: v1.29.0
+      XTENSA_GCC: esp-15.2.0_20251204
+      # mpy_ld's output follows Python's set order, so armv6m is byte for byte
+      # the same from one build to the next only with hashing seeded.
+      PYTHONHASHSEED: '0'
+    steps:
+      # A release's files are built from the source its tag names.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.release-ref || '' }}
+          # The Makefile stamps the module with `git describe`.
+          fetch-depth: 0
+
+      - name: MicroPython ${{ env.MPY_TAG }} and its mpy-cross
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          make -C mpy/mpy-cross -j4
+          python3 -m pip install pyelftools ar
+
+      - name: Toolchain for ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          case "${{ matrix.arch }}" in
+            armv*) sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ;;
+            rv32imc) sudo apt-get install -y gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf ;;
+            xtensawin)
+              curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
+              echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Check generated binding tables
+        if: matrix.arch == 'x64'
+        run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
+
+      - name: Build qrio.mpy
+        run: |
+          make -C modules/qrio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/qrio-${{ matrix.arch }}.mpy"
+          ls -l dist
+
+      - name: Check the header against package.json
+        run: |
+          python3 - "${{ matrix.arch }}" modules/qrio/natmod/qrio.mpy modules/qrio/package.json <<'EOF'
+          import json, sys
+          arch, path, spec = sys.argv[1:]
+          names = ["", "x86", "x64", "armv6", "armv6m", "armv7m", "armv7em", "armv7emsp", "armv7emdp", "xtensa", "xtensawin", "rv32imc", "rv64imc"]
+          header = open(path, "rb").read(4)
+          found = "%d.%d" % (header[1], header[2] & 3)
+          want = json.load(open(spec))["native_release"]
+          if header[:1] != b"M" or found != want["mpy"] or names[(header[2] >> 2) & 0x2F] != arch or arch not in want["archs"]:
+              sys.exit("%s: header says .mpy %s for %s; package.json says %s for %s" % (path, found, names[(header[2] >> 2) & 0x2F], want["mpy"], arch))
+          print("%s: .mpy %s for %s" % (path, found, arch))
+          EOF
+
+      - name: Stock unix port to load it
+        if: matrix.arch == 'x64'
+        run: |
+          sudo apt-get install -y libffi-dev pkg-config
+          make -C mpy/ports/unix submodules
+          make -C mpy/ports/unix -j4
+
+      - name: Test the native file on stock unix
+        if: matrix.arch == 'x64'
+        run: |
+          mkdir -p natrun
+          cp dist/qrio-x64.mpy natrun/qrio.mpy
+          export MICROPYPATH="$PWD/natrun"
+          mp=mpy/ports/unix/build-standard/micropython
+          timeout 60 $mp modules/qrio/examples/qrio_simpletest.py | grep -q '^0123456789012345$'
+          timeout 300 $mp -X heapsize=16M modules/qrio/tests/test_qrio.py
+          timeout 120 $mp -X heapsize=16M modules/qrio/tests/check_eci.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qrio-natmod-${{ matrix.arch }}
+          path: |
+            dist/qrio-${{ matrix.arch }}.mpy
+            dist/qrio-${{ matrix.arch }}.mpy.json
+
+  attach:
+    needs: natmod
+    if: (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'qrio-v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release-ref, 'qrio-v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: qrio-natmod-*
+          merge-multiple: true
+          path: out
+      - name: Verify each native file and its evidence
+        run: |
+          python3 - <<'EOF'
+          import hashlib, json
+          from pathlib import Path
+          for arch in ("x64", "xtensawin", "rv32imc", "armv6m", "armv7emsp"):
+              asset = Path("out") / ("qrio-%s.mpy" % arch)
+              evidence = json.loads(Path(str(asset) + ".json").read_text())
+              assert evidence["asset"] == asset.name
+              assert evidence["sha256"] == hashlib.sha256(asset.read_bytes()).hexdigest()
+              assert evidence["object_repr"] == "A"
+          print("Verified five native files and evidence pairs")
+          EOF
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release-ref }}
+        run: gh release upload "$TAG" out/*.mpy out/*.mpy.json --clobber -R "$GITHUB_REPOSITORY"

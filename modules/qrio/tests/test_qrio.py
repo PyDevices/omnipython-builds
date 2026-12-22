@@ -634,6 +634,10 @@ def check(found, case, what):
     assert info[0] is info.payload and info[1] == info.data_type
     assert info.data_type == eci, "%s %s: data_type %r, not %r" % (name, what, info.data_type, eci)
     assert type(info.payload) is bytes
+    if sys.implementation.name == "micropython":
+        # The repr names every field, so it checks the named tuple's layout.
+        want = "(payload=%r, data_type=%r)" % (payload, eci)
+        assert repr(info) == want, "%s %s: %r, not %r" % (name, what, info, want)
 
 
 def t_policies():
@@ -684,6 +688,10 @@ def t_find():
         for (gx, gy), (wx, wy) in zip(got, want):
             assert abs(gx - wx) <= 2 * s and abs(gy - wy) <= 2 * s, (name, got, want)
         assert len(f) == 9
+        if sys.implementation.name == "micropython":
+            fields = ["%s_%s" % (c, a) for c in ("top_left", "top_right", "bottom_right", "bottom_left") for a in "xy"]
+            want = ", ".join("%s=%d" % (field, getattr(f, field)) for field in fields + ["size"])
+            assert repr(f) == "(%s)" % want, (name, f)
         # A turned picture keeps the corner order clockwise from the top left.
         buf, side = picture(case, turns=1)
         g = d.find(buf)[0]
@@ -979,6 +987,23 @@ def t_heap():
     print("a %dx%d decoder holds %d bytes; 40 decodes took 0; deinit returned them" % (side, side, held))
 
 
+def t_outlives_module():
+    global qrio
+    if sys.implementation.name != "micropython":
+        return
+    print("== 9. a decoder outlives the module")
+    import gc
+
+    d = qrio.QRDecoder(40, 30)
+    sys.modules.pop("qrio", None)
+    del qrio
+    gc.collect()
+    junk = [bytearray(b"\xff" * size) for size in range(16, 1024, 16)]
+    assert (d.width, d.height) == (40, 30)
+    d.deinit()
+    import qrio
+
+
 def main():
     t0 = time.time()
     assert FIXTURES, "run make_fixtures.py"
@@ -993,6 +1018,7 @@ def main():
     t_buffer_release()
     t_fuzz()
     t_heap()
+    t_outlives_module()
     print("qrio tests passed, %.1f s" % (time.time() - t0))
 
 

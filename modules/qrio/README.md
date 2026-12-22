@@ -24,7 +24,7 @@ reads it back, with nothing but the module.
 
 | Where | How |
 |---|---|
-| MicroPython | A C module on every port. `--modules all` has it, or `--modules qrio` for just this. |
+| MicroPython | A C module on every port. `--modules all` has it, or `--modules qrio` for just this. Stock MicroPython can load it as a [native `.mpy`](#native-mpy). |
 | CircuitPython | CircuitPython has its own `qrio`. Boards turn it on with `CIRCUITPY_QRIO = 1`, which the ESP32-P4 boards here set. |
 | CPython | Run `python3 -m pip install ./modules/qrio` from a checkout of this repository. The extension builds from the bundled C source and needs a C compiler and Python headers. The distribution is named `omnipython-qrio`, and you use `import qrio`. |
 
@@ -123,6 +123,32 @@ reads, and a small one in the corner may need more.
   so about ten codes at most. A code seen in a mirror isn't read.
 - At version 40 and error correction level L, the QR specification allows
   up to 2,953 bytes in byte mode. quirc uses an 8,896-byte payload buffer.
+
+## Native `.mpy`
+
+Build qrio for stock MicroPython v1.29.0 without rebuilding firmware:
+
+```bash
+make -C modules/qrio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+The file needs firmware with object representation A, and importing it
+raises `ImportError` on any other. Some stock boards, such as the Arduino
+Giga, use representation C.
+
+Install pyelftools and `ar` for Python and the compiler for your `ARCH`, then
+copy `qrio.mpy` to a folder on `sys.path`. A `qrio` package folder or
+`qrio.py` in the same folder takes precedence.
+
+| `ARCH` | Chips | Size (bytes) | Toolchain |
+|---|---|---|---|
+| `x64` | unix port on x86-64 | 22,162 | `gcc` |
+| `xtensawin` | ESP32, ESP32-S3 | 18,880 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 25,749 | `riscv64-unknown-elf-gcc` with picolibc |
+| `armv6m` | RP2040 | 22,908 | `arm-none-eabi-gcc` |
+| `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | 17,304 | `arm-none-eabi-gcc` |
+
+When you publish a `qrio-vX.Y.Z` release, untick **Set as latest**.
 
 ## Compatibility with stock CircuitPython
 
