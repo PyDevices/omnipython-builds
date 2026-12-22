@@ -4,7 +4,7 @@
 #pragma once
 
 #if (defined(CPU_MIMXRT1062) || defined(CPU_MIMXRT1064) || defined(__IMXRT1062__)) \
-    && defined(CIRCUITPY) && defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
+    && defined(DISPLAYIF_RGBMATRIX_USE_PROTOMATTER)
 
 #include "fsl_gpio.h"
 #include "fsl_pit.h"
@@ -85,4 +85,4 @@ static void _PM_pinLow(uint8_t pin) {
 
 #define _PM_chunkSize 1
 
-#endif /* CPU_MIMXRT1062 && CIRCUITPY && DISPLAYIF_RGBMATRIX_USE_PROTOMATTER */
+#endif /* CPU_MIMXRT1062 && DISPLAYIF_RGBMATRIX_USE_PROTOMATTER */
