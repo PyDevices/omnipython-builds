@@ -2,7 +2,13 @@
 
 `import tsmux` wraps H.264 access units in MPEG-TS, and cuts them into HLS
 segments with a playlist, so a board can serve live video to anything that
-plays HLS: VLC, a browser with hls.js, or any other HLS player. Portable C, on every port.
+plays HLS: VLC, a browser with hls.js, or any other HLS player. Portable C for firmware builds.
+
+
+On stock MicroPython with `omip` installed, once the native package is published, install it with
+`import omip; omip.install("tsmux")`. Firmware that uses castio must include
+`tsmux` in the firmware build: the standalone native module does not supply
+castio's C interface.
 
 ```python
 import h264enc, tsmux
@@ -19,7 +25,7 @@ a task of their own, is `HlsDisplay` in the
 [castdisplay](https://github.com/PyDevices/apps/tree/main/lib/castdisplay)
 package.
 
-[`examples/tsmux_simpletest.py`](examples/tsmux_simpletest.py) cuts encoded video into HLS segments and a playlist that ffplay or VLC streams.
+[`examples/tsmux_simpletest.py`](examples/tsmux_simpletest.py) cuts encoded video into HLS segments and a playlist that ffplay or VLC streams. For a prerecorded fixture, run [`examples/tsmux_canned.py`](examples/tsmux_canned.py) from the repository root.
 
 ## API
 

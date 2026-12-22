@@ -25,6 +25,10 @@ A name is one of three things:
 
 A module never brings another, and nothing checks dependencies. If you name
 `audioinstruments`, `audioeffects`, `tflite` or `vision`, name `ulab` too, or use `all`.
+For castio, include `tsmux` in the firmware: its standalone native package
+does not provide the C interface castio uses. Once published, stock MicroPython
+with `omip` installed can install tsmux for Python programs with
+`omip.install("tsmux")`.
 
 ## Python packages from omnipython-lib
 

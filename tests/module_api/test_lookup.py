@@ -26,6 +26,8 @@ def refused(name, version, size, required):
         raise AssertionError((name, version, size, required))
 
 
+assert not hasattr(tsmux, "_standalone")
+
 providers = [(tsmux, 7), (jpegio, 1), (pixelops, 5)]
 try:
     import _audioif  # noqa: F401

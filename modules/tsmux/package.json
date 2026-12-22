@@ -1,0 +1,17 @@
+{
+  "description": "MPEG-TS and HLS muxing for H.264 as a native module for stock MicroPython",
+  "stands_in_for": "tsmux",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin",
+      "rv32imc",
+      "armv6m",
+      "armv7emsp"
+    ],
+    "asset": "tsmux-{arch}.mpy",
+    "module": "tsmux.mpy"
+  }
+}

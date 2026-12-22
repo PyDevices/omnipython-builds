@@ -10,6 +10,11 @@
 
 #include "tsmux_core.h"
 
+#if MICROPY_ENABLE_DYNRUNTIME
+#define malloc m_malloc_maybe
+#define free m_free
+#endif
+
 static uint32_t crc32_mpeg(const uint8_t *data, uint32_t len) {
     uint32_t c = 0xFFFFFFFFu;
     for (uint32_t i = 0; i < len; i++) {
