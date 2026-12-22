@@ -503,25 +503,29 @@ def check_multi_item_progress():
 
 
 def check_gc_heap_step():
-    space, step, calls = step_changes_persistence()
+    space, _, calls = step_changes_persistence()
     before = fingerprint(space)
-    # The fixture has a cold collision pool. The Python call and its arguments
-    # are already prepared, so the first attempted allocation is in step().
+    builtin_memory_error = MemoryError
+    globals()["MemoryError"] = ValueError
+    # The cold collision pool must allocate during step(). Call it here so
+    # the native method sees the globals with the shadowed builtin.
     micropython.heap_lock()
     try:
-        step()
-    except MemoryError:
-        pass
+        space.step(DT)
+    except Exception as exc:
+        error_type = type(exc)
     else:
-        raise AssertionError("step did not allocate with its cold collision pool")
+        error_type = None
     finally:
         micropython.heap_unlock()
+        del globals()["MemoryError"]
+    assert error_type is builtin_memory_error, ("expected builtin MemoryError from step()", error_type)
     gc.collect()
     assert fingerprint(space) == before
     assert not calls
-    step()
+    space.step(DT)
     assert (positions(space), calls) == reference(step_changes_persistence)
-    print("GC heap locked: MemoryError in step(), rollback and retry passed")
+    print("GC heap locked: builtin MemoryError in step() with shadowed name, rollback and retry passed")
 
 
 def remove_gc_shapes(space):
@@ -586,8 +590,10 @@ def check_zero_persistence_gc(sensor):
     reclaimed = with_shapes - gc.mem_alloc()
     pair = "sensor" if sensor else "begin-rejected"
     assert not space.shapes and not space.bodies
-    # Each body and shape together occupy at least 256 bytes on x64 unix.
-    assert reclaimed >= 2 * 256, (pair, reclaimed)
+    # Both bodies and shapes come back as 1,344 bytes on x64 unix. About 224
+    # bytes of callback wrappers are freed either way, so the floor sits high
+    # enough to fail if even one body and its shape stay reachable.
+    assert reclaimed >= 1024, (pair, reclaimed)
     print("GC reclaimed %d bytes from a zero-persistence %s pair" % (reclaimed, pair))
 
 

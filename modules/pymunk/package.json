@@ -1,0 +1,17 @@
+{
+  "description": "2D rigid-body physics as a native module for stock MicroPython",
+  "stands_in_for": "pymunk",
+  "native_release": {
+    "micropython": "v1.29.0",
+    "mpy": "6.3",
+    "archs": [
+      "x64",
+      "xtensawin",
+      "rv32imc",
+      "armv6m",
+      "armv7emsp"
+    ],
+    "asset": "pymunk-{arch}.mpy",
+    "module": "pymunk.mpy"
+  }
+}

@@ -1,11 +1,14 @@
 # pymunk from a bare clone on the unix port, MicroPython and CircuitPython:
-# the API test, the 50-body step time, then the example.
+# the API test, the 50-body step time, then the example. Build native .mpy files
+# for stock MicroPython and attach them to pymunk releases.
 name: pymunk
 
 on:
   push:
     branches: [main]
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/pymunk/**'
       - '!modules/pymunk/*.md'
       - 'build.py'
@@ -17,6 +20,8 @@ on:
       - '.github/workflows/pymunk.yml'
   pull_request:
     paths:
+      - 'natmod/**'
+      - 'tests/test_natmod_*.py'
       - 'modules/pymunk/**'
       - '!modules/pymunk/*.md'
       - 'build.py'
@@ -30,6 +35,14 @@ on:
   schedule:
     - cron: '25 7 * * 1'
   workflow_dispatch:
+    inputs:
+      release-ref:
+        description: Exact pymunk-vX.Y.Z tag whose release gets the native files (empty builds only)
+        required: false
+        default: ''
+  release:
+    # Untick Set as latest when publishing a pymunk-vX.Y.Z release.
+    types: [published]
 
 # A new push to a pull request cancels the run it supersedes. A push to main is
 # never cancelled: each one keeps its own record.
@@ -42,6 +55,7 @@ permissions:
 
 jobs:
   micropython:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -69,9 +83,10 @@ jobs:
       - name: A failed allocation leaves the space usable
         run: |
           PYMUNK_FAULT_INJECT=1 python3 build_mp.py --port unix --modules pymunk --clean
-          timeout 600 ./builds/unix/standard/micropython -X heapsize=16M modules/pymunk/tests/test_pymunk_pressure.py
+          timeout 600 ./builds/unix/standard/micropython -X heapsize=16M modules/pymunk/tests/test_pymunk_pressure.py --require-fault-hook
 
   circuitpython:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -87,3 +102,129 @@ jobs:
 
       - name: The API test and the 50-body step time
         run: timeout 300 ./builds/circuitpython/unix/coverage/micropython modules/pymunk/tests/test_pymunk.py
+
+  natmod:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'pymunk-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, xtensawin, rv32imc, armv6m, armv7emsp]
+    env:
+      MPY_TAG: v1.29.0
+      XTENSA_GCC: esp-15.2.0_20251204
+      # mpy_ld's output follows Python's set order, so armv6m is byte for byte
+      # the same from one build to the next only with hashing seeded.
+      PYTHONHASHSEED: '0'
+    steps:
+      # A release's files are built from the source its tag names.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ (github.event.release.tag_name || inputs.release-ref) && format('refs/tags/{0}', github.event.release.tag_name || inputs.release-ref) || '' }}
+          # The Makefile stamps the module with `git describe`.
+          fetch-depth: 0
+
+      - name: MicroPython ${{ env.MPY_TAG }} and its mpy-cross
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          make -C mpy/mpy-cross -j4
+          python3 -m pip install pyelftools ar
+
+      - name: Toolchain for ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          case "${{ matrix.arch }}" in
+            armv*) sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ;;
+            rv32imc) sudo apt-get install -y gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf ;;
+            xtensawin)
+              curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
+              echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Check generated binding tables
+        if: matrix.arch == 'x64'
+        run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
+
+      - name: Build pymunk.mpy
+        run: |
+          make -C modules/pymunk/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/pymunk-${{ matrix.arch }}.mpy"
+          ls -l dist
+
+      - name: Check the header against package.json
+        run: |
+          python3 - "${{ matrix.arch }}" modules/pymunk/natmod/pymunk.mpy modules/pymunk/package.json <<'EOF'
+          import json, sys
+          arch, path, spec = sys.argv[1:]
+          names = ["", "x86", "x64", "armv6", "armv6m", "armv7m", "armv7em", "armv7emsp", "armv7emdp", "xtensa", "xtensawin", "rv32imc", "rv64imc"]
+          header = open(path, "rb").read(4)
+          found = "%d.%d" % (header[1], header[2] & 3)
+          want = json.load(open(spec))["native_release"]
+          if header[:1] != b"M" or found != want["mpy"] or names[(header[2] >> 2) & 0x2F] != arch or arch not in want["archs"]:
+              sys.exit("%s: header says .mpy %s for %s; package.json says %s for %s" % (path, found, names[(header[2] >> 2) & 0x2F], want["mpy"], arch))
+          print("%s: .mpy %s for %s" % (path, found, arch))
+          EOF
+
+      - name: Stock unix port to load it
+        if: matrix.arch == 'x64'
+        run: |
+          sudo apt-get install -y libffi-dev pkg-config
+          make -C mpy/ports/unix submodules
+          make -C mpy/ports/unix -j4
+
+      - name: Test the native file on stock unix
+        if: matrix.arch == 'x64'
+        run: |
+          mkdir -p natrun
+          cp dist/pymunk-x64.mpy natrun/pymunk.mpy
+          export MICROPYPATH="$PWD/natrun"
+          mp=mpy/ports/unix/build-standard/micropython
+          timeout 60 "$mp" modules/pymunk/examples/pymunk_simpletest.py > example.out
+          grep -q '^t=2.00s  y=189.1$' example.out
+          timeout 300 "$mp" -X heapsize=16M modules/pymunk/tests/test_pymunk.py
+          timeout 120 "$mp" -X heapsize=256K modules/pymunk/tests/test_pymunk_pressure.py --heap-lock
+
+      - name: Fail each allocation on stock unix
+        if: matrix.arch == 'x64'
+        run: |
+          make -C modules/pymunk/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=x64 BUILD=build-fault-x64 PYMUNK_FAULT_INJECT=1
+          cp modules/pymunk/natmod/pymunk.mpy natrun/pymunk.mpy
+          MICROPYPATH="$PWD/natrun" timeout 600 mpy/ports/unix/build-standard/micropython -X heapsize=16M modules/pymunk/tests/test_pymunk_pressure.py --require-fault-hook
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pymunk-natmod-${{ matrix.arch }}
+          path: |
+            dist/pymunk-${{ matrix.arch }}.mpy
+            dist/pymunk-${{ matrix.arch }}.mpy.json
+
+  attach:
+    needs: natmod
+    if: (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'pymunk-v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release-ref, 'pymunk-v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pymunk-natmod-*
+          merge-multiple: true
+          path: out
+      - name: Verify each native file and its evidence
+        run: |
+          python3 - <<'EOF'
+          import hashlib, json
+          from pathlib import Path
+          for arch in ("x64", "xtensawin", "rv32imc", "armv6m", "armv7emsp"):
+              asset = Path("out") / ("pymunk-%s.mpy" % arch)
+              evidence = json.loads(Path(str(asset) + ".json").read_text())
+              assert evidence["asset"] == asset.name
+              assert evidence["sha256"] == hashlib.sha256(asset.read_bytes()).hexdigest()
+              assert evidence["object_repr"] == "A"
+          print("Verified five native files and evidence pairs")
+          EOF
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release-ref }}
+        run: gh release upload "$TAG" out/*.mpy out/*.mpy.json --clobber -R "$GITHUB_REPOSITORY"

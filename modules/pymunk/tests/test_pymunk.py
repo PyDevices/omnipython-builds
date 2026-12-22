@@ -112,10 +112,46 @@ def test_vec2d():
     check("vec angle", near(Vec2d(0, 1).angle, 1.5707964, 1e-5))
     check("vec distance", near(Vec2d(0, 0).get_distance((3, 4)), 5, 1e-5))
     check("vec zero div", raises(ZeroDivisionError, lambda: v / 0))
+    if getattr(pymunk, "__file__", "").endswith(".mpy"):
+        exception_type = ZeroDivisionError
+        globals()["ZeroDivisionError"] = ValueError
+        try:
+            check("vec zero div with shadowed builtin", raises(exception_type, lambda: v / 0))
+        finally:
+            del globals()["ZeroDivisionError"]
     check("vec immutable", raises((AttributeError, TypeError), setattr, v, "x", 1))
     check("vec ne", Vec2d(1, 2) != Vec2d(1, 3) and not (Vec2d(1, 2) != Vec2d(1, 2)))
     check("vec bad index", raises(IndexError, lambda: v[2]))
     check("vec bad arg", raises((TypeError, ValueError), lambda: Vec2d(1, 2) + 5))
+
+
+def test_shadowed_float():
+    if not getattr(pymunk, "__file__", "").endswith(".mpy"):
+        return
+    globals()["float"] = int
+    try:
+        scaled = tuple(Vec2d(1.5, 2) * 2.5)
+    except Exception as exc:
+        check("vec scale with shadowed float", False, repr(exc))
+    else:
+        check("vec scale with shadowed float", scaled == (3.75, 5.0), scaled)
+    finally:
+        del globals()["float"]
+
+
+def test_shadowed_type_error():
+    if not getattr(pymunk, "__file__", "").endswith(".mpy"):
+        return
+    builtin_type_error = TypeError
+    globals()["TypeError"] = ValueError
+    try:
+        pymunk.Vec2d(object())
+    except Exception as exc:
+        check("vec bad arg with shadowed TypeError", type(exc) is builtin_type_error, type(exc))
+    else:
+        check("vec bad arg with shadowed TypeError", False, "no exception")
+    finally:
+        del globals()["TypeError"]
 
 
 # --- Bodies and integration ------------------------------------------------------
