@@ -336,10 +336,10 @@ make -C modules/svgio/natmod MPY_DIR=/path/to/micropython ARCH=x64
 | `ARCH` | Chips | Size (bytes) | Toolchain |
 |---|---|---|---|
 | `x64` | Linux/macOS x86-64 unix port | 64863 | host `gcc` |
-| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | built in CI | `xtensa-esp-elf-gcc` |
-| `rv32imc` | ESP32-C3, ESP32-C6, RP2350 (RISC-V) | 77101 | `riscv64-unknown-elf-gcc` |
-| `armv6m` | RP2040 | 64395 | `arm-none-eabi-gcc` |
-| `armv7emsp` | STM32F4/F7/H7, nRF52, RP2350 (Arm) | 49777 | `arm-none-eabi-gcc` |
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 54336 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, RP2350 (RISC-V) | 77093 | `riscv64-unknown-elf-gcc` |
+| `armv6m` | RP2040 | 63111 | `arm-none-eabi-gcc` |
+| `armv7emsp` | STM32F4/F7/H7, nRF52, RP2350 (Arm) | 49609 | `arm-none-eabi-gcc` |
 
 Install the file as `svgio.mpy` on `sys.path`. A package folder or `.py` file
 of the same name takes precedence over `.mpy`.
