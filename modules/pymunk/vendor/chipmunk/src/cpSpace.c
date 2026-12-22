@@ -189,18 +189,35 @@ cpSpaceNew(void)
 	return space;
 }
 
-#ifndef PYMUNK_RESERVE
-static void cpBodyActivateWrap(cpBody *body, void *unused){cpBodyActivate(body);}
+static void
+WakeSleepingComponents(cpArray *components)
+{
+	// Activating a component removes it from the array by moving the last
+	// entry into its slot, so walk from the end. A root that can't wake (plain
+	// Chipmunk's cpBodySetType changes the type before it wakes the body)
+	// stays put, and the loop still ends.
+	for(int i = components->num - 1; i >= 0; i--){
+		if(i >= components->num) continue;
+		cpBody *root = (cpBody *)components->arr[i];
+#ifdef PYMUNK_RESERVE
+		cpBodyActivatePrepared(root);
+#else
+		cpBodyActivate(root);
 #endif
+	}
+}
 
 void
 cpSpaceDestroy(cpSpace *space)
 {
 #ifndef PYMUNK_RESERVE
-	cpSpaceEachBody(space, (cpSpaceBodyIteratorFunc)cpBodyActivateWrap, NULL);
-#endif
+	cpSpaceLock(space); {
+		WakeSleepingComponents(space->sleepingComponents);
+	} cpSpaceUnlock(space, cpTrue);
+#else
 	// Pymunk's reserved build keeps sleeping contacts inside the arbiters,
 	// so destruction need not wake bodies or allocate.
+#endif
 	
 	cpSpatialIndexFree(space->staticShapes);
 	cpSpatialIndexFree(space->dynamicShapes);
@@ -278,13 +295,7 @@ cpSpaceSetGravity(cpSpace *space, cpVect gravity)
 	space->gravity = gravity;
 	
 	// Wake up all of the bodies since the gravity changed.
-	for(int i=0; i<components->num; i++){
-#ifdef PYMUNK_RESERVE
-		cpBodyActivatePrepared((cpBody *)components->arr[i]);
-#else
-		cpBodyActivate((cpBody *)components->arr[i]);
-#endif
-	}
+	WakeSleepingComponents(components);
 }
 
 cpFloat

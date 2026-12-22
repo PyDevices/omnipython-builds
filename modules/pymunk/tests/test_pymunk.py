@@ -21,6 +21,7 @@ Bars fixed before the first run:
   exception in one comes out of step() with the space usable again;
 - ShapeFilter groups, categories and masks decide who collides;
 - point and segment queries find the nearest shape and the first hit;
+- changing gravity wakes bodies in every sleeping component;
 - 50 spaces, with bodies, shapes, joints and callbacks, dropped in any order
   leave nothing behind and crash nothing, including objects that outlive
   their space;
@@ -569,6 +570,23 @@ def test_space():
     check("abstract shape", raises(TypeError, pymunk.Shape))
     check("chipmunk_version", pymunk.chipmunk_version == "7.0.3")
     check("no hardcoded version", not hasattr(pymunk, "version"))
+
+
+def test_gravity_wakes_sleeping_bodies():
+    space = Space()
+    space.sleep_time_threshold = 1
+    bodies = []
+    for i in range(3):
+        body = Body(1, 10)
+        body.position = (i * 100, 0)
+        space.add(body, Circle(body, 1))
+        body.sleep()
+        bodies.append(body)
+
+    check("all bodies asleep before changing gravity", all(body.is_sleeping for body in bodies))
+    space.gravity = (0, -10)
+    sleeping = [body.is_sleeping for body in bodies]
+    check("gravity wakes all sleeping bodies", sleeping == [False, False, False], sleeping)
 
 
 # --- Memory ---------------------------------------------------------------------

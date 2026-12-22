@@ -20,5 +20,10 @@ Changed:
                    by the next step. Store sleeping contacts in their arbiters
                    and keep spare buffers outside the live ring.
 
+  src/cpSpace.c    Wake every sleeping component when gravity changes or
+                   when plain Chipmunk destroys a space, walking the list
+                   from the end so each pass is bounded even when a root
+                   can't wake.
+
 Built with CP_USE_DOUBLES=0 (single precision), NDEBUG and no warnings; see
 micropython.mk.
