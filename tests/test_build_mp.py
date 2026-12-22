@@ -357,6 +357,68 @@ class BuildDirFor(unittest.TestCase):
         self.assertEqual(rec["module_revisions"], {"omnipython": row(A)})
 
 
+class Esp32FlashCache(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        mp = root / "micropython"
+        port = mp / "ports" / "esp32"
+        board = port / "boards" / "ESP32_GENERIC_S3"
+        board.mkdir(parents=True)
+        (port / "Makefile").touch()
+        (board / "board.json").write_text('{"mcu": "esp32s3"}')
+        out = root / "builds"
+        self.build = out / "esp32" / board.name / "default"
+        self.rec_path = self.build / "omnipython-build.json"
+        self.obj = self.build / "cached.o"
+        self.argv = ["build_mp.py", "--port", "esp32", "--board", board.name, "--modules", ""]
+        # Exercise the build through argument parsing and cache setup, stopping at the compiler.
+        lock = self.enterContext((root / ".micropython-build.lock").open("w"))
+        self.enterContext(mock.patch.object(build_mp, "open", return_value=lock, create=True))
+        self.enterContext(mock.patch.object(build_mp.apply_patches, "prepare"))
+        self.run_make = mock.Mock(side_effect=SystemExit("reached mpy-cross"))
+        self.enterContext(mock.patch.multiple(
+            build_mp, MP=mp, OUT_DIR=out, MODULES_DIR=root / "modules", run=self.run_make,
+            ensure_micropython=mock.DEFAULT, ensure_modules=mock.DEFAULT, micropython_version=mock.Mock(return_value=None),
+        ))
+
+    def run_build(self, *flags):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", self.argv + list(flags)), contextlib.redirect_stdout(out):
+            with self.assertRaisesRegex(SystemExit, "reached mpy-cross"):
+                build_mp.main()
+        return out.getvalue()
+
+    def prime_cache(self):
+        self.run_build("--flash", "16MB")
+        self.obj.touch()
+
+    def assert_flash(self, size):
+        self.assertEqual(json.loads(self.rec_path.read_text())["flash"], size)
+        self.assertEqual(self.run_make.call_args.kwargs["env"].get("OMNIPYTHON_FLASH"), size)
+
+    def test_omitted_flash_keeps_incremental_build(self):
+        self.prime_cache()
+        output = self.run_build()
+        self.assertTrue(self.obj.exists(), output)
+        self.assert_flash("16MB")
+
+    def test_explicit_flash_change_wipes_incremental_build(self):
+        self.prime_cache()
+        self.run_build("--flash", "8mb")
+        self.assertFalse(self.obj.exists())
+        self.assert_flash("8MB")
+
+    def test_fresh_build_keeps_board_default(self):
+        self.run_build()
+        self.assert_flash(None)
+
+    def test_clean_without_flash_resets_to_board_default(self):
+        self.prime_cache()
+        self.run_build("--clean")
+        self.assertFalse(self.obj.exists())
+        self.assert_flash(None)
+
+
 class Record(unittest.TestCase):
     """record() tells one set of uncommitted changes from another."""
 

@@ -207,7 +207,7 @@ jobs:
       - name: Build CircuitPython's unix port with our C modules
         run: |
           python3 build_mp.py --interpreter circuitpython --port unix \
-            --modules pygraphics,audiodsp,displayif,omnipython,pdwidgets,palettes,pngio,svgio,offheap,tsmux,pixelops,jpegio,cameraio,mdns,usbhost,castio,h264enc,$PWD/tests/module_api
+            --modules "pygraphics,audiodsp,displayif,omnipython,pdwidgets,palettes,pngio,svgio,offheap,tsmux,pixelops,jpegio,cameraio,mdns,usbhost,castio,h264enc,$PWD/tests/module_api"
 
       - name: Every module imports
         run: |
