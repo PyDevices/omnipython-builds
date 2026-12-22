@@ -42,9 +42,11 @@
 
 #include <string.h>
 
-#include "py/formatfloat.h"
 #include "py/mpconfig.h"
 #include "py/obj.h"
+#if !MICROPY_ENABLE_DYNRUNTIME
+#include "py/formatfloat.h"
+#endif
 
 #include "svgio_core.h"
 
@@ -92,11 +94,35 @@ static void svgio_puts(svgio_expander_t *e, const char *s) {
 
 // A number as Python's "%.5g" % v writes it: the same formatter, so the same
 // characters.
+#if MICROPY_ENABLE_DYNRUNTIME
+typedef struct {
+    char *buf;
+    size_t len, cap;
+} svgio_str_print_t;
+
+static void svgio_str_print_fn(void *data, const char *s, size_t n) {
+    svgio_str_print_t *p = data;
+    if (p->len + n > p->cap) {
+        n = p->cap - p->len;
+    }
+    memcpy(p->buf + p->len, s, n);
+    p->len += n;
+}
+
+static void svgio_put_num(svgio_expander_t *e, mp_float_t v) {
+    char buf[32];
+    svgio_str_print_t sp = { buf, 0, sizeof(buf) };
+    mp_print_t print = { &sp, svgio_str_print_fn };
+    mp_printf(&print, "%.5g", (double)v);
+    svgio_put(e, buf, sp.len);
+}
+#else
 static void svgio_put_num(svgio_expander_t *e, mp_float_t v) {
     char buf[32];
     int n = mp_format_float(v, buf, sizeof(buf), 'g', 5, '\0');
     svgio_put(e, buf, n);
 }
+#endif
 
 static void svgio_put_uint(svgio_expander_t *e, unsigned v) {
     char buf[12];

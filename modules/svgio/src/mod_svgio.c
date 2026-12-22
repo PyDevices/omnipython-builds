@@ -25,6 +25,14 @@
 
 #include "svgio_core.h"
 
+#if MICROPY_ENABLE_DYNRUNTIME
+#define SVGIO_ARG_TABLE const
+#define svgio_obj_malloc(struct_type, obj_type) mp_obj_malloc(struct_type, obj_type)
+#else
+#define SVGIO_ARG_TABLE static const
+#define svgio_obj_malloc(struct_type, obj_type) mp_obj_malloc_with_finaliser(struct_type, obj_type)
+#endif
+
 // Defined by micropython.mk / micropython.cmake only when LVGL is in the same
 // build: svgio then also registers an LVGL image decoder (lvgl_decoder.c).
 #ifndef SVGIO_LVGL_DECODER
@@ -53,7 +61,7 @@ typedef struct {
 // SvgDecoder(*, memory=None)
 static mp_obj_t svgio_decoder_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_memory };
-    static const mp_arg_t allowed[] = {
+    SVGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_memory, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
@@ -68,7 +76,7 @@ static mp_obj_t svgio_decoder_make_new(const mp_obj_type_t *type, size_t n_args,
     }
     // With a finaliser, so a block from outside the heap goes back when the
     // decoder is collected without close().
-    svgio_decoder_obj_t *self = mp_obj_malloc_with_finaliser(svgio_decoder_obj_t, type);
+    svgio_decoder_obj_t *self = svgio_obj_malloc(svgio_decoder_obj_t, type);
     self->image = NULL;
     self->prepared = NULL;
     self->scale = 0;
@@ -159,7 +167,7 @@ static void svgio_decoder_drop(svgio_decoder_obj_t *self, svgio_image_t *image) 
 // open(source, *, width=None, height=None, scale=None, angle=None) -> (width, height)
 static mp_obj_t svgio_decoder_open(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { ARG_self, ARG_source, ARG_width, ARG_height, ARG_scale, ARG_angle };
-    static const mp_arg_t allowed[] = {
+    SVGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_source, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_width, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
@@ -322,7 +330,7 @@ static void svgio_check_room(const char *what, size_t have, size_t need) {
 // decode(target, alpha=None, *, x=0, y=0, stride=None, rows=None, colors=None)
 static mp_obj_t svgio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
     enum { ARG_self, ARG_target, ARG_alpha, ARG_x, ARG_y, ARG_stride, ARG_rows, ARG_colors };
-    static const mp_arg_t allowed[] = {
+    SVGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_target, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_alpha, MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
@@ -380,6 +388,30 @@ static mp_obj_t svgio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     uint32_t swaps[2 * SVGIO_MAX_SWAPS];
     int nswaps = 0;
     if (a[ARG_colors].u_obj != mp_const_none) {
+        #if MICROPY_ENABLE_DYNRUNTIME
+        const mp_obj_type_t *dict_type = MP_OBJ_TO_PTR(mp_load_global(MP_QSTR_dict));
+        if (!mp_obj_is_type(a[ARG_colors].u_obj, dict_type)) {
+            mp_raise_TypeError(MP_ERROR_TEXT("colors is a dict of 0xRRGGBB to 0xRRGGBB"));
+        }
+        mp_obj_t iter = mp_getiter(mp_call_function_0(mp_load_attr(a[ARG_colors].u_obj, MP_QSTR_items)), NULL);
+        mp_obj_t item;
+        while ((item = mp_iternext(iter)) != MP_OBJ_STOP_ITERATION) {
+            if (nswaps == SVGIO_MAX_SWAPS) {
+                mp_raise_ValueError(MP_ERROR_TEXT("colors takes at most 128 colours"));
+            }
+            mp_obj_t kv[2];
+            mp_fun_table.unpack_sequence(item, 2, kv);
+            // unpack_sequence stores items in reverse order.
+            const uint32_t from = mp_obj_get_int(kv[1]), to = mp_obj_get_int(kv[0]);
+            if ((from | to) > 0xFFFFFF) {
+                mp_raise_ValueError(MP_ERROR_TEXT("colors is a dict of 0xRRGGBB to 0xRRGGBB"));
+            }
+            // as NanoSVG holds a colour: red in the low byte
+            swaps[2 * nswaps] = (from >> 16) | (from & 0x00FF00) | ((from & 0xFF) << 16);
+            swaps[2 * nswaps + 1] = (to >> 16) | (to & 0x00FF00) | ((to & 0xFF) << 16);
+            nswaps++;
+        }
+        #else
         if (!mp_obj_is_type(a[ARG_colors].u_obj, &mp_type_dict)) {
             mp_raise_TypeError(MP_ERROR_TEXT("colors is a dict of 0xRRGGBB to 0xRRGGBB"));
         }
@@ -400,6 +432,7 @@ static mp_obj_t svgio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
             swaps[2 * nswaps + 1] = (to >> 16) | (to & 0x00FF00) | ((to & 0xFF) << 16);
             nswaps++;
         }
+        #endif
     }
     if (y1 == y0) {
         return mp_const_none;
@@ -460,6 +493,7 @@ static void svgio_decoder_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t svgio_decoder_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_open), MP_ROM_PTR(&svgio_decoder_open_obj) },
     { MP_ROM_QSTR(MP_QSTR_decode), MP_ROM_PTR(&svgio_decoder_decode_obj) },
@@ -476,6 +510,7 @@ MP_DEFINE_CONST_OBJ_TYPE(
     attr, svgio_decoder_attr,
     locals_dict, &svgio_decoder_locals
     );
+#endif
 
 // --- Buffer --------------------------------------------------------------------
 //
@@ -506,7 +541,12 @@ typedef struct {
 // may still write anywhere in. When it is full, one more collected Buffer's
 // bytes are simply never used again.
 #define SVGIO_PARKED_MAX 32
-static struct {
+#if MICROPY_ENABLE_DYNRUNTIME
+#define SVGIO_BSS
+#else
+#define SVGIO_BSS static
+#endif
+SVGIO_BSS struct {
     uint8_t *buf;
     size_t room;
 } svgio_parked[SVGIO_PARKED_MAX];
@@ -537,7 +577,7 @@ static mp_obj_t svgio_buffer_make_new(const mp_obj_type_t *type, size_t n_args, 
     if (n < 1) {
         mp_raise_ValueError(MP_ERROR_TEXT("svgio: a Buffer has at least one byte"));
     }
-    svgio_buffer_obj_t *self = mp_obj_malloc_with_finaliser(svgio_buffer_obj_t, type);
+    svgio_buffer_obj_t *self = svgio_obj_malloc(svgio_buffer_obj_t, type);
     self->len = 0;
     self->room = n;
     self->buf = svgio_unpark(n, &self->room);
@@ -617,6 +657,7 @@ static mp_obj_t svgio_buffer_unary_op(mp_unary_op_t op, mp_obj_t self_in) {
     }
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t svgio_buffer_locals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_close), MP_ROM_PTR(&svgio_buffer_close_obj) },
     { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&svgio_buffer_del_obj) },
@@ -641,6 +682,7 @@ MP_REGISTER_ROOT_POINTER(void *svgio_kept);
 void **svgio_kept_slot(void) {
     return &MP_STATE_VM(svgio_kept);
 }
+#endif
 
 // --- LVGL image decoder --------------------------------------------------------
 //
@@ -662,6 +704,7 @@ static mp_obj_t svgio_register_lvgl_decoder(void) {
     return mp_const_true;
     #else
     mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("svgio was built without its LVGL decoder: lvgl was not in the build"));
+    return mp_const_none;
     #endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(svgio_register_lvgl_decoder_obj, svgio_register_lvgl_decoder);
@@ -758,6 +801,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(svgio_expand_obj, svgio_expand_fn);
 #ifndef SVGIO_REVISION
 #define SVGIO_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(svgio_revision_obj, SVGIO_REVISION);
 
 static const mp_rom_map_elem_t svgio_module_globals_table[] = {
@@ -786,3 +830,4 @@ const mp_obj_module_t svgio_user_cmodule = {
 };
 
 MP_REGISTER_MODULE(MP_QSTR_svgio, svgio_user_cmodule);
+#endif

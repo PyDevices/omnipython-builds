@@ -321,6 +321,32 @@ local versions, so every port links it. The vendored copy, its commit and
 the changes made to it are in [`third_party/nanosvg/ORIGIN.txt`](third_party/nanosvg/ORIGIN.txt); its licence is
 in [`NOTICE`](NOTICE).
 
+## Native `.mpy`
+
+svgio can also be built as a native `.mpy` (format 6.3) for stock MicroPython
+v1.29.0, without rebuilding firmware. It uses the shared [`natmod/`](../../natmod/README.md)
+kit and omits the LVGL decoder (`register_lvgl_decoder()` raises `RuntimeError`
+and `lvgl_decoders()` returns `()`). On native builds, all working memory and
+`Buffer` storage comes from the MicroPython GC heap (`_outside()` is `0`).
+
+```bash
+make -C modules/svgio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+```
+
+| `ARCH` | Chips | Size (bytes) | Toolchain |
+|---|---|---|---|
+| `x64` | Linux/macOS x86-64 unix port | 64863 | host `gcc` |
+| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 54336 | `xtensa-esp-elf-gcc` |
+| `rv32imc` | ESP32-C3, ESP32-C6, RP2350 (RISC-V) | 77093 | `riscv64-unknown-elf-gcc` |
+| `armv6m` | RP2040 | 63111 | `arm-none-eabi-gcc` |
+| `armv7emsp` | STM32F4/F7/H7, nRF52, RP2350 (Arm) | 49609 | `arm-none-eabi-gcc` |
+
+Install the file as `svgio.mpy` on `sys.path`. A package folder or `.py` file
+of the same name takes precedence over `.mpy`.
+
+When publishing a `svgio-vX.Y.Z` release for the native files, untick
+**Set as latest** so firmware releases remain the latest release.
+
 ## Tests
 
 [`tests/test_svgio.py`](tests/test_svgio.py) runs on any MicroPython and on CPython: sizes, sources,
