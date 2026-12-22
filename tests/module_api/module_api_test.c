@@ -62,17 +62,74 @@ static mp_obj_t mic_pull_count(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mic_pull_count_obj, mic_pull_count);
 
+typedef uint32_t (*btc_mic_pull_t)(uint8_t *, uint32_t);
+extern btc_mic_pull_t btc_mic_pull_hook __attribute__((weak));
+
+static mp_obj_t mic_pull_enable(mp_obj_t enabled) {
+    if (&btc_mic_pull_hook == NULL) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("btclassic unavailable"));
+    }
+    btc_mic_pull_hook = mp_obj_is_true(enabled) ? fake_rx_pull : NULL;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mic_pull_enable_obj, mic_pull_enable);
+
+
 // Whether audiopump_api_find() finds a table.
 static mp_obj_t audiopump_found(void) {
     return mp_obj_new_bool(audiopump_api_find() != NULL);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_found_obj, audiopump_found);
 
+typedef struct {
+    mp_obj_base_t base;
+    module_api_owner_t owner;
+    const audiopump_api_t *api;
+} retained_api_t;
+
+static MP_DEFINE_CONST_OBJ_TYPE(retained_api_type, MP_QSTR_retained_api, MP_TYPE_FLAG_NONE);
+
+static mp_obj_t retain_api(size_t n_args, const mp_obj_t *args) {
+    retained_api_t *retained = mp_obj_malloc(retained_api_t, &retained_api_type);
+    retained->owner = (module_api_owner_t){0};
+    retained->api = module_api_find_owned(mp_obj_str_get_qstr(args[0]), AUDIOPUMP_API_VERSION,
+        sizeof(audiopump_api_t), &retained->owner);
+    if (retained->api == NULL) {
+        mp_raise_ValueError(MP_ERROR_TEXT("provider missing"));
+    }
+    if (n_args == 2) {
+        mp_int_t drop = mp_obj_get_int(args[1]);
+        if (drop & 1) retained->owner.module = MP_OBJ_NULL;
+        if (drop & 2) retained->owner.backing = MP_OBJ_NULL;
+    }
+    return MP_OBJ_FROM_PTR(retained);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(retain_api_obj, 1, 2, retain_api);
+
+static mp_obj_t retained_owners(mp_obj_t obj) {
+    retained_api_t *retained = MP_OBJ_TO_PTR(obj);
+    mp_obj_t items[] = {retained->owner.module == MP_OBJ_NULL ? mp_const_none : retained->owner.module,
+        retained->owner.backing == MP_OBJ_NULL ? mp_const_none : retained->owner.backing};
+    return mp_obj_new_tuple(2, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(retained_owners_obj, retained_owners);
+
+static mp_obj_t retained_call(mp_obj_t obj) {
+    retained_api_t *retained = MP_OBJ_TO_PTR(obj);
+    uint8_t buf[4];
+    return mp_obj_new_int_from_uint(retained->api->i2s_rx_pull(buf, sizeof(buf)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(retained_call_obj, retained_call);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_module_api_test) },
+    { MP_ROM_QSTR(MP_QSTR_retain_api), MP_ROM_PTR(&retain_api_obj) },
+    { MP_ROM_QSTR(MP_QSTR_retained_owners), MP_ROM_PTR(&retained_owners_obj) },
+    { MP_ROM_QSTR(MP_QSTR_retained_call), MP_ROM_PTR(&retained_call_obj) },
     { MP_ROM_QSTR(MP_QSTR_lookup), MP_ROM_PTR(&lookup_obj) },
     { MP_ROM_QSTR(MP_QSTR_audiopump_probe), MP_ROM_PTR(&audiopump_probe_obj) },
     { MP_ROM_QSTR(MP_QSTR_audiopump_found), MP_ROM_PTR(&audiopump_found_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mic_pull_enable), MP_ROM_PTR(&mic_pull_enable_obj) },
     { MP_ROM_QSTR(MP_QSTR_mic_pull_count), MP_ROM_PTR(&mic_pull_count_obj) },
     { MP_ROM_QSTR(MP_QSTR_fake_pump_api), MP_ROM_PTR(&fake_pump_obj) },
 };

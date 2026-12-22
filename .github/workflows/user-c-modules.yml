@@ -125,6 +125,24 @@ jobs:
             grep -w "MP_QSTR_$module" build-usermods/genhdr/moduledefs.h
           done
 
+      - name: Link castio without its providers
+        run: |
+          source idf/export.sh
+          repo="$PWD"
+          cd mpy/ports/esp32
+          idf.py -B build-castio-alone -DMICROPY_BOARD=ESP32_GENERIC_P4 \
+            -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
+            -DUSER_C_MODULES="$repo" -DOMNIPYTHON_MODULES="castio" build
+          test -s build-castio-alone/micropython.elf
+          grep -w MP_QSTR_castio build-castio-alone/genhdr/moduledefs.h
+          if grep -Ew 'MP_QSTR_(tsmux|h264enc|_audioif)' build-castio-alone/genhdr/moduledefs.h; then
+            exit 1
+          fi
+          riscv32-esp-elf-nm --defined-only build-castio-alone/micropython.elf > build-castio-alone/symbols.txt
+          if grep -Ew '(tsmux|h264enc|audiopump)_firmware_api' build-castio-alone/symbols.txt; then
+            exit 1
+          fi
+
   rp2:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

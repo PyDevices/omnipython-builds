@@ -86,6 +86,7 @@ struct h264enc_session {
 
 // The one session the hardware can hold.
 static h264enc_session_t *h264enc_owner;
+extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
 
 // --- the pipeline's worker ---------------------------------------------------
 //
@@ -220,7 +221,7 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     if (fps < 1 || fps > 255 || gop < 1 || gop > 255) {
         return "fps and gop are 1..255";
     }
-    const pixelops_api_t *pixels = module_api_find(MP_QSTR_pixelops, PIXELOPS_API_VERSION, sizeof(pixelops_api_t));
+    const pixelops_api_t *pixels = pixelops_firmware_api != NULL ? pixelops_firmware_api() : NULL;
     if (pixels == NULL) {
         return "needs the pixelops module in this firmware (it converts each frame for the encoder)";
     }
@@ -688,6 +689,10 @@ static const h264enc_api_t h264enc_api = {
     .timing = h264enc_timing,
     .close = h264enc_close,
 };
+const h264enc_api_t *h264enc_firmware_api(void);
+const h264enc_api_t *h264enc_firmware_api(void) {
+    return &h264enc_api;
+}
 MODULE_API_DEFINE_OBJ(h264enc_api_obj, h264enc_api);
 
 static const mp_rom_map_elem_t h264enc_module_globals_table[] = {

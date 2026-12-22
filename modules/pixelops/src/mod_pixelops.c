@@ -223,6 +223,10 @@ static const pixelops_api_t pixelops_api = {
     .used_hw = ppa_mod_used_hw,
     .size = ppa_mod_size,
 };
+const pixelops_api_t *pixelops_firmware_api(void);
+const pixelops_api_t *pixelops_firmware_api(void) {
+    return &pixelops_api;
+}
 MODULE_API_DEFINE_OBJ(pixelops_api_obj, pixelops_api);
 
 static const mp_rom_map_elem_t ppa_module_globals_table[] = {
