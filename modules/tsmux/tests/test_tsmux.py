@@ -21,31 +21,7 @@ import tsmux
 HERE = __file__.rsplit("/", 1)[0] if "/" in __file__ else "."
 ARGV = getattr(sys, "argv", [])[1:]
 OUT = ARGV[ARGV.index("--out") + 1] if "--out" in ARGV else HERE + "/out"
-AUD = b"\x00\x00\x00\x01\x09"
-
-
-def access_units(data):
-    """Split an Annex B stream at its access-unit delimiters (dropped: tsmux adds its own)."""
-    starts = []
-    i = data.find(AUD)
-    while i >= 0:
-        starts.append(i)
-        i = data.find(AUD, i + 1)
-    aus = []
-    for k, s in enumerate(starts):
-        end = starts[k + 1] if k + 1 < len(starts) else len(data)
-        body = data[s + len(AUD) + 1:end]          # skip the AUD and its one payload byte
-        aus.append(body)
-    return aus
-
-
-def is_key(au):
-    i = au.find(b"\x00\x00\x01")
-    while i >= 0:
-        if au[i + 3] & 31 == 5:
-            return True
-        i = au.find(b"\x00\x00\x01", i + 3)
-    return False
+from tsmux_fixture import access_units, is_key
 
 
 def check_packets(ts, label):
@@ -140,4 +116,5 @@ def main():
     print("tsmux tests passed")
 
 
-main()
+if __name__ == "__main__":
+    main()

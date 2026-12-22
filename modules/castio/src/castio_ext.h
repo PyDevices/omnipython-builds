@@ -26,7 +26,13 @@ static inline const h264enc_api_t *castio_encoder_api(void) {
 }
 
 static inline const tsmux_api_t *castio_mux_api(void) {
-    return module_api_find(MP_QSTR_tsmux, TSMUX_API_VERSION, sizeof(tsmux_api_t));
+    mp_obj_t mod = module_api_import(MP_QSTR_tsmux);
+    if (mod == MP_OBJ_NULL) return NULL;
+    mp_obj_t api[2], standalone[2];
+    mp_load_method_maybe(mod, MP_QSTR__api, api);
+    mp_load_method_maybe(mod, MP_QSTR__standalone, standalone);
+    if (api[0] == MP_OBJ_NULL && standalone[0] == mp_const_true) return NULL;
+    return module_api_lookup(mod, MP_QSTR_tsmux, TSMUX_API_VERSION, sizeof(tsmux_api_t));
 }
 
 static inline const audiopump_api_t *castio_audiopump_api(void) {

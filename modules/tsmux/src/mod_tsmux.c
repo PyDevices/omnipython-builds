@@ -23,6 +23,13 @@
 #include "module_api.h"
 #include "tsmux_core.h"
 
+#if MICROPY_ENABLE_DYNRUNTIME
+#define TSMUX_ARG_TABLE const
+#define vstr_add_strn natmod_vstr_add_strn
+#else
+#define TSMUX_ARG_TABLE static const
+#endif
+
 static void tsmux_to_vstr(void *ctx, const uint8_t *pkt) {
     vstr_add_strn((vstr_t *)ctx, (const char *)pkt, 188);
 }
@@ -42,7 +49,7 @@ static void tsmux_muxer_collect(void *ctx, const uint8_t *pkt) {
 
 static mp_obj_t tsmux_muxer_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_lpcm };
-    static const mp_arg_t allowed[] = {
+    TSMUX_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_lpcm, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false} },
     };
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
@@ -61,7 +68,13 @@ static mp_obj_t tsmux_muxer_begin(tsmux_muxer_obj_t *self, vstr_t *vstr, size_t 
 
 static mp_obj_t tsmux_muxer_end(tsmux_muxer_obj_t *self, vstr_t *vstr) {
     self->out = NULL;
+#if MICROPY_ENABLE_DYNRUNTIME
+    mp_obj_t result = mp_obj_new_bytes_from_vstr(vstr);
+    vstr_clear(vstr);
+    return result;
+#else
     return mp_obj_new_bytes_from_vstr(vstr);
+#endif
 }
 
 static mp_uint_t tsmux_get_pts(mp_obj_t o) {
@@ -125,6 +138,7 @@ static mp_obj_t tsmux_muxer_reset(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(tsmux_muxer_reset_obj, tsmux_muxer_reset);
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t tsmux_muxer_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_tables), MP_ROM_PTR(&tsmux_muxer_tables_obj) },
     { MP_ROM_QSTR(MP_QSTR_video), MP_ROM_PTR(&tsmux_muxer_video_obj) },
@@ -139,6 +153,8 @@ MP_DEFINE_CONST_OBJ_TYPE(
     make_new, tsmux_muxer_make_new,
     locals_dict, &tsmux_muxer_locals_dict
     );
+
+#endif
 
 // --- tsmux.Segmenter ----------------------------------------------------------
 
@@ -162,7 +178,7 @@ typedef struct _tsmux_segmenter_obj_t {
 
 static mp_obj_t tsmux_segmenter_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum { ARG_segments, ARG_target };
-    static const mp_arg_t allowed[] = {
+    TSMUX_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_segments, MP_ARG_INT, {.u_int = 3} },
         { MP_QSTR_target, MP_ARG_INT, {.u_int = 1000} },
     };
@@ -209,6 +225,9 @@ static void tsmux_segmenter_finish(tsmux_segmenter_obj_t *self, uint32_t end_pts
         self->target_s = secs;
     }
     self->seg[self->count] = mp_obj_new_bytes_from_vstr(&self->cur);
+#if MICROPY_ENABLE_DYNRUNTIME
+    vstr_clear(&self->cur);
+#endif
     self->count++;
     self->next_seq++;
     self->open = false;
@@ -248,16 +267,21 @@ static mp_obj_t tsmux_segmenter_playlist(size_t n_args, const mp_obj_t *args) {
     tsmux_segmenter_obj_t *self = MP_OBJ_TO_PTR(args[0]);
     const char *prefix = n_args > 1 ? mp_obj_str_get_str(args[1]) : "seg";
     vstr_t vstr;
-    mp_print_t print;
-    vstr_init_print(&vstr, 256, &print);
-    mp_printf(&print, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%u\n#EXT-X-MEDIA-SEQUENCE:%u\n",
+    vstr_init(&vstr, 256);
+    vstr_printf(&vstr, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%u\n#EXT-X-MEDIA-SEQUENCE:%u\n",
         (unsigned)self->target_s, (unsigned)self->first_seq);
     for (int i = 0; i < self->count; i++) {
         uint32_t ms = self->dur[i] / 90;
-        mp_printf(&print, "#EXTINF:%u.%03u,\n%s%u.ts\n", (unsigned)(ms / 1000), (unsigned)(ms % 1000),
+        vstr_printf(&vstr, "#EXTINF:%u.%03u,\n%s%u.ts\n", (unsigned)(ms / 1000), (unsigned)(ms % 1000),
             prefix, (unsigned)(self->first_seq + i));
     }
+#if MICROPY_ENABLE_DYNRUNTIME
+    mp_obj_t result = mp_obj_new_str(vstr.buf, vstr.len);
+    vstr_clear(&vstr);
+    return result;
+#else
     return mp_obj_new_str_from_vstr(&vstr);
+#endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(tsmux_segmenter_playlist_obj, 1, 2, tsmux_segmenter_playlist);
 
@@ -288,6 +312,7 @@ static void tsmux_segmenter_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
     }
 }
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t tsmux_segmenter_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_add), MP_ROM_PTR(&tsmux_segmenter_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_playlist), MP_ROM_PTR(&tsmux_segmenter_playlist_obj) },
@@ -302,6 +327,8 @@ MP_DEFINE_CONST_OBJ_TYPE(
     locals_dict, &tsmux_segmenter_locals_dict
     );
 
+#endif
+
 // --- module -------------------------------------------------------------------
 
 // tsmux.__revision__: which tsmux this firmware was built from. The build
@@ -310,8 +337,11 @@ MP_DEFINE_CONST_OBJ_TYPE(
 #ifndef TSMUX_REVISION
 #define TSMUX_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const MP_DEFINE_STR_OBJ(tsmux_revision_obj, TSMUX_REVISION);
+#endif
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const tsmux_api_t tsmux_api = {
     .head = MODULE_API_HEAD(tsmux_api_t, TSMUX_API_VERSION),
     .new = tsmux_new,
@@ -323,7 +353,9 @@ static const tsmux_api_t tsmux_api = {
     .pcr = tsmux_pcr,
 };
 MODULE_API_DEFINE_OBJ(tsmux_api_obj, tsmux_api);
+#endif
 
+#if !MICROPY_ENABLE_DYNRUNTIME
 static const mp_rom_map_elem_t tsmux_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_tsmux) },
     { MP_ROM_QSTR(MP_QSTR__api), MP_ROM_PTR(&tsmux_api_obj) },
@@ -338,3 +370,5 @@ const mp_obj_module_t tsmux_user_cmodule = {
     .globals = (mp_obj_dict_t *)&tsmux_module_globals,
 };
 MP_REGISTER_MODULE(MP_QSTR_tsmux, tsmux_user_cmodule);
+
+#endif
