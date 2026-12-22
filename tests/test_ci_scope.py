@@ -29,20 +29,40 @@ class CircuitPythonJobs(unittest.TestCase):
     def reach(self, *files):
         return set().union(*(ci_scope.cp_reach(f) for f in files))
 
+    def test_c_sources_and_headers_reach_the_p4_release_build(self):
+        for path in ("modules/tsmux/src/tsmux_core.c", "modules/tsmux/src/tsmux_core.h",
+                     "modules/castio/src/mod_castio.c", "modules/module_api.h",
+                     "modules/audioif/src/audiopump_api.h", "modules/tsmux/micropython.mk"):
+            with self.subTest(path=path):
+                self.assertIn("p4", self.reach(path))
+        for path in ("modules/tsmux/tests/test_tsmux.py", "modules/tsmux/README.md",
+                     "modules/tsmux/examples/demo.py", "modules/tsmux/tests/helper.c"):
+            with self.subTest(path=path):
+                self.assertNotIn("p4", self.reach(path))
+
+    def test_p4_scope_is_connected_to_the_workflow(self):
+        workflow = (HERE / ci_scope.CP_WORKFLOW).read_text()
+        self.assertEqual(workflow.count("- 'modules/**'"), 2)
+        self.assertIn("p4: ${{ steps.scope.outputs.p4 }}", workflow)
+        self.assertIn("if: needs.scope.outputs.p4 == 'true'", workflow)
+        self.assertIn("python3 scripts/release_firmware.py build cp-p4-devkit out", workflow)
+        gate = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        self.assertIn("test_ci_scope", gate)
+
     def test_a_module_reaches_the_jobs_that_build_it(self):
-        self.assertEqual(self.reach("modules/pngio/src/pngio.c"), {"unix_modules"})
-        self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost"})
+        self.assertEqual(self.reach("modules/pngio/src/pngio.c"), {"unix_modules", "p4"})
+        self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost", "p4"})
 
     def test_the_function_table_headers_and_their_test_reach_the_module_build(self):
         for path in ("modules/module_api.h", "modules/module_api_head.h",
                      "modules/audioif/src/audiopump_api.h", "tests/module_api/test_lookup.py"):
-            self.assertEqual(self.reach(path), {"unix_modules"}, path)
+            self.assertEqual(self.reach(path), {"unix_modules"} if path.startswith("tests/") else {"unix_modules", "p4"}, path)
 
     def test_circuitpython_probe_reaches_unix(self):
         self.assertEqual(self.reach("tests/circuitpython/audiocore_into_probe.py"), {"unix"})
 
-    def test_a_module_the_jobs_do_not_name_reaches_none(self):
-        self.assertEqual(self.reach("modules/audioif/src/audioif.c", "modules/tflite/src/a.c"), set())
+    def test_other_module_c_sources_reach_the_p4_build(self):
+        self.assertEqual(self.reach("modules/audioif/src/audioif.c", "modules/tflite/src/a.c"), {"p4"})
 
     def test_docs_examples_and_the_other_interpreters_patches_reach_none(self):
         self.assertEqual(self.reach("modules/pngio/README.md", "modules/mdns/examples/a.py",
