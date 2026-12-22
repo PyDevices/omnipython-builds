@@ -309,7 +309,7 @@
    "sha256": "8beec39abc646491f07b52aa3b6d41f59b5c2b73bc478c2b74f13b12339ecffd"
   },
   "0105-micropython-webassembly-yield-and-interrupt-under-asyncify.patch": {
-   "sha256": "93bf5b7bd2d7acbda6acaf4f2b233d55943a2ef1930756c3dffa91520c0e36f7"
+   "sha256": "eaa6bb6959693253d8f6e32c23445473244bad9e49bf2389200c4eb3161e4582"
   },
   "0106-micropython-shared-tinyusb-resend-failed-in-stream-packets-and-count-errors.patch": {
    "sha256": "f25b0070b09d1fb58b25716cf82627614bd9dc07feaf34eccc6fcc97e7715f7a"

@@ -86,9 +86,14 @@ await type("print(i * 11)\r");
 await type("\b\b\b\b\r", 300);
 check("a compound statement over three lines, with auto-indent", /\r?\n0\r?\n11\r?\n22\r?\n>>> $/.test(out()));
 
-await type("while True: _wasm_bridge.sleep_ms(10)\r");
-await type("\r", 300);
-await type("\x03", 400);
+// Arm the timer from the running line so it fires during the REPL sleep.
+await mp.runPythonAsync(`
+def sleep_until_interrupted():
+    _wasm_bridge.timer_start(41, 50, False, lambda: term.push(bytes([3])))
+    while True:
+        _wasm_bridge.sleep_ms(10)
+`);
+await type("sleep_until_interrupted()\r", 400);
 check("Ctrl-C from a timer interrupts the loop the stream started", out().includes("KeyboardInterrupt"));
 
 await type("4*5\r");
@@ -98,13 +103,24 @@ check("the REPL takes lines again after the interrupt", /4\*5\r?\n20\r?\n>>> $/.
 // rather than running the REPL beside the suspended call. A periodic timer
 // keeps firing meanwhile, as an app's tick does.
 await mp.runPythonAsync("_wasm_bridge.timer_start(20, 2, True, lambda: None)");
+const busyOutput = page.length;
 const busy = mp.runPythonAsync("term.push(b'6*7\\r'); _wasm_bridge.sleep_ms(400); print('main done')");
 await wait(200);
-check("a line typed while the main program sleeps waits for it", !/6\*7\r?\n42/.test(out()));
+check("a line typed while the main program sleeps waits for it", !page.slice(busyOutput).some((line) => line.trim() === "42"));
 await busy;
 await wait(300);
 check("and runs once the program has returned", /main done\r?\n6\*7\r?\n42\r?\n>>> $/.test(out()));
-await mp.runPythonAsync("_wasm_bridge.timer_cancel(2)");
+await mp.runPythonAsync("_wasm_bridge.timer_cancel(20)");
+
+await mp.runPythonAsync(`
+term.push(b"7*8\\r")
+_wasm_bridge.timer_start(21, 10, False, lambda: None)
+_wasm_bridge.sleep_ms(150)
+print("one-shot sleep done")
+`);
+await wait(200);
+check("a single timer firing during a sleep feeds the pending line after the sleep",
+    /one-shot sleep done\r?\n7\*8\r?\n56\r?\n>>> $/.test(out()));
 
 const paste = "x = [" + "7, ".repeat(300) + "]\r";
 await type(paste, 600);

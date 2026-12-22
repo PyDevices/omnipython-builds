@@ -35,19 +35,139 @@ sched_kbd_raised is shared with the port.  An async entry point that is
 about to return drops one its last callbacks leave, since the program it
 was meant for has ended.
 
+While Asyncify has an unwound stack, defer JavaScript callbacks, coroutine
+resumes and async API calls until the suspended ccall finishes. This
+includes asyncio's timer, which resumes a Python coroutine. Synchronous
+APIs that need a result immediately report that the VM is suspended.
+Keep the REPL interrupt character available in JavaScript so Ctrl-C can
+wake a suspended stack without entering Wasm.
+
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- ports/webassembly/library.h      |   2 +
- ports/webassembly/library.js     |  75 ++++++++++++++++++++++++
- ports/webassembly/main.c         | 121 ++++++++++++++++++++++++++++++---------
- ports/webassembly/mpconfigport.h |  17 +++++-
- ports/webassembly/mphalport.c    |  20 +++++++
- ports/webassembly/objpyproxy.js  |   1 +
- ports/webassembly/proxy_c.c      |  18 ++++--
- ports/webassembly/proxy_c.h      |   5 +-
- py/scheduler.c                   |   5 +-
- 9 files changed, 226 insertions(+), 38 deletions(-)
+ ports/webassembly/api.js         |   71 +++++++++++++++-------
+ ports/webassembly/library.h      |    2 +
+ ports/webassembly/library.js     |   82 +++++++++++++++++++++++++
+ ports/webassembly/main.c         |  121 +++++++++++++++++++++++++++++---------
+ ports/webassembly/mpconfigport.h |   24 +++++++-
+ ports/webassembly/mphalport.c    |   20 ++++++
+ ports/webassembly/objpyproxy.js  |    4 +
+ ports/webassembly/proxy_c.c      |   18 ++++--
+ ports/webassembly/proxy_c.h      |    5 +-
+ ports/webassembly/proxy_js.js    |   39 +++++++++---
+ py/scheduler.c                   |    5 +-
+ shared/runtime/interrupt_char.c  |    3 +
+ 12 files changed, 323 insertions(+), 71 deletions(-)
 
+diff --git a/ports/webassembly/api.js b/ports/webassembly/api.js
+index f9e557be..72a7b2eb 100644
+--- a/ports/webassembly/api.js
++++ b/ports/webassembly/api.js
+@@ -87,6 +87,25 @@ export async function loadMicroPython(options) {
+     }
+     Module = await _createMicroPythonModule(Module);
+     globalThis.Module = Module;
++    if (Module.mpAsyncifySuspended) {
++        // A Wasm stack remains live even after control returns to the host.
++        // Keep the ccall completion promise, which includes its stack cleanup.
++        const ccall = Module.ccall;
++        Module.ccall = (...args) => {
++            mp_js_require_ready();
++            const result = ccall(...args);
++            if (Module.mpAsyncifySuspended()) {
++                Module.mpAsyncifyPending = result.then(() => {}, () => {});
++            }
++            return result;
++        };
++        // Many synchronous APIs allocate before reaching ccall.
++        const malloc = Module._malloc;
++        Module._malloc = (size) => {
++            mp_js_require_ready();
++            return malloc(size);
++        };
++    }
+     // On a jspi build, jsffi.run_sync() suspends until its promise is
+     // fulfilled or rejected.  But a KeyboardInterrupt must also end that
+     // wait.  The solution is to wrap the interrupt function.  While
+@@ -177,27 +196,29 @@ export async function loadMicroPython(options) {
+             return proxy_convert_mp_to_js_obj_jsside_with_free(value);
+         },
+         async runPythonAsync(code) {
+-            const len = Module.lengthBytesUTF8(code);
+-            const buf = Module._malloc(len + 1);
+-            Module.stringToUTF8(code, buf, len + 1);
+-            const value = Module._malloc(3 * 4);
+-            // On a jspi build this ccall returns a promise, because the
+-            // code may suspend in jsffi.run_sync(); "value" is only valid
+-            // once that promise is fulfilled.  On other builds the await
+-            // passes the return value straight through.
+-            await Module.ccall(
+-                "mp_js_do_exec_async",
+-                "number",
+-                ["pointer", "number", "pointer"],
+-                [buf, len, value],
+-                { async: true },
+-            );
+-            Module._free(buf);
+-            const ret = proxy_convert_mp_to_js_obj_jsside_with_free(value);
+-            if (ret instanceof PyProxyThenable) {
+-                return Promise.resolve(ret);
+-            }
+-            return ret;
++            return mp_js_when_ready(async () => {
++                const len = Module.lengthBytesUTF8(code);
++                const buf = Module._malloc(len + 1);
++                Module.stringToUTF8(code, buf, len + 1);
++                const value = Module._malloc(3 * 4);
++                // On a jspi build this ccall returns a promise, because the
++                // code may suspend in jsffi.run_sync(); "value" is only valid
++                // once that promise is fulfilled.  On other builds the await
++                // passes the return value straight through.
++                await Module.ccall(
++                    "mp_js_do_exec_async",
++                    "number",
++                    ["pointer", "number", "pointer"],
++                    [buf, len, value],
++                    { async: true },
++                );
++                Module._free(buf);
++                const ret = proxy_convert_mp_to_js_obj_jsside_with_free(value);
++                if (ret instanceof PyProxyThenable) {
++                    return Promise.resolve(ret);
++                }
++                return ret;
++            });
+         },
+         replInit() {
+             Module.ccall("mp_js_repl_init", "null", ["null"]);
+@@ -218,7 +239,9 @@ export async function loadMicroPython(options) {
+         // interrupts the suspended line at once instead of waiting.
+         async replProcessCharWithAsyncify(chr) {
+             if (Module.jspiInterrupt) {
+-                const interruptChar = Module.ccall(
++                const interruptChar = (Module.mpAsyncifyInterruptChar === -1
++                    ? Module.mpAsyncifyIdleInterruptChar ?? -1
++                    : Module.mpAsyncifyInterruptChar) ?? Module.ccall(
+                     "mp_hal_get_interrupt_char",
+                     "number",
+                     [],
+@@ -230,7 +253,7 @@ export async function loadMicroPython(options) {
+                 }
+             }
+             const previous = Module.replPending ?? Promise.resolve();
+-            const current = previous.then(() =>
++            const current = previous.then(() => mp_js_when_ready(() =>
+                 Module.ccall(
+                     "mp_js_repl_process_char_async",
+                     "number",
+@@ -238,7 +261,7 @@ export async function loadMicroPython(options) {
+                     [chr],
+                     { async: true },
+                 ),
+-            );
++            ));
+             Module.replPending = current.catch(() => {});
+             return current;
+         },
 diff --git a/ports/webassembly/library.h b/ports/webassembly/library.h
 index 13f3d11f4..80d9bf8a9 100644
 --- a/ports/webassembly/library.h
@@ -61,10 +181,10 @@ index 13f3d11f4..80d9bf8a9 100644
  extern double mp_js_time_ms(void);
  extern uint32_t mp_js_random_u32(void);
 diff --git a/ports/webassembly/library.js b/ports/webassembly/library.js
-index ebac04714..f800fafe7 100644
+index ebac04714..f510b7f68 100644
 --- a/ports/webassembly/library.js
 +++ b/ports/webassembly/library.js
-@@ -73,6 +73,81 @@ mergeInto(LibraryManager.library, {
+@@ -73,6 +73,88 @@ mergeInto(LibraryManager.library, {
  
      mp_js_time_ms: () => Date.now(),
  
@@ -98,7 +218,14 @@ index ebac04714..f800fafe7 100644
 +        return () => clearTimeout(handle);
 +    },
 +
++    mp_js_set_interrupt_char: (chr) => {
++        Module.mpAsyncifyInterruptChar = chr;
++        // An explicit setting takes precedence over the idle timer default.
++        delete Module.mpAsyncifyIdleInterruptChar;
++    },
++
 +    $mp_js_suspend__deps: ["$Asyncify", "$mp_js_schedule_yield"],
++    $mp_js_suspend__postset: "Module.mpAsyncifySuspended = () => !!Asyncify.currData; Module.mpAsyncifyInterruptChar = -1;",
 +    $mp_js_suspend: (arm) =>
 +        Asyncify.handleSleep((wakeUp) => {
 +            let settled = false;
@@ -367,7 +494,7 @@ diff --git a/ports/webassembly/mpconfigport.h b/ports/webassembly/mpconfigport.h
 index 5bb5d6a61..11b5f729a 100644
 --- a/ports/webassembly/mpconfigport.h
 +++ b/ports/webassembly/mpconfigport.h
-@@ -40,6 +40,14 @@
+@@ -40,6 +40,21 @@
  #define MICROPY_JSPI (0)
  #endif
  
@@ -377,12 +504,19 @@ index 5bb5d6a61..11b5f729a 100644
 +#define MICROPY_ASYNCIFY (0)
 +#endif
 +
++#if MICROPY_ASYNCIFY
++#define MICROPY_PORT_SET_INTERRUPT_CHAR(chr) do { \
++    extern void mp_js_set_interrupt_char(int); \
++    mp_js_set_interrupt_char(chr); \
++} while (0)
++#endif
++
 +#define MICROPY_CAN_SUSPEND (MICROPY_JSPI || MICROPY_ASYNCIFY)
 +
  #ifndef MICROPY_CONFIG_ROM_LEVEL
  #define MICROPY_CONFIG_ROM_LEVEL (MICROPY_CONFIG_ROM_LEVEL_EXTRA_FEATURES)
  #endif
-@@ -87,12 +95,17 @@
+@@ -87,12 +102,17 @@
  #endif
  
  #if MICROPY_VARIANT_ENABLE_JS_HOOK
@@ -450,10 +584,20 @@ index 43ac41d84..1011d6088 100644
  }
  
 diff --git a/ports/webassembly/objpyproxy.js b/ports/webassembly/objpyproxy.js
-index 56ae85857..db98ab692 100644
+index 56ae8585..126e2d15 100644
 --- a/ports/webassembly/objpyproxy.js
 +++ b/ports/webassembly/objpyproxy.js
-@@ -255,6 +255,7 @@ class PyProxyThenable {
+@@ -236,6 +236,9 @@ class PyProxyThenable {
+     // cannot be thrown instead: this function is async, so a throw
+     // would only reject its own, unobserved promise.
+     async _resume(send, throw_, resolve, reject) {
++        if (Module.mpAsyncifySuspended?.()) {
++            return mp_js_when_ready(() => this._resume(send, throw_, resolve, reject));
++        }
+         if (this._generation !== globalThis.proxy_js_generation) {
+             // The interpreter this generator belonged to is gone; its ref
+             // would resolve to an arbitrary object in the current one.  The
+@@ -255,6 +258,7 @@ class PyProxyThenable {
                  "null",
                  ["number", "pointer"],
                  [this._ref, values],
@@ -531,6 +675,83 @@ index a477e5ff4..0db78ecb3 100644
  #endif
  
  // Wrap a JsProxy of a JS Error into a raisable JsException instance.
+diff --git a/ports/webassembly/proxy_js.js b/ports/webassembly/proxy_js.js
+index 58684ee7..94f4a335 100644
+--- a/ports/webassembly/proxy_js.js
++++ b/ports/webassembly/proxy_js.js
+@@ -60,6 +60,22 @@ class PythonError extends Error {
+     }
+ }
+
++// Ordinary callbacks keep their synchronous return value when the VM is
++// running or idle. While Asyncify holds a stack, defer the whole entry,
++// including argument conversion. Another waiter may suspend first.
++function mp_js_when_ready(call) {
++    if (Module.mpAsyncifySuspended?.()) {
++        return Module.mpAsyncifyPending.then(() => mp_js_when_ready(call));
++    }
++    return call();
++}
++
++function mp_js_require_ready() {
++    if (Module.mpAsyncifySuspended?.()) {
++        throw new Error("MicroPython is suspended in Asyncify");
++    }
++}
++
+ function proxy_js_init() {
+     // Proxy state lives on globalThis and is shared by every interpreter
+     // instance loaded from this module.  Each (re)init starts a new
+@@ -76,11 +92,14 @@ function proxy_js_init() {
+     globalThis.proxy_js_ref_map.set(globalThis, 0);
+     globalThis.proxy_js_map = new Map();
+     globalThis.proxy_js_existing = [undefined];
++    const refs = globalThis.proxy_js_map;
+     globalThis.pyProxyFinalizationRegistry = new FinalizationRegistry(
+-        (cRef) => {
+-            globalThis.proxy_js_map.delete(cRef);
+-            Module.ccall("proxy_c_free_obj", "null", ["number"], [cRef]);
+-        },
++        ({ id, ref }) => mp_js_when_ready(() => {
++            if (refs === globalThis.proxy_js_map && refs.get(id) === ref) {
++                refs.delete(id);
++                Module.ccall("proxy_c_free_obj", "null", ["number"], [id]);
++            }
++        }),
+     );
+ }
+
+@@ -294,14 +313,15 @@ function proxy_convert_mp_to_js_obj_jsside(value) {
+         const id = Module.getValue(value + 4, "i32");
+         if (kind === PROXY_KIND_MP_CALLABLE) {
+             const generation = globalThis.proxy_js_generation;
+-            obj = (...args) => {
++            obj = (...args) => mp_js_when_ready(() => {
+                 if (generation !== globalThis.proxy_js_generation) {
+                     // The interpreter this callable belonged to is gone.
+                     // Behave like a cleared timer: do nothing.
+                     return undefined;
+                 }
+-                return proxy_call_python(id, args);
+-            };
++                // Hold the callable (and thus its Python reference) until entry.
++                return proxy_call_python(obj._ref, args);
++            });
+             obj._ref = id;
+         } else if (kind === PROXY_KIND_MP_GENERATOR) {
+             obj = new PyProxyThenable(id);
+@@ -310,8 +330,9 @@ function proxy_convert_mp_to_js_obj_jsside(value) {
+             const target = new PyProxy(id);
+             obj = new Proxy(target, py_proxy_handler);
+         }
+-        globalThis.pyProxyFinalizationRegistry.register(obj, id);
+-        globalThis.proxy_js_map.set(id, new WeakRef(obj));
++        const ref = new WeakRef(obj);
++        globalThis.pyProxyFinalizationRegistry.register(obj, { id, ref });
++        globalThis.proxy_js_map.set(id, ref);
+     }
+     return obj;
+ }
 diff --git a/py/scheduler.c b/py/scheduler.c
 index 36cd6e5e8..b91e68440 100644
 --- a/py/scheduler.c
@@ -547,6 +768,20 @@ index 36cd6e5e8..b91e68440 100644
  #endif
  
  #if MICROPY_KBD_EXCEPTION
+diff --git a/shared/runtime/interrupt_char.c b/shared/runtime/interrupt_char.c
+index 7014ae6a..c483947b 100644
+--- a/shared/runtime/interrupt_char.c
++++ b/shared/runtime/interrupt_char.c
+@@ -33,6 +33,9 @@ int mp_interrupt_char = -1;
+
+ void mp_hal_set_interrupt_char(int c) {
+     mp_interrupt_char = c;
++    #ifdef MICROPY_PORT_SET_INTERRUPT_CHAR
++    MICROPY_PORT_SET_INTERRUPT_CHAR(c);
++    #endif
+ }
+
+ #endif
 -- 
 2.43.0
 
