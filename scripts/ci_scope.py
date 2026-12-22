@@ -10,7 +10,7 @@ was at before the push. A manual or scheduled run, a base git can't find, and
 a file no rule names reach everything.
 
     ci_scope.py circuitpython --event pull_request --base <sha>
-        the jobs of circuitpython.yml: unix, unix_modules, usbhost
+        the jobs of circuitpython.yml: unix, unix_modules, usbhost, p4
     ci_scope.py firmware --event pull_request --base <sha>
         release-firmware.yml: build (anything to build), full (the whole set,
         so the assemble job can check it) and only (the cells to build when it
@@ -56,10 +56,10 @@ INERT = (
 
 BUILD_ENTRY_POINTS = ("build.py", "build_mp.py", "build_micropython.py", "build_circuitpython.py")
 
-# What the three CircuitPython jobs can read. They build CircuitPython, so
+# What the CircuitPython jobs can read. They build CircuitPython, so
 # MicroPython's, TinyUSB's and esp_hosted's patches reach none of them, and no job
 # builds a module's examples or docs. DEPENDENCIES.lock is one file, so a move
-# of any pin in it, MicroPython's too, reaches all three.
+# of any pin in it, MicroPython's too, reaches every job.
 CP_COMMON = BUILD_ENTRY_POINTS + ("DEPENDENCIES.lock", "scripts/pins.py", "patches/circuitpython/**",
              "modules/library.py", "modules/manifest.py", "scripts/ci_scope.py")
 CP_NOT_BUILT = ("patches/micropython/**", "patches/micropython-lib/**", "patches/tinyusb/**",
@@ -74,8 +74,10 @@ CP_JOBS = {
     "unix_modules": CP_COMMON + ("modules/module_api*.h", "modules/audioif/src/audiopump_api.h") + tuple("modules/%s/**" % m for m in UNIX_MODULES),
     # The ESP32-P4 board cell with usbhost: its sources, not its tests or tools.
     "usbhost": CP_COMMON + ("modules/usbhost/**",),
+    "p4": CP_COMMON + ("modules/**.c", "modules/**.h", "modules/**.mk", "modules/**.cmake"),
 }
-CP_EXCLUDE = {"usbhost": ("modules/usbhost/tests/**", "modules/usbhost/tools/**")}
+CP_EXCLUDE = {"usbhost": ("modules/usbhost/tests/**", "modules/usbhost/tools/**"),
+              "p4": ("modules/*/tests/**", "modules/*/tools/**")}
 CP_WORKFLOW = ".github/workflows/circuitpython.yml"
 
 
