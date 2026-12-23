@@ -17,7 +17,7 @@ include(
         "icons": {"deflate": True},
         "omnipython": {
             "leave_out": (
-                "hmilink", "medialink", "omnipython.mp4mux", "usb_hid",
+                "hmilink", "medialink", "avmp4mux", "usb_hid",
                 "endpointkit.providers.bthid", "endpointkit.providers.lora", "endpointkit.providers.thread",
             )
         },

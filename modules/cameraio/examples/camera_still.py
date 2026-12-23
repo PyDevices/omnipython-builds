@@ -50,7 +50,7 @@ import uctypes
 
 import appdev
 import board_config
-from omnipython import keys
+import keycodes
 from board_config import display_drv as display
 from keypad_gpio import GPIOButtons
 
@@ -68,7 +68,7 @@ cam = board_config.camera
 # added by appdev.App.
 boot_button = getattr(board_config, "boot_button", None)
 if boot_button is not None:
-    shutter_button = GPIOButtons({"shutter": (boot_button, keys.K_LCTRL)})
+    shutter_button = GPIOButtons({"shutter": (boot_button, keycodes.K_LCTRL)})
     app.add_keypad(shutter_button.read)
 
 # Where the preview goes. On a panel with a framebuffer it is the panel's own

@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: MIT
 """Read a USB keyboard on the host port as OmniPython key events.
 
-A keyboard plugged into the board produces the same ``events.Key`` records as
-an SDL keyboard on the desktop, so application code is the same on both.
+A keyboard plugged into the board produces the same ``inputevents.Key``
+records as an SDL keyboard on the desktop, so application code is the same
+on both.
 ``usbdev.host.hid`` delivers key presses and releases as ``adafruit_hid``
 Keycode values, and ``KeyboardEvents`` below turns each into the matching
-``events.Key``. Type on the keyboard and each press and release prints.
+``inputevents.Key``. Type on the keyboard and each press and release prints.
 
 A keyboard on a host doesn't light its own Caps Lock: the host tells it to.
 Pressing Caps, Num or Scroll Lock here toggles that LED with ``set_leds()``.
@@ -16,8 +17,8 @@ with ErrorRollOver (``0x01``). ``usbdev.host.hid`` ignores that report and keeps
 what it had, so the eventual releases still balance.
 
 Needs: a board with USB host support (firmware built with usbhost) and the
-``events`` and ``keys`` modules. The keyboard can be a commercial one or a
-board running ``usb_device_hid_simpletest.py``. An ESP32-S3 needs a powered hub
+``inputevents`` and ``keycodes`` modules. Use a commercial keyboard or a board
+running ``usb_device_hid_simpletest.py``. An ESP32-S3 needs a powered hub
 or OTG adapter. An ESP32-P4 needs the keyboard on a host port that supplies 5 V.
 Behind a hub a P4 reaches a full-speed keyboard with split transactions; a P4
 firmware built on ESP-IDF's own USB host library has none, and there you set
@@ -37,8 +38,8 @@ and opened. No key was typed, so the key reports are untested.
 
 import time
 
-from omnipython import events
-from omnipython import keys
+import inputevents
+import keycodes
 import usb.core
 from usbdev.host.hid import KEY_DOWN, KEY_UP, KEYBOARD, Device
 
@@ -53,7 +54,7 @@ _LOCKS = {0x53: 0x01, 0x39: 0x02, 0x47: 0x04}   # Num, Caps, Scroll
 
 
 class KeyboardEvents:
-    """Turns ``usbdev.host.hid`` events into ``events.Key`` records.
+    """Turns ``usbdev.host.hid`` events into ``inputevents.Key`` records.
 
     A key event carries the key's HID usage (an ``adafruit_hid`` Keycode) and
     the modifiers held after its report. Modifier keys are events of their
@@ -65,16 +66,16 @@ class KeyboardEvents:
         kind, usage = ev[0], ev[1]
         if kind != KEY_DOWN and kind != KEY_UP:
             return None
-        pressed = events.KEYDOWN if kind == KEY_DOWN else events.KEYUP
-        mod = keys.hid_modifiers(ev[2])
+        pressed = inputevents.KEYDOWN if kind == KEY_DOWN else inputevents.KEYUP
+        mod = keycodes.hid_modifiers(ev[2])
         if 0xE0 <= usage <= 0xE7:
-            code = keys.HID_MODIFIERS[usage - 0xE0][1]
-            return events.Key(pressed, keys.keyname(code), code, mod, usage, None)
-        code = keys.hid_keycode(usage)
-        name = keys.keyname(code) if code is not None else "Unknown"
+            code = keycodes.HID_MODIFIERS[usage - 0xE0][1]
+            return inputevents.Key(pressed, keycodes.keyname(code), code, mod, usage, None)
+        code = keycodes.hid_keycode(usage)
+        name = keycodes.keyname(code) if code is not None else "Unknown"
         # The HID usage is the hardware scancode; no window, as this didn't
         # come from a display.
-        return events.Key(pressed, name, code, mod, usage, None)
+        return inputevents.Key(pressed, name, code, mod, usage, None)
 
 
 def find_keyboard(timeout_ms=15000):
@@ -110,10 +111,10 @@ def main(seconds=30):
             ev = decoder.feed(raw) if raw else None
             if ev is None:
                 continue
-            kind = "DOWN" if ev.type == events.KEYDOWN else "UP"
+            kind = "DOWN" if ev.type == inputevents.KEYDOWN else "UP"
             print("  %s %-12s key=0x%02x mod=0x%02x scancode=%s"
                   % (kind, ev.name, ev.key or 0, ev.mod, ev.scancode))
-            if ev.type == events.KEYDOWN and ev.scancode in _LOCKS:
+            if ev.type == inputevents.KEYDOWN and ev.scancode in _LOCKS:
                 leds ^= _LOCKS[ev.scancode]
                 try:
                     kbd.set_leds(leds)

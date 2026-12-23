@@ -21,7 +21,7 @@ include("../library.py")
 # as the Audio Kit's variant does:
 #   include(".../modules/manifest.py", module_options={"omnipython": {"leave_out": ("hmilink",)}})
 # Each name is a library family or an import, such as "hmilink",
-# "omnipython.mp4mux" or "endpointkit.providers.lora". The rest is frozen with
+# "avmp4mux" or "endpointkit.providers.lora". The rest is frozen with
 # the files the package's own manifest names, and a frozen _omip_left_out
 # module names the top-level packages left partial, for omip.
 options.defaults(leave_out=())
