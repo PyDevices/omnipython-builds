@@ -21,6 +21,7 @@ on:
       - 'modules/library_index.py'
       - 'variants/webassembly/pyodide/**'
       - 'scripts/build_pyodide_allapps.py'
+      - 'tests/test_build_pyodide_allapps.py'
       - 'variants/webassembly/tests/pyodide_home.py'
       - 'variants/webassembly/tests/detect.mjs'
       - 'DEPENDENCIES.lock'
@@ -57,6 +58,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install the Pyodide page builder's dependency
+        run: python3 -m pip install --quiet 'packaging>=26.4'
+      - name: Check Pyodide dependency markers
+        run: PYTHONPATH=tests python3 -m unittest test_build_pyodide_allapps -v
 
       # Check the default omnipython tag against the commit DEPENDENCIES.lock
       # pins. Read the apps pin from the same library the runtime will build.

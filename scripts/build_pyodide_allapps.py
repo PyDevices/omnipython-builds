@@ -46,6 +46,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from packaging.markers import InvalidMarker, Marker, UndefinedComparison, UndefinedEnvironmentName
+
 REPO = Path(__file__).resolve().parents[1]
 PAGE = REPO / "variants" / "webassembly" / "pyodide"
 PAGE_FILES = ("index.html",)
@@ -201,20 +203,13 @@ def wanted_versions(lock, apps, omnipython):
     return got
 
 
-def marker_holds(marker):
-    """Whether a requirement's environment marker holds in the page: the
-    markers our packages use, and nothing else."""
+def marker_holds(marker, page):
+    """Evaluate a requirement's marker using only the page's environment."""
     marker = marker.strip()
-    if "(" not in marker and " or " not in marker and " and " in marker:
-        return all(marker_holds(part) for part in marker.split(" and "))
-    if re.fullmatch(r"""extra\s*==\s*["'][^"']+["']""", marker):
-        return False
-    # The page's Python: Pyodide reports sys_platform emscripten, machine wasm32.
-    m = re.fullmatch(r"""(sys_platform|platform_machine)\s*(==|!=)\s*["']([^"']+)["']""", marker)
-    if m:
-        page = {"sys_platform": "emscripten", "platform_machine": "wasm32"}[m.group(1)]
-        return (m.group(3) == page) == (m.group(2) == "==")
-    die("a requirement's marker %r is one this build can't judge: teach marker_holds() about it" % marker)
+    try:
+        return Marker(marker).evaluate_prepared(page)
+    except (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName) as e:
+        die("a requirement's marker %r is one this build can't judge: %s" % (marker, e))
 
 
 def wheel_for(files, cp, abi):
@@ -243,7 +238,10 @@ def resolve(wanted, info, dist, wheels, out):
     served from *wheels* ({project: local wheel}) when one is given for it.
     Fails if a project needs something the page has no answer for."""
     abi = "pyemscripten_%s_%s" % (info["abi_version"], info["arch"])
-    cp = "cp" + "".join(info["python"].split(".")[:2])
+    major, minor = info["python"].split(".")[:2]
+    cp = "cp" + major + minor
+    page = {"sys_platform": "emscripten", "platform_machine": info["arch"],
+            "python_version": major + "." + minor, "extra": ""}
     have = {normal(p) for p, _ in wanted} | {normal(p) for p in dist}
     install = []
     for project, version in wanted:
@@ -270,7 +268,7 @@ def resolve(wanted, info, dist, wheels, out):
                      "size": f["size"], "sha256": f["digests"]["sha256"]}
         for req in requires:
             spec, _, marker = req.partition(";")
-            if marker and not marker_holds(marker):
+            if marker and not marker_holds(marker, page):
                 continue
             needed = normal(re.match(r"[A-Za-z0-9._-]+", spec.strip()).group(0))
             if needed not in have and needed not in LEFT_OUT:
