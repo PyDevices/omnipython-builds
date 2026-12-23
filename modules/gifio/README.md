@@ -188,11 +188,14 @@ make -C modules/gifio/natmod MPY_DIR=/path/to/micropython ARCH=xtensawin
 
 | `ARCH` | Chips | Size |
 |---|---|---|
-| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | 10.0 KB |
+| `xtensawin` | ESP32, ESP32-S3 | 10.0 KB |
 | `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | 11.6 KB |
 | `armv6m` | RP2040 | 10.8 KB |
 | `armv7emsp` | RP2350, STM32 | 9.8 KB |
 | `x64` | the unix port on a PC | 13.3 KB |
+
+The released `xtensawin` file uses zero-overhead loop instructions that the
+ESP32-S2 lacks.
 
 It needs that architecture's GCC on `PATH`, and pyelftools: Espressif's
 `xtensa-esp-elf` for `xtensawin`, and `riscv64-unknown-elf-gcc` with picolibc
