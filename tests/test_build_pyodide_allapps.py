@@ -2,15 +2,71 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Check how the All Apps page resolves requirements for Pyodide."""
+"""Check how the All Apps page selects releases and resolves requirements."""
+import json
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+BUILDER = Path(__file__).resolve().parents[1] / "scripts" / "build_pyodide_allapps.py"
+sys.path.insert(0, str(BUILDER.parent))
 import build_pyodide_allapps as allapps
+
+
+class AppsPin(unittest.TestCase):
+    def build(self, applibs, apps_flag=None, lock_text=None):
+        tag = "v0.10.0rc35"
+        lock_url = allapps.OMNIPYTHON_RAW % (tag, "lib-lock.json")
+        if lock_text is None:
+            lock_text = json.dumps({"pinned": {"applibs": applibs}})
+        files = {
+            lock_url: lock_text,
+            allapps.OMNIPYTHON_RAW % (tag, "packages/palettes/VERSION"): "1.0\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            args = [str(BUILDER), "--omnipython-version", tag, "--out", tmp]
+            if apps_flag is not None:
+                args += ["--apps-version", apps_flag]
+            with patch.object(sys, "argv", args), \
+                 patch.object(allapps, "fetch_text", side_effect=files.__getitem__) as fetch_text, \
+                 patch.object(allapps, "fetch_pyodide", return_value=(
+                     "1.0", {"python": "3.12.9", "abi_version": "2026_0"}, [])), \
+                 patch.object(allapps, "resolve", return_value=[]) as resolve:
+                allapps.main()
+            self.assertEqual(sum(call.args == (lock_url,) for call in fetch_text.call_args_list), 1)
+            return dict(resolve.call_args.args[0])
+
+    def test_omitting_flag_uses_lock_ref_for_both_packages(self):
+        wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.2.1rc29"})
+        self.assertEqual(wanted["omnipython-apps"], "0.2.1rc29")
+        self.assertEqual(wanted["omnipython-applibs"], "0.2.1rc29")
+
+    def test_agreeing_flag_accepts_tag_and_package_version(self):
+        for flag in ("v0.2.1rc29", "0.2.1rc29"):
+            with self.subTest(flag=flag):
+                wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.2.1rc29"}, flag)
+                self.assertEqual(wanted["omnipython-apps"], "0.2.1rc29")
+
+    def test_disagreeing_flag_names_both_versions(self):
+        with self.assertRaisesRegex(SystemExit, r"v0\.2\.1rc30.*v0\.2\.1rc29"):
+            self.build({"repository": "PyDevices/apps", "ref": "v0.2.1rc29"}, "v0.2.1rc30")
+
+    def test_missing_or_empty_ref_fails_even_with_flag(self):
+        for applibs in ({"repository": "PyDevices/apps"}, {"repository": "PyDevices/apps", "ref": ""}):
+            with self.subTest(applibs=applibs):
+                with self.assertRaisesRegex(SystemExit, r"lib-lock\.json.*applibs\.ref"):
+                    self.build(applibs, "v0.2.1rc29")
+
+    def test_wrong_repository_fails(self):
+        with self.assertRaisesRegex(SystemExit, r"lib-lock\.json.*applibs\.repository.*PyDevices/apps"):
+            self.build({"repository": "PyDevices/other", "ref": "v0.2.1rc29"})
+
+    def test_unreadable_lock_fails(self):
+        with self.assertRaisesRegex(SystemExit, r"could not read .*lib-lock\.json"):
+            self.build({}, lock_text="{")
 
 
 class ResolveMarkers(unittest.TestCase):

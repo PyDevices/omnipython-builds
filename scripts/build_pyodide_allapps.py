@@ -5,7 +5,7 @@
 
 """Build the all-apps page for Pyodide: Home and every app, on CPython in the browser.
 
-    python3 scripts/build_pyodide_allapps.py --apps-version v0.1.4.dev8 --omnipython-version v0.8.2.dev10 --out site/pyodide
+    python3 scripts/build_pyodide_allapps.py --omnipython-version v0.10.0rc35 --out site/pyodide
 
 The MicroPython page (scripts/build_wasm_allapps.py) freezes every app into
 one MicroPython runtime. This one runs the same apps on Pyodide, which is
@@ -19,7 +19,8 @@ folder this writes holds no Python of the apps' own:
   with the packages of Pyodide's own distribution the page needs (micropip,
   and numpy, Pillow and requests for the apps);
 - ``pyodide.json``, what the page installs from PyPI, each at one exact
-  version: omnipython-apps and omnipython-applibs at the apps release,
+  version: omnipython-apps and omnipython-applibs at the release pinned by
+  omnipython's lib-lock.json,
   omnipython and omnipython-desktop at the omnipython release, LVGL and
   audiodsp at the tags DEPENDENCIES.lock pins, and the packages that
   omnipython release's ``lib-lock.json`` pins. It also records what went in.
@@ -135,6 +136,17 @@ def read_lock():
     return pins.read(REPO)
 
 
+def read_omnipython_pins(tag):
+    url = OMNIPYTHON_RAW % (tag, "lib-lock.json")
+    try:
+        pinned = json.loads(fetch_text(url))["pinned"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        die(f"could not read {url}: {e}")
+    if not isinstance(pinned, dict):
+        die(f"{url} must contain a pinned object")
+    return pinned
+
+
 def fetch_pyodide(out, work, lock):
     """The pinned Pyodide release's core in *out*/pyodide, and DISTRIBUTION
     with what it depends on, checked against the release's lock.
@@ -167,9 +179,10 @@ def fetch_pyodide(out, work, lock):
     return version, meta["info"], sorted(wanted)
 
 
-def wanted_versions(lock, apps, omnipython):
+def wanted_versions(lock, apps, tag, pinned):
     """[(PyPI project, version)]: everything the page installs, in the order
     its progress screen lists them."""
+    omnipython = tag.removeprefix("v")
     got = [("omnipython", omnipython), ("omnipython-desktop", omnipython)]
     locked_tags = {}
     for lock_name, project in LOCKED:
@@ -178,8 +191,6 @@ def wanted_versions(lock, apps, omnipython):
             die("DEPENDENCIES.lock's %s line names no tag" % lock_name)
         got.append((project, version_of(pin.tag, lock_name)))
         locked_tags[pin.url.removeprefix("https://github.com/").removesuffix(".git")] = pin.tag
-    tag = "v" + omnipython
-    pinned = json.loads(fetch_text(OMNIPYTHON_RAW % (tag, "lib-lock.json")))["pinned"]
     for name, entry in sorted(pinned.items()):
         # The apps' libraries come from the same release as the apps.
         if entry["repository"] == "PyDevices/apps":
@@ -286,8 +297,8 @@ def resolve(wanted, info, dist, wheels, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--apps-version", required=True,
-                    help="the apps release: omnipython-apps and omnipython-applibs at this version")
+    ap.add_argument("--apps-version",
+                    help="check that the Apps release matches the pin in omnipython's lib-lock.json")
     ap.add_argument("--omnipython-version", required=True,
                     help="the omnipython release: omnipython, omnipython-desktop and its lib-lock.json pins")
     ap.add_argument("--out", type=Path, required=True, help="the folder to write the page into (emptied first)")
@@ -299,8 +310,20 @@ def main():
                     help="where fetched files go (default: deps/pyodide-allapps)")
     args = ap.parse_args()
 
-    apps = version_of(args.apps_version, "apps")
     omnipython = version_of(args.omnipython_version, "omnipython")
+    tag = "v" + omnipython
+    pinned = read_omnipython_pins(tag)
+    lock_name = f"omnipython {tag}'s lib-lock.json"
+    applibs = pinned.get("applibs")
+    if not isinstance(applibs, dict) or applibs.get("repository") != "PyDevices/apps":
+        die(f"{lock_name} must set pinned.applibs.repository to PyDevices/apps")
+    apps_ref = applibs.get("ref")
+    if not isinstance(apps_ref, str) or not apps_ref.strip():
+        die(f"{lock_name} must set pinned.applibs.ref to an Apps release tag")
+    apps = version_of(apps_ref, f"Apps in {lock_name}")
+    if args.apps_version is not None and args.apps_version.removeprefix("v") != apps:
+        die(f"--apps-version {args.apps_version!r} disagrees with {lock_name}, which pins {apps_ref!r}")
+    say(f"{lock_name} pins Apps {apps_ref} (PyPI {apps})")
     wheels = {normal(local_wheel(path)[0]): path.resolve() for path in args.wheel}
     work = args.work.resolve()
     lock = read_lock()
@@ -309,7 +332,7 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     version, info, dist = fetch_pyodide(out, work, lock)
-    install = resolve(wanted_versions(lock, apps, omnipython), info, dist, wheels, out)
+    install = resolve(wanted_versions(lock, apps, tag, pinned), info, dist, wheels, out)
     for f in args.files:
         shutil.copyfile(f, out / f.name)
     for name in PAGE_FILES:

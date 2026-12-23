@@ -213,7 +213,7 @@ version.
 
 ```bash
 python3 -m pip install 'packaging>=26.4'
-./scripts/build_pyodide_allapps.py --apps-version v0.1.4.dev8 --omnipython-version v0.8.2.dev10 --out site/pyodide
+./scripts/build_pyodide_allapps.py --omnipython-version v0.10.0rc35 --out site/pyodide
 ```
 
 Nothing is compiled, and no Python of the apps' own is in the folder. The
@@ -221,13 +221,17 @@ script takes Pyodide's core at the release `DEPENDENCIES.lock` pins, with
 micropip, numpy, Pillow and requests from that release's own packages,
 checking every file's SHA-256. It writes `pyodide.json`, which names the
 PyPI releases the page installs with micropip: `omnipython-apps` and
-`omnipython-applibs` at the apps release, `omnipython` and
+`omnipython-applibs` at the Apps release pinned by the selected OmniPython
+release's `lib-lock.json`, `omnipython` and
 `omnipython-desktop` at the omnipython release, `omnipython-lvgl` and
 `omnipython-audiodsp` at the tags the lock pins, and the packages that
 omnipython release's `lib-lock.json` pins. It checks each one on PyPI
 first: the version is there, it has a wheel Pyodide installs, and everything
 it needs is in the list or left out on purpose, with the reason, in the
 script's `LEFT_OUT`.
+
+Pass `--apps-version` to check that the selected OmniPython release pins the
+Apps release you expect. The build stops if the versions differ.
 
 `--files` adds a file beside the page, such as a SoundFont an app reads.
 `--wheel` serves a wheel you built in place of
