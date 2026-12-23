@@ -70,7 +70,7 @@ class Compare(unittest.TestCase):
         self.assertIn("OPT: a.py", out)
 
 
-MICROPYTHON = HERE / "micropython"
+MICROPYTHON = Path(os.environ.get("MPY_DIR", HERE / "micropython")).resolve()
 
 
 @unittest.skipUnless((MICROPYTHON / "tools" / "manifestfile.py").is_file(), "needs a MicroPython checkout")
@@ -471,6 +471,80 @@ class EvaluateFamilies(unittest.TestCase):
         doc = self.evaluate("boardweb")
         self.assertNotIn("boardweb.py", doc["files"])
         self.assertIn("omnipython/ssdp.py", doc["files"])
+
+
+@unittest.skipUnless((MICROPYTHON / "tools" / "manifestfile.py").is_file(), "needs a MicroPython checkout")
+class EvaluateTopLevelOmniPython(unittest.TestCase):
+    modules = (
+        "avmp4mux", "backends", "boardssdp", "boardweb", "inputevents",
+        "keycodes", "netsockets", "orientation",
+    )
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.lib = self.root / "library"
+        aliases = {
+            "omnipython-core": ("backends", "inputevents", "keycodes", "netsockets", "orientation"),
+            "omnipython-mp4mux": ("avmp4mux",),
+            "omnipython-web": ("boardssdp", "boardweb"),
+        }
+        for name, members in aliases.items():
+            self.write(f"{name}/manifest.py", "".join(
+                f'include("../omnipython/{member}.py.manifest")\n' for member in members
+            ))
+        self.write("omnipython/manifest.py", 'metadata(version="3.0")\n'
+                   + "".join(f'require("{alias}", library="omnipython-lib")\n' for alias in aliases)
+                   + 'package("omnipython")\n'
+                   + "".join(f'include("{name}.py.manifest")\n' for name in self.modules))
+        self.write("omnipython/omnipython/__init__.py", "")
+        for name in self.modules:
+            self.write(f"omnipython/{name}.py", "x = 1\n")
+            self.write(f"omnipython/{name}.py.manifest", f'module("{name}.py")\n')
+        for package, members in (("bledev", ("__init__", "cpble", "fake")), ("endpointkit", ("__init__",))):
+            self.write(f"{package}/manifest.py", f'package("{package}")\n')
+            for member in members:
+                self.write(f"{package}/{package}/{member}.py", "")
+
+    def write(self, name, text):
+        path = self.lib / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def evaluate(self, include):
+        manifest = self.root / "manifest.py"
+        manifest.write_text(include)
+        env = {"OMNIPYTHON_LIBRARY": str(self.lib), "OMNIPYTHON_PLATFORM": "board",
+               "OMNIPYTHON_INTERPRETER": "micropython", "OMNIPYTHON_TARGET": ""}
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            doc = freeze_list.evaluate(str(MICROPYTHON), str(self.root), None, None, env, str(manifest))
+        self.assertEqual(stderr.getvalue(), "")
+        return doc
+
+    def test_a_selective_listing_freezes_each_top_level_module_from_omnipython(self):
+        listing = self.root / "library-modules.txt"
+        listing.write_text("\n".join(("omnipython", *self.modules, "boardweb")) + "\n")
+        include = 'include(%r, listing=%r)\n' % (str(HERE / "modules/library_modules.py"), str(listing))
+        doc = self.evaluate(include)
+        wanted = {"omnipython/__init__.py", *(f"{name}.py" for name in self.modules)}
+        self.assertEqual(doc["files"].keys(), wanted)
+        self.assertEqual(doc["packages"], {"omnipython": "3.0"})
+
+        listing.write_text("\n".join(("omnipython", *self.modules[1:])) + "\n")
+        doc = self.evaluate(include)
+        self.assertEqual(doc["files"].keys(), (wanted - {"avmp4mux.py"}) | {"_omip_left_out.py"})
+        marker = self.root / "left-out" / "_omip_left_out.py"
+        self.assertEqual(marker.read_text(), "MODULES = ('omnipython',)\n")
+
+    def test_leaving_out_the_top_level_mux_keeps_the_other_shared_files(self):
+        include = 'include(%r, leave_out=("avmp4mux",))\n' % str(HERE / "modules/omnipython/manifest.py")
+        doc = self.evaluate(include)
+        wanted = {"omnipython/__init__.py", *(f"{name}.py" for name in self.modules[1:])}
+        self.assertEqual(doc["files"].keys(), wanted | {"_omip_left_out.py", "bledev/__init__.py", "endpointkit/__init__.py"})
+        marker = self.root / "left-out" / "_omip_left_out.py"
+        self.assertEqual(marker.read_text(), "MODULES = ('avmp4mux', 'bledev')\n")
 
 
 if __name__ == "__main__":

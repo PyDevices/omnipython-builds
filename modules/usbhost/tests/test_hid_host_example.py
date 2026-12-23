@@ -4,7 +4,7 @@
 """examples/hid_host.py turns usbdev.host.hid's key events into OmniPython ones.
 
 ``usbdev.host.hid`` returns ``(KEY_DOWN, keycode, modifiers)`` and the like, with
-adafruit_hid's Keycode values. The example maps each to an ``events.Key``,
+adafruit_hid's Keycode values. The example maps each to an ``inputevents.Key``,
 modifier keys as keys of their own, and lights Caps Lock when it is pressed.
 
 The example runs on fakes of ``usb.core`` and ``usbdev.host.hid``, installed
@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import _env  # noqa: E402, F401
 
-from omnipython import events  # noqa: E402
+import inputevents  # noqa: E402
 
 H = 0x0B
 CAPS = 0x39
@@ -130,12 +130,12 @@ class HidHostEvents(unittest.TestCase):
     def test_a_key_down_and_up(self):
         got = self._feed((KEY_DOWN, H, 0), (KEY_UP, H, 0))
         self.assertEqual([(e.type, e.scancode, e.mod) for e in got],
-                         [(events.KEYDOWN, H, 0), (events.KEYUP, H, 0)])
+                         [(inputevents.KEYDOWN, H, 0), (inputevents.KEYUP, H, 0)])
 
     def test_modifier_is_its_own_key_around_the_one_it_modifies(self):
         got = self._feed((KEY_DOWN, LSHIFT, 2), (KEY_DOWN, H, 2), (KEY_UP, H, 0), (KEY_UP, LSHIFT, 0))
         self.assertEqual([(e.type, e.scancode) for e in got],
-                         [(events.KEYDOWN, LSHIFT), (events.KEYDOWN, H), (events.KEYUP, H), (events.KEYUP, LSHIFT)])
+                         [(inputevents.KEYDOWN, LSHIFT), (inputevents.KEYDOWN, H), (inputevents.KEYUP, H), (inputevents.KEYUP, LSHIFT)])
         self.assertNotEqual(got[1].mod, 0, "shift is held while h is down")
         self.assertEqual(got[2].mod, 0)
 
