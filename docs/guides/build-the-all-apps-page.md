@@ -207,10 +207,12 @@ apps from PyPI when it opens, as `pip install omnipython-apps` does on a
 computer, and shows each package as it installs, with a bar, before Home
 starts. If one fails, the page says which and shows Python's message.
 
-The build writes the page and the list of what it installs, each at one
-exact version:
+Install `packaging` in the Python environment where you run the build. The
+build writes the page and the list of what it installs, each at one exact
+version.
 
 ```bash
+python3 -m pip install 'packaging>=26.4'
 ./scripts/build_pyodide_allapps.py --apps-version v0.1.4.dev8 --omnipython-version v0.8.2.dev10 --out site/pyodide
 ```
 
