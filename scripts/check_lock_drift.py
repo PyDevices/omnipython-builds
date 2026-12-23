@@ -24,6 +24,10 @@ BUILDS_ROWS = ("audiodsp", "omnipython-lvgl", "pygraphics", "omnipython-lib")
 # The other library pins are module-specific releases tied to native compatibility.
 LIBRARY_ROWS = ("audiocomponent", "audiovorbis", "audioinstruments", "audioeffects", "pygraphics", "applibs")
 AUDIO_ROWS = ("audiocomponent", "audiovorbis")
+NATIVE_MANIFESTS = {
+    "pydevices/audiodsp": "natmod/audiovorbis/package.json",
+    "pydevices/pygraphics": "package.json",
+}
 GITHUB_REPO = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 
 
@@ -56,7 +60,7 @@ def version(tag):
 
 
 @cache
-def newest_release(repo):
+def published_prereleases(repo):
     releases = github(f"repos/{repo}/releases?per_page=100", paginate=True)
     eligible = []
     for release in releases:
@@ -66,7 +70,18 @@ def newest_release(repo):
             eligible.append((parsed, release["published_at"], tag, release["id"]))
     if not eligible:
         raise AuditError(f"{repo} has no published pre-release with a version tag")
-    return max(eligible)[2:]
+    return {tag: release_id for _, _, tag, release_id in sorted(eligible, reverse=True)}
+
+
+@cache
+def newest_release(repo):
+    incomplete = {}
+    for tag, release_id in published_prereleases(repo).items():
+        missing = missing_assets(repo, tag, release_id)
+        if not missing:
+            return tag, incomplete
+        incomplete[tag] = missing
+    return None, incomplete
 
 
 @cache
@@ -91,11 +106,10 @@ def contents(repo, path, commit=None):
     return github(f"repos/{repo}/contents/{quote(path)}{ref}", raw=True)
 
 
-def native_assets(repo, commit, row):
-    native = row.get("native")
-    primary = f"{native}/package.json" if native else "package.json"
+def native_assets(repo, commit, primary):
     paths = [primary]
-    if row.get("native_siblings"):
+    if repo.casefold() == "pydevices/audiodsp":
+        # The release workflow builds every native module under natmod/.
         parent = primary.rsplit("/", 2)[0]
         tree = github(f"repos/{repo}/git/trees/{commit}?recursive=1")
         if tree["truncated"]:
@@ -107,13 +121,27 @@ def native_assets(repo, commit, row):
     for path in paths:
         spec = contents(repo, path, commit).get("native_release")
         if not spec:
-            if native and path == primary:
+            if path == primary and primary != "package.json":
                 raise AuditError(f"{repo}@{commit} {path} has no native_release")
             continue
         for arch in spec["archs"]:
             asset = spec["asset"].replace("{arch}", arch)
             required.update((asset, f"{asset}.json"))
     return required
+
+
+@cache
+def missing_assets(repo, tag, release_id):
+    primary = NATIVE_MANIFESTS.get(repo.casefold())
+    wheel = repo.casefold() == LIBRARY.casefold()
+    if primary is None and not wheel:
+        return ()
+    uploaded = assets(repo, release_id)
+    required = native_assets(repo, tag_commit(repo, tag), primary) if primary else set()
+    missing = sorted(required - uploaded)
+    if wheel and not any(name.startswith("omnipython-") and name.endswith(".whl") for name in uploaded):
+        missing.append("an omnipython wheel")
+    return tuple(missing)
 
 
 def build_repo(pin):
@@ -123,30 +151,31 @@ def build_repo(pin):
     return repo
 
 
-def check_pin(where, repo, pinned, findings, *, commit=None, native=None, wheel=False):
-    latest, release_id = newest_release(repo)
-    if pinned != latest:
+def check_pin(where, repo, pinned, findings, notices, *, commit=None):
+    latest, incomplete = newest_release(repo)
+    for tag, missing in incomplete.items():
+        if tag != pinned:
+            notices.add(f"{repo}@{tag} is waiting for required uploads ({', '.join(missing)}).")
+    pinned_release = published_prereleases(repo).get(pinned)
+    missing = missing_assets(repo, pinned, pinned_release) if pinned_release is not None else ()
+    if missing:
+        findings.append(f"{where}: pinned {repo}@{pinned} has unpublished required assets "
+                        f"({', '.join(missing)}). Wait for the release uploads or use an eligible release.")
+    elif latest is None:
+        findings.append(f"{where}: {repo} has no eligible published pre-release.")
+    elif pinned != latest:
         old = version(pinned)
         if old is None or old < version(latest):
             status = "stale pin"
         else:
-            status = "pin differs from the latest published pre-release"
-        findings.append(f"{where}: {status}. Pinned {repo}@{pinned}, latest published is {latest}. "
+            status = "pin differs from the latest eligible pre-release"
+        findings.append(f"{where}: {status}. Pinned {repo}@{pinned}, latest eligible is {latest}. "
                         "Review the pin in the next coordinated update.")
     if commit is not None:
         actual = tag_commit(repo, pinned)
         if commit != actual:
             findings.append(f"{where}: {repo}@{pinned} resolves to {actual}, lock pins {commit}. "
                             "Use the commit that the release tag names.")
-    if native is not None or wheel:
-        uploaded = assets(repo, release_id)
-        required = native_assets(repo, tag_commit(repo, latest), native) if native is not None else set()
-        missing = sorted(required - uploaded)
-        if wheel and not any(name.startswith("omnipython-") and name.endswith(".whl") for name in uploaded):
-            missing.append("an omnipython wheel")
-        if missing:
-            findings.append(f"{where}: {repo}@{latest} has unpublished required assets "
-                            f"({', '.join(missing)}). Wait for the release uploads before moving this pin.")
 
 
 def check_audio(build, library, where, findings):
@@ -163,21 +192,20 @@ def check_audio(build, library, where, findings):
 
 def audit(builds, library, library_where):
     findings = []
+    notices = set()
     for name in BUILDS_ROWS:
         pin = builds[name]
-        check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, commit=pin.ref,
-                  wheel=name == "omnipython-lib")
+        check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices, commit=pin.ref)
 
     for name in LIBRARY_ROWS:
         row = library[name]
-        native = row if name in ("audiovorbis", "pygraphics") else None
-        check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, native=native)
+        check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices)
     check_audio(builds["audiodsp"], library, library_where, findings)
 
     lib_pin = builds["omnipython-lib"]
     released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
     check_audio(builds["audiodsp"], released, f"{LIBRARY}@{lib_pin.tag} {LIB_LOCK}", findings)
-    return findings
+    return findings, notices
 
 
 def main():
@@ -190,10 +218,12 @@ def main():
         library = (json.loads(args.library_lock.read_text(encoding="utf-8")) if args.library_lock
                    else contents(LIBRARY, LIB_LOCK))
         library_where = str(args.library_lock) if args.library_lock else f"{LIBRARY} default branch {LIB_LOCK}"
-        findings = audit(builds, library["pinned"], library_where)
+        findings, notices = audit(builds, library["pinned"], library_where)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"Lock audit could not complete: {error}", file=sys.stderr)
         return 1
+    for notice in sorted(notices):
+        print(notice)
     for finding in findings:
         print(finding, file=sys.stderr)
     if findings:
