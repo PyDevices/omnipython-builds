@@ -470,6 +470,8 @@ mergeInto(LibraryManager.library, {
         // A restart drops the old timer's firings that are still queued.
         omnipython_drop_fired(id);
         const fire = () => {
+            // The callback can rearm this ID, so remove the expired handle first.
+            if (!periodic) state.timers.delete(id);
             state.timerFirings.push({id, at:performance.now()});
             if (state.timerFirings.length > 512) state.timerFirings.shift();
             // Firings already waiting go first, so a timer whose callback takes
@@ -483,7 +485,6 @@ mergeInto(LibraryManager.library, {
                 state.firedTimers.push(id);
                 if (idle) _omnipython_timer_flush_later();
             }
-            if (!periodic) state.timers.delete(id);
             // A one-shot firing during a sleep may be the last chance to
             // schedule the feed. It checks stdin once Python can run again.
             if (!state.feedingRepl && (Asyncify.currData || Module._mp_js_stdin_pending?.())) {
