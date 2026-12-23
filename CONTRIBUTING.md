@@ -33,6 +33,12 @@ describe what each of these does.
   convention.
 - Publishing binaries is a separate decision from this source repository.
 
+The [Pre-release pin drift workflow](.github/workflows/lock-drift.yml) checks
+the Builds and OmniPython locks. Keep using an eligible pin while a newer
+pre-release waits for required GitHub assets or for the PyPI wheels that
+the [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
+installs on its pinned Pyodide runtime.
+
 ## Run the tests
 
 The build code's unit tests decide things before any build, such as when a build

@@ -1,14 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Test release selection, native asset reporting and audiodsp agreement."""
+"""Test release selection, required assets and audiodsp agreement."""
 
+import json
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -25,7 +27,7 @@ class LockDriftTests(unittest.TestCase):
 
     def clear_caches(self):
         for function in (drift.published_prereleases, drift.newest_release, drift.tag_commit,
-                         drift.assets, drift.missing_assets):
+                         drift.assets, drift.missing_assets, drift.page_wheel_target):
             function.cache_clear()
 
     def test_selects_highest_published_prerelease_by_version(self):
@@ -40,7 +42,7 @@ class LockDriftTests(unittest.TestCase):
             release("v1.2.0.dev20", 8),
         ]
         with patch.object(drift, "github", return_value=data) as github:
-            self.assertEqual(drift.newest_release("org/repo"), ("v1.2.0rc10", {}))
+            self.assertEqual(drift.newest_release("org/repo", "314.0.8"), ("v1.2.0rc10", {}))
         github.assert_called_once_with("repos/org/repo/releases?per_page=100", paginate=True)
 
     def test_peels_an_annotated_tag(self):
@@ -66,8 +68,10 @@ class LockDriftTests(unittest.TestCase):
         with (patch.object(drift, "published_prereleases", return_value=releases),
               patch.object(drift, "tag_commit", return_value="commit"),
               patch.object(drift, "github", side_effect=[data, complete]),
-              patch.object(drift, "contents", return_value=manifest)):
-            drift.check_pin("pinned.pygraphics", "PyDevices/pygraphics", "v1.2.0rc10", findings, notices)
+              patch.object(drift, "contents", return_value=manifest),
+              patch.object(drift, "missing_pypi_assets", return_value=())):
+            drift.check_pin("pinned.pygraphics", "PyDevices/pygraphics", "v1.2.0rc10", findings, notices,
+                            pyodide="314.0.8")
         self.assertEqual(len(findings), 1)
         self.assertIn("unpublished required assets (pygraphics-rv32imc.mpy, pygraphics-x64.mpy.json)", findings[0])
         self.assertFalse(notices)
@@ -85,7 +89,7 @@ class LockDriftTests(unittest.TestCase):
         self.assertIn("pinned.audiocomponent: audiodsp mismatch", findings[0])
         self.assertIn("pinned.audiovorbis: audiodsp mismatch", findings[1])
 
-    def test_older_pins_only_drift_after_the_native_upload_finishes(self):
+    def test_older_pins_only_drift_after_native_and_pypi_uploads_finish(self):
         old, new = "v1.2.0rc9", "v1.2.0rc10"
         audio = "PyDevices/audiodsp"
         graphics = "PyDevices/pygraphics"
@@ -104,6 +108,10 @@ class LockDriftTests(unittest.TestCase):
                 ("omnipython-lvgl", "PyDevices/omnipython-lvgl"), ("omnipython-lib", drift.LIBRARY),
             )
         }
+        builds["pyodide"] = drift.pins.Pin(
+            "pyodide", "https://github.com/pyodide/pyodide/releases/download/314.0.8/pyodide-core-314.0.8.tar.bz2",
+            "314.0.8",
+        )
         manifests = {
             audio: {"natmod/audiovorbis/package.json": "audiovorbis", "natmod/audiocore/package.json": "audiocore"},
             graphics: {"package.json": "pygraphics"},
@@ -111,7 +119,7 @@ class LockDriftTests(unittest.TestCase):
         paths = {f"repos/{drift.LIBRARY}/contents/lib-lock.json": {"pinned": library},
                  f"repos/{drift.LIBRARY}/contents/lib-lock.json?ref={old}": {"pinned": library}}
         for repo in {row["repository"] for row in library.values()} | {
-            drift.build_repo(pin) for pin in builds.values()
+            drift.build_repo(builds[name]) for name in drift.BUILDS_ROWS
         }:
             base = f"repos/{repo}"
             paths[f"{base}/releases?per_page=100"] = [release(old, 1), release("package-v2.0.0rc1", 3)]
@@ -135,11 +143,35 @@ class LockDriftTests(unittest.TestCase):
         def upload(repo, release_id, *entries):
             paths[f"repos/{repo}/releases/{release_id}/assets?per_page=100"] = entries
 
+        pypi = {}
+
+        def publish(project, tag, wheel="py3-none-any"):
+            pypi[project, tag[1:]] = {"urls": [{"filename": f"{project}-{tag[1:]}-{wheel}.whl"}]}
+
+        for project in ("omnipython", "omnipython-desktop", "omnipython-lvgl", "omnipython-audiodsp",
+                        "omnipython-pygraphics", "omnipython-audioinstruments", "omnipython-audioeffects",
+                        "omnipython-applibs", "omnipython-apps"):
+            publish(project, old)
+
+        def urlopen(url, *, timeout):
+            if url == "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide-lock.json":
+                data = {"info": {"abi_version": "2026_0", "arch": "wasm32", "python": "3.14.2"}}
+            else:
+                base, project, version, suffix = url.rsplit("/", 3)
+                self.assertEqual((base, suffix), ("https://pypi.org/pypi", "json"))
+                data = pypi.get((project, version))
+                if data is None:
+                    raise HTTPError(url, 404, "Not Found", None, None)
+                if isinstance(data, int):
+                    raise HTTPError(url, data, "Service Unavailable", None, None)
+            return BytesIO(json.dumps(data).encode())
+
         def run():
             self.clear_caches()
             stdout, stderr = StringIO(), StringIO()
             with (patch.object(drift, "github", side_effect=lambda path, **kwargs: paths[path]),
                   patch.object(drift.pins, "parse", return_value=builds),
+                  patch("urllib.request.urlopen", side_effect=urlopen),
                   patch.object(sys, "argv", ["check_lock_drift.py"]),
                   redirect_stdout(stdout), redirect_stderr(stderr)):
                 status = drift.main()
@@ -163,10 +195,36 @@ class LockDriftTests(unittest.TestCase):
         upload(audio, 2, *vorbis, *core)
         upload(graphics, 2, *gfx)
         status, output = run()
+        self.assertEqual(status, 0, output)
+        self.assertIn("PyPI omnipython-pygraphics==1.2.0rc10", output)
+        self.assertNotIn("stale pin", output)
+
+        old_graphics = builds["pygraphics"]
+        builds["pygraphics"] = drift.pins.Pin("pygraphics", old_graphics.url, new, new)
+        status, output = run()
+        self.assertEqual(status, 1, output)
+        self.assertIn("pinned PyDevices/pygraphics@v1.2.0rc10 has unpublished required assets", output)
+        builds["pygraphics"] = old_graphics
+
+        publish("omnipython-pygraphics", new, "cp313-cp313-pyemscripten_2025_0_wasm32")
+        status, output = run()
+        self.assertEqual(status, 0, output)
+        self.assertIn("cp314-cp314-pyemscripten_2026_0_wasm32", output)
+
+        publish("omnipython-pygraphics", new, "cp314-cp314-pyemscripten_2026_0_wasm32")
+        publish("omnipython-audiodsp", new, "cp314-cp314-pyemscripten_2026_0_wasm32")
+        status, output = run()
         self.assertEqual(status, 1, output)
         for where in ("DEPENDENCIES.lock audiodsp", "DEPENDENCIES.lock pygraphics",
                       "pinned.audiocomponent", "pinned.audiovorbis", "pinned.pygraphics"):
             self.assertIn(f"{where}: stale pin", output)
+
+        pypi["omnipython-pygraphics", new[1:]] = 503
+        status, output = run()
+        self.assertEqual(status, 1, output)
+        self.assertIn("Lock audit could not complete", output)
+        self.assertIn("HTTP 503", output)
+        self.assertIn("/omnipython-pygraphics/1.2.0rc10/json", output)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/lock-drift.yml'
+      - 'DEPENDENCIES.lock'
+      - 'scripts/build_pyodide_allapps.py'
       - 'scripts/check_lock_drift.py'
       - 'scripts/pins.py'
       - 'tests/test_lock_drift.py'
