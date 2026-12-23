@@ -212,6 +212,13 @@ def marker_holds(marker, page):
         die("a requirement's marker %r is one this build can't judge: %s" % (marker, e))
 
 
+def wheel_target(info):
+    """The Python version, interpreter tag and platform tag for this Pyodide."""
+    major, minor = info["python"].split(".")[:2]
+    abi = "pyemscripten_%s_%s" % (info["abi_version"], info["arch"])
+    return major + "." + minor, "cp" + major + minor, abi
+
+
 def wheel_for(files, cp, abi):
     """The wheel among PyPI's *files* that this Pyodide installs, or None."""
     for f in files:
@@ -237,11 +244,9 @@ def resolve(wanted, info, dist, wheels, out):
     """The page's install list: each project in *wanted* checked on PyPI, or
     served from *wheels* ({project: local wheel}) when one is given for it.
     Fails if a project needs something the page has no answer for."""
-    abi = "pyemscripten_%s_%s" % (info["abi_version"], info["arch"])
-    major, minor = info["python"].split(".")[:2]
-    cp = "cp" + major + minor
+    python, cp, abi = wheel_target(info)
     page = {"sys_platform": "emscripten", "platform_machine": info["arch"],
-            "python_version": major + "." + minor, "extra": ""}
+            "python_version": python, "extra": ""}
     have = {normal(p) for p, _ in wanted} | {normal(p) for p in dist}
     install = []
     for project, version in wanted:

@@ -8,13 +8,16 @@ import json
 import re
 import subprocess
 import sys
+import urllib.request
 from functools import cache
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote
 
 from packaging.version import InvalidVersion, Version
 
 import pins
+from build_pyodide_allapps import PYODIDE, PYODIDE_CDN, PYPI, wheel_for, wheel_target
 
 
 LIBRARY = "PyDevices/omnipython"
@@ -27,6 +30,17 @@ AUDIO_ROWS = ("audiocomponent", "audiovorbis")
 NATIVE_MANIFESTS = {
     "pydevices/audiodsp": "natmod/audiovorbis/package.json",
     "pydevices/pygraphics": "package.json",
+}
+# These distributions carry the tracked releases that the All Apps page
+# installs from PyPI. Board-only packages use their GitHub release assets.
+PYPI_PROJECTS = {
+    "pydevices/audiodsp": ("omnipython-audiodsp",),
+    "pydevices/omnipython-lvgl": ("omnipython-lvgl",),
+    "pydevices/pygraphics": ("omnipython-pygraphics",),
+    "pydevices/omnipython": ("omnipython", "omnipython-desktop"),
+    "pydevices/audioinstruments": ("omnipython-audioinstruments",),
+    "pydevices/audioeffects": ("omnipython-audioeffects",),
+    "pydevices/apps": ("omnipython-applibs", "omnipython-apps"),
 }
 GITHUB_REPO = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 
@@ -74,10 +88,10 @@ def published_prereleases(repo):
 
 
 @cache
-def newest_release(repo):
+def newest_release(repo, pyodide):
     incomplete = {}
     for tag, release_id in published_prereleases(repo).items():
-        missing = missing_assets(repo, tag, release_id)
+        missing = missing_assets(repo, tag, release_id, pyodide)
         if not missing:
             return tag, incomplete
         incomplete[tag] = missing
@@ -130,18 +144,65 @@ def native_assets(repo, commit, primary):
     return required
 
 
+def public_metadata(url, *, allow_missing=False):
+    try:
+        with urllib.request.urlopen(url, timeout=20) as response:
+            metadata = json.load(response)
+    except HTTPError as error:
+        if allow_missing and error.code == 404:
+            return None
+        raise AuditError(f"{url}: HTTP {error.code} {error.reason}") from error
+    except (OSError, ValueError) as error:
+        raise AuditError(f"{url}: {error}") from error
+    if not isinstance(metadata, dict):
+        raise AuditError(f"{url}: expected a JSON object")
+    return metadata
+
+
 @cache
-def missing_assets(repo, tag, release_id):
+def page_wheel_target(pyodide):
+    url = PYODIDE_CDN % pyodide + "pyodide-lock.json"
+    metadata = public_metadata(url)
+    try:
+        _, cp, abi = wheel_target(metadata["info"])
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise AuditError(f"{url}: could not read the wheel target ({error})") from error
+    return cp, abi
+
+
+def missing_pypi_assets(repo, tag, pyodide):
+    missing = []
+    release_version = str(version(tag))
+    for project in PYPI_PROJECTS.get(repo.casefold(), ()):
+        url = PYPI % (project, release_version)
+        metadata = public_metadata(url, allow_missing=True)
+        package = f"PyPI {project}=={release_version}"
+        if metadata is None:
+            missing.append(package)
+            continue
+        cp, abi = page_wheel_target(pyodide)
+        try:
+            wheel = wheel_for(metadata["urls"], cp, abi)
+        except (AttributeError, KeyError, TypeError) as error:
+            raise AuditError(f"{url}: could not read the release files ({error})") from error
+        if wheel is None:
+            missing.append(f"{package} wheel for {cp}-{cp}-{abi} or py3-none-any")
+    return tuple(missing)
+
+
+@cache
+def missing_assets(repo, tag, release_id, pyodide):
     primary = NATIVE_MANIFESTS.get(repo.casefold())
     wheel = repo.casefold() == LIBRARY.casefold()
-    if primary is None and not wheel:
-        return ()
-    uploaded = assets(repo, release_id)
-    required = native_assets(repo, tag_commit(repo, tag), primary) if primary else set()
-    missing = sorted(required - uploaded)
-    if wheel and not any(name.startswith("omnipython-") and name.endswith(".whl") for name in uploaded):
-        missing.append("an omnipython wheel")
-    return tuple(missing)
+    if primary is not None or wheel:
+        uploaded = assets(repo, release_id)
+        required = native_assets(repo, tag_commit(repo, tag), primary) if primary else set()
+        missing = sorted(required - uploaded)
+        if wheel and not any(name.startswith("omnipython-") and name.endswith(".whl") for name in uploaded):
+            missing.append("an omnipython wheel")
+        if missing:
+            return tuple(missing)
+    return missing_pypi_assets(repo, tag, pyodide)
 
 
 def build_repo(pin):
@@ -151,13 +212,13 @@ def build_repo(pin):
     return repo
 
 
-def check_pin(where, repo, pinned, findings, notices, *, commit=None):
-    latest, incomplete = newest_release(repo)
+def check_pin(where, repo, pinned, findings, notices, *, pyodide, commit=None):
+    latest, incomplete = newest_release(repo, pyodide)
     for tag, missing in incomplete.items():
         if tag != pinned:
             notices.add(f"{repo}@{tag} is waiting for required uploads ({', '.join(missing)}).")
     pinned_release = published_prereleases(repo).get(pinned)
-    missing = missing_assets(repo, pinned, pinned_release) if pinned_release is not None else ()
+    missing = missing_assets(repo, pinned, pinned_release, pyodide) if pinned_release is not None else ()
     if missing:
         findings.append(f"{where}: pinned {repo}@{pinned} has unpublished required assets "
                         f"({', '.join(missing)}). Wait for the release uploads or use an eligible release.")
@@ -193,13 +254,14 @@ def check_audio(build, library, where, findings):
 def audit(builds, library, library_where):
     findings = []
     notices = set()
+    pyodide = builds[PYODIDE].ref
     for name in BUILDS_ROWS:
         pin = builds[name]
-        check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices, commit=pin.ref)
+        check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices, pyodide=pyodide, commit=pin.ref)
 
     for name in LIBRARY_ROWS:
         row = library[name]
-        check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices)
+        check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices, pyodide=pyodide)
     check_audio(builds["audiodsp"], library, library_where, findings)
 
     lib_pin = builds["omnipython-lib"]
