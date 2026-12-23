@@ -3,8 +3,10 @@
 // anyone polls afterwards.
 //
 //   node variants/webassembly/tests/timers.mjs builds/webassembly/omnipython
+import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
+import { mock } from "node:test";
 
 const server = http.createServer((req, res) => {
     setTimeout(() => {
@@ -231,8 +233,45 @@ if (longest > 150) throw new Error(`an idle callback's sleep held the page for $
 await mp.runPythonAsync(`
 print("idle callback:", idle)
 assert idle == [(200, b"body:/idle"), "slept"], f"an idle callback could not fetch and sleep: {idle}"
-print("timers: ok")
 `);
+
+// Shutdown must clear the new host timeout when an idle one-shot rearms its ID.
+const nativeSetTimeout = globalThis.setTimeout;
+const nativeClearTimeout = globalThis.clearTimeout;
+let successor;
+const rearmDelay = 30_000;
+const setMock = mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    const handle = nativeSetTimeout(callback, delay, ...args);
+    if (delay === rearmDelay) successor = handle;
+    return handle;
+});
+const clearMock = mock.method(globalThis, "clearTimeout");
+try {
+    let rearmed;
+    const ready = new Promise((resolve) => { rearmed = resolve; });
+    mp.registerJsModule("test_timer_host", { rearmed });
+    mp.runPython(`
+from test_timer_host import rearmed
+_wasm_bridge.audio_state(False)
+
+def rearm():
+    _wasm_bridge.timer_start(20, ${rearmDelay}, False)
+    rearmed()
+
+_wasm_bridge.timer_start(20, 0, False, rearm)
+`);
+    await ready;
+    assert.ok(successor, "the one-shot did not create its successor");
+    mp._module.omnipythonBridge.shutdown();
+    assert.ok(clearMock.mock.calls.some(({ arguments: args }) => args[0] === successor),
+        "shutdown did not clear the rearmed one-shot's host timeout");
+    console.log("shutdown cleared a self-rearmed one-shot");
+} finally {
+    setMock.mock.restore();
+    clearMock.mock.restore();
+    nativeClearTimeout(successor);
+}
+console.log("timers: ok");
 } finally {
     server.close();
 }
