@@ -36,10 +36,8 @@
 #endif
 
 // Seconds as a float from milliseconds, and add_frame()'s delay as hundredths
-// of a second. A native .mpy does both through the interpreter's own
-// arithmetic, so the file holds no floating point: one file then runs on a
-// chip with a floating-point unit and on one without, such as the ESP32-S2,
-// whichever way the firmware passes floats.
+// of a second. A native .mpy delegates both conversions to the interpreter's
+// arithmetic so the binding does not emit floating-point instructions here.
 #if MICROPY_ENABLE_DYNRUNTIME
 static mp_obj_t gifio_seconds(int32_t ms) {
     return mp_binary_op(MP_BINARY_OP_TRUE_DIVIDE, mp_obj_new_int(ms), MP_OBJ_NEW_SMALL_INT(1000));

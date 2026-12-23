@@ -338,10 +338,14 @@ on your `PATH`.
 | `ARCH` | Target | Compiler | Size |
 |---|---|---|---|
 | `x64` | MicroPython unix on x86-64 | `gcc` | 23,972 bytes |
-| `xtensawin` | ESP32, ESP32-S2, ESP32-S3 | `xtensa-esp-elf-gcc` | 20,298 bytes |
+| `xtensawin` | ESP32, ESP32-S3 | `xtensa-esp-elf-gcc` | 20,298 bytes |
 | `rv32imc` | ESP32-C3, ESP32-C6, ESP32-P4 | `riscv64-unknown-elf-gcc` with picolibc | 26,106 bytes |
 | `armv6m` | RP2040 | `arm-none-eabi-gcc` | 25,258 bytes |
 | `armv7emsp` | RP2350 in Arm mode, STM32 with a single-precision FPU | `arm-none-eabi-gcc` | 19,330 bytes |
+
+The released `xtensawin` file uses hardware floating-point instructions in
+the encoder and zero-overhead loop instructions in both codecs. The
+ESP32-S2 lacks both instruction sets.
 
 Copy the file to `/lib/jpegio.mpy`. A `jpegio` package folder or `jpegio.py`
 in the same directory takes precedence over the native file.
