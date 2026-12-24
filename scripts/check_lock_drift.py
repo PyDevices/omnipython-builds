@@ -282,13 +282,17 @@ def write_summary(behind):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         with open(path, "a", encoding="utf-8") as summary:
-            summary.write("### Stale pins allowed for this build\n\n" + "".join(f"- {line}\n" for line in behind))
+            summary.write("### Stale pins in this build\n\n" + "".join(f"- {line}\n" for line in behind))
+    if os.environ.get("GITHUB_ACTIONS"):
+        for line in behind:
+            print(f"::warning::{line}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--builds-lock", type=Path, default=pins.REPO / pins.LOCK)
     parser.add_argument("--library-lock", type=Path, help="Use a local copy of the default-branch library lock")
+    parser.add_argument("--library-ref", help="Read the library lock at this OmniPython branch, tag or commit")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--agreement-only", action="store_true",
                       help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
@@ -298,8 +302,10 @@ def main():
     try:
         builds = pins.parse(args.builds_lock.read_text(encoding="utf-8"), args.builds_lock)
         library = (json.loads(args.library_lock.read_text(encoding="utf-8")) if args.library_lock
-                   else contents(LIBRARY, LIB_LOCK))
-        library_where = str(args.library_lock) if args.library_lock else f"{LIBRARY} default branch {LIB_LOCK}"
+                   else contents(LIBRARY, LIB_LOCK, args.library_ref))
+        library_where = (str(args.library_lock) if args.library_lock
+                         else f"{LIBRARY}@{args.library_ref} {LIB_LOCK}" if args.library_ref
+                         else f"{LIBRARY} default branch {LIB_LOCK}")
         findings, behind, notices = audit(builds, library["pinned"], library_where,
                                           agreement_only=args.agreement_only)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:

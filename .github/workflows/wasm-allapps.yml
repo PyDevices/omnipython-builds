@@ -43,7 +43,7 @@ on:
         type: boolean
         default: true
       allow_stale_pins:
-        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops a build from the locks
+        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops a build from the locks. A run that names an omnipython ref always goes on
         type: boolean
         default: false
   repository_dispatch:
@@ -58,13 +58,15 @@ concurrency:
 
 jobs:
   # A manual build from the locks (no omnipython ref named) stops first when a
-  # lock trails a newer release. A release dispatch builds its own tag, and a
-  # pull request tests the page's build: neither asks.
+  # lock trails a newer release. A release dispatch, and a run that names an
+  # omnipython ref, build that ref's tag and only report what trails, using
+  # that ref's lib-lock.json. Pull requests test the page's build and don't ask.
   drift:
-    if: github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == ''
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch'
     uses: ./.github/workflows/lock-drift.yml
     with:
-      allow_stale_pins: ${{ inputs.allow_stale_pins }}
+      allow_stale_pins: ${{ !(github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && !inputs.allow_stale_pins) }}
+      library_ref: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
 
   build:
     needs: drift

@@ -92,12 +92,12 @@ defaults:
 
 jobs:
   # A manual run builds from the locks, so it stops first when one trails a
-  # newer release. The weekly run and pull requests don't ask.
+  # newer release. The weekly run only reports them. Pull requests don't ask.
   drift:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     uses: ./.github/workflows/lock-drift.yml
     with:
-      allow_stale_pins: ${{ inputs.allow_stale_pins }}
+      allow_stale_pins: ${{ github.event_name == 'schedule' || inputs.allow_stale_pins }}
 
   gate:
     needs: drift

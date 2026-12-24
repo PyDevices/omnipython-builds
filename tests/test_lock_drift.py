@@ -228,6 +228,13 @@ class LockDriftTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("Allowed: DEPENDENCIES.lock audiodsp: stale pin", output)
         self.assertIn("pinned.pygraphics: stale pin", summary.read_text())
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            status, output = run("--allow-stale")
+        self.assertIn("::warning::DEPENDENCIES.lock audiodsp: stale pin", output)
+        # A build of an OmniPython ref reads that ref's lock.
+        status, output = run("--allow-stale", "--library-ref", old)
+        self.assertEqual(status, 0, output)
+        self.assertIn(f"{drift.LIBRARY}@{old} lib-lock.json pinned.pygraphics: stale pin", output)
         # A pull request only asks that the locks agree.
         status, output = run("--agreement-only")
         self.assertEqual(status, 0, output)
