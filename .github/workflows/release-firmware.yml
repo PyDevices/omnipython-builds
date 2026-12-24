@@ -92,16 +92,16 @@ defaults:
 
 jobs:
   # A manual run builds from the locks, so it stops first when one trails a
-  # newer release. The weekly run only reports them. Pull requests don't ask.
+  # newer release. The weekly run only reports them. A pull request only checks
+  # that the two locks agree.
   drift:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     uses: ./.github/workflows/lock-drift.yml
     with:
-      allow_stale_pins: ${{ github.event_name == 'schedule' || inputs.allow_stale_pins }}
+      allow_stale_pins: ${{ github.event_name == 'schedule' || inputs.allow_stale_pins == true }}
 
   gate:
     needs: drift
-    if: ${{ !cancelled() && (needs.drift.result == 'success' || needs.drift.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.drift.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -162,7 +162,7 @@ jobs:
   build:
     name: build ${{ matrix.id }}
     needs: gate
-    if: needs.gate.outputs.build == 'true'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -271,7 +271,7 @@ jobs:
     needs: [gate, build]
     # The whole set or nothing: a pull request that built a few cells has no
     # set to check.
-    if: needs.gate.outputs.full == 'true'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.gate.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Read-only on purpose: nothing here attaches to a release.
