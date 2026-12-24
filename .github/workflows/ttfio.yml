@@ -240,6 +240,7 @@ jobs:
       - name: Stock unix port to load it
         if: matrix.arch == 'x64'
         run: |
+          sudo apt-get update
           sudo apt-get install -y libffi-dev pkg-config
           make -C mpy/ports/unix submodules
           make -C mpy/ports/unix -j4
