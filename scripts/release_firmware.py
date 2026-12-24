@@ -172,7 +172,7 @@ CELLS = [
     # below finds no octal PSRAM, which leaves Home about 56 KB of heap.
     dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="8MB",
-         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True,
+         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True,
          stem="esp32_generic_s3-spiram_oct-8mb"),
     dict(id="mp-s3-tembed", label="LilyGO T-Embed S3", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="T_EMBED", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
