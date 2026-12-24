@@ -334,6 +334,9 @@
   },
   "0113-micropython-esp32-configure-can-pins-at-runtime.patch": {
    "sha256": "995e09d3f03a33671d623f0d24ba6968fd097ebab89373c8bd172e1a30662bb7"
+  },
+  "0114-micropython-rp2-littlefs-takes-a-lock-so-two-cores-can-use-files.patch": {
+   "sha256": "5c30b4da785ed7ea350022d2322d95eda6135fe0f633e79012e5dadfc579151c"
   }
  },
  "tinyusb_patches": {

@@ -1,15 +1,15 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 111 patches in
+`DEPENDENCIES.lock` pins, plus the 112 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (75).** A fix or build change any MicroPython user could hit,
-  with no new names but `machine.CAN` (0112). All but one (0089) apply cleanly to upstream's
-  `master`, and each would leave our series if upstream took it.
+- **Upstream (76).** A fix or build change any MicroPython user could hit,
+  with no new names but `machine.CAN` (0112). All but two (0089 and 0114) apply cleanly to
+  upstream's `master`, and each would leave our series if upstream took it.
 - **Here (35).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
   names are listed in [Names stock MicroPython doesn't
@@ -163,3 +163,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0111 | esp32 | A hold on the ESP-Hosted chip's reset pin is let go at boot, so Wi-Fi and Bluetooth start after a deep sleep | fix | upstream |
 | 0112 | esp32 | `machine.CAN` on chips with a TWAI controller, from upstream's open pull request | feature | upstream |
 | 0113 | esp32 | `machine.CAN` takes `tx=` and `rx=`, USB pins are freed while CAN holds them, and the TWAI frame queue stays in flash | feature | here |
+| 0114 | rp2, extmod | A littlefs call holds a lock, so both cores can use files | fix | upstream |
