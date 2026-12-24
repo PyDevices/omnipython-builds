@@ -9,6 +9,10 @@ PYMUNK_CP_DIR := $(PYMUNK_MOD_DIR)/vendor/chipmunk
 # headers test macros only Apple defines.
 CFLAGS_USERMOD += -I$(PYMUNK_DIR) -isystem $(PYMUNK_CP_DIR)/include -DCP_USE_DOUBLES=0
 
+# Chipmunk turns CP_USE_CGTYPES on for Apple targets, and that forces doubles on
+# 64-bit whatever CP_USE_DOUBLES says. Only Apple's headers read this define.
+CFLAGS_USERMOD += -DCP_USE_CGTYPES=0
+
 # Which pymunk this firmware was built from: pymunk.__revision__.
 PYMUNK_REVISION := $(shell git -C $(USERMOD_DIR) describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
 CFLAGS_USERMOD += -DPYMUNK_REVISION='"$(PYMUNK_REVISION)"'

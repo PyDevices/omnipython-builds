@@ -343,7 +343,9 @@ static bool audiopump_wake_monotonic;
 static pthread_once_t audiopump_wake_once = PTHREAD_ONCE_INIT;
 
 static void audiopump_wake_make(void) {
-    #ifdef CLOCK_MONOTONIC
+    // macOS's SDK has no pthread_condattr_setclock: the wait stays on the
+    // realtime clock there.
+    #if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
     pthread_condattr_t attr;
     if (pthread_condattr_init(&attr) != 0) {
         return;
