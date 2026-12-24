@@ -327,6 +327,7 @@ class Bluetooth:
         """Set how one connected device's link is run, and say what the
         controller reports back for each setting given. A link starts with
         every packet type allowed and a poll interval the two devices agree.
+        `packet_types` is set first, and stays set if `poll_ms` then raises.
         Waits up to two seconds for each answer.
 
         Args:
