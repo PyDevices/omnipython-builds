@@ -54,8 +54,8 @@ make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/LILYGO_T_EMBE
 
 Back up your files before switching from an OmniPython release image.
 Stock MicroPython puts the filesystem at `0x200000` on all three boards.
-The OmniPython releases put it at `0x5e0000` on the Waveshare boards and
-`0x8a0000` on the T-Embed S3.
+The OmniPython releases put it at `0x5c0000` on the Waveshare boards (earlier
+releases put it at `0x5e0000`) and `0x8a0000` on the T-Embed S3.
 
 ## Build stock MicroPython for the Audio Kit or QT Py ESP32 Pico
 
