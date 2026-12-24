@@ -1,7 +1,11 @@
 # The all-apps browser page: Home and every app of the apps repository frozen
 # into one WebAssembly runtime (scripts/build_wasm_allapps.py,
 # docs/guides/build-the-all-apps-page.md). By default it builds the omnipython
-# tag in DEPENDENCIES.lock and the apps tag in that release's lib-lock.json.
+# tag in DEPENDENCIES.lock and the apps tag in that release's lib-lock.json,
+# both filled from the newest published releases first (scripts/fill_locks.py)
+# and kept as the resolved-locks artifact; a successful build on main commits
+# the filled locks (record-locks.yml). Tick "use_recorded_lock" to build from
+# the lock as committed instead.
 # It builds, checks the runtime starts and imports what Home needs and
 # that Object detection's page side works, runs Wake word's model, and uploads
 # the page as the allapps-page artifact, with the same apps on Pyodide in its
@@ -42,8 +46,8 @@ on:
         description: Publish the page to apps.omnipython.org (from main only)
         type: boolean
         default: true
-      allow_stale_pins:
-        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops a build from the locks. A run that names an omnipython ref always goes on
+      use_recorded_lock:
+        description: Build from DEPENDENCIES.lock as committed on the ref this run starts from, not filled from the newest releases (pins that trail go in the job summary)
         type: boolean
         default: false
   repository_dispatch:
@@ -57,14 +61,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A manual build from the locks (no omnipython ref named) stops first when a
-  # lock trails a newer release. A release dispatch, and a run that names an
-  # omnipython ref, build that ref's tag and only report what trails, using
-  # that ref's lib-lock.json. A pull request only checks that the two locks agree.
+  # A manual build from the locks (no omnipython ref named, and not from the
+  # recorded lock) fills them from the newest releases first. A release
+  # dispatch, and a run that names an omnipython ref, build that ref's tag and
+  # only report what trails, using that ref's lib-lock.json. A pull request
+  # only checks that the two locks agree.
   drift:
     uses: ./.github/workflows/lock-drift.yml
     with:
-      allow_stale_pins: ${{ !(github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && !inputs.allow_stale_pins) }}
+      fill_locks: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && inputs.use_recorded_lock != true }}
+      allow_stale_pins: true
       library_ref: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
 
   build:
@@ -74,6 +80,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        if: needs.drift.outputs.filled == 'true'
+        with:
+          name: resolved-locks
+          path: resolved-locks
+      - name: Build from the filled locks
+        if: needs.drift.outputs.filled == 'true'
+        run: cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
 
       - name: Install the Pyodide page builder's dependency
         run: python3 -m pip install --quiet 'packaging>=26.4'
@@ -105,9 +119,15 @@ jobs:
             library_ref="$pin"
           fi
           if [ -z "$APPS_REF" ]; then
-            if ! APPS_REF=$(gh api --method GET repos/PyDevices/omnipython/contents/lib-lock.json \
-                -f "ref=$library_ref" -H 'Accept: application/vnd.github.raw+json' \
-                | jq -er '.pinned.applibs | select(.repository == "PyDevices/apps") | .ref | strings | select(length > 0)'); then
+            # A filled build reads its own moved lock; any other reads the release's.
+            if [ -f resolved-locks/lib-lock.json ]; then
+              lock=$(cat resolved-locks/lib-lock.json)
+            elif ! lock=$(gh api --method GET repos/PyDevices/omnipython/contents/lib-lock.json \
+                -f "ref=$library_ref" -H 'Accept: application/vnd.github.raw+json'); then
+              echo "::error::Could not read lib-lock.json from omnipython $OMNIPYTHON_REF"
+              exit 1
+            fi
+            if ! APPS_REF=$(jq -er '.pinned.applibs | select(.repository == "PyDevices/apps") | .ref | strings | select(length > 0)' <<< "$lock"); then
               echo "::error::Could not read the PyDevices/apps tag from omnipython $OMNIPYTHON_REF's lib-lock.json"
               exit 1
             fi
@@ -223,3 +243,13 @@ jobs:
             -f event_type=allapps-built \
             -f "client_payload[run_id]=$RUN_ID"
           echo "asked apps.omnipython.org to publish run $RUN_ID"
+
+  # A build from filled locks that works on main makes main's locks the ones
+  # it used.
+  record:
+    needs: [drift, build]
+    if: ${{ !cancelled() && needs.drift.outputs.filled == 'true' && needs.build.result == 'success' && github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/record-locks.yml
+    with:
+      source: All-apps browser page
+    secrets: inherit

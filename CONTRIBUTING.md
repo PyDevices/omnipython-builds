@@ -33,31 +33,57 @@ describe what each of these does.
   convention.
 - Publishing binaries is a separate decision from this source repository.
 
-The locks are exact and don't follow every release. The [Pin drift workflow](.github/workflows/lock-drift.yml)
-runs at the moments they're used, ahead of every firmware set and every All Apps
-page build. A manual Release firmware run, or a manual page build that names no
-omnipython ref, stops if a pin trails the newest published pre-release. Tick
-`allow_stale_pins` to go on anyway. The weekly firmware run, the page build a
-release sends, and a page build that names an omnipython ref never stop for it:
-they list the pins that trail in the job summary and as a warning. The page
-builds read `lib-lock.json` at the omnipython ref they build. A pull request or
-push that changes the Builds lock checks that the two locks agree on audiodsp,
-and disagreement fails in every mode. You can also run the workflow by hand.
-Keep using an eligible pin while a newer pre-release waits for required GitHub
-assets or for the PyPI wheels that the
-[All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
-installs on its pinned Pyodide runtime.
+Published packages lead, and the locks follow. A firmware round
+([Release firmware](.github/workflows/release-firmware.yml), manual or weekly)
+and an All Apps page build from the locks
+([All-apps browser page](.github/workflows/wasm-allapps.yml), manual with no
+omnipython ref) start by filling both from the newest published releases with
+`scripts/fill_locks.py`. Nobody moves a lock by hand between builds. The
+[Pin drift workflow](.github/workflows/lock-drift.yml) runs first, fills the
+locks, checks they agree, and keeps the result as the `resolved-locks`
+artifact; the build jobs then run from those files, so the check is green by
+construction. Three things hold it back:
 
-### Move both locks to the newest releases
+- A release has to be complete: its GitHub uploads and the PyPI wheels the
+  [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
+  installs on its pinned Pyodide runtime. A newer pre-release that's still
+  waiting for them is skipped.
+- audiodsp follows the OmniPython release the build uses. The library that
+  release froze was built with the audiodsp its `lib-lock.json` names, so both
+  locks take that tag until a newer OmniPython release carries a newer one.
+  The job summary lists the rows that moved.
+- Two locks that disagree on audiodsp fail every build, and every pull request
+  or push that changes the Builds lock.
 
-To move every pre-release row in the OmniPython and Builds locks to the newest
-published release, in this order (the two locks must end up agreeing on audiodsp,
-and the Builds lock pins the OmniPython release that carries the library lock):
+What a build used is recorded. A draft firmware Release carries the filled
+`DEPENDENCIES.lock` and `lib-lock.json`, and the `resolved-locks` artifact (90
+days) holds them for any run. When the whole firmware set, or the page, builds
+on `main`, [Record locks](.github/workflows/record-locks.yml) commits the rows
+the build moved to `main` here and in OmniPython, so each lock is the last
+build's. A build from a pull request, a release's page build, and a page build
+that names an omnipython ref don't fill or record: the page builds read
+`lib-lock.json` at the omnipython ref they build, and list the pins that trail
+in the job summary.
+
+To repeat a build, start the workflow on the commit or tag of the earlier
+build and tick `use_recorded_lock`: it builds from `DEPENDENCIES.lock` as
+committed there, without filling it. The recorded lock of a firmware set is
+attached to its Release. For an All Apps page, also pass `apps_ref` with the
+apps tag its job summary names.
+
+### Move a lock outside a build
+
+When a repository needs a newer dependency before the next build, move the
+rows yourself with `scripts/move_locks.py`. It picks the newest release whose
+GitHub uploads and PyPI files are all there, and leaves a row alone when it's
+already at that release or ahead of it. Only the changed tags and commits
+differ in the files. Add `--dry-run` first to see the rows it would change.
+In this order (the two locks must end up agreeing on audiodsp, and the Builds
+lock pins the OmniPython release that carries the library lock):
 
 1. In a checkout of [OmniPython](https://github.com/PyDevices/omnipython), run
    `python3 <this checkout>/scripts/move_locks.py --library-lock lib-lock.json`.
-   Add `--dry-run` first to see the rows it would change. Open a pull request
-   for the change and merge it.
+   Open a pull request for the change and merge it.
 2. Run **Prepare release** in OmniPython with the next pre-release version,
    merge the pull request it opens, and run **Tag release**. Wait for the
    release to publish its wheel.
@@ -65,12 +91,7 @@ and the Builds lock pins the OmniPython release that carries the library lock):
    audiodsp, pygraphics, omnipython-lvgl and `omnipython-lib` rows, each
    commit together with its tag, so `omnipython-lib` takes the release from
    step 2. Open a pull request and merge it.
-4. Run the **Pre-release pin drift** workflow on `main`. When it's green, start
-   the firmware round.
-
-The script picks the newest release whose GitHub uploads and PyPI files are all
-there, and leaves a row alone when it's already at that release or ahead of it.
-Only the changed tags and commits differ in the files.
+4. Run the **Pin drift** workflow on `main` to check the result.
 
 ## Run the tests
 

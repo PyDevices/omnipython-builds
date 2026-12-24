@@ -35,11 +35,11 @@ def newest(repo, pinned, pyodide):
     return latest if old < drift.version(latest) else None
 
 
-def move_library(text, pyodide):
-    """Return (new text, [(row, repo, old, new)]) for a lib-lock.json."""
+def move_library(text, pyodide, names=drift.LIBRARY_ROWS):
+    """Return (new text, [(row, repo, old, new)]) for a lib-lock.json, moving only the rows in `names`."""
     rows = json.loads(text)["pinned"]
     changes = []
-    for name in drift.LIBRARY_ROWS:
+    for name in names:
         repo, old = rows[name]["repository"], rows[name]["ref"]
         new = newest(repo, old, pyodide)
         if new is None:
@@ -52,11 +52,11 @@ def move_library(text, pyodide):
     return text, changes
 
 
-def move_builds(text, builds):
+def move_builds(text, builds, names=drift.BUILDS_ROWS):
     """Return (new text, [(row, repo, old, new)]) for DEPENDENCIES.lock, moving each commit with its tag."""
     changes = []
     pyodide = builds[drift.PYODIDE].ref
-    for name in drift.BUILDS_ROWS:
+    for name in names:
         pin = builds[name]
         repo = drift.build_repo(pin)
         new = newest(repo, pin.tag, pyodide)

@@ -1,0 +1,92 @@
+# Put the locks a build used back on main, so each repository's lock is the
+# one the last build ran from. Release firmware and the All-apps browser page
+# call this after a build from filled locks (scripts/fill_locks.py) succeeds on
+# main. It takes the resolved-locks artifact of the same run:
+#
+# - DEPENDENCIES.lock, here: the rows the build moved.
+# - lib-lock.json, in PyDevices/omnipython: the same rows, except audiodsp.
+#
+# Each is a commit to that repository's main, made as the release-automation
+# app (PYDEVICES_APP_ID and PYDEVICES_APP_PRIVATE_KEY, installed on both
+# repositories). The patch only touches the rows that moved, so a build that
+# started before someone else edited another row of the lock still records;
+# if a moved row was edited meanwhile, the patch doesn't apply and the job
+# fails with the resolved files still in the artifact.
+name: Record locks
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: What built from the locks, for the commit message
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Two builds that finish together record one after the other.
+concurrency:
+  group: record-locks
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: resolved-locks
+          path: resolved-locks
+
+      - name: The app's secrets are here
+        env:
+          HAS_APP: ${{ secrets.PYDEVICES_APP_ID != '' }}
+        run: |
+          if [ "$HAS_APP" != true ]; then
+            echo "::error::PYDEVICES_APP_ID and PYDEVICES_APP_PRIVATE_KEY are not set on this repository, so the locks can't be recorded. They are in this run's resolved-locks artifact."
+            exit 1
+          fi
+
+      - name: Token for both repositories
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.PYDEVICES_APP_ID }}
+          private-key: ${{ secrets.PYDEVICES_APP_PRIVATE_KEY }}
+          owner: PyDevices
+          repositories: |
+            omnipython-builds
+            omnipython
+
+      - name: Commit what moved to each repository's main
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE: ${{ inputs.source }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for entry in "omnipython library-lock.patch" "omnipython-builds builds-lock.patch"; do
+            read -r repo patch <<< "$entry"
+            patch="$PWD/resolved-locks/$patch"
+            if [ ! -s "$patch" ]; then
+              echo "PyDevices/$repo: its lock already matches"
+              continue
+            fi
+            dir="$RUNNER_TEMP/$repo"
+            git clone -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/PyDevices/${repo}.git" "$dir"
+            cd "$dir"
+            if git apply --reverse --check "$patch" 2>/dev/null; then
+              echo "PyDevices/$repo: its lock already holds these rows"
+              cd "$GITHUB_WORKSPACE"
+              continue
+            fi
+            git apply "$patch"
+            git config user.name "pydevices-release-automation[bot]"
+            git config user.email "pydevices-release-automation[bot]@users.noreply.github.com"
+            git commit -q -a -m "Locks: follow the newest releases the $SOURCE run built from" -m "The rows this run moved ($RUN_URL)."
+            git push -q origin HEAD:main
+            echo "PyDevices/$repo: recorded $(git rev-parse --short HEAD)"
+            cd "$GITHUB_WORKSPACE"
+          done
