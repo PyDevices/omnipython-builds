@@ -290,12 +290,12 @@ static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     mp_get_buffer_raise(a[ARG_target].u_obj, &dst, MP_BUFFER_WRITE);
     // Pixels from the target's start to the image's last one, checked before the multiply so a
     // huge y or stride can't wrap it on a 32-bit port and let a short buffer through.
-    const size_t rows = (size_t)y + info->height - 1;
+    const size_t last_row = (size_t)y + info->height - 1;
     const size_t tail = (size_t)x + info->width;
-    if (rows > (SIZE_MAX / 2 - tail) / (size_t)stride) {
+    if (last_row > (SIZE_MAX / 2 - tail) / (size_t)stride) {
         mp_raise_ValueError(MP_ERROR_TEXT("y and stride put the image beyond any buffer"));
     }
-    const size_t pixels = rows * (size_t)stride + tail;
+    const size_t pixels = last_row * (size_t)stride + tail;
     const size_t need = pixels * 2;
     if (dst.len < need) {
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("target has %d bytes; %dx%d at (%d, %d) with stride %d needs %d"),
