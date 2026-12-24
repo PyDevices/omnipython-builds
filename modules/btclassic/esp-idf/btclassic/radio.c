@@ -1095,6 +1095,12 @@ static int tune_start(const uint8_t *addr) {
     return BTC_OK;
 }
 
+#if CONFIG_IDF_TARGET_ESP32S31
+// Bluedroid's own, with no public API: this end's role on one link.
+extern uint8_t BTM_GetRole(uint8_t *bd_addr, uint8_t *role);
+#define ROLE_PERIPHERAL 1
+#endif
+
 static int tune_sent(int err) {
     if (err != BTC_OK) {
         BTC_LOCK();
@@ -1114,6 +1120,15 @@ int btc_radio_set_poll(const uint8_t *addr, uint32_t ms) {
     }
     esp_bd_addr_t a;
     memcpy(a, addr, sizeof(a));
+#if CONFIG_IDF_TARGET_ESP32S31
+    // An S31 that asks for a poll interval as the link's peripheral then sends
+    // late until the link is dropped, whatever the interval. As central, or
+    // when the other end asks, it doesn't.
+    uint8_t role;
+    if (BTM_GetRole(a, &role) == 0 && role == ROLE_PERIPHERAL) {
+        return tune_sent(BTC_ERR_FAIL);
+    }
+#endif
     // In slots of 0.625 ms.
     return tune_sent(btc_err(esp_bt_gap_set_qos(a, (ms * 8 + 4) / 5)));
 }
