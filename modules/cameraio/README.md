@@ -142,8 +142,13 @@ every program, before CircuitPython releases the board's I2C bus.
 ### `Camera(sda, scl, **kwargs)`
 
 `sda` and `scl` are required and positional; everything else is keyword-only.
-Constructing starts the camera streaming. Only one `Camera` can exist at a
-time — the P4 has one CSI controller — and constructing a second one raises.
+Constructing starts the camera streaming. Only one `Camera` can be open at a
+time — the P4 has one CSI controller. While one is open, `Camera()` raises
+`OSError` with errno `EBUSY` and a message naming the open camera, instead of
+sharing it: two readers would split its frames between them. `deinit()` the
+first, then construct the next. A camera you drop without `deinit()` stays
+open until the next soft reset, because the one `Camera` is not a heap object
+the garbage collector can free.
 
 | Argument | Default | Meaning |
 |---|---|---|
@@ -451,7 +456,8 @@ climbing and `frames` is not, frames are arriving and being rejected, and
 cam.deinit()
 ```
 
-Idempotent, like the rest of OmniPython: calling it twice is not an error, and
+Idempotent, like the rest of OmniPython (and the way to make `Camera()` work
+again after an `EBUSY`): calling it twice is not an error, and
 neither is calling it on a camera that never opened. Afterwards every method
 raises rather than touching freed hardware. `__del__` does the same on a
 best-effort basis, and a soft reset (Ctrl-D) tears the camera down before the

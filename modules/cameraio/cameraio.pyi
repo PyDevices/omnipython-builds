@@ -89,8 +89,9 @@ class GainCeiling:
 class Camera:
     """One camera on the CSI connector, streaming from the moment it exists.
 
-    The chip has one CSI controller, so only one `Camera` can exist at a time;
-    making a second raises. A `Camera` is a context manager that calls
+    The chip has one CSI controller, so only one `Camera` can be open at a
+    time: `Camera()` raises `OSError` with errno `EBUSY` while another is
+    open, and works again once that one is `deinit`ed. A `Camera` is a context manager that calls
     `deinit` on the way out.
 
     Besides the methods, a `Camera` has the properties `espcamera` has. The
@@ -241,8 +242,8 @@ class Camera:
                 `tuning()` returns.
 
         Raises:
-            OSError: No sensor answered, a camera already exists, or this
-                chip has no MIPI-CSI port.
+            OSError: No sensor answered, a camera is already open (errno
+                EBUSY), or this chip has no MIPI-CSI port.
             ValueError: An argument is out of range or a sensor description
                 is malformed.
         """
