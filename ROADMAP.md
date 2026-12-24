@@ -124,6 +124,20 @@ The same names and arguments as CircuitPython 11, so code moves between the two.
   are busy: favour Wi-Fi so a board streaming Bluetooth audio serves pages
   faster, or favour Bluetooth to keep the audio smooth.
 
+## Bluetooth LE
+
+- Bluetooth 5 extended and periodic advertising, and the 2M and Coded PHYs, on
+  the chips that have them (the S3, C3, C6 and S31). MicroPython's `bluetooth`
+  module has no call for any of it today.
+- L2CAP connection-oriented channels on ESP32 boards, for bulk transfers that
+  GATT is too slow for. The GIGA's build already has them.
+
+## USB device
+
+- WebUSB and Microsoft OS 2.0 descriptors, so a web page or a Windows program
+  can reach a board's vendor interface with no driver. It needs vendor control
+  requests and a BOS descriptor in the runtime's USB device.
+
 ## Bluetooth LE Audio
 
 - **A board as an LE Audio speaker or source,** for a computer, phone or
