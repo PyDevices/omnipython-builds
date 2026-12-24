@@ -236,10 +236,10 @@ class Esp32Romfs(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
-    def test_thirty_cells_by_default_and_the_pico2_only_when_asked(self):
-        self.assertEqual(len(rf.matrix(False)["include"]), 30)
+    def test_thirty_one_cells_by_default_and_the_pico2_only_when_asked(self):
+        self.assertEqual(len(rf.matrix(False)["include"]), 31)
         ids = [c["id"] for c in rf.matrix(True)["include"]]
-        self.assertEqual(len(ids), 31)
+        self.assertEqual(len(ids), 32)
         self.assertIn("mp-pico2", ids)
         self.assertNotIn("mp-pico2", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertIn("mp-pico-plus2-w", [c["id"] for c in rf.matrix(False)["include"]])
@@ -247,7 +247,7 @@ class Table(unittest.TestCase):
 
     def test_twenty_one_micropython_and_nine_circuitpython(self):
         rows = rf.wanted(False)
-        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 21)
+        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 22)
         self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 9)
 
     def test_no_two_cells_name_their_files_alike(self):
@@ -272,6 +272,7 @@ class Table(unittest.TestCase):
     def test_the_generic_s3_cells_fit_the_boards_they_name(self):
         by = {c["id"]: c for c in rf.CELLS}
         self.assertEqual((by["mp-s3-octal"]["variant"], by["mp-s3-octal"]["flash"]), ("SPIRAM_OCT", "16MB"))
+        self.assertEqual((by["mp-s3-octal-8mb"]["variant"], by["mp-s3-octal-8mb"]["flash"]), ("SPIRAM_OCT", "8MB"))
         self.assertEqual((by["mp-s3"]["variant"], by["mp-s3"]["flash"]), (None, "8MB"))
         self.assertEqual((by["mp-s3-8mb"]["variant"], by["mp-s3-8mb"]["flash"]), ("NO_PSRAM", "8MB"))
         self.assertEqual(by["cp-s3-qualia"]["board"], "adafruit_qualia_s3_rgb666_single_app")
@@ -328,7 +329,7 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 19)
+        self.assertEqual(len(kept), 20)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")], ["mp-s3-8mb", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
@@ -443,7 +444,7 @@ class Assemble(unittest.TestCase):
 
     def test_a_good_set_assembles(self):
         doc = self.run_assemble()
-        self.assertEqual(len(doc["builds"]), 30)
+        self.assertEqual(len(doc["builds"]), 31)
         self.assertTrue((self.out / "firmware.json").is_file())
         names = {f["name"] for b in doc["builds"] for f in b["files"]}
         for name in names:
