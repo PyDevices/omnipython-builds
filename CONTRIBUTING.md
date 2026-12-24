@@ -39,6 +39,30 @@ pre-release waits for required GitHub assets or for the PyPI wheels that
 the [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
 installs on its pinned Pyodide runtime.
 
+### Move both locks to the newest releases
+
+To move every pre-release row in the OmniPython and Builds locks to the newest
+published release, in this order (the two locks must end up agreeing on audiodsp,
+and the Builds lock pins the OmniPython release that carries the library lock):
+
+1. In a checkout of [OmniPython](https://github.com/PyDevices/omnipython), run
+   `python3 <this checkout>/scripts/move_locks.py --library-lock lib-lock.json`.
+   Add `--dry-run` first to see the rows it would change. Open a pull request
+   for the change and merge it.
+2. Run **Prepare release** in OmniPython with the next pre-release version,
+   merge the pull request it opens, and run **Tag release**. Wait for the
+   release to publish its wheel.
+3. In this repository, run `python3 scripts/move_locks.py`. It moves the
+   audiodsp, pygraphics, omnipython-lvgl and `omnipython-lib` rows, each
+   commit together with its tag, so `omnipython-lib` takes the release from
+   step 2. Open a pull request and merge it.
+4. Run the **Pre-release pin drift** workflow on `main`. When it's green, start
+   the firmware round.
+
+The script picks the newest release whose GitHub uploads and PyPI files are all
+there, and leaves a row alone when it's already at that release or ahead of it.
+Only the changed tags and commits differ in the files.
+
 ## Run the tests
 
 The build code's unit tests decide things before any build, such as when a build
