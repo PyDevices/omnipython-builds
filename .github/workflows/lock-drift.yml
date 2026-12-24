@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       library_ref:
-        description: OmniPython ref whose lib-lock.json the build uses (empty for the default branch)
+        description: OmniPython ref whose lib-lock.json the build uses (empty for main)
         type: string
         default: ''
   workflow_dispatch:
