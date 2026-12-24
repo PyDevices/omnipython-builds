@@ -172,7 +172,7 @@ CELLS = [
          chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True),
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
-         chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2304K", romfs=True),
+         chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
     # The ESP32-PICO-V3-02 system in package: the QT Py ESP32 Pico, and the Feather ESP32 V2, whose
     # ESP32-PICO-MINI-02 module carries the same one. 8 MB flash, 2 MB PSRAM.
     dict(id="mp-esp32-pico", label="ESP32-PICO-V3-02 boards (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",

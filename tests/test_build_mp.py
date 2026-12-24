@@ -2021,7 +2021,7 @@ class Esp32ReleaseRomfs(unittest.TestCase):
         "mp-s3-16mb": (0x8A0000, 7733248),
         "mp-s3": (0x5C0000, 2359296),
         "mp-s3-tembed": (0x8A0000, 7733248),
-        "mp-xiao-c5": (0x5C0000, 2359296),
+        "mp-xiao-c5": (0x5D0000, 2293760),
         "mp-esp32-pico": (0x610000, 2031616),
         "mp-esp32-audiokit": (0x3DA000, 155648),
     }
