@@ -198,7 +198,11 @@ jobs:
           path: resolved-locks
       - name: Build from the filled locks
         if: needs.drift.outputs.filled == 'true'
-        run: cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+        # The copy is the build's input, not an edit: skip-worktree keeps it from
+        # marking every module in this checkout "built from a dirty tree".
+        run: |
+          cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+          git update-index --skip-worktree DEPENDENCIES.lock
 
       - name: omnipython-lvgl at the ref asked for, in DEPENDENCIES.lock
         if: inputs.omnipython-lvgl-ref != ''
@@ -304,7 +308,11 @@ jobs:
           path: resolved-locks
       - name: Build from the filled locks
         if: needs.drift.outputs.filled == 'true'
-        run: cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+        # The copy is the build's input, not an edit: skip-worktree keeps it from
+        # marking every module in this checkout "built from a dirty tree".
+        run: |
+          cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+          git update-index --skip-worktree DEPENDENCIES.lock
       - uses: actions/download-artifact@v8
         with:
           pattern: cell-*
