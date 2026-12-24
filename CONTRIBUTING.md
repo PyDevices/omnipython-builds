@@ -33,10 +33,16 @@ describe what each of these does.
   convention.
 - Publishing binaries is a separate decision from this source repository.
 
-The [Pre-release pin drift workflow](.github/workflows/lock-drift.yml) checks
-the Builds and OmniPython locks. Keep using an eligible pin while a newer
-pre-release waits for required GitHub assets or for the PyPI wheels that
-the [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
+The locks are exact and don't follow every release. The [Pin drift workflow](.github/workflows/lock-drift.yml)
+checks the Builds and OmniPython locks at the moments they're used: a manual
+Release firmware run and a manual All-apps browser page build from the locks both
+run it first, and stop if a pin trails the newest published pre-release. Tick
+`allow_stale_pins` to go on anyway; the pins that trail are listed in the job
+summary. A pull request or push that changes the Builds lock checks that the two
+locks agree on audiodsp, which always fails when they don't. You can also run
+the workflow by hand. Keep using an eligible pin while a newer pre-release waits
+for required GitHub assets or for the PyPI wheels that the
+[All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
 installs on its pinned Pyodide runtime.
 
 ## Run the tests

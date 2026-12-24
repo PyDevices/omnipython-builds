@@ -42,6 +42,10 @@ on:
         description: Publish the page to apps.omnipython.org (from main only)
         type: boolean
         default: true
+      allow_stale_pins:
+        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops a build from the locks
+        type: boolean
+        default: false
   repository_dispatch:
     types: [omnipython-release]
 
@@ -53,7 +57,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A manual build from the locks (no omnipython ref named) stops first when a
+  # lock trails a newer release. A release dispatch builds its own tag, and a
+  # pull request tests the page's build: neither asks.
+  drift:
+    if: github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == ''
+    uses: ./.github/workflows/lock-drift.yml
+    with:
+      allow_stale_pins: ${{ inputs.allow_stale_pins }}
+
   build:
+    needs: drift
+    if: ${{ !cancelled() && (needs.drift.result == 'success' || needs.drift.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

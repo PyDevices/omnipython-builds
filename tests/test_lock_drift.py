@@ -4,7 +4,9 @@
 """Test release selection, required assets and audiodsp agreement."""
 
 import json
+import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
@@ -166,13 +168,13 @@ class LockDriftTests(unittest.TestCase):
                     raise HTTPError(url, data, "Service Unavailable", None, None)
             return BytesIO(json.dumps(data).encode())
 
-        def run():
+        def run(*flags):
             self.clear_caches()
             stdout, stderr = StringIO(), StringIO()
             with (patch.object(drift, "github", side_effect=lambda path, **kwargs: paths[path]),
                   patch.object(drift.pins, "parse", return_value=builds),
                   patch("urllib.request.urlopen", side_effect=urlopen),
-                  patch.object(sys, "argv", ["check_lock_drift.py"]),
+                  patch.object(sys, "argv", ["check_lock_drift.py", *flags]),
                   redirect_stdout(stdout), redirect_stderr(stderr)):
                 status = drift.main()
             return status, stdout.getvalue() + stderr.getvalue()
@@ -218,6 +220,26 @@ class LockDriftTests(unittest.TestCase):
         for where in ("DEPENDENCIES.lock audiodsp", "DEPENDENCIES.lock pygraphics",
                       "pinned.audiocomponent", "pinned.audiovorbis", "pinned.pygraphics"):
             self.assertIn(f"{where}: stale pin", output)
+
+        # A build may go on with pins that trail, and the summary lists them.
+        summary = Path(self.enterContext(tempfile.TemporaryDirectory())) / "summary.md"
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+            status, output = run("--allow-stale")
+        self.assertEqual(status, 0, output)
+        self.assertIn("Allowed: DEPENDENCIES.lock audiodsp: stale pin", output)
+        self.assertIn("pinned.pygraphics: stale pin", summary.read_text())
+        # A pull request only asks that the locks agree.
+        status, output = run("--agreement-only")
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("stale pin", output)
+        # Disagreement fails either way.
+        audio_row = library["audiovorbis"]["ref"]
+        library["audiovorbis"]["ref"] = new
+        for flag in ("--allow-stale", "--agreement-only"):
+            status, output = run(flag)
+            self.assertEqual(status, 1, output)
+            self.assertIn("pinned.audiovorbis: audiodsp mismatch", output)
+        library["audiovorbis"]["ref"] = audio_row
 
         pypi["omnipython-pygraphics", new[1:]] = 503
         status, output = run()

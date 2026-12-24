@@ -40,6 +40,10 @@ on:
         description: omnipython-lvgl branch, tag or full 40-character commit for every LVGL build (left empty, it takes the commit DEPENDENCIES.lock pins)
         default: ''
         type: string
+      allow_stale_pins:
+        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops the run
+        default: false
+        type: boolean
       cells:
         description: Build only these cells, as a comma list of ids such as mp-esp32-pico,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
         default: ''
@@ -87,7 +91,17 @@ defaults:
     shell: bash
 
 jobs:
+  # A manual run builds from the locks, so it stops first when one trails a
+  # newer release. The weekly run and pull requests don't ask.
+  drift:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/lock-drift.yml
+    with:
+      allow_stale_pins: ${{ inputs.allow_stale_pins }}
+
   gate:
+    needs: drift
+    if: ${{ !cancelled() && (needs.drift.result == 'success' || needs.drift.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
