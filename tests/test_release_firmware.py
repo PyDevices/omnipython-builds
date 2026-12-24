@@ -688,8 +688,8 @@ class Assemble(unittest.TestCase):
     def test_firmware_json_says_where_each_filesystem_is(self):
         doc = self.run_assemble()
         fs = {b["id"]: (b.get("fs_offset"), b.get("fs_bytes")) for b in doc["builds"]}
-        self.assertEqual(fs["mp-s3-lcd7"], ("0x5e0000", 2176 * 1024))
-        self.assertEqual(fs["mp-s3-lcd43"], ("0x5e0000", 2176 * 1024))
+        self.assertEqual(fs["mp-s3-lcd7"], ("0x5c0000", 2304 * 1024))
+        self.assertEqual(fs["mp-s3-lcd43"], ("0x5c0000", 2304 * 1024))
         self.assertEqual(fs["mp-p4-panel"], ("0x9c0000", 22784 * 1024))
         self.assertEqual(fs["mp-p4-eye"], ("0x9c0000", 6400 * 1024))
         self.assertEqual(fs["mp-esp32-audiokit"], ("0x3da000", 152 * 1024))
@@ -928,7 +928,7 @@ class DraftRelease(unittest.TestCase):
     def test_the_notes_give_each_micropython_board_its_filesystem(self):
         text = rf.notes(self.doc)
         self.assertIn("| ESP32-S3-Touch-LCD-7 | MicroPython v1.30.0-preview | ", text)
-        self.assertIn(" | 2,176 KB at 0x5e0000 |", text)
+        self.assertIn(" | 2,304 KB at 0x5c0000 |", text)
         self.assertIn(" | 22,784 KB at 0x9c0000 |", text)
         self.assertNotIn("This release moves the filesystem", text)
 
@@ -940,7 +940,7 @@ class DraftRelease(unittest.TestCase):
         lcd7.update(fs_offset="0x5a0000", fs_bytes=2432 * 1024)
         text = rf.notes(self.doc, previous)
         self.assertIn("**This release moves the filesystem** on the boards below. Updating one from v1.30.0-20261101", text)
-        self.assertIn("- ESP32-S3-Touch-LCD-7, MicroPython: 2,176 KB at 0x5e0000, was 2,432 KB at 0x5a0000", text)
+        self.assertIn("- ESP32-S3-Touch-LCD-7, MicroPython: 2,304 KB at 0x5c0000, was 2,432 KB at 0x5a0000", text)
         self.assertNotIn("- ESP32-S3-Touch-LCD-4.3", text)
 
     def test_the_notes_without_a_previous_set_say_they_cannot_say_what_moved(self):

@@ -1,0 +1,671 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 -0600
+Subject: [PATCH] rp2: littlefs takes a lock, so both cores can use files.
+
+rp2 runs core 1's Python without a GIL, and nothing locked littlefs or the
+VFS. littlefs keeps state across its block device calls, and
+mp_vfs_blockdev_call_rw() passes the block number and a buffer object on the
+caller's stack to readblocks() through one argument array per filesystem. A
+file read on one core while the other read one too could swap the buffer under
+it: a stale one faults, and a live one is read into silently. A hard fault on
+a Pimoroni Pico Plus 2 W, a call through a bad pointer in
+rp2_flash_readblocks under lfs2_dir_fetchmatch, fits this.
+
+Every VfsLfs1 and VfsLfs2 method and file operation now holds one recursive
+lock until it returns or raises (MICROPY_VFS_LFS_LOCK, on where rp2 has
+threads). A waiting thread keeps running scheduled callbacks. A finaliser can
+close a file, so a collection takes this lock before the GC's. While core 1
+runs, core 0 holds back scheduled callbacks during a filesystem call: the
+block device runs them as it works, and one that waited for a _thread lock
+whose owner was waiting for the filesystem would never return. A soft reset
+lets core 1 finish its filesystem call before stopping it.
+
+A lock held while allocating, or a _thread lock, must not be taken by a
+Python block device under littlefs: its owner may be waiting for the
+filesystem, itself or through a collection, and then neither returns.
+Interning a new name takes such a lock.
+
+The wait can raise, and so can building the path, so open() marks a file
+open only after both, just before littlefs gets it. Before, the finaliser
+could close a file that was never opened, which only an optimised build with
+no asserts survives. A block device that raises later, inside the open, may
+leave littlefs holding the file, so that one the finaliser still closes.
+
+FAT filesystems are not locked.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ extmod/vfs_lfs.c                            | 59 +++++++++++++
+ extmod/vfs_lfsx.c                           | 43 +++++++++-
+ extmod/vfs_lfsx_file.c                      | 22 ++++-
+ ports/rp2/mpconfigport.h                    |  4 +
+ ports/rp2/mpthreadport.c                    | 15 ++++
+ py/gc.c                                     | 16 ++++
+ py/mpconfig.h                               |  6 ++
+ py/mpstate.h                                |  5 ++
+ tests/extmod/vfs_lfs_file_open_raise.py     | 92 +++++++++++++++++++++
+ tests/extmod/vfs_lfs_file_open_raise.py.exp |  7 ++
+ 10 files changed, 263 insertions(+), 6 deletions(-)
+ create mode 100644 tests/extmod/vfs_lfs_file_open_raise.py
+ create mode 100644 tests/extmod/vfs_lfs_file_open_raise.py.exp
+
+diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
+index 28fdf98cd..6de81c642 100644
+--- a/extmod/vfs_lfs.c
++++ b/extmod/vfs_lfs.c
+@@ -47,6 +47,65 @@ static const mp_arg_t lfs_make_allowed_args[] = {
+     { MP_QSTR_mtime, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true} },
+ };
+ 
++#if MICROPY_VFS_LFS_LOCK
++
++// Whether another thread may be using a filesystem.
++#ifndef MICROPY_VFS_LFS_LOCK_SHARED
++#define MICROPY_VFS_LFS_LOCK_SHARED() (true)
++#endif
++
++// littlefs keeps state across its block device calls, and those calls share one
++// argument array per filesystem, so two threads inside it corrupt both. Each
++// filesystem call holds this lock until it returns or raises. It is recursive,
++// for a file that a finaliser or a callback closes, and there is one for all
++// filesystems, so the garbage collector can take it before its own.
++typedef struct _mp_vfs_lfs_guard_t {
++    nlr_jump_callback_node_t callback; // releases the lock if the call raises
++    bool sched_locked;
++} mp_vfs_lfs_guard_t;
++
++static void mp_vfs_lfs_unlock(void *ctx) {
++    mp_vfs_lfs_guard_t *guard = ctx;
++    #if MICROPY_ENABLE_SCHEDULER
++    if (guard->sched_locked) {
++        mp_sched_unlock();
++    }
++    #endif
++    mp_thread_recursive_mutex_unlock(&MP_STATE_MEM(vfs_mutex));
++}
++
++static void mp_vfs_lfs_lock(mp_vfs_lfs_guard_t *guard) {
++    // Callbacks run while this thread waits, so a long erase on the other one
++    // doesn't hold up what this one serves (on rp2, USB), and Ctrl-C ends the
++    // wait.
++    while (!mp_thread_recursive_mutex_lock(&MP_STATE_MEM(vfs_mutex), 0)) {
++        if (!gc_is_locked()) {
++            mp_event_handle_nowait();
++        }
++    }
++    // A block device runs pending callbacks while it works. One of those could
++    // wait for a _thread lock whose owner is waiting for this lock, so none run
++    // until this one is released.
++    guard->sched_locked = false;
++    #if MICROPY_ENABLE_SCHEDULER
++    if (mp_thread_is_main_thread() && MICROPY_VFS_LFS_LOCK_SHARED()) {
++        mp_sched_lock();
++        guard->sched_locked = true;
++    }
++    #endif
++    nlr_push_jump_callback(&guard->callback, mp_vfs_lfs_unlock);
++}
++
++#define MP_VFS_LFS_ENTER() mp_vfs_lfs_guard_t guard; mp_vfs_lfs_lock(&guard)
++#define MP_VFS_LFS_EXIT() nlr_pop_jump_callback(true)
++
++#else
++
++#define MP_VFS_LFS_ENTER()
++#define MP_VFS_LFS_EXIT()
++
++#endif
++
+ #if MICROPY_VFS_LFS1
+ 
+ #include "lib/littlefs/lfs1.h"
+diff --git a/extmod/vfs_lfsx.c b/extmod/vfs_lfsx.c
+index 9150f9c4d..6ab1e8cc1 100644
+--- a/extmod/vfs_lfsx.c
++++ b/extmod/vfs_lfsx.c
+@@ -257,12 +257,14 @@ static mp_obj_t MP_VFS_LFSx(make_new)(const mp_obj_type_t * type, size_t n_args,
+     #if LFS_BUILD_VERSION == 2
+     self->enable_mtime = args[LFS_MAKE_ARG_mtime].u_bool;
+     #endif
++    MP_VFS_LFS_ENTER();
+     MP_VFS_LFSx(init_config)(self, args[LFS_MAKE_ARG_bdev].u_obj,
+         args[LFS_MAKE_ARG_readsize].u_int, args[LFS_MAKE_ARG_progsize].u_int, args[LFS_MAKE_ARG_lookahead].u_int);
+     int ret = LFSx_API(mount)(&self->lfs, &self->config);
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return MP_OBJ_FROM_PTR(self);
+ }
+ 
+@@ -271,12 +273,14 @@ static mp_obj_t MP_VFS_LFSx(mkfs)(size_t n_args, const mp_obj_t *pos_args, mp_ma
+     mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(lfs_make_allowed_args), lfs_make_allowed_args, args);
+ 
+     MP_OBJ_VFS_LFSx self;
++    MP_VFS_LFS_ENTER();
+     MP_VFS_LFSx(init_config)(&self, args[LFS_MAKE_ARG_bdev].u_obj,
+         args[LFS_MAKE_ARG_readsize].u_int, args[LFS_MAKE_ARG_progsize].u_int, args[LFS_MAKE_ARG_lookahead].u_int);
+     int ret = LFSx_API(format)(&self.lfs, &self.config);
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_KW(MP_VFS_LFSx(mkfs_fun_obj), 0, MP_VFS_LFSx(mkfs));
+@@ -297,7 +301,9 @@ typedef struct MP_VFS_LFSx (_ilistdir_it_t) {
+ static mp_obj_t MP_VFS_LFSx(ilistdir_it_iternext)(mp_obj_t self_in) {
+     MP_VFS_LFSx(ilistdir_it_t) * self = MP_OBJ_TO_PTR(self_in);
+ 
++    MP_VFS_LFS_ENTER();
+     if (self->vfs == NULL) {
++        MP_VFS_LFS_EXIT();
+         return MP_OBJ_STOP_ITERATION;
+     }
+ 
+@@ -307,6 +313,7 @@ static mp_obj_t MP_VFS_LFSx(ilistdir_it_iternext)(mp_obj_t self_in) {
+         if (ret == 0) {
+             LFSx_API(dir_close)(&self->vfs->lfs, &self->dir);
+             self->vfs = NULL;
++            MP_VFS_LFS_EXIT();
+             return MP_OBJ_STOP_ITERATION;
+         }
+         if (!(info.name[0] == '.' && (info.name[1] == '\0'
+@@ -315,6 +322,8 @@ static mp_obj_t MP_VFS_LFSx(ilistdir_it_iternext)(mp_obj_t self_in) {
+         }
+     }
+ 
++    MP_VFS_LFS_EXIT();
++
+     // make 4-tuple with info about this entry
+     mp_obj_tuple_t *t = MP_OBJ_TO_PTR(mp_obj_new_tuple(4, NULL));
+     if (self->is_str) {
+@@ -331,14 +340,17 @@ static mp_obj_t MP_VFS_LFSx(ilistdir_it_iternext)(mp_obj_t self_in) {
+ 
+ static mp_obj_t MP_VFS_LFSx(ilistdir_it_del)(mp_obj_t self_in) {
+     MP_VFS_LFSx(ilistdir_it_t) * self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     if (self->vfs != NULL) {
+         LFSx_API(dir_close)(&self->vfs->lfs, &self->dir);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ 
+ static mp_obj_t MP_VFS_LFSx(ilistdir_func)(size_t n_args, const mp_obj_t *args) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(args[0]);
++    MP_VFS_LFS_ENTER();
+     bool is_str_type = true;
+     const char *path;
+     if (n_args == 2) {
+@@ -360,34 +372,40 @@ static mp_obj_t MP_VFS_LFSx(ilistdir_func)(size_t n_args, const mp_obj_t *args)
+         mp_raise_OSError(-ret);
+     }
+     iter->vfs = self;
++    MP_VFS_LFS_EXIT();
+     return MP_OBJ_FROM_PTR(iter);
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(MP_VFS_LFSx(ilistdir_obj), 1, 2, MP_VFS_LFSx(ilistdir_func));
+ 
+ static mp_obj_t MP_VFS_LFSx(remove)(mp_obj_t self_in, mp_obj_t path_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     const char *path = MP_VFS_LFSx(make_path)(self, path_in);
+     int ret = LFSx_API(remove)(&self->lfs, path);
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(MP_VFS_LFSx(remove_obj), MP_VFS_LFSx(remove));
+ 
+ static mp_obj_t MP_VFS_LFSx(rmdir)(mp_obj_t self_in, mp_obj_t path_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     const char *path = MP_VFS_LFSx(make_path)(self, path_in);
+     int ret = LFSx_API(remove)(&self->lfs, path);
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(MP_VFS_LFSx(rmdir_obj), MP_VFS_LFSx(rmdir));
+ 
+ static mp_obj_t MP_VFS_LFSx(rename)(mp_obj_t self_in, mp_obj_t path_old_in, mp_obj_t path_new_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     const char *path_old = MP_VFS_LFSx(make_path)(self, path_old_in);
+     const char *path = mp_obj_str_get_str(path_new_in);
+     vstr_t path_new;
+@@ -401,17 +419,20 @@ static mp_obj_t MP_VFS_LFSx(rename)(mp_obj_t self_in, mp_obj_t path_old_in, mp_o
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(MP_VFS_LFSx(rename_obj), MP_VFS_LFSx(rename));
+ 
+ static mp_obj_t MP_VFS_LFSx(mkdir)(mp_obj_t self_in, mp_obj_t path_o) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     const char *path = MP_VFS_LFSx(make_path)(self, path_o);
+     int ret = LFSx_API(mkdir)(&self->lfs, path);
+     if (ret < 0) {
+         mp_raise_OSError(-ret);
+     }
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(MP_VFS_LFSx(mkdir_obj), MP_VFS_LFSx(mkdir));
+@@ -419,6 +440,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(MP_VFS_LFSx(mkdir_obj), MP_VFS_LFSx(mkdir));
+ static mp_obj_t MP_VFS_LFSx(chdir)(mp_obj_t self_in, mp_obj_t path_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
+ 
++    MP_VFS_LFS_ENTER();
+     // Check path exists
+     const char *path = MP_VFS_LFSx(make_path)(self, path_in);
+     if (path[1] != '\0') {
+@@ -480,23 +502,27 @@ static mp_obj_t MP_VFS_LFSx(chdir)(mp_obj_t self_in, mp_obj_t path_in) {
+         }
+     }
+ 
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_2(MP_VFS_LFSx(chdir_obj), MP_VFS_LFSx(chdir));
+ 
+ static mp_obj_t MP_VFS_LFSx(getcwd)(mp_obj_t self_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
+-    if (vstr_len(&self->cur_dir) == 1) {
+-        return MP_OBJ_NEW_QSTR(MP_QSTR__slash_);
+-    } else {
++    MP_VFS_LFS_ENTER();
++    mp_obj_t cwd = MP_OBJ_NEW_QSTR(MP_QSTR__slash_);
++    if (vstr_len(&self->cur_dir) != 1) {
+         // don't include trailing /
+-        return mp_obj_new_str(self->cur_dir.buf, self->cur_dir.len - 1);
++        cwd = mp_obj_new_str(self->cur_dir.buf, self->cur_dir.len - 1);
+     }
++    MP_VFS_LFS_EXIT();
++    return cwd;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(MP_VFS_LFSx(getcwd_obj), MP_VFS_LFSx(getcwd));
+ 
+ static mp_obj_t MP_VFS_LFSx(stat)(mp_obj_t self_in, mp_obj_t path_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     const char *path = MP_VFS_LFSx(make_path)(self, path_in);
+     struct LFSx_API (info) info;
+     int ret = LFSx_API(stat)(&self->lfs, path, &info);
+@@ -518,6 +544,8 @@ static mp_obj_t MP_VFS_LFSx(stat)(mp_obj_t self_in, mp_obj_t path_in) {
+     }
+     #endif
+ 
++    MP_VFS_LFS_EXIT();
++
+     mp_obj_tuple_t *t = MP_OBJ_TO_PTR(mp_obj_new_tuple(10, NULL));
+     t->items[0] = MP_OBJ_NEW_SMALL_INT(info.type == LFSx_MACRO(_TYPE_REG) ? MP_S_IFREG : MP_S_IFDIR); // st_mode
+     t->items[1] = MP_OBJ_NEW_SMALL_INT(0); // st_ino
+@@ -546,6 +574,7 @@ static int LFSx_API(traverse_cb)(void *data, LFSx_API(block_t) bl) {
+ static mp_obj_t MP_VFS_LFSx(statvfs)(mp_obj_t self_in, mp_obj_t path_in) {
+     (void)path_in;
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     #if LFS_BUILD_VERSION == 1
+     uint32_t n_used_blocks = 0;
+     int ret = LFSx_API(traverse)(&self->lfs, LFSx_API(traverse_cb), &n_used_blocks);
+@@ -561,6 +590,8 @@ static mp_obj_t MP_VFS_LFSx(statvfs)(mp_obj_t self_in, mp_obj_t path_in) {
+         mp_raise_OSError(-ret);
+     }
+ 
++    MP_VFS_LFS_EXIT();
++
+     mp_obj_tuple_t *t = MP_OBJ_TO_PTR(mp_obj_new_tuple(10, NULL));
+     t->items[0] = MP_OBJ_NEW_SMALL_INT(self->lfs.cfg->block_size); // f_bsize
+     t->items[1] = t->items[0]; // f_frsize
+@@ -594,8 +625,10 @@ static MP_DEFINE_CONST_FUN_OBJ_3(MP_VFS_LFSx(mount_obj), MP_VFS_LFSx(mount));
+ 
+ static mp_obj_t MP_VFS_LFSx(umount)(mp_obj_t self_in) {
+     MP_OBJ_VFS_LFSx *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     // LFS unmount never fails
+     LFSx_API(unmount)(&self->lfs);
++    MP_VFS_LFS_EXIT();
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(MP_VFS_LFSx(umount_obj), MP_VFS_LFSx(umount));
+@@ -621,8 +654,10 @@ static mp_import_stat_t MP_VFS_LFSx(import_stat)(void *self_in, const char *path
+     MP_OBJ_VFS_LFSx *self = self_in;
+     struct LFSx_API (info) info;
+     mp_obj_str_t path_obj = { { &mp_type_str }, 0, 0, (const byte *)path };
++    MP_VFS_LFS_ENTER();
+     path = MP_VFS_LFSx(make_path)(self, MP_OBJ_FROM_PTR(&path_obj));
+     int ret = LFSx_API(stat)(&self->lfs, path, &info);
++    MP_VFS_LFS_EXIT();
+     if (ret == 0) {
+         if (info.type == LFSx_MACRO(_TYPE_REG)) {
+             return MP_IMPORT_STAT_FILE;
+diff --git a/extmod/vfs_lfsx_file.c b/extmod/vfs_lfsx_file.c
+index a0e572d80..047cf93ab 100644
+--- a/extmod/vfs_lfsx_file.c
++++ b/extmod/vfs_lfsx_file.c
+@@ -94,7 +94,7 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
+     #else
+     MP_OBJ_VFS_LFSx_FILE *o = mp_obj_malloc_var_with_finaliser(MP_OBJ_VFS_LFSx_FILE, file_buffer, uint8_t, self->lfs.cfg->cache_size, type);
+     #endif
+-    o->vfs = self;
++    o->vfs = NULL; // not open: the finaliser leaves it alone
+     #if !MICROPY_GC_CONSERVATIVE_CLEAR
+     memset(&o->file, 0, sizeof(o->file));
+     memset(&o->cfg, 0, sizeof(o->cfg));
+@@ -112,20 +112,29 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
+     }
+     #endif
+ 
++    MP_VFS_LFS_ENTER();
+     const char *path = MP_VFS_LFSx(make_path)(self, path_in);
++    // A block device can raise partway through the open, when littlefs may
++    // already hold the file, so from here the finaliser closes it. That needs
++    // cfg, which littlefs may not have set yet.
++    o->file.cfg = &o->cfg;
++    o->vfs = self;
+     int ret = LFSx_API(file_opencfg)(&self->lfs, &o->file, path, flags, &o->cfg);
+     if (ret < 0) {
+         o->vfs = NULL;
+         mp_raise_OSError(-ret);
+     }
+ 
++    MP_VFS_LFS_EXIT();
+     return MP_OBJ_FROM_PTR(o);
+ }
+ 
+ static mp_uint_t MP_VFS_LFSx(file_read)(mp_obj_t self_in, void *buf, mp_uint_t size, int *errcode) {
+     MP_OBJ_VFS_LFSx_FILE *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     MP_VFS_LFSx(check_open)(self);
+     LFSx_API(ssize_t) sz = LFSx_API(file_read)(&self->vfs->lfs, &self->file, buf, size);
++    MP_VFS_LFS_EXIT();
+     if (sz < 0) {
+         *errcode = -sz;
+         return MP_STREAM_ERROR;
+@@ -135,6 +144,7 @@ static mp_uint_t MP_VFS_LFSx(file_read)(mp_obj_t self_in, void *buf, mp_uint_t s
+ 
+ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_uint_t size, int *errcode) {
+     MP_OBJ_VFS_LFSx_FILE *self = MP_OBJ_TO_PTR(self_in);
++    MP_VFS_LFS_ENTER();
+     MP_VFS_LFSx(check_open)(self);
+     #if LFS_BUILD_VERSION == 2
+     if (self->vfs->enable_mtime) {
+@@ -142,6 +152,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
+     }
+     #endif
+     LFSx_API(ssize_t) sz = LFSx_API(file_write)(&self->vfs->lfs, &self->file, buf, size);
++    MP_VFS_LFS_EXIT();
+     if (sz < 0) {
+         *errcode = -sz;
+         return MP_STREAM_ERROR;
+@@ -149,7 +160,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
+     return sz;
+ }
+ 
+-static mp_uint_t MP_VFS_LFSx(file_ioctl)(mp_obj_t self_in, mp_uint_t request, uintptr_t arg, int *errcode) {
++static mp_uint_t MP_VFS_LFSx(file_ioctl_locked)(mp_obj_t self_in, mp_uint_t request, uintptr_t arg, int *errcode) {
+     MP_OBJ_VFS_LFSx_FILE *self = MP_OBJ_TO_PTR(self_in);
+ 
+     if (request == MP_STREAM_SEEK) {
+@@ -192,6 +203,13 @@ static mp_uint_t MP_VFS_LFSx(file_ioctl)(mp_obj_t self_in, mp_uint_t request, ui
+     }
+ }
+ 
++static mp_uint_t MP_VFS_LFSx(file_ioctl)(mp_obj_t self_in, mp_uint_t request, uintptr_t arg, int *errcode) {
++    MP_VFS_LFS_ENTER();
++    mp_uint_t ret = MP_VFS_LFSx(file_ioctl_locked)(self_in, request, arg, errcode);
++    MP_VFS_LFS_EXIT();
++    return ret;
++}
++
+ static const mp_rom_map_elem_t MP_VFS_LFSx(file_locals_dict_table)[] = {
+     { MP_ROM_QSTR(MP_QSTR_read), MP_ROM_PTR(&mp_stream_read_obj) },
+     { MP_ROM_QSTR(MP_QSTR_readinto), MP_ROM_PTR(&mp_stream_readinto_obj) },
+diff --git a/ports/rp2/mpconfigport.h b/ports/rp2/mpconfigport.h
+index 4319c6bc3..47a0e5eed 100644
+--- a/ports/rp2/mpconfigport.h
++++ b/ports/rp2/mpconfigport.h
+@@ -158,6 +158,10 @@
+ #define MICROPY_PY_THREAD_GIL                   (0)
+ #define MICROPY_THREAD_YIELD()                  mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS)
+ #endif
++// Core 1 runs Python without a GIL, so a filesystem call takes a lock. It holds
++// back scheduled callbacks only while core 1 is running.
++#define MICROPY_VFS_LFS_LOCK                    (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL)
++#define MICROPY_VFS_LFS_LOCK_SHARED()           (core1_entry != NULL)
+ 
+ // Extended modules
+ #define MICROPY_EPOCH_IS_1970                   (1)
+diff --git a/ports/rp2/mpthreadport.c b/ports/rp2/mpthreadport.c
+index 0c527cc50..584e33e1e 100644
+--- a/ports/rp2/mpthreadport.c
++++ b/ports/rp2/mpthreadport.c
+@@ -82,11 +82,26 @@ void mp_thread_init(void) {
+ // Shutdown threading support -- stops the second thread.
+ void mp_thread_deinit(void) {
+     assert(get_core_num() == 0);
++    #if MICROPY_VFS_LFS_LOCK
++    // Let core1 finish its filesystem call, so it isn't stopped halfway through
++    // a write. A call that doesn't end (a block device written in Python that
++    // waits for core0) is cut off.
++    uint32_t start = mp_hal_ticks_ms();
++    while (!mp_thread_recursive_mutex_lock(&MP_STATE_MEM(vfs_mutex), 0)
++           && mp_hal_ticks_ms() - start < 5000) {
++    }
++    #endif
+     // Must ensure that core1 is not currently holding the GC lock, otherwise
+     // it will be terminated while holding the lock.
+     mp_thread_recursive_mutex_lock(&MP_STATE_MEM(gc_mutex), 1);
+     multicore_reset_core1();
+     core1_entry = NULL;
++    #if MICROPY_VFS_LFS_LOCK
++    // core1 may have been stopped while it was trying for the lock, holding the
++    // lock's spinlock, or while it still owned the lock.
++    spin_unlock_unsafe(MP_STATE_MEM(vfs_mutex).mutex.core.spin_lock);
++    mp_thread_recursive_mutex_init(&MP_STATE_MEM(vfs_mutex));
++    #endif
+     mp_thread_recursive_mutex_unlock(&MP_STATE_MEM(gc_mutex));
+ }
+ 
+diff --git a/py/gc.c b/py/gc.c
+index 13875ee9f..a6c71a072 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -183,6 +183,19 @@ static void gc_free_hints_lower(mp_state_mem_area_t *area, size_t start, size_t
+ #define GC_EXIT()
+ #endif
+ 
++// A finaliser can close a file, so a collection holds the filesystem lock too,
++// and takes it before the GC's own: a thread inside the filesystem may be
++// waiting to allocate.
++#if MICROPY_VFS_LFS_LOCK
++#define VFS_MUTEX_INIT() mp_thread_recursive_mutex_init(&MP_STATE_MEM(vfs_mutex))
++#define VFS_ENTER() mp_thread_recursive_mutex_lock(&MP_STATE_MEM(vfs_mutex), 1)
++#define VFS_EXIT() mp_thread_recursive_mutex_unlock(&MP_STATE_MEM(vfs_mutex))
++#else
++#define VFS_MUTEX_INIT()
++#define VFS_ENTER()
++#define VFS_EXIT()
++#endif
++
+ // Static functions for individual steps of the GC mark/sweep sequence
+ static void gc_collect_start_common(void);
+ static void *gc_get_ptr(void **ptrs, int i);
+@@ -347,6 +360,7 @@ void gc_init(void *start, void *end) {
+     #endif
+ 
+     GC_MUTEX_INIT();
++    VFS_MUTEX_INIT();
+ }
+ 
+ #if MICROPY_GC_SPLIT_HEAP
+@@ -582,6 +596,7 @@ void gc_collect_start(void) {
+ }
+ 
+ static void gc_collect_start_common(void) {
++    VFS_ENTER();
+     GC_ENTER();
+     assert((MP_STATE_THREAD(gc_lock_depth) & GC_COLLECT_FLAG) == 0);
+     MP_STATE_THREAD(gc_lock_depth) |= GC_COLLECT_FLAG;
+@@ -719,6 +734,7 @@ void gc_collect_end(void) {
+     }
+     MP_STATE_THREAD(gc_lock_depth) &= ~GC_COLLECT_FLAG;
+     GC_EXIT();
++    VFS_EXIT();
+     #if MICROPY_PY_WEAKREF
+     gc_weakref_sweep();
+     #endif
+diff --git a/py/mpconfig.h b/py/mpconfig.h
+index d818a071c..c3a1d7859 100644
+--- a/py/mpconfig.h
++++ b/py/mpconfig.h
+@@ -1314,6 +1314,12 @@ typedef time_t mp_timestamp_t;
+ #define MICROPY_VFS_LFS2 (0)
+ #endif
+ 
++// Whether each littlefs filesystem call takes a lock, for a port whose threads
++// run without the GIL. Needs MICROPY_PY_THREAD_RECURSIVE_MUTEX.
++#ifndef MICROPY_VFS_LFS_LOCK
++#define MICROPY_VFS_LFS_LOCK (0)
++#endif
++
+ // Support for ROMFS.
+ #ifndef MICROPY_VFS_ROM
+ #define MICROPY_VFS_ROM (0)
+diff --git a/py/mpstate.h b/py/mpstate.h
+index b8e3d901c..7b5ca95ea 100644
+--- a/py/mpstate.h
++++ b/py/mpstate.h
+@@ -180,6 +180,11 @@ typedef struct _mp_state_mem_t {
+     // This is a global mutex used to make the GC thread-safe.
+     mp_thread_recursive_mutex_t gc_mutex;
+     #endif
++
++    #if MICROPY_VFS_LFS_LOCK
++    // Held for each littlefs filesystem call, and by the GC while it collects.
++    mp_thread_recursive_mutex_t vfs_mutex;
++    #endif
+ } mp_state_mem_t;
+ 
+ // This structure hold runtime and VM information.  It includes a section
+diff --git a/tests/extmod/vfs_lfs_file_open_raise.py b/tests/extmod/vfs_lfs_file_open_raise.py
+new file mode 100644
+index 000000000..aded6f287
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_file_open_raise.py
+@@ -0,0 +1,92 @@
++# An open() that raises leaves nothing for the finaliser to trip over.
++
++try:
++    import gc, os, vfs
++
++    vfs.VfsLfs2
++except (ImportError, AttributeError):
++    print("SKIP")
++    raise SystemExit
++
++
++class RAMBlockDevice:
++    ERASE_BLOCK_SIZE = 1024
++
++    def __init__(self, blocks):
++        self.data = bytearray(blocks * self.ERASE_BLOCK_SIZE)
++        self.calls_left = -1
++
++    def count(self):
++        if self.calls_left == 0:
++            self.calls_left = -1
++            raise KeyboardInterrupt
++        self.calls_left -= 1
++
++    def readblocks(self, block, buf, off=0):
++        self.count()
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        buf[:] = self.data[addr : addr + len(buf)]
++
++    def writeblocks(self, block, buf, off=0):
++        self.count()
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        self.data[addr : addr + len(buf)] = buf
++
++    def ioctl(self, op, arg):
++        if op == 4:  # block count
++            return len(self.data) // self.ERASE_BLOCK_SIZE
++        if op == 5:  # block size
++            return self.ERASE_BLOCK_SIZE
++        if op == 6:  # erase
++            return 0
++
++
++bdev = RAMBlockDevice(30)
++vfs.VfsLfs2.mkfs(bdev)
++fs = vfs.VfsLfs2(bdev)
++fs.mkdir("d")
++fs.chdir("d")
++with fs.open("f", "w") as f:
++    f.write("x" * 100)
++
++# A relative path is joined to the current directory in memory of its own. Leave
++# too little for that, and enough for the file object.
++name = "x" * 20000
++ballast = []
++try:
++    while True:
++        ballast.append(bytearray(4000))
++except MemoryError:
++    pass
++del ballast[-3:]
++for mode in ("r", "w"):
++    for _ in range(4):
++        try:
++            fs.open(name, mode)
++        except MemoryError:
++            pass
++    print("MemoryError", mode)
++del ballast, name
++gc.collect()
++
++# The block device raises at each call that an open makes, in turn.
++for mode in ("r", "r+", "w", "a"):
++    n = 0
++    while True:
++        bdev.calls_left = n
++        try:
++            f = fs.open("f" if mode != "w" else "g", mode)
++        except KeyboardInterrupt:
++            n += 1
++            gc.collect()
++            continue
++        bdev.calls_left = -1
++        f.close()
++        break
++    gc.collect()
++    print("raised", mode, n > 0)
++
++with fs.open("h", "w") as f:
++    f.write("ok")
++with fs.open("h", "r") as f:
++    print(f.read())
+diff --git a/tests/extmod/vfs_lfs_file_open_raise.py.exp b/tests/extmod/vfs_lfs_file_open_raise.py.exp
+new file mode 100644
+index 000000000..53d1815d3
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_file_open_raise.py.exp
+@@ -0,0 +1,7 @@
++MemoryError r
++MemoryError w
++raised r True
++raised r+ True
++raised w True
++raised a True
++ok
