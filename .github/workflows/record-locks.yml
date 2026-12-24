@@ -1,17 +1,22 @@
-# Put the locks a build used back on main, so each repository's lock is the
-# one the last build ran from. Release firmware and the All-apps browser page
-# call this after a build from filled locks (scripts/fill_locks.py) succeeds on
-# main. It takes the resolved-locks artifact of the same run:
+# Offer the locks a build used to each repository, so each lock is the one the
+# last build ran from. Release firmware and the All-apps browser page call this
+# after a build from filled locks (scripts/fill_locks.py) succeeds on main. It
+# takes the resolved-locks artifact of the same run:
 #
 # - DEPENDENCIES.lock, here: the rows the build moved.
-# - lib-lock.json, in PyDevices/omnipython: the newer tags for the next release, except audiodsp.
+# - lib-lock.json, in PyDevices/omnipython: the newest tags, audiodsp included, for the next release.
 #
-# Each is a commit to that repository's main, made as the release-automation
-# app (PYDEVICES_APP_ID and PYDEVICES_APP_PRIVATE_KEY, installed on both
-# repositories). The patch only touches the rows that moved, so a build that
-# started before someone else edited another row of the lock still records;
-# if a moved row was edited meanwhile, the patch doesn't apply and the job
-# fails with the resolved files still in the artifact.
+# Each is a pull request from the branch locks/follow-latest, opened as the
+# release-automation app (PYDEVICES_APP_ID and PYDEVICES_APP_PRIVATE_KEY,
+# installed on both repositories), the way wasm-runtime.yml proposes its
+# runtime. A later run rebuilds that branch from main and updates the open pull
+# request, so there is at most one per repository. The patch only touches the
+# rows that moved, so a build that started before someone else edited another
+# row of the lock still records; if a moved row was edited meanwhile, the patch
+# doesn't apply and the job fails with the resolved files still in the artifact.
+#
+# Run it by hand (Actions, Record locks) with the run_id of an earlier build to
+# print the pull requests it would open, and open none.
 name: Record locks
 
 on:
@@ -21,9 +26,24 @@ on:
         description: What built from the locks, for the commit message
         required: true
         type: string
+      dry_run:
+        description: Print the pull requests this would open and open none
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run of Release firmware or All-apps browser page whose resolved-locks to record
+        required: true
+        type: string
+      dry_run:
+        description: Print the pull requests this would open and open none
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+  actions: read
 
 # Two builds that finish together record one after the other.
 concurrency:
@@ -39,8 +59,11 @@ jobs:
         with:
           name: resolved-locks
           path: resolved-locks
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: The app's secrets are here
+        if: ${{ !inputs.dry_run }}
         env:
           HAS_APP: ${{ secrets.PYDEVICES_APP_ID != '' }}
         run: |
@@ -51,6 +74,7 @@ jobs:
 
       - name: Token for both repositories
         id: app
+        if: ${{ !inputs.dry_run }}
         uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.PYDEVICES_APP_ID }}
@@ -60,13 +84,15 @@ jobs:
             omnipython-builds
             omnipython
 
-      - name: Commit what moved to each repository's main
+      - name: Open a pull request in each repository with the rows that moved
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          SOURCE: ${{ inputs.source }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SOURCE: ${{ inputs.source || 'a manual run' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ inputs.run_id || github.run_id }}
         run: |
           set -euo pipefail
+          branch=locks/follow-latest
           for entry in "omnipython library-lock.patch" "omnipython-builds builds-lock.patch"; do
             read -r repo patch <<< "$entry"
             patch="$PWD/resolved-locks/$patch"
@@ -75,7 +101,11 @@ jobs:
               continue
             fi
             dir="$RUNNER_TEMP/$repo"
-            git clone -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/PyDevices/${repo}.git" "$dir"
+            if [ "$DRY_RUN" = true ]; then
+              git clone -q --depth 1 "https://github.com/PyDevices/${repo}.git" "$dir"
+            else
+              git clone -q --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/PyDevices/${repo}.git" "$dir"
+            fi
             cd "$dir"
             if git apply --reverse --check "$patch" 2>/dev/null; then
               echo "PyDevices/$repo: its lock already holds these rows"
@@ -83,10 +113,26 @@ jobs:
               continue
             fi
             git apply "$patch"
+            title="Locks: follow the newest releases the $SOURCE run built from"
+            body="The rows that $SOURCE run moved when it filled the locks from the newest published releases ([run]($RUN_URL)). Merge it to make this repository's lock the one that run built from."
+            if [ "$DRY_RUN" = true ]; then
+              echo "::group::PyDevices/$repo would open a pull request from $branch: $title"
+              git diff --stat
+              git diff
+              echo "::endgroup::"
+              cd "$GITHUB_WORKSPACE"
+              continue
+            fi
             git config user.name "pydevices-release-automation[bot]"
             git config user.email "pydevices-release-automation[bot]@users.noreply.github.com"
-            git commit -q -a -m "Locks: follow the newest releases the $SOURCE run built from" -m "The rows this run moved ($RUN_URL)."
-            git push -q origin HEAD:main
-            echo "PyDevices/$repo: recorded $(git rev-parse --short HEAD)"
+            git checkout -q -b "$branch"
+            git commit -q -a -m "$title" -m "$body"
+            git push -q --force origin "$branch"
+            number=$(gh pr list --repo "PyDevices/$repo" --head "$branch" --state open --json number --jq '.[].number')
+            if [ -z "$number" ]; then
+              gh pr create --repo "PyDevices/$repo" --head "$branch" --title "$title" --body "$body"
+            else
+              gh pr edit "$number" --repo "PyDevices/$repo" --title "$title" --body "$body"
+            fi
             cd "$GITHUB_WORKSPACE"
           done

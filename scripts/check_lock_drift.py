@@ -255,8 +255,12 @@ def check_audio(build, library, where, findings):
                             f"audiodsp pins {repo}@{build.tag} at {build.ref}. Align the tag and commit.")
 
 
-def audit(builds, library, library_where, *, agreement_only=False):
-    """Return (findings, behind, notices): what fails, what trails the newest release, what waits."""
+def audit(builds, library, library_where, *, agreement_only=False, library_leads=False):
+    """Return (findings, behind, notices): what fails, what trails the newest release, what waits.
+
+    `library_leads` is for OmniPython's default-branch lock: it carries the newest audiodsp for the next
+    release, so only the lock at the pinned omnipython-lib release has to agree with the Builds lock.
+    """
     findings = []
     behind = []
     notices = set()
@@ -270,7 +274,8 @@ def audit(builds, library, library_where, *, agreement_only=False):
             row = library[name]
             check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices,
                       pyodide=pyodide, behind=behind)
-    check_audio(builds["audiodsp"], library, library_where, findings)
+    if not library_leads:
+        check_audio(builds["audiodsp"], library, library_where, findings)
 
     lib_pin = builds["omnipython-lib"]
     released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
@@ -307,7 +312,8 @@ def main():
                          else f"{LIBRARY}@{args.library_ref} {LIB_LOCK}" if args.library_ref
                          else f"{LIBRARY} default branch {LIB_LOCK}")
         findings, behind, notices = audit(builds, library["pinned"], library_where,
-                                          agreement_only=args.agreement_only)
+                                          agreement_only=args.agreement_only,
+                                          library_leads=not (args.library_lock or args.library_ref))
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"Lock audit could not complete: {error}", file=sys.stderr)
         return 1
@@ -324,10 +330,10 @@ def main():
     if findings:
         return 1
     if args.agreement_only:
-        print(f"Both audiodsp rows agree with Builds in {library_where} and at the pinned OmniPython release.")
+        print(f"Both audiodsp rows agree with Builds at the pinned OmniPython release.")
         return 0
     print(f"Checked {len(BUILDS_ROWS)} Builds pins and {len(LIBRARY_ROWS)} OmniPython pins. "
-          f"Both audiodsp rows agree with Builds in {library_where} and at the pinned OmniPython release.")
+          f"Both audiodsp rows agree with Builds at the pinned OmniPython release.")
     return 0
 
 

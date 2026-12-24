@@ -12,7 +12,7 @@
 # A manual or weekly run builds from the newest published releases: it fills
 # DEPENDENCIES.lock first (scripts/fill_locks.py), keeps the result as the
 # resolved-locks artifact and on a draft Release, and, once the whole set
-# builds on main, commits the filled locks to main (record-locks.yml). Tick
+# builds on main, opens a pull request for the filled locks in each repository (record-locks.yml). Tick
 # "use_recorded_lock" to build from the lock as committed instead, and start
 # the run from a past commit or tag to repeat a past build.
 #
@@ -87,6 +87,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-firmware-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}

@@ -3,8 +3,8 @@
 # docs/guides/build-the-all-apps-page.md). By default it builds the omnipython
 # tag in DEPENDENCIES.lock and the apps tag in that release's lib-lock.json,
 # both filled from the newest published releases first (scripts/fill_locks.py)
-# and kept as the resolved-locks artifact; a successful build on main commits
-# the filled locks (record-locks.yml). Tick "use_recorded_lock" to build from
+# and kept as the resolved-locks artifact; a successful build on main opens
+# pull requests for the filled locks (record-locks.yml). Tick "use_recorded_lock" to build from
 # the lock as committed instead.
 # It builds, checks the runtime starts and imports what Home needs and
 # that Object detection's page side works, runs Wake word's model, and uploads
@@ -55,6 +55,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: wasm-allapps-${{ github.ref }}
@@ -245,7 +246,7 @@ jobs:
             -f "client_payload[run_id]=$RUN_ID"
           echo "asked apps.omnipython.org to publish run $RUN_ID"
 
-  # A build from filled locks that works on main makes main's locks the ones
+  # A build from filled locks that works on main proposes main's locks as the ones
   # it used.
   record:
     needs: [drift, build]

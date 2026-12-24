@@ -51,18 +51,22 @@ construction. Three things hold it back:
 - The packages OmniPython freezes follow the OmniPython release the build
   uses. A release builds its library from the apps and audiodsp tags its own
   `lib-lock.json` names and refuses others, so the build reads that file as
-  released, and the Builds lock takes the audiodsp tag it carries. The newer
-  tags are filled into OmniPython's `lib-lock.json` on `main` instead (the
-  job summary lists them), and reach a build with the next OmniPython release.
-- Two locks that disagree on audiodsp fail every build, and every pull request
-  or push that changes the Builds lock.
+  released, and the Builds lock takes the audiodsp tag it carries. Every newer
+  tag, audiodsp included, is filled into OmniPython's `lib-lock.json` on
+  `main` instead (the job summary lists them). It reaches a build with the next
+  OmniPython release, and the Builds lock's audiodsp follows then.
+- The Builds lock and the `lib-lock.json` of the OmniPython release it pins
+  have to agree on audiodsp. A disagreement fails every build, and every pull
+  request or push that changes the Builds lock. OmniPython's `main` may be
+  ahead of that release on audiodsp, so it isn't compared.
 
 What a build used is recorded. A draft firmware Release carries the filled
 `DEPENDENCIES.lock` and `lib-lock.json`, and the `resolved-locks` artifact (90
 days) holds them for any run. When the whole firmware set, or the page, builds
-on `main`, [Record locks](.github/workflows/record-locks.yml) commits the rows
-the fill moved to `main` here and in OmniPython, so each lock is the last
-build's. A build from a pull request, a release's page build, and a page build
+on `main`, [Record locks](.github/workflows/record-locks.yml) opens one pull
+request here and one in OmniPython with the rows the fill moved; merging them
+makes each lock the last build's. Start it by hand with the `run_id` of a
+build to print those pull requests without opening them. A build from a pull request, a release's page build, and a page build
 that names an omnipython ref don't fill or record: the page builds read
 `lib-lock.json` at the omnipython ref they build, and list the pins that trail
 in the job summary.

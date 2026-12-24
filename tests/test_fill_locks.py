@@ -55,15 +55,18 @@ class FillLocksTests(unittest.TestCase):
         self.assertIn("+    \"applibs\": {\"repository\": \"PyDevices/apps\", \"ref\": \"v0.2.1rc36\"}", (out / "library-lock.patch").read_text())
         self.assertEqual(self.builds.read_text(), BUILDS)
 
-    def test_audiodsp_takes_the_tag_the_omnipython_release_carries(self):
-        # audiodsp rc14 is published, but the release's lib-lock carries rc13: the locks stay in agreement on rc13.
+    def test_audiodsp_follows_the_newest_release_on_omnipython_main_and_the_release_in_the_build(self):
+        # audiodsp rc14 is published, but the release's lib-lock carries rc13: this build and its Builds lock stay
+        # on rc13, and OmniPython's main moves to rc14 so the next release carries it.
         self.fill()
         out = self.root / "out"
         resolved = pins.parse((out / "DEPENDENCIES.lock").read_text())
         self.assertEqual(resolved["audiodsp"].tag, "v0.6.21rc13")
         self.assertIn("v0.6.21rc13", (out / "lib-lock.json").read_text())
         self.assertNotIn("v0.6.21rc14", (out / "lib-lock.json").read_text())
-        self.assertNotIn("v0.6.21rc14", (out / "library-lock.patch").read_text())
+        patch_text = (out / "library-lock.patch").read_text()
+        self.assertIn('+      "ref": "v0.6.21rc14"', patch_text)
+        self.assertEqual(patch_text.count("v0.6.21rc14"), 2)
         behind = BUILDS.replace("v0.6.21rc13", "v0.6.21rc12")
         self.builds.write_text(behind)
         moves = self.fill()
@@ -81,15 +84,17 @@ class FillLocksTests(unittest.TestCase):
             subprocess.run(["git", "apply", str(out / name)], cwd=repo, check=True)
         self.assertEqual((repo / "DEPENDENCIES.lock").read_text(), (out / "DEPENDENCIES.lock").read_text())
         # The library patch records the moved rows on OmniPython's main; the build's own copy stays the release's.
-        self.assertEqual((repo / "lib-lock.json").read_text(), LIBRARY.replace("rc35", "rc36"))
+        self.assertEqual((repo / "lib-lock.json").read_text(), LIBRARY.replace("rc35", "rc36").replace("v0.6.21rc13", "v0.6.21rc14"))
 
     def test_nothing_to_move_gives_empty_patches(self):
         self.fill()
         self.builds.write_text((self.root / "out" / "DEPENDENCIES.lock").read_text())
         moves = fill_locks.fill(self.builds, self.root / "again", lambda ref: test_move_locks.LIBRARY)
-        self.assertEqual(moves, [])
+        # Only audiodsp is left, and only in OmniPython's main: the release still carries the older tag.
+        self.assertEqual({(lock, name) for lock, name, *_ in moves},
+                         {("lib-lock.json", "audiocomponent"), ("lib-lock.json", "audiovorbis")})
         self.assertEqual((self.root / "again" / "builds-lock.patch").read_text(), "")
-        self.assertIn("already at the newest", fill_locks.summary(moves))
+        self.assertIn("already at the newest", fill_locks.summary([]))
 
     def test_a_release_with_no_eligible_pre_release_fails_loudly(self):
         def none(repo, pyodide):
