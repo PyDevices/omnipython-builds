@@ -21,19 +21,34 @@ block device runs them as it works, and one that waited for a _thread lock
 whose owner was waiting for the filesystem would never return. A soft reset
 lets core 1 finish its filesystem call before stopping it.
 
+A lock held while allocating, or a _thread lock, must not be taken by a
+Python block device under littlefs: its owner may be waiting for the
+filesystem, itself or through a collection, and then neither returns.
+Interning a new name takes such a lock.
+
+The wait can raise, and so can building the path, so open() marks a file
+open only after both, just before littlefs gets it. Before, the finaliser
+could close a file that was never opened, which only an optimised build with
+no asserts survives. A block device that raises later, inside the open, may
+leave littlefs holding the file, so that one the finaliser still closes.
+
 FAT filesystems are not locked.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- extmod/vfs_lfs.c         | 59 ++++++++++++++++++++++++++++++++++++++++++++++++
- extmod/vfs_lfsx.c        | 43 +++++++++++++++++++++++++++++++----
- extmod/vfs_lfsx_file.c   | 15 +++++++++++-
- ports/rp2/mpconfigport.h |  4 ++++
- ports/rp2/mpthreadport.c | 15 ++++++++++++
- py/gc.c                  | 16 +++++++++++++
- py/mpconfig.h            |  6 +++++
- py/mpstate.h             |  5 ++++
- 8 files changed, 158 insertions(+), 5 deletions(-)
+ extmod/vfs_lfs.c                            | 59 +++++++++++++
+ extmod/vfs_lfsx.c                           | 43 +++++++++-
+ extmod/vfs_lfsx_file.c                      | 22 ++++-
+ ports/rp2/mpconfigport.h                    |  4 +
+ ports/rp2/mpthreadport.c                    | 15 ++++
+ py/gc.c                                     | 16 ++++
+ py/mpconfig.h                               |  6 ++
+ py/mpstate.h                                |  5 ++
+ tests/extmod/vfs_lfs_file_open_raise.py     | 92 +++++++++++++++++++++
+ tests/extmod/vfs_lfs_file_open_raise.py.exp |  7 ++
+ 10 files changed, 263 insertions(+), 6 deletions(-)
+ create mode 100644 tests/extmod/vfs_lfs_file_open_raise.py
+ create mode 100644 tests/extmod/vfs_lfs_file_open_raise.py.exp
 
 diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
 index 28fdf98cd..6de81c642 100644
@@ -335,18 +350,32 @@ index 9150f9c4d..6ab1e8cc1 100644
          if (info.type == LFSx_MACRO(_TYPE_REG)) {
              return MP_IMPORT_STAT_FILE;
 diff --git a/extmod/vfs_lfsx_file.c b/extmod/vfs_lfsx_file.c
-index a0e572d80..27f804ee7 100644
+index a0e572d80..047cf93ab 100644
 --- a/extmod/vfs_lfsx_file.c
 +++ b/extmod/vfs_lfsx_file.c
-@@ -112,6 +112,7 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
+@@ -94,7 +94,7 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
+     #else
+     MP_OBJ_VFS_LFSx_FILE *o = mp_obj_malloc_var_with_finaliser(MP_OBJ_VFS_LFSx_FILE, file_buffer, uint8_t, self->lfs.cfg->cache_size, type);
+     #endif
+-    o->vfs = self;
++    o->vfs = NULL; // not open: the finaliser leaves it alone
+     #if !MICROPY_GC_CONSERVATIVE_CLEAR
+     memset(&o->file, 0, sizeof(o->file));
+     memset(&o->cfg, 0, sizeof(o->cfg));
+@@ -112,20 +112,29 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
      }
      #endif
  
 +    MP_VFS_LFS_ENTER();
      const char *path = MP_VFS_LFSx(make_path)(self, path_in);
++    // A block device can raise partway through the open, when littlefs may
++    // already hold the file, so from here the finaliser closes it. That needs
++    // cfg, which littlefs may not have set yet.
++    o->file.cfg = &o->cfg;
++    o->vfs = self;
      int ret = LFSx_API(file_opencfg)(&self->lfs, &o->file, path, flags, &o->cfg);
      if (ret < 0) {
-@@ -119,13 +120,16 @@ mp_obj_t MP_VFS_LFSx(file_open)(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mod
+         o->vfs = NULL;
          mp_raise_OSError(-ret);
      }
  
@@ -363,7 +392,7 @@ index a0e572d80..27f804ee7 100644
      if (sz < 0) {
          *errcode = -sz;
          return MP_STREAM_ERROR;
-@@ -135,6 +139,7 @@ static mp_uint_t MP_VFS_LFSx(file_read)(mp_obj_t self_in, void *buf, mp_uint_t s
+@@ -135,6 +144,7 @@ static mp_uint_t MP_VFS_LFSx(file_read)(mp_obj_t self_in, void *buf, mp_uint_t s
  
  static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_uint_t size, int *errcode) {
      MP_OBJ_VFS_LFSx_FILE *self = MP_OBJ_TO_PTR(self_in);
@@ -371,7 +400,7 @@ index a0e572d80..27f804ee7 100644
      MP_VFS_LFSx(check_open)(self);
      #if LFS_BUILD_VERSION == 2
      if (self->vfs->enable_mtime) {
-@@ -142,6 +147,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
+@@ -142,6 +152,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
      }
      #endif
      LFSx_API(ssize_t) sz = LFSx_API(file_write)(&self->vfs->lfs, &self->file, buf, size);
@@ -379,7 +408,7 @@ index a0e572d80..27f804ee7 100644
      if (sz < 0) {
          *errcode = -sz;
          return MP_STREAM_ERROR;
-@@ -149,7 +155,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
+@@ -149,7 +160,7 @@ static mp_uint_t MP_VFS_LFSx(file_write)(mp_obj_t self_in, const void *buf, mp_u
      return sz;
  }
  
@@ -388,7 +417,7 @@ index a0e572d80..27f804ee7 100644
      MP_OBJ_VFS_LFSx_FILE *self = MP_OBJ_TO_PTR(self_in);
  
      if (request == MP_STREAM_SEEK) {
-@@ -192,6 +198,13 @@ static mp_uint_t MP_VFS_LFSx(file_ioctl)(mp_obj_t self_in, mp_uint_t request, ui
+@@ -192,6 +203,13 @@ static mp_uint_t MP_VFS_LFSx(file_ioctl)(mp_obj_t self_in, mp_uint_t request, ui
      }
  }
  
@@ -529,3 +558,114 @@ index b8e3d901c..7b5ca95ea 100644
  } mp_state_mem_t;
  
  // This structure hold runtime and VM information.  It includes a section
+diff --git a/tests/extmod/vfs_lfs_file_open_raise.py b/tests/extmod/vfs_lfs_file_open_raise.py
+new file mode 100644
+index 000000000..aded6f287
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_file_open_raise.py
+@@ -0,0 +1,92 @@
++# An open() that raises leaves nothing for the finaliser to trip over.
++
++try:
++    import gc, os, vfs
++
++    vfs.VfsLfs2
++except (ImportError, AttributeError):
++    print("SKIP")
++    raise SystemExit
++
++
++class RAMBlockDevice:
++    ERASE_BLOCK_SIZE = 1024
++
++    def __init__(self, blocks):
++        self.data = bytearray(blocks * self.ERASE_BLOCK_SIZE)
++        self.calls_left = -1
++
++    def count(self):
++        if self.calls_left == 0:
++            self.calls_left = -1
++            raise KeyboardInterrupt
++        self.calls_left -= 1
++
++    def readblocks(self, block, buf, off=0):
++        self.count()
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        buf[:] = self.data[addr : addr + len(buf)]
++
++    def writeblocks(self, block, buf, off=0):
++        self.count()
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        self.data[addr : addr + len(buf)] = buf
++
++    def ioctl(self, op, arg):
++        if op == 4:  # block count
++            return len(self.data) // self.ERASE_BLOCK_SIZE
++        if op == 5:  # block size
++            return self.ERASE_BLOCK_SIZE
++        if op == 6:  # erase
++            return 0
++
++
++bdev = RAMBlockDevice(30)
++vfs.VfsLfs2.mkfs(bdev)
++fs = vfs.VfsLfs2(bdev)
++fs.mkdir("d")
++fs.chdir("d")
++with fs.open("f", "w") as f:
++    f.write("x" * 100)
++
++# A relative path is joined to the current directory in memory of its own. Leave
++# too little for that, and enough for the file object.
++name = "x" * 20000
++ballast = []
++try:
++    while True:
++        ballast.append(bytearray(4000))
++except MemoryError:
++    pass
++del ballast[-3:]
++for mode in ("r", "w"):
++    for _ in range(4):
++        try:
++            fs.open(name, mode)
++        except MemoryError:
++            pass
++    print("MemoryError", mode)
++del ballast, name
++gc.collect()
++
++# The block device raises at each call that an open makes, in turn.
++for mode in ("r", "r+", "w", "a"):
++    n = 0
++    while True:
++        bdev.calls_left = n
++        try:
++            f = fs.open("f" if mode != "w" else "g", mode)
++        except KeyboardInterrupt:
++            n += 1
++            gc.collect()
++            continue
++        bdev.calls_left = -1
++        f.close()
++        break
++    gc.collect()
++    print("raised", mode, n > 0)
++
++with fs.open("h", "w") as f:
++    f.write("ok")
++with fs.open("h", "r") as f:
++    print(f.read())
+diff --git a/tests/extmod/vfs_lfs_file_open_raise.py.exp b/tests/extmod/vfs_lfs_file_open_raise.py.exp
+new file mode 100644
+index 000000000..53d1815d3
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_file_open_raise.py.exp
+@@ -0,0 +1,7 @@
++MemoryError r
++MemoryError w
++raised r True
++raised r+ True
++raised w True
++raised a True
++ok
