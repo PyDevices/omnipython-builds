@@ -62,8 +62,6 @@ def move_builds(text, builds, names=drift.BUILDS_ROWS):
         new = newest(repo, pin.tag, pyodide)
         if new is None:
             continue
-        if not pin.tag:
-            raise drift.AuditError(f"{pins.LOCK} {name} has no '# tag' to move")
         commit = drift.tag_commit(repo, new)
         line = re.compile(rf"^({re.escape(name)}\s+\S+\s+){pin.ref}(\s*#\s*tag\s+){re.escape(pin.tag)}(\s*)$", re.M)
         text, count = line.subn(lambda m: m.group(1) + commit + m.group(2) + new + m.group(3), text)

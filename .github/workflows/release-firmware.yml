@@ -106,6 +106,7 @@ jobs:
     with:
       fill_locks: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
       allow_stale_pins: ${{ inputs.use_recorded_lock == true }}
+      library_from_lock: true
 
   gate:
     needs: drift

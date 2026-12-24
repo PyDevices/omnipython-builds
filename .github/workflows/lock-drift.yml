@@ -26,6 +26,10 @@ on:
         description: OmniPython ref whose lib-lock.json the build uses (empty for main)
         type: string
         default: ''
+      library_from_lock:
+        description: Read lib-lock.json at the omnipython-lib tag DEPENDENCIES.lock pins, as the build does (when library_ref is empty)
+        type: boolean
+        default: false
       fill_locks:
         description: Fill both locks from the newest published releases and keep them as resolved-locks
         type: boolean
@@ -112,7 +116,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ALLOW_STALE: ${{ inputs.allow_stale_pins }}
           LIBRARY_REF: ${{ inputs.library_ref }}
+          FROM_LOCK: ${{ inputs.library_from_lock }}
         run: |
+          if [ -z "$LIBRARY_REF" ] && [ "$FROM_LOCK" = true ]; then
+            LIBRARY_REF=$(python scripts/pins.py omnipython-lib tag)
+          fi
           args=()
           if [ "$ALLOW_STALE" = true ]; then args+=(--allow-stale); fi
           if [ -n "$LIBRARY_REF" ]; then args+=(--library-ref "$LIBRARY_REF"); fi

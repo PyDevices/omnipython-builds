@@ -71,6 +71,7 @@ jobs:
     with:
       fill_locks: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && inputs.use_recorded_lock != true }}
       allow_stale_pins: true
+      library_from_lock: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' }}
       library_ref: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
 
   build:

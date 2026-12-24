@@ -67,7 +67,8 @@ in the job summary.
 
 To repeat a build, start the workflow on the commit or tag of the earlier
 build and tick `use_recorded_lock`: it builds from `DEPENDENCIES.lock` as
-committed there, without filling it. The recorded lock of a firmware set is
+committed there, without filling it. The drift check then reads `lib-lock.json` at
+the `omnipython-lib` tag that file pins, the same one the build uses. The recorded lock of a firmware set is
 attached to its Release. For an All Apps page, also pass `apps_ref` with the
 apps tag its job summary names.
 
