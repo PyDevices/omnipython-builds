@@ -668,11 +668,10 @@ void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *ds
 
 void pngio_row_to_alpha(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w) {
     if (info->ctype == 4 || info->ctype == 6) {
-        // every bpp'th byte, starting at the first pixel's last
-        const int n = info->bpp;
-        row += n - 1;
-        for (uint32_t x = 0; x < w; x++, row += n) {
-            dst[x] = *row;
+        // each pixel's last byte; indexed from the row's start so no pointer runs past its end
+        const uint32_t n = info->bpp;
+        for (uint32_t x = 0; x < w; x++) {
+            dst[x] = row[x * n + n - 1];
         }
     } else if (info->ntrans == 0) {
         memset(dst, 255, w);

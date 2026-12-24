@@ -181,6 +181,12 @@ def main():
     expect_raises(ValueError, lambda: d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 36)), "alpha has")
     d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 37))
     print("alpha is 255 over the same block of an opaque PNG, and a short alpha buffer is refused")
+    # 2**40 rows of 2**30 pixels wraps a size_t to a few bytes if it is multiplied unchecked
+    d.open(png)
+    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30), "beyond")
+    d.open(png)
+    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30, alpha=alpha), "beyond")
+    print("a y and stride past any buffer are refused before anything is written")
 
     print("== 4. a UI frame's size, and the time")
     ui = picture(480, 270, "ui")
