@@ -1,10 +1,44 @@
-name: Pre-release pin drift
+# Pin drift. The two locks stay exact and do not follow every release. This
+# check runs where a lock is used or changed:
+#
+# - Every firmware set (Release firmware) and every All Apps build (All-apps
+#   browser page) calls it first. A manual build from the locks stops if a pin
+#   trails the newest published release, unless the run ticks "allow_stale_pins".
+#   The weekly firmware run, the page build a release sends, and a page build
+#   that names an omnipython ref never stop for it: they list the pins that
+#   trail in the job summary and as a warning, and go on.
+# - A pull request or push that changes the Builds lock or this check makes
+#   sure the Builds and OmniPython locks agree on audiodsp.
+# - Run it by hand any time to see what trails.
+# Two locks that disagree always fail.
+name: Pin drift
 
 on:
-  schedule:
-    - cron: '23 11 * * *'
+  workflow_call:
+    inputs:
+      allow_stale_pins:
+        type: boolean
+        default: false
+      library_ref:
+        description: OmniPython ref whose lib-lock.json the build uses (empty for main)
+        type: string
+        default: ''
   workflow_dispatch:
+    inputs:
+      allow_stale_pins:
+        description: List pins that trail the newest release in the job summary instead of failing
+        type: boolean
+        default: false
   pull_request:
+    paths:
+      - '.github/workflows/lock-drift.yml'
+      - 'DEPENDENCIES.lock'
+      - 'scripts/build_pyodide_allapps.py'
+      - 'scripts/check_lock_drift.py'
+      - 'scripts/pins.py'
+      - 'tests/test_lock_drift.py'
+  push:
+    branches: [main]
     paths:
       - '.github/workflows/lock-drift.yml'
       - 'DEPENDENCIES.lock'
@@ -31,8 +65,19 @@ jobs:
         run: python -m pip install packaging==26.2
       - name: Test drift rules
         run: python -m unittest discover -s tests -p test_lock_drift.py -v
-      - name: Check both locks
-        if: github.event_name != 'pull_request'
+      - name: Check both locks agree
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/check_lock_drift.py
+        run: python scripts/check_lock_drift.py --agreement-only
+      - name: Check both locks against the newest releases
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOW_STALE: ${{ inputs.allow_stale_pins }}
+          LIBRARY_REF: ${{ inputs.library_ref }}
+        run: |
+          args=()
+          if [ "$ALLOW_STALE" = true ]; then args+=(--allow-stale); fi
+          if [ -n "$LIBRARY_REF" ]; then args+=(--library-ref "$LIBRARY_REF"); fi
+          python scripts/check_lock_drift.py "${args[@]}"

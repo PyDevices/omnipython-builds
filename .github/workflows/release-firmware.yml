@@ -40,6 +40,10 @@ on:
         description: omnipython-lvgl branch, tag or full 40-character commit for every LVGL build (left empty, it takes the commit DEPENDENCIES.lock pins)
         default: ''
         type: string
+      allow_stale_pins:
+        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops the run
+        default: false
+        type: boolean
       cells:
         description: Build only these cells, as a comma list of ids such as mp-esp32-pico,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
         default: ''
@@ -87,7 +91,17 @@ defaults:
     shell: bash
 
 jobs:
+  # A manual run builds from the locks, so it stops first when one trails a
+  # newer release. The weekly run only reports them. A pull request only checks
+  # that the two locks agree.
+  drift:
+    uses: ./.github/workflows/lock-drift.yml
+    with:
+      allow_stale_pins: ${{ github.event_name == 'schedule' || inputs.allow_stale_pins == true }}
+
   gate:
+    needs: drift
+    if: ${{ !cancelled() && needs.drift.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -148,7 +162,7 @@ jobs:
   build:
     name: build ${{ matrix.id }}
     needs: gate
-    if: needs.gate.outputs.build == 'true'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -257,7 +271,7 @@ jobs:
     needs: [gate, build]
     # The whole set or nothing: a pull request that built a few cells has no
     # set to check.
-    if: needs.gate.outputs.full == 'true'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.gate.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Read-only on purpose: nothing here attaches to a release.

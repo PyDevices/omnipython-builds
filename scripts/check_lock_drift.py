@@ -5,6 +5,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -212,7 +213,10 @@ def build_repo(pin):
     return repo
 
 
-def check_pin(where, repo, pinned, findings, notices, *, pyodide, commit=None):
+def check_pin(where, repo, pinned, findings, notices, *, pyodide, commit=None, behind=None):
+    # A pin that trails the newest release goes to `behind` when given, so a
+    # build can be allowed to go on with it. Everything else is a finding.
+    behind = findings if behind is None else behind
     latest, incomplete = newest_release(repo, pyodide)
     for tag, missing in incomplete.items():
         if tag != pinned:
@@ -230,7 +234,7 @@ def check_pin(where, repo, pinned, findings, notices, *, pyodide, commit=None):
             status = "stale pin"
         else:
             status = "pin differs from the latest eligible pre-release"
-        findings.append(f"{where}: {status}. Pinned {repo}@{pinned}, latest eligible is {latest}. "
+        behind.append(f"{where}: {status}. Pinned {repo}@{pinned}, latest eligible is {latest}. "
                         "Review the pin in the next coordinated update.")
     if commit is not None:
         actual = tag_commit(repo, pinned)
@@ -251,45 +255,77 @@ def check_audio(build, library, where, findings):
                             f"audiodsp pins {repo}@{build.tag} at {build.ref}. Align the tag and commit.")
 
 
-def audit(builds, library, library_where):
+def audit(builds, library, library_where, *, agreement_only=False):
+    """Return (findings, behind, notices): what fails, what trails the newest release, what waits."""
     findings = []
+    behind = []
     notices = set()
     pyodide = builds[PYODIDE].ref
-    for name in BUILDS_ROWS:
-        pin = builds[name]
-        check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices, pyodide=pyodide, commit=pin.ref)
-
-    for name in LIBRARY_ROWS:
-        row = library[name]
-        check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices, pyodide=pyodide)
+    if not agreement_only:
+        for name in BUILDS_ROWS:
+            pin = builds[name]
+            check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices,
+                      pyodide=pyodide, commit=pin.ref, behind=behind)
+        for name in LIBRARY_ROWS:
+            row = library[name]
+            check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices,
+                      pyodide=pyodide, behind=behind)
     check_audio(builds["audiodsp"], library, library_where, findings)
 
     lib_pin = builds["omnipython-lib"]
     released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
     check_audio(builds["audiodsp"], released, f"{LIBRARY}@{lib_pin.tag} {LIB_LOCK}", findings)
-    return findings, notices
+    return findings, behind, notices
+
+
+def write_summary(behind):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write("### Stale pins in this build\n\n" + "".join(f"- {line}\n" for line in behind))
+    if os.environ.get("GITHUB_ACTIONS"):
+        for line in behind:
+            print(f"::warning::{line}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--builds-lock", type=Path, default=pins.REPO / pins.LOCK)
     parser.add_argument("--library-lock", type=Path, help="Use a local copy of the default-branch library lock")
+    parser.add_argument("--library-ref", help="Read the library lock at this OmniPython branch, tag or commit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--agreement-only", action="store_true",
+                      help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
+    mode.add_argument("--allow-stale", action="store_true",
+                      help="Report pins that trail a newer release in the job summary and go on")
     args = parser.parse_args()
     try:
         builds = pins.parse(args.builds_lock.read_text(encoding="utf-8"), args.builds_lock)
         library = (json.loads(args.library_lock.read_text(encoding="utf-8")) if args.library_lock
-                   else contents(LIBRARY, LIB_LOCK))
-        library_where = str(args.library_lock) if args.library_lock else f"{LIBRARY} default branch {LIB_LOCK}"
-        findings, notices = audit(builds, library["pinned"], library_where)
+                   else contents(LIBRARY, LIB_LOCK, args.library_ref))
+        library_where = (str(args.library_lock) if args.library_lock
+                         else f"{LIBRARY}@{args.library_ref} {LIB_LOCK}" if args.library_ref
+                         else f"{LIBRARY} default branch {LIB_LOCK}")
+        findings, behind, notices = audit(builds, library["pinned"], library_where,
+                                          agreement_only=args.agreement_only)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"Lock audit could not complete: {error}", file=sys.stderr)
         return 1
     for notice in sorted(notices):
         print(notice)
+    if behind and args.allow_stale:
+        for line in behind:
+            print(f"Allowed: {line}")
+        write_summary(behind)
+    else:
+        findings += behind
     for finding in findings:
         print(finding, file=sys.stderr)
     if findings:
         return 1
+    if args.agreement_only:
+        print(f"Both audiodsp rows agree with Builds in {library_where} and at the pinned OmniPython release.")
+        return 0
     print(f"Checked {len(BUILDS_ROWS)} Builds pins and {len(LIBRARY_ROWS)} OmniPython pins. "
           f"Both audiodsp rows agree with Builds in {library_where} and at the pinned OmniPython release.")
     return 0
