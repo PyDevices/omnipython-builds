@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Brad Barnett
+#
+# SPDX-License-Identifier: MIT
+
 # Both cores using files at once, on an rp2 board:
 #
 #     mcuctl run tests/rp2/two_core_files.py
