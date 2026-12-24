@@ -15,8 +15,9 @@
 # row of the lock still records; if a moved row was edited meanwhile, the patch
 # doesn't apply and the job fails with the resolved files still in the artifact.
 #
-# Run it by hand (Actions, Record locks) with the run_id of an earlier build to
-# print the pull requests it would open, and open none.
+# Run it by hand (Actions, Record locks; or, on a branch, All-apps browser page
+# with record_dry_run_of) with the run id of an earlier build to print the pull
+# requests it would open, and open none.
 name: Record locks
 
 on:
@@ -26,6 +27,10 @@ on:
         description: What built from the locks, for the commit message
         required: true
         type: string
+      run_id:
+        description: Run whose resolved-locks to record (empty for this run)
+        type: string
+        default: ''
       dry_run:
         description: Print the pull requests this would open and open none
         type: boolean

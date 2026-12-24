@@ -50,6 +50,9 @@ on:
         description: Build from DEPENDENCIES.lock as committed on the ref this run starts from, not filled from the newest releases (pins that trail go in the job summary)
         type: boolean
         default: false
+      record_dry_run_of:
+        description: Run id of an earlier build; builds nothing, and prints the pull requests that run's locks would open
+        default: ''
   repository_dispatch:
     types: [omnipython-release]
 
@@ -68,6 +71,7 @@ jobs:
   # only report what trails, using that ref's lib-lock.json. A pull request
   # only checks that the two locks agree.
   drift:
+    if: ${{ inputs.record_dry_run_of == '' }}
     uses: ./.github/workflows/lock-drift.yml
     with:
       fill_locks: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && inputs.use_recorded_lock != true }}
@@ -255,3 +259,13 @@ jobs:
     with:
       source: All-apps browser page
     secrets: inherit
+
+  # Try the record step on a branch: the pull requests an earlier run's locks
+  # would open, printed and not opened.
+  record-dry-run:
+    if: ${{ inputs.record_dry_run_of != '' }}
+    uses: ./.github/workflows/record-locks.yml
+    with:
+      source: All-apps browser page
+      run_id: ${{ inputs.record_dry_run_of }}
+      dry_run: true
