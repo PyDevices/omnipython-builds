@@ -10,7 +10,7 @@ fix is a good first contribution.
 | Path | What's there |
 |---|---|
 | [`build.py`](build.py) | The build command. [`build_mp.py`](build_mp.py) runs it with the same arguments and output. |
-| [`DEPENDENCIES.lock`](DEPENDENCIES.lock) | Everything a build fetches when it's missing, one pin per line: the MicroPython commit the patches apply to, the modules, omnipython-lvgl, esp-vision and the toolchains. [`scripts/pins.py`](scripts/pins.py) reads it for every script and workflow. |
+| [`DEPENDENCIES.lock`](DEPENDENCIES.lock) | The exact sources a firmware set is built from, one pin per line (everything a build fetches when it's missing): the MicroPython commit the patches apply to, the modules, omnipython-lvgl, esp-vision and the toolchains. [`scripts/pins.py`](scripts/pins.py) reads it for every script and workflow. |
 | [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `gifio`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pngio`, `pixelops`, `pymunk`, `qrio`, `svgio`, `tsmux`, `ttfio`, `usbhost`. Each has its own README and tests. |
 | `modules/.omnipython-lvgl` | LVGL, its bindings and its ports, which `--modules lvgl` compiles: the sibling checkout, linked, or its `DEPENDENCIES.lock` commit, fetched. |
 | [`patches/`](patches) | The patch series and `apply_patches.py`. |
