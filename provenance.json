@@ -334,6 +334,9 @@
   },
   "0113-micropython-esp32-configure-can-pins-at-runtime.patch": {
    "sha256": "995e09d3f03a33671d623f0d24ba6968fd097ebab89373c8bd172e1a30662bb7"
+  },
+  "0114-micropython-esp32-sdcard-a-failed-constructor-leaves-a-held-slot-alone.patch": {
+   "sha256": "3ac88ca267cdd56109f5c0fc91b234acb1380e1c1ffc42ae65131976214d8e8b"
   }
  },
  "tinyusb_patches": {
