@@ -104,12 +104,13 @@ jobs:
           path: resolved-locks
           if-no-files-found: error
           retention-days: 90
-      # The filled locks must agree: a disagreement is a failure in every mode.
+      # The filled locks must agree: a disagreement is a failure in every mode. Rows of
+      # the release's lib-lock that trail are listed, not failed: the build can't move them.
       - name: Check the filled locks
         if: steps.fill.outputs.filled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/check_lock_drift.py --builds-lock resolved-locks/DEPENDENCIES.lock --library-lock resolved-locks/lib-lock.json
+        run: python scripts/check_lock_drift.py --allow-stale --builds-lock resolved-locks/DEPENDENCIES.lock --library-lock resolved-locks/lib-lock.json
       - name: Check both locks against the newest releases
         if: github.event_name != 'pull_request' && github.event_name != 'push' && inputs.fill_locks != true
         env:

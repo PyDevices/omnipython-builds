@@ -48,10 +48,12 @@ construction. Three things hold it back:
   [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
   installs on its pinned Pyodide runtime. A newer pre-release that's still
   waiting for them is skipped.
-- audiodsp follows the OmniPython release the build uses. The library that
-  release froze was built with the audiodsp its `lib-lock.json` names, so both
-  locks take that tag until a newer OmniPython release carries a newer one.
-  The job summary lists the rows that moved.
+- The packages OmniPython freezes follow the OmniPython release the build
+  uses. A release builds its library from the apps and audiodsp tags its own
+  `lib-lock.json` names and refuses others, so the build reads that file as
+  released, and the Builds lock takes the audiodsp tag it carries. The newer
+  tags are filled into OmniPython's `lib-lock.json` on `main` instead (the
+  job summary lists them), and reach a build with the next OmniPython release.
 - Two locks that disagree on audiodsp fail every build, and every pull request
   or push that changes the Builds lock.
 
@@ -59,7 +61,7 @@ What a build used is recorded. A draft firmware Release carries the filled
 `DEPENDENCIES.lock` and `lib-lock.json`, and the `resolved-locks` artifact (90
 days) holds them for any run. When the whole firmware set, or the page, builds
 on `main`, [Record locks](.github/workflows/record-locks.yml) commits the rows
-the build moved to `main` here and in OmniPython, so each lock is the last
+the fill moved to `main` here and in OmniPython, so each lock is the last
 build's. A build from a pull request, a release's page build, and a page build
 that names an omnipython ref don't fill or record: the page builds read
 `lib-lock.json` at the omnipython ref they build, and list the pins that trail

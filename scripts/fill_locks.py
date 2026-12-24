@@ -70,11 +70,12 @@ def set_audiodsp(text, pin, tag):
 def fill(builds_path, out, fetch=library_text):
     """Write the resolved locks and their patches into `out`; return the moves as (lock, row, repo, old, new).
 
-    Every row follows the newest published release except audiodsp. The frozen
-    library an OmniPython release builds was made with the audiodsp its own
-    lib-lock names, and the drift check insists the Builds lock names the same
-    one, so audiodsp takes the tag the newest OmniPython release carries. A
-    newer audiodsp waits for the next OmniPython release.
+    The Builds lock follows the newest published releases, except audiodsp. An
+    OmniPython release builds its library from the tags its own lib-lock names,
+    and the drift check insists the Builds lock names the same audiodsp, so
+    audiodsp takes the tag that release carries, and the build reads that
+    lib-lock unmoved. The default branch's lib-lock is the one that moves (as a
+    patch to record), so the next OmniPython release carries the newer tags.
     """
     out.mkdir(parents=True, exist_ok=True)
     old_builds = builds_path.read_text(encoding="utf-8")
@@ -90,14 +91,15 @@ def fill(builds_path, out, fetch=library_text):
     if audiodsp.tag != carried:
         new_builds = set_audiodsp(new_builds, audiodsp, carried)
         moves.append((pins.LOCK, "audiodsp", drift.build_repo(audiodsp), audiodsp.tag, carried))
-    # The library lock to build from is the release's own, moved; the one to record is the default branch's, moved.
-    new_released, library_moves = move_locks.move_library(released, pyodide, free)
-    moves += [(drift.LIB_LOCK, *move) for move in library_moves]
+    # The library lock to build from is the release's own, unmoved: its libbuild refuses an apps or audiodsp
+    # tag other than the ones that lock names. The default branch's lock is the one that moves, so the next
+    # OmniPython release carries the newer tags.
     old_main = fetch(None)
-    new_main, _ = move_locks.move_library(old_main, pyodide, free)
-    json.loads(new_released), json.loads(new_main)
+    new_main, library_moves = move_locks.move_library(old_main, pyodide, free)
+    moves += [(drift.LIB_LOCK, *move) for move in library_moves]
+    json.loads(released), json.loads(new_main)
     (out / pins.LOCK).write_text(new_builds, encoding="utf-8")
-    (out / drift.LIB_LOCK).write_text(new_released, encoding="utf-8")
+    (out / drift.LIB_LOCK).write_text(released, encoding="utf-8")
     (out / "builds-lock.patch").write_text(patch(pins.LOCK, old_builds, new_builds), encoding="utf-8")
     (out / "library-lock.patch").write_text(patch(drift.LIB_LOCK, old_main, new_main), encoding="utf-8")
     return moves

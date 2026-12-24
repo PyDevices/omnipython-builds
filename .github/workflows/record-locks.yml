@@ -4,7 +4,7 @@
 # main. It takes the resolved-locks artifact of the same run:
 #
 # - DEPENDENCIES.lock, here: the rows the build moved.
-# - lib-lock.json, in PyDevices/omnipython: the same rows, except audiodsp.
+# - lib-lock.json, in PyDevices/omnipython: the newer tags for the next release, except audiodsp.
 #
 # Each is a commit to that repository's main, made as the release-automation
 # app (PYDEVICES_APP_ID and PYDEVICES_APP_PRIVATE_KEY, installed on both
