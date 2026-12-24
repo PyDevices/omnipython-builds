@@ -47,13 +47,27 @@ reads RGB565 as big-endian. RGB565 becomes 8-bit RGB by bit replication, so
 `source` is bytes-like, a path or a binary stream. `width` and `height` are
 properties too, after a successful `open()`.
 
-### `decode(target, x=0, y=0, *, stride=None)`
+### `decode(target, x=0, y=0, *, stride=None, alpha=None)`
 
 Native-order RGB565 into a writable buffer, with the image's top-left at
-`(x, y)` and rows `stride` pixels apart (default: the image's width). Pixels
-outside the image are left alone. It reads 8-bit grey, RGB, palette, grey with
-alpha and RGBA, and 1, 2 and 4-bit grey and palette; alpha is dropped. It
-refuses interlaced PNGs and 16-bit depth. One decode per `open()`.
+`(x, y)` and rows `stride` pixels apart (default: the image's width). It reads
+8-bit grey, RGB, palette, grey with alpha and RGBA, and 1, 2 and 4-bit grey and
+palette. It refuses interlaced PNGs and 16-bit depth. One decode per `open()`.
+
+The colour goes into the target as it is, not blended. For the transparency,
+pass `alpha`, a writable buffer of one byte a pixel with the same `x`, `y` and
+`stride` as the target:
+
+```python
+w, h = d.open("sprite.png")
+pix, alpha = bytearray(w * h * 2), bytearray(w * h)
+d.decode(pix, alpha=alpha)                          # 0 transparent, 255 opaque
+```
+
+The same pass also writes each pixel's opacity: the alpha channel for grey with
+alpha and RGBA, the `tRNS` table for palette, grey and RGB files that have one,
+and 255 for an opaque PNG. Pixels of either buffer outside the image are left
+alone.
 
 Bad arguments and bad data raise `ValueError`, saying what's wrong. A corrupt
 image is caught by its checksum. On a firmware without the `deflate` module,
@@ -77,8 +91,8 @@ img = lv.image(lv.screen_active())
 img.set_src("S:icon.png")           # or an lv.image_dsc_t over PNG bytes in memory
 ```
 
-Unlike `PngDecoder.decode()`, which writes straight into an RGB565 buffer, the
-LVGL decoder keeps transparency: images with alpha (grey+alpha, RGBA, or a
+Unlike `PngDecoder.decode()`, which writes straight into your buffers, the
+LVGL decoder hands LVGL one image with its transparency in it: images with alpha (grey+alpha, RGBA, or a
 `tRNS` chunk on palette, greyscale or RGB) decode to `LV_COLOR_FORMAT_ARGB8888`,
 while opaque PNGs decode to `LV_COLOR_FORMAT_RGB888`. Adam7 interlaced PNGs are
 supported through LVGL as well; 16-bit per channel PNGs are refused (matching

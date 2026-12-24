@@ -403,10 +403,11 @@ bool pngio_chunk_crc_ok(const uint8_t *body, size_t len) {
 
 const char pngio_truncated[] = "PNG is truncated";
 
-// `lvgl` accepts what LVGL's decoder handles and PngDecoder doesn't (Adam7,
-// transparency), and checks what LodePNG checked: chunk CRCs, tRNS and unknown
-// critical chunks. It stops at the IDAT header, so a file's first few bytes
-// are enough for it.
+// `lvgl` accepts what LVGL's decoder handles and PngDecoder doesn't (Adam7),
+// and checks what LodePNG checked: chunk CRCs, tRNS and unknown critical
+// chunks. PngDecoder ignores a malformed tRNS chunk, so a file that opened
+// before it read transparency still opens. It stops at the IDAT header, so a
+// file's first few bytes are enough for it.
 static const char *parse_png_header(const uint8_t *png, size_t len, pngio_info_t *info, bool lvgl) {
     static const uint8_t sig[8] = { 137, 'P', 'N', 'G', 13, 10, 26, 10 };
     memset(info, 0, sizeof(*info));
@@ -485,16 +486,17 @@ static const char *parse_png_header(const uint8_t *png, size_t len, pngio_info_t
             }
             info->npalette = (uint16_t)(clen / 3);
             memcpy(info->palette, body, clen);
-        } else if (is_trns && lvgl) {
+        } else if (is_trns) {
             const bool ok = info->ctype == 3 ? info->npalette != 0 && clen <= info->npalette
                 : info->ctype == 0 ? clen == 2
                 : info->ctype == 2 && clen == 6;
-            if (!ok) {
+            if (ok) {
+                info->ntrans = (uint16_t)clen;
+                memcpy(info->trans, body, clen);
+                info->has_alpha = true;
+            } else if (lvgl) {
                 return "PNG has a bad tRNS chunk";
             }
-            info->ntrans = (uint16_t)clen;
-            memcpy(info->trans, body, clen);
-            info->has_alpha = true;
         }
         pos += 12 + clen;
     }
@@ -661,6 +663,25 @@ void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *ds
             }
         }
         dst[x] = to565(r, g, b);
+    }
+}
+
+void pngio_row_to_alpha(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w) {
+    if (info->ctype == 4 || info->ctype == 6) {
+        // every bpp'th byte, starting at the first pixel's last
+        const int n = info->bpp;
+        row += n - 1;
+        for (uint32_t x = 0; x < w; x++, row += n) {
+            dst[x] = *row;
+        }
+    } else if (info->ntrans == 0) {
+        memset(dst, 255, w);
+    } else {
+        for (uint32_t x = 0; x < w; x++) {
+            unsigned r, g, b, a;
+            pixel_rgba(info, row, x, &r, &g, &b, &a);
+            dst[x] = (uint8_t)a;
+        }
     }
 }
 
