@@ -23,6 +23,7 @@ on:
       - 'build_mp.py'
       - 'scripts/pins.py'
       - '.github/workflows/ttfio.yml'
+      - '.github/actions/natmod-toolchain/**'
   pull_request:
     paths:
       - 'natmod/**'
@@ -37,6 +38,7 @@ on:
       - 'build_mp.py'
       - 'scripts/pins.py'
       - '.github/workflows/ttfio.yml'
+      - '.github/actions/natmod-toolchain/**'
   # Everything, weekly: the path filters skip what a change can't reach.
   schedule:
     - cron: '55 6 * * 1'
@@ -191,6 +193,14 @@ jobs:
       # the same from one build to the next only with hashing seeded.
       PYTHONHASHSEED: '0'
     steps:
+      # The toolchain comes first, from this workflow's own commit: a release
+      # tag may not have the action, and the next checkout replaces this tree.
+      - uses: actions/checkout@v7
+      - name: Toolchain for ${{ matrix.arch }}
+        uses: ./.github/actions/natmod-toolchain
+        with:
+          arch: ${{ matrix.arch }}
+
       # A release's files are built from the source its tag names.
       - uses: actions/checkout@v7
         with:
@@ -203,17 +213,6 @@ jobs:
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
           make -C mpy/mpy-cross -j4
           python3 -m pip install pyelftools ar
-
-      - name: Toolchain for ${{ matrix.arch }}
-        run: |
-          sudo apt-get update
-          case "${{ matrix.arch }}" in
-            armv*) sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ;;
-            rv32imc) sudo apt-get install -y gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf ;;
-            xtensawin)
-              curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
-              echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH" ;;
-          esac
 
       - name: Check generated binding tables
         if: matrix.arch == 'x64'

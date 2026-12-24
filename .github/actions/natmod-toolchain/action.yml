@@ -1,0 +1,64 @@
+name: Native module toolchain
+description: >
+  The cross-compiler for one natmod architecture. The apt ones come from a
+  cache of downloaded .debs, so a slow package mirror only delays a cold cache.
+  The xtensawin one is Espressif's release named by the job's XTENSA_GCC.
+inputs:
+  arch:
+    description: x64, xtensawin, rv32imc, armv6m or armv7emsp
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: apt
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        case "$ARCH" in
+          armv*) packages="gcc-arm-none-eabi libnewlib-arm-none-eabi" ;;
+          rv32imc) packages="gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf" ;;
+          *) packages="" ;;
+        esac
+        echo "packages=$packages" >> "$GITHUB_OUTPUT"
+        # The .debs fit the image they were resolved against, so it is in the key.
+        echo "key=natmod-debs-$ImageOS-$ImageVersion-${packages// /+}" >> "$GITHUB_OUTPUT"
+
+    - id: debs
+      if: steps.apt.outputs.packages != ''
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/natmod-debs
+        key: ${{ steps.apt.outputs.key }}
+
+    - name: Download the .debs
+      if: steps.apt.outputs.packages != '' && steps.debs.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.apt.outputs.packages }}
+      run: |
+        mkdir -p "$HOME/natmod-debs/partial"
+        sudo apt-get update
+        sudo apt-get install -y --download-only -o Dir::Cache::Archives="$HOME/natmod-debs" $PACKAGES
+        sudo rm -rf "$HOME/natmod-debs/partial" "$HOME/natmod-debs/lock"
+
+    # Saved here, not at the end of the job, so a failed build still leaves it.
+    - if: steps.apt.outputs.packages != '' && steps.debs.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/natmod-debs
+        key: ${{ steps.apt.outputs.key }}
+
+    - name: Install the .debs
+      if: steps.apt.outputs.packages != ''
+      shell: bash
+      # dpkg, not apt-get: everything they need is in the folder, and no
+      # package index is read.
+      run: sudo dpkg -i "$HOME/natmod-debs/"*.deb
+
+    - name: Espressif's Xtensa GCC
+      if: inputs.arch == 'xtensawin'
+      shell: bash
+      run: |
+        curl -sSfL "https://github.com/espressif/crosstool-NG/releases/download/$XTENSA_GCC/xtensa-esp-elf-${XTENSA_GCC#esp-}-x86_64-linux-gnu.tar.xz" | tar -xJ -C "$HOME"
+        echo "$HOME/xtensa-esp-elf/bin" >> "$GITHUB_PATH"
