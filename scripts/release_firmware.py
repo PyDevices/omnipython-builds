@@ -132,10 +132,10 @@ CELLS = [
          chip="esp32s31", offset=0x2000, kind="esp32", deps="idf6", fs="24512K", romfs=True),
     dict(id="mp-s3-lcd7", label="ESP32-S3-Touch-LCD-7", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="LCD_7", flash="8MB", modules="all",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True),
     dict(id="mp-s3-lcd43", label="ESP32-S3-Touch-LCD-4.3", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="LCD_4_3", flash="8MB", modules="all",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True),
     # The generic S3 images, for the boards that have no cell of their own. Each is a plain
     # upstream board with our S3 settings and no board variant of its own.
     # Octal PSRAM, 16 MB flash: Adafruit Qualia ESP32-S3, LilyGO T-Display-S3, T-HMI, T-RGB,
@@ -155,7 +155,7 @@ CELLS = [
     # 8 MB board.
     dict(id="mp-s3", label="ESP32-S3 with quad PSRAM, 8 MB flash (QT Py ESP32-S3 with PSRAM, most 8 MB S3 boards)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant=None, flash="8MB",
-         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2176K", romfs=True),
+         modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True),
     # No PSRAM, 8 MB flash: an S3 board with only its internal RAM, such as the Adafruit QT Py
     # ESP32-S3 with no PSRAM. Our S3 builds put the TLS library in PSRAM, so this one is the
     # NO_PSRAM variant, which keeps it in internal RAM and Wi-Fi joins a WPA2 network. "all" is
