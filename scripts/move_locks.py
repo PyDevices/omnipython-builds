@@ -35,11 +35,11 @@ def newest(repo, pinned, pyodide):
     return latest if old < drift.version(latest) else None
 
 
-def move_library(text, pyodide):
-    """Return (new text, [(row, repo, old, new)]) for a lib-lock.json."""
+def move_library(text, pyodide, names=drift.LIBRARY_ROWS):
+    """Return (new text, [(row, repo, old, new)]) for a lib-lock.json, moving only the rows in `names`."""
     rows = json.loads(text)["pinned"]
     changes = []
-    for name in drift.LIBRARY_ROWS:
+    for name in names:
         repo, old = rows[name]["repository"], rows[name]["ref"]
         new = newest(repo, old, pyodide)
         if new is None:
@@ -52,18 +52,16 @@ def move_library(text, pyodide):
     return text, changes
 
 
-def move_builds(text, builds):
+def move_builds(text, builds, names=drift.BUILDS_ROWS):
     """Return (new text, [(row, repo, old, new)]) for DEPENDENCIES.lock, moving each commit with its tag."""
     changes = []
     pyodide = builds[drift.PYODIDE].ref
-    for name in drift.BUILDS_ROWS:
+    for name in names:
         pin = builds[name]
         repo = drift.build_repo(pin)
         new = newest(repo, pin.tag, pyodide)
         if new is None:
             continue
-        if not pin.tag:
-            raise drift.AuditError(f"{pins.LOCK} {name} has no '# tag' to move")
         commit = drift.tag_commit(repo, new)
         line = re.compile(rf"^({re.escape(name)}\s+\S+\s+){pin.ref}(\s*#\s*tag\s+){re.escape(pin.tag)}(\s*)$", re.M)
         text, count = line.subn(lambda m: m.group(1) + commit + m.group(2) + new + m.group(3), text)

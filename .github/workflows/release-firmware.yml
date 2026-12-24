@@ -9,6 +9,13 @@
 # the caches warm and says the week an upstream pin moves and a board stops
 # building. Changes to the recipe run the same builds on their pull request.
 #
+# A manual or weekly run builds from the newest published releases: it fills
+# DEPENDENCIES.lock first (scripts/fill_locks.py), keeps the result as the
+# resolved-locks artifact and on a draft Release, and, once the whole set
+# builds on main, opens a pull request for the filled locks in each repository (record-locks.yml). Tick
+# "use_recorded_lock" to build from the lock as committed instead, and start
+# the run from a past commit or tag to repeat a past build.
+#
 # One input goes further: "draft_release" attests every file and puts them on a
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
@@ -40,8 +47,8 @@ on:
         description: omnipython-lvgl branch, tag or full 40-character commit for every LVGL build (left empty, it takes the commit DEPENDENCIES.lock pins)
         default: ''
         type: string
-      allow_stale_pins:
-        description: Go on when a pin trails the newest release (the pins that trail go in the job summary); left unticked, a trailing pin stops the run
+      use_recorded_lock:
+        description: Build from DEPENDENCIES.lock as committed on the ref this run starts from, not filled from the newest releases (pins that trail go in the job summary)
         default: false
         type: boolean
       cells:
@@ -80,6 +87,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-firmware-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -91,13 +99,15 @@ defaults:
     shell: bash
 
 jobs:
-  # A manual run builds from the locks, so it stops first when one trails a
-  # newer release. The weekly run only reports them. A pull request only checks
-  # that the two locks agree.
+  # A manual or weekly run fills the locks from the newest releases first. A
+  # run from the recorded lock only lists the pins that trail. A pull request
+  # only checks that the two locks agree.
   drift:
     uses: ./.github/workflows/lock-drift.yml
     with:
-      allow_stale_pins: ${{ github.event_name == 'schedule' || inputs.allow_stale_pins == true }}
+      fill_locks: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
+      allow_stale_pins: ${{ inputs.use_recorded_lock == true }}
+      library_from_lock: true
 
   gate:
     needs: drift
@@ -161,7 +171,7 @@ jobs:
 
   build:
     name: build ${{ matrix.id }}
-    needs: gate
+    needs: [drift, gate]
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -181,6 +191,18 @@ jobs:
       IDF_CCACHE_ENABLE: '1'
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        if: needs.drift.outputs.filled == 'true'
+        with:
+          name: resolved-locks
+          path: resolved-locks
+      - name: Build from the filled locks
+        if: needs.drift.outputs.filled == 'true'
+        # The copy is the build's input, not an edit: skip-worktree keeps it from
+        # marking every module in this checkout "built from a dirty tree".
+        run: |
+          cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+          git update-index --skip-worktree DEPENDENCIES.lock
 
       - name: omnipython-lvgl at the ref asked for, in DEPENDENCIES.lock
         if: inputs.omnipython-lvgl-ref != ''
@@ -268,7 +290,7 @@ jobs:
           retention-days: 14
 
   assemble:
-    needs: [gate, build]
+    needs: [drift, gate, build]
     # The whole set or nothing: a pull request that built a few cells has no
     # set to check.
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' && needs.gate.outputs.full == 'true' }}
@@ -279,6 +301,18 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        if: needs.drift.outputs.filled == 'true'
+        with:
+          name: resolved-locks
+          path: resolved-locks
+      - name: Build from the filled locks
+        if: needs.drift.outputs.filled == 'true'
+        # The copy is the build's input, not an edit: skip-worktree keeps it from
+        # marking every module in this checkout "built from a dirty tree".
+        run: |
+          cp resolved-locks/DEPENDENCIES.lock DEPENDENCIES.lock
+          git update-index --skip-worktree DEPENDENCIES.lock
       - uses: actions/download-artifact@v8
         with:
           pattern: cell-*
@@ -352,7 +386,7 @@ jobs:
   # checks. If the tag or a release of that name already exists, it stops.
   draft:
     if: github.event_name == 'workflow_dispatch' && inputs.draft_release
-    needs: [assemble]
+    needs: [drift, assemble]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -367,6 +401,11 @@ jobs:
         with:
           name: firmware
           path: firmware
+      - uses: actions/download-artifact@v8
+        if: needs.drift.outputs.filled == 'true'
+        with:
+          name: resolved-locks
+          path: resolved-locks
 
       # The notes name every board whose filesystem this set moves, against the
       # newest published set, or the newest draft while nothing is published yet.
@@ -405,7 +444,12 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then
             flags=(--prerelease --latest=false)
           fi
-          gh release create "$TAG" firmware/* --draft "${flags[@]}" --target "$GITHUB_SHA" \
+          # The locks the set was built from go on the Release, so it can be repeated.
+          locks=()
+          if [[ -d resolved-locks ]]; then
+            locks=(resolved-locks/DEPENDENCIES.lock resolved-locks/lib-lock.json)
+          fi
+          gh release create "$TAG" firmware/* "${locks[@]}" --draft "${flags[@]}" --target "$GITHUB_SHA" \
             --title "OmniPython firmware $TAG" --notes-file "$RUNNER_TEMP/notes.md"
           gh release view "$TAG" --json isDraft,url,assets --jq '"draft=\(.isDraft) \(.url) assets=\(.assets|length)"'
 
@@ -415,3 +459,13 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG exists after a draft"; exit 1
           fi
+
+  # Once the whole set builds on main from filled locks, main's locks become
+  # the ones this run used.
+  record:
+    needs: [drift, assemble]
+    if: ${{ !cancelled() && needs.drift.outputs.filled == 'true' && needs.assemble.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/record-locks.yml
+    with:
+      source: Release firmware
+    secrets: inherit

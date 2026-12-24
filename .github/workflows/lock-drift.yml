@@ -1,12 +1,15 @@
-# Pin drift. The two locks stay exact and do not follow every release. This
-# check runs where a lock is used or changed:
+# Pin drift. Published packages lead and the locks follow. This runs where a
+# lock is used or changed:
 #
 # - Every firmware set (Release firmware) and every All Apps build (All-apps
-#   browser page) calls it first. A manual build from the locks stops if a pin
-#   trails the newest published release, unless the run ticks "allow_stale_pins".
-#   The weekly firmware run, the page build a release sends, and a page build
-#   that names an omnipython ref never stop for it: they list the pins that
-#   trail in the job summary and as a warning, and go on.
+#   browser page) calls it first. A build from the locks (the weekly firmware
+#   run, a manual run) calls it with "fill_locks": it moves both locks to the
+#   newest published releases (scripts/fill_locks.py), keeps the result as the
+#   resolved-locks artifact for the build and for the record job
+#   (record-locks.yml), and checks the filled locks agree. A build from the
+#   recorded lock, the page build a release sends, and a page build that names
+#   an omnipython ref don't move a lock: they list the pins that trail in the
+#   job summary and as a warning, and go on.
 # - A pull request or push that changes the Builds lock or this check makes
 #   sure the Builds and OmniPython locks agree on audiodsp.
 # - Run it by hand any time to see what trails.
@@ -23,6 +26,18 @@ on:
         description: OmniPython ref whose lib-lock.json the build uses (empty for main)
         type: string
         default: ''
+      library_from_lock:
+        description: Read lib-lock.json at the omnipython-lib tag DEPENDENCIES.lock pins, as the build does (when library_ref is empty)
+        type: boolean
+        default: false
+      fill_locks:
+        description: Fill both locks from the newest published releases and keep them as resolved-locks
+        type: boolean
+        default: false
+    outputs:
+      filled:
+        description: true when the resolved-locks artifact holds the locks to build from
+        value: ${{ jobs.drift.outputs.filled }}
   workflow_dispatch:
     inputs:
       allow_stale_pins:
@@ -54,6 +69,8 @@ jobs:
   drift:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      filled: ${{ steps.fill.outputs.filled }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,13 +87,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/check_lock_drift.py --agreement-only
+      # The two locks a build uses are the newest published releases, and they
+      # are kept so the build can be repeated: see CONTRIBUTING.md.
+      - name: Fill both locks from the newest releases
+        id: fill
+        if: inputs.fill_locks == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/fill_locks.py --out resolved-locks
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.fill.outputs.filled == 'true'
+        with:
+          name: resolved-locks
+          path: resolved-locks
+          if-no-files-found: error
+          retention-days: 90
+      # The filled locks must agree: a disagreement is a failure in every mode. Rows of
+      # the release's lib-lock that trail are listed, not failed: the build can't move them.
+      - name: Check the filled locks
+        if: steps.fill.outputs.filled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/check_lock_drift.py --allow-stale --builds-lock resolved-locks/DEPENDENCIES.lock --library-lock resolved-locks/lib-lock.json
       - name: Check both locks against the newest releases
-        if: github.event_name != 'pull_request' && github.event_name != 'push'
+        if: github.event_name != 'pull_request' && github.event_name != 'push' && inputs.fill_locks != true
         env:
           GH_TOKEN: ${{ github.token }}
           ALLOW_STALE: ${{ inputs.allow_stale_pins }}
           LIBRARY_REF: ${{ inputs.library_ref }}
+          FROM_LOCK: ${{ inputs.library_from_lock }}
         run: |
+          if [ -z "$LIBRARY_REF" ] && [ "$FROM_LOCK" = true ]; then
+            LIBRARY_REF=$(python scripts/pins.py omnipython-lib tag)
+          fi
           args=()
           if [ "$ALLOW_STALE" = true ]; then args+=(--allow-stale); fi
           if [ -n "$LIBRARY_REF" ]; then args+=(--library-ref "$LIBRARY_REF"); fi

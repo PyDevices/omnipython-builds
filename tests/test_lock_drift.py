@@ -91,6 +91,19 @@ class LockDriftTests(unittest.TestCase):
         self.assertIn("pinned.audiocomponent: audiodsp mismatch", findings[0])
         self.assertIn("pinned.audiovorbis: audiodsp mismatch", findings[1])
 
+    def test_the_default_branch_lock_may_lead_on_audiodsp_but_the_release_lock_may_not(self):
+        build = drift.pins.Pin("audiodsp", "https://github.com/PyDevices/audiodsp.git", "old", "v1.0.0rc1")
+        builds = {"audiodsp": build, drift.PYODIDE: drift.pins.Pin(drift.PYODIDE, "u", "314.0.8", "t"), "omnipython-lib": drift.pins.Pin("omnipython-lib", "https://github.com/PyDevices/omnipython.git", "x", "v9")}
+        rows = {name: {"repository": "PyDevices/audiodsp", "ref": "v1.0.0rc1"} for name in drift.AUDIO_ROWS}
+        ahead = {name: {"repository": "PyDevices/audiodsp", "ref": "v1.0.0rc2"} for name in drift.AUDIO_ROWS}
+        commits = {"v1.0.0rc1": "old", "v1.0.0rc2": "new"}
+        with patch.object(drift, "tag_commit", lambda repo, tag: commits.get(tag, "x")), \
+                patch.object(drift, "contents", lambda *a, **k: {"pinned": rows}):
+            leads, *_ = drift.audit(builds, ahead, "main", agreement_only=True, library_leads=True)
+            strict, *_ = drift.audit(builds, ahead, "main", agreement_only=True)
+        self.assertEqual(leads, [])
+        self.assertEqual(len(strict), 2)
+
     def test_older_pins_only_drift_after_native_and_pypi_uploads_finish(self):
         old, new = "v1.2.0rc9", "v1.2.0rc10"
         audio = "PyDevices/audiodsp"
