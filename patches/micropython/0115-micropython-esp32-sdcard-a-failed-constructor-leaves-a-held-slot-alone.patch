@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:00:00 -0600
+Subject: [PATCH] esp32/machine_sdcard: A failed constructor leaves the slot
+ another SDCard holds alone.
+
+A second machine.SDCard() on a slot an earlier card still holds failed in
+sdmmc_host_init_slot() with ESP_ERR_INVALID_STATE, as it should. But
+sdmmc_host_init() succeeds when the controller already exists, so the
+constructor had already marked the host as its own, and the cleanup of
+that failure took the slot and then the controller down: the earlier card
+got EIO on its next read or write, and the card stopped answering until
+its power was cycled.
+
+The constructor now marks the host as its own only when it created the
+SDMMC controller, and marks the slot as its own only once the slot is set
+up. The cleanup undoes just those: a constructor that fails on a held slot
+undoes nothing, one that fails after creating the controller removes the
+controller, and one that set up its slot removes the slot, and with it the
+controller if it was the last slot, as before. SPI cards are unchanged.
+
+Based-on: micropython ced2dfa37
+---
+diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
+index 8631f8e..d704954 100644
+--- a/ports/esp32/machine_sdcard.c
++++ b/ports/esp32/machine_sdcard.c
+@@ -99,6 +99,8 @@ typedef struct _sdcard_obj_t {
+ 
+ #define SDCARD_CARD_FLAGS_HOST_INIT_DONE 0x01
+ #define SDCARD_CARD_FLAGS_CARD_INIT_DONE 0x02
++// This object set up its SDMMC slot, so it is the one that takes it down.
++#define SDCARD_CARD_FLAGS_SLOT_INIT_DONE 0x04
+ 
+ #define _SECTOR_SIZE(self) (self->card.csd.sector_size)
+ 
+@@ -346,18 +348,30 @@ static esp_err_t sdcard_ensure_card_init(sdcard_card_obj_t *self, bool force) {
+ // still taken the on-chip LDO, and the object it leaves behind would never
+ // release it, so the next constructor call fails with ESP_ERR_INVALID_ARG.
+ static void sdcard_release(sdcard_card_obj_t *self) {
+-    if (self->flags & SDCARD_CARD_FLAGS_HOST_INIT_DONE) {
+-        if (self->host.flags & SDMMC_HOST_FLAG_DEINIT_ARG) {
+-            self->host.deinit_p(self->host.slot);
+-        } else {
+-            self->host.deinit();
+-        }
++    if (self->flags & SDCARD_CARD_FLAGS_SLOT_INIT_DONE) {
++        // An SDMMC slot this object set up. Taking it down also takes down the
++        // controller when it was the last slot.
++        self->host.deinit_p(self->host.slot);
++    } else if (self->flags & SDCARD_CARD_FLAGS_HOST_INIT_DONE) {
+         if (self->host.flags & SDMMC_HOST_FLAG_SPI) {
++            if (self->host.flags & SDMMC_HOST_FLAG_DEINIT_ARG) {
++                self->host.deinit_p(self->host.slot);
++            } else {
++                self->host.deinit();
++            }
+             // SD card used a (dedicated) SPI bus, so free that SPI bus.
+             spi_bus_free(self->host.slot);
++        } else {
++            #if SOC_SDMMC_HOST_SUPPORTED
++            // This object created the SDMMC controller but never set a slot up
++            // on it, so there is no slot to take down, only the controller.
++            // Not host.deinit(): on an SDMMC host that is the same union as
++            // deinit_p, which takes a slot.
++            sdmmc_host_deinit();
++            #endif
+         }
+-        self->flags &= ~SDCARD_CARD_FLAGS_HOST_INIT_DONE;
+     }
++    self->flags &= ~(SDCARD_CARD_FLAGS_HOST_INIT_DONE | SDCARD_CARD_FLAGS_SLOT_INIT_DONE);
+     #if SOC_SDMMC_IO_POWER_EXTERNAL
+     if (self->host.pwr_ctrl_handle) {
+         sd_pwr_ctrl_del_on_chip_ldo(self->host.pwr_ctrl_handle);
+@@ -516,8 +530,23 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+ 
+     DEBUG_printf("  Calling host.init()");
+ 
++    // The SDMMC controller is shared by its slots, and host.init() succeeds
++    // when it already exists. This object undoes the controller only when it
++    // created it, and a slot only once it has set the slot up: a second
++    // SDCard on a slot another one holds fails in init_slot(), and must not
++    // take down the controller and slot the first one is using.
++    bool owns_host = true;
++    #if SOC_SDMMC_HOST_SUPPORTED
++    if (!is_spi) {
++        sdmmc_host_state_t state = {0};
++        sdmmc_host_get_state(&state);
++        owns_host = !state.host_initialized;
++    }
++    #endif
+     check_esp_err(self->host.init());
+-    self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
++    if (owns_host) {
++        self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
++    }
+ 
+     if (is_spi) {
+         // SPI interface
+@@ -642,6 +671,7 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+ 
+         DEBUG_printf("  Calling init_slot()");
+         check_esp_err(sdmmc_host_init_slot(self->host.slot, &slot_config));
++        self->flags |= SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
+         self->slot_config = slot_config;
+     }
+     #endif // SOC_SDMMC_HOST_SUPPORTED

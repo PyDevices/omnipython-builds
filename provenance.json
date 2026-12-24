@@ -337,6 +337,9 @@
   },
   "0114-micropython-rp2-littlefs-takes-a-lock-so-two-cores-can-use-files.patch": {
    "sha256": "61ca287fbaa6a67073c7f5075534f626f19c8928a9e2d1c6a738f595889c8aa8"
+  },
+  "0115-micropython-esp32-sdcard-a-failed-constructor-leaves-a-held-slot-alone.patch": {
+   "sha256": "0de17739867d38fe91fb5c5b453696ab9e872ce1cb7cacbc8bd9bae32f3d6d66"
   }
  },
  "tinyusb_patches": {
