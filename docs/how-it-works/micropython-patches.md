@@ -1,13 +1,13 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 117 patches in
+`DEPENDENCIES.lock` pins, plus the 118 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (81).** A fix or build change any MicroPython user could hit,
+- **Upstream (82).** A fix or build change any MicroPython user could hit,
   with no new names but `machine.CAN` (0112). All but five (0089, 0114, 0115, 0117 and 0118) apply cleanly to
   upstream's `master`, and each would leave our series if upstream took it.
 - **Here (35).** New names, new behaviour or build plumbing for our own
@@ -169,3 +169,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0117 | rp2 | `mem_info(1)` takes the filesystem lock before the GC's, and a board can turn the lock off | fix | upstream |
 | 0118 | rp2, extmod | FAT calls and `os.sync()` take the same lock. A block device written in Python, which every SD card is on rp2, must not wait on a `micropython.schedule()` callback or on the other core while a filesystem call holds it | fix | upstream |
 | 0119 | py | On rp2, a reader on the other core never misses a name or dict key while a table is rehashed | fix | upstream |
+| 0120 | esp32 | With `CONFIG_SPIRAM_XIP_FROM_PSRAM`, ROMFS copies its used bytes into PSRAM instead of holding a flash mmap open | fix | upstream |
