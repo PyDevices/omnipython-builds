@@ -80,8 +80,9 @@ only when sensor units are intentional. `stats()` distinguishes no CSI arrivals
 from frames rejected later in the pipeline, while `test_pattern()` helps
 separate optics/sensor faults from the data path.
 
-Only one `Camera` may exist because the P4 has one CSI controller. Always call
-`deinit()` when finished.
+Only one `Camera` can be open because the P4 has one CSI controller: a second
+`Camera()` raises `OSError` (errno `EBUSY`) until the first is `deinit()`ed.
+Always call `deinit()` when finished.
 
 ## Safe first contributions
 

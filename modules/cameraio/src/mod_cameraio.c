@@ -18,9 +18,10 @@
 // is on. `omnipython` already records that per board in `board_config` /
 // `board_peripherals`, and its camera() passes them here.
 //
-// Lifecycle follows displayif's idempotent-lifecycle contract: the
-// constructor tears down any previous camera before building a new one,
-// deinit() is idempotent, and a rooted object's finaliser runs the
+// Lifecycle follows displayif's idempotent-lifecycle contract, except that a
+// second Camera() while one is open raises OSError(EBUSY) rather than
+// rebuilding it under its owner. The constructor does tear down a camera a
+// soft reset left behind. deinit() is idempotent, and a rooted object's finaliser runs the
 // teardown when a soft reset sweeps the heap. That last one is not optional -- a soft
 // reset clears MicroPython's heap and leaves ESP-IDF's CSI, ISP, LDO and I2C
 // allocations live, so without it the second construction fails on resources
@@ -30,6 +31,7 @@
 #include "py/runtime.h"
 #include "py/obj.h"
 #include "py/objstr.h"
+#include "py/mperrno.h"
 #include "py/mphal.h"
 #include "py/objarray.h"
 #include "py/builtin.h"
@@ -51,6 +53,7 @@
 #if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_cam_ctlr.h"
@@ -1344,6 +1347,31 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     }
     int take_size = args[ARG_frame_size].u_obj == mp_const_none ? -1
         : mp_obj_get_int(args[ARG_frame_size].u_obj);
+    // exposure= and gain= are converted here, with the rest, so a bad one
+    // raises before the camera opens: Camera(exposure="10") has no handle to
+    // deinit(), and an open camera nobody holds refuses every Camera() after.
+    const bool set_exposure = args[ARG_exposure].u_obj != mp_const_none;
+    const mp_int_t exposure = set_exposure ? mp_obj_get_int(args[ARG_exposure].u_obj) : 0;
+    const bool set_gain = args[ARG_gain].u_obj != mp_const_none;
+    const mp_int_t gain = set_gain ? mp_obj_get_int(args[ARG_gain].u_obj) : 0;
+    // One camera is open at a time, and the object this returns is the
+    // singleton: a second Camera() would rebuild it under the first caller,
+    // and the two readers would split the frames on one frame-ready signal
+    // (builds#1106). Refuse it. A camera left over from before a soft reset
+    // has no live api root, and the teardown below clears it.
+    cameraio_obj_t *open_cam = &cameraio_singleton;
+    if (open_cam->open && open_cam->api != NULL
+        && MP_STATE_VM(cameraio_live_api) == MP_OBJ_FROM_PTR(open_cam->api)) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "a Camera is already open (%s %ux%u): deinit() it first",
+            open_cam->sensor && open_cam->sensor->name ? open_cam->sensor->name : "sensor",
+            (unsigned)open_cam->width, (unsigned)open_cam->height);
+        mp_obj_t exc_args[] = {
+            MP_OBJ_NEW_SMALL_INT(MP_EBUSY),
+            mp_obj_new_str(msg, strlen(msg)),
+        };
+        nlr_raise(mp_obj_new_exception_args(&mp_type_OSError, MP_ARRAY_SIZE(exc_args), exc_args));
+    }
     cameraio_api_obj_t *api = mp_obj_malloc_with_finaliser(cameraio_api_obj_t, &cameraio_api_type);
     api->jpeg_owner = (module_api_owner_t){0};
     api->pixels_owner = (module_api_owner_t){0};
@@ -1359,10 +1387,9 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         mp_raise_TypeError(MP_ERROR_TEXT("tuning is a dict"));
     }
 
-    // Idempotent: tear down whatever a previous camera left before building
-    // a new one, rather than refusing. Refusing makes the module unusable
-    // after a soft reset until a power cycle, which is the wrong answer to
-    // "the interpreter restarted".
+    // Tear down whatever a previous interpreter session left. A camera still
+    // open in this one was refused above. Refusing the leftover would make
+    // the module unusable after a soft reset until a power cycle.
     cameraio_teardown();
     cameraio_obj_t *c = &cameraio_singleton;
     memset(c, 0, sizeof(*c));
@@ -1838,6 +1865,15 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     esp_cam_ctlr_start(c->cam);
     c->open = true;
 
+    // From here the camera is open and nobody holds it: a raise that left it
+    // so would answer EBUSY to every Camera() until a soft reset. Close it
+    // again on any raise below.
+    nlr_buf_t open_nlr;
+    if (nlr_push(&open_nlr) != 0) {
+        cameraio_teardown();
+        nlr_jump(open_nlr.ret_val);
+    }
+
     // OV5647 quirk, applied only to an OV5647.
     //
     // esp_cam_sensor 2.5.0's ov5647_set_stream() computes the correct
@@ -1863,7 +1899,6 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         esp_cam_sensor_reg_val_t mipi_ctrl00 = { .regaddr = 0x4800, .value = 0x34 };
         if (esp_cam_sensor_ioctl(c->sensor, ESP_CAM_SENSOR_IOC_S_REG,
                 &mipi_ctrl00) != ESP_OK) {
-            cameraio_teardown();
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("MIPI_CTRL00 write failed"));
         }
     }
@@ -1875,14 +1910,13 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     // aims it at 142 of 255 in raw terms, which gamma lifts to a picture a
     // third clipped. Its driver's mode tables aim at about 84.
     const bool self_exposing = c->sensor->id.pid == CAMERAIO_OV5647_PID;
-    if (args[ARG_exposure].u_obj != mp_const_none) {
-        cameraio_set_para(ESP_CAM_SENSOR_EXPOSURE_VAL,
-            mp_obj_get_int(args[ARG_exposure].u_obj));
+    if (set_exposure) {
+        cameraio_set_para(ESP_CAM_SENSOR_EXPOSURE_VAL, exposure);
     } else if (!self_exposing) {
         cameraio_set_para_fraction(ESP_CAM_SENSOR_EXPOSURE_VAL, 60);
     }
-    if (args[ARG_gain].u_obj != mp_const_none) {
-        cameraio_set_para(ESP_CAM_SENSOR_GAIN, mp_obj_get_int(args[ARG_gain].u_obj));
+    if (set_gain) {
+        cameraio_set_para(ESP_CAM_SENSOR_GAIN, gain);
     } else if (!self_exposing) {
         cameraio_set_para_fraction(ESP_CAM_SENSOR_GAIN, 25);
     }
@@ -1894,6 +1928,7 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         int on = 1;
         c->test_pattern = esp_cam_sensor_ioctl(c->sensor, ESP_CAM_SENSOR_IOC_S_TEST_PATTERN, &on) == ESP_OK;
     }
+    nlr_pop();
 
     return MP_OBJ_FROM_PTR(c);
 }
