@@ -283,7 +283,8 @@ static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     const pngio_info_t *info = &self->info;
     const mp_int_t x = a[ARG_x].u_int, y = a[ARG_y].u_int;
     const mp_int_t stride = a[ARG_stride].u_obj == mp_const_none ? (mp_int_t)info->width : mp_obj_get_int(a[ARG_stride].u_obj);
-    if (x < 0 || y < 0 || stride < (mp_int_t)info->width || (size_t)x > (size_t)stride - info->width) {
+    if (x < 0 || y < 0 || stride < (mp_int_t)info->width || (unsigned long long)stride > SIZE_MAX
+        || (size_t)x > (size_t)stride - info->width) {
         mp_raise_ValueError(MP_ERROR_TEXT("the image doesn't fit across the target at that x and stride"));
     }
     mp_buffer_info_t dst;

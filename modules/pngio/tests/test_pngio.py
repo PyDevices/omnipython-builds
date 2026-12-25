@@ -181,11 +181,13 @@ def main():
     expect_raises(ValueError, lambda: d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 36)), "alpha has")
     d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 37))
     print("alpha is 255 over the same block of an opaque PNG, and a short alpha buffer is refused")
-    # 2**40 rows of 2**30 pixels wraps a size_t to a few bytes if it is multiplied unchecked
+    # rows times stride wraps a size_t to a few bytes if it is multiplied unchecked: 2**40 rows of
+    # 2**30 pixels on a 64-bit port, 2**20 rows of 2**12 on a 32-bit one (the largest y it takes)
+    big_y, big_stride = (1 << 40, 1 << 30) if sys.maxsize > 1 << 32 else (1 << 20, 1 << 12)
     d.open(png)
-    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30), "beyond")
+    expect_raises(ValueError, lambda: d.decode(target, 0, big_y, stride=big_stride), "beyond")
     d.open(png)
-    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30, alpha=alpha), "beyond")
+    expect_raises(ValueError, lambda: d.decode(target, 0, big_y, stride=big_stride, alpha=alpha), "beyond")
     # on a 1-pixel-wide PNG, an x at the top of the port's int wraps x + width negative if they
     # are added before the compare; stride 0 would then divide by zero, stride 1 write past the end
     dot = pngio.PngEncoder().encode(bytearray(2), 1, 1)
