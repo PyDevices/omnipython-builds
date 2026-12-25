@@ -12,20 +12,24 @@ interrupts, but DMA channels continue issuing bus transfers independently.
 
 Before cleaning the XIP cache and calling flash_range_erase() or
 flash_range_program(), pause every enabled DMA channel by clearing CTRL.EN
-through the non-triggering al1_ctrl alias, wait for all in-flight DMA
-transfers to drain, and re-enable exactly the paused channels once flash
-timing is restored. Pausing all enabled channels also prevents a channel
-reading SRAM from chain-triggering one that reads PSRAM or flash. A flash
-erase takes tens of milliseconds, so live DMA streams such as audio will
-glitch during a write rather than hang the board.
+through the non-triggering al1_ctrl alias, wait (bounded) for in-flight DMA
+transfers to drain, and re-enable the paused channels once flash timing is
+restored. Because clearing EN causes a channel to ignore chain triggers,
+record which channels were busy before disabling them, disable busy channels
+before idle ones, re-enable idle channels before busy ones at resume, and
+then trigger once (via multi_channel_trigger) any idle paused chain target
+whose predecessor completed during the pause. Pausing all enabled channels
+also prevents a channel reading SRAM from chain-triggering one that reads
+PSRAM or flash. A flash erase takes tens of milliseconds, so live DMA streams
+such as audio will glitch during a write rather than hang the board.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- ports/rp2/rp2_flash.c | 54 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 54 insertions(+)
+ ports/rp2/rp2_flash.c | 165 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 165 insertions(+)
 
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index 7999861..45f8d96 100644
+index 79998612d..761b9a18a 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
 @@ -32,6 +32,7 @@
@@ -36,10 +40,17 @@ index 7999861..45f8d96 100644
  #include "pico/binary_info.h"
  #ifdef PICO_RP2350
  #include "hardware/structs/ioqspi.h"
-@@ -181,9 +182,60 @@ static void end_critical_flash_section(uint32_t state) {
+@@ -181,9 +182,171 @@ static void end_critical_flash_section(uint32_t state) {
      }
  }
  
++#define RP2_FLASH_DMA_DRAIN_TIMEOUT_US (1000u)
++
++typedef struct {
++    uint32_t paused;
++    uint32_t retrigger;
++} rp2_flash_dma_state_t;
++
 +// Pause every enabled DMA channel before leaving XIP so no transfer can hit
 +// flash or PSRAM through the QMI (or chain-trigger a channel that does).
 +// Live DMA streams such as audio will glitch for the duration of a flash write.
@@ -51,53 +62,157 @@ index 7999861..45f8d96 100644
 +// internal address and data FIFOs empty, wait 10 us for at most one final AHB
 +// write already popped from WAF/TDF (including a slow QMI write or a control
 +// block write that could re-enable a channel) to retire, and re-scan until no
-+// channel is enabled and all FIFOs are empty. The same registers exist on
-+// RP2040, where the pause is harmless.
-+static uint32_t __no_inline_not_in_flash_func(rp2_flash_pause_dma)(void) {
-+    uint32_t paused = 0;
-+    for (;;) {
-+        bool cleared = false;
++// channel is enabled and all FIFOs are empty. QMI is still in XIP mode here
++// and DREQ pacing happens before RAF/WAF, so in-flight beats normally retire
++// within microseconds; RP2_FLASH_DMA_DRAIN_TIMEOUT_US bounds the wait so it
++// can never spin indefinitely with interrupts off and the other core locked.
++//
++// Because EN=0 drops chain triggers, a busy channel whose last in-flight
++// transfer retires during the pause can lose its chain_to trigger to an
++// already-disabled target. Track channels that were busy before clearing EN
++// (disabling busy channels before idle ones), and after draining record any
++// idle paused chain_to target of a channel that transitioned busy -> idle so
++// resume can re-trigger it once after every channel is re-enabled. The same
++// registers exist on RP2040, where the pause is harmless.
++static rp2_flash_dma_state_t __no_inline_not_in_flash_func(rp2_flash_pause_dma)(void) {
++    rp2_flash_dma_state_t state = {0, 0};
++    uint32_t was_busy = 0;
++    uint32_t started_during_pause = 0;
++
++    for (uint iter = 0; iter <= NUM_DMA_CHANNELS; iter++) {
++        // Snapshot BUSY on enabled channels before clearing any EN so a
++        // higher-numbered channel completing after a lower-numbered chain
++        // target is disabled is still recorded.
++        uint32_t snapshot_busy = 0;
 +        for (uint ch = 0; ch < NUM_DMA_CHANNELS; ch++) {
-+            if (dma_hw->ch[ch].al1_ctrl & DMA_CH0_CTRL_TRIG_EN_BITS) {
-+                paused |= 1u << ch;
++            uint32_t ctrl = dma_hw->ch[ch].al1_ctrl;
++            if ((ctrl & (DMA_CH0_CTRL_TRIG_EN_BITS | DMA_CH0_CTRL_TRIG_BUSY_BITS))
++                == (DMA_CH0_CTRL_TRIG_EN_BITS | DMA_CH0_CTRL_TRIG_BUSY_BITS)) {
++                snapshot_busy |= 1u << ch;
++            }
++        }
++        was_busy |= snapshot_busy;
++
++        // Disable busy channels first while idle targets still accept chain
++        // triggers, then disable remaining enabled channels.
++        bool cleared = false;
++        for (uint pass = 0; pass < 2; pass++) {
++            for (uint ch = 0; ch < NUM_DMA_CHANNELS; ch++) {
++                uint32_t ctrl = dma_hw->ch[ch].al1_ctrl;
++                if (!(ctrl & DMA_CH0_CTRL_TRIG_EN_BITS)) {
++                    continue;
++                }
++                bool busy = (ctrl & DMA_CH0_CTRL_TRIG_BUSY_BITS) != 0;
++                if (pass == 0 && !busy) {
++                    continue;
++                }
++                if (busy) {
++                    was_busy |= 1u << ch;
++                    if (!(snapshot_busy & (1u << ch))) {
++                        started_during_pause |= 1u << ch;
++                    }
++                }
++                state.paused |= 1u << ch;
 +                hw_clear_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
 +                cleared = true;
 +            }
 +        }
-+        if (paused == 0) {
-+            return 0;
++
++        if (state.paused == 0) {
++            return state;
 +        }
++
++        uint32_t start = time_us_32();
 +        while (dma_hw->fifo_levels & DMA_FIFO_LEVELS_BITS) {
++            if ((uint32_t)(time_us_32() - start) >= RP2_FLASH_DMA_DRAIN_TIMEOUT_US) {
++                break;
++            }
 +            tight_loop_contents();
 +        }
-+        if (!cleared) {
++        if (!cleared || (dma_hw->fifo_levels & DMA_FIFO_LEVELS_BITS)) {
 +            break;
 +        }
-+        uint32_t start = time_us_32();
++        start = time_us_32();
 +        while ((uint32_t)(time_us_32() - start) < 10u) {
 +            tight_loop_contents();
 +        }
 +    }
-+    return paused;
++
++    // Any paused channel that was busy and is now idle completed during the
++    // pause. Its pending IRQ cannot run until interrupts are restored, so it
++    // must not be re-triggered itself; record its idle chain_to target instead.
++    for (uint ch = 0; ch < NUM_DMA_CHANNELS; ch++) {
++        if (!(was_busy & (1u << ch))) {
++            continue;
++        }
++        uint32_t ctrl = dma_hw->ch[ch].al1_ctrl;
++        if (ctrl & (DMA_CH0_CTRL_TRIG_BUSY_BITS | DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
++            continue;
++        }
++        uint target = (ctrl & DMA_CH0_CTRL_TRIG_CHAIN_TO_BITS) >> DMA_CH0_CTRL_TRIG_CHAIN_TO_LSB;
++        if (target != ch
++            && (state.paused & (1u << target))
++            && !(started_during_pause & (1u << target))
++            && !(dma_hw->ch[target].al1_ctrl & DMA_CH0_CTRL_TRIG_BUSY_BITS)) {
++            state.retrigger |= 1u << target;
++        }
++        #ifdef PICO_RP2350
++        if ((dma_hw->ch[ch].transfer_count & DMA_CH0_TRANS_COUNT_MODE_BITS)
++            == (DMA_CH0_TRANS_COUNT_MODE_VALUE_TRIGGER_SELF << DMA_CH0_TRANS_COUNT_MODE_LSB)) {
++            state.retrigger |= 1u << ch;
++        }
++        #endif
++    }
++
++    return state;
 +}
 +
-+static void __no_inline_not_in_flash_func(rp2_flash_resume_dma)(uint32_t paused) {
-+    for (uint ch = 0; paused != 0; ch++, paused >>= 1) {
-+        if (paused & 1u) {
++static void __no_inline_not_in_flash_func(rp2_flash_resume_dma)(rp2_flash_dma_state_t state) {
++    if (state.paused == 0) {
++        return;
++    }
++
++    // Re-enable idle channels before busy ones so a resumed busy channel that
++    // completes immediately cannot drop a chain trigger into a still-disabled
++    // target.
++    uint32_t busy = 0;
++    for (uint ch = 0; ch < NUM_DMA_CHANNELS; ch++) {
++        if (!(state.paused & (1u << ch))) {
++            continue;
++        }
++        if (dma_hw->ch[ch].al1_ctrl & DMA_CH0_CTRL_TRIG_BUSY_BITS) {
++            busy |= 1u << ch;
++        } else {
 +            hw_set_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
 +        }
++    }
++    for (uint ch = 0; busy != 0; ch++, busy >>= 1) {
++        if (busy & 1u) {
++            hw_set_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
++        }
++    }
++
++    // Every paused channel now has EN=1. Trigger dropped chain targets once,
++    // skipping any already started by a channel resumed above.
++    uint32_t pending = state.retrigger;
++    for (uint ch = 0; pending != 0; ch++, pending >>= 1) {
++        if ((pending & 1u) && (dma_hw->ch[ch].al1_ctrl & DMA_CH0_CTRL_TRIG_BUSY_BITS)) {
++            state.retrigger &= ~(1u << ch);
++        }
++    }
++    if (state.retrigger) {
++        dma_hw->multi_channel_trigger = state.retrigger;
 +    }
 +}
 +
  // Erase (data == NULL) or program a range of flash.  Runs with interrupts
  // disabled and the other core locked out.
  static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t offset, const uint8_t *data, size_t len) {
-+    uint32_t paused_dma = rp2_flash_pause_dma();
-+
++    rp2_flash_dma_state_t paused_dma = rp2_flash_pause_dma();
      #if MICROPY_HW_ENABLE_PSRAM
      // We're about to invalidate the XIP cache, clean it first to commit any dirty writes to PSRAM
      // Use the upper 16k of the maintenance space (0x1bffc000 through 0x1bffffff) to workaround
-@@ -205,6 +257,8 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
+@@ -205,6 +368,8 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
      // defaults. (PSRAM timing is restored automatically by the SDK's flash
      // routines via the QMI CS1 setup callback registered by psram_reinitialize.)
      rp2_flash_set_timing_internal(clock_get_hz(clk_sys));

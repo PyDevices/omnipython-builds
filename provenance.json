@@ -363,7 +363,7 @@
    "sha256": "0fe85c6a6b146df765524e35014d98b6dd86521b7a10fda9dec7e523532ab821"
   },
   "0123-micropython-rp2-flash-erase-and-program-pause-dma.patch": {
-   "sha256": "cc2993caaa2a233a09ed78175bdb044d7f6fac0ba63d908c918050175d11be00"
+   "sha256": "3b9c377e2543509753ffa8f0daab0cb308694d767a0817f022a612ae7b4f558c"
   }
  },
  "tinyusb_patches": {
