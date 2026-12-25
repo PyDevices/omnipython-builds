@@ -8,6 +8,7 @@ runtime USB device and lwIP are, as on esp32, and NCM leaves the built-in
 descriptor: code chooses it through machine.USBDevice with usb-device-net's
 NCMInterface. USBDevice.EP_IN_MAX gives usb.device the controller's IN
 endpoint count for its budget check.
+Throwaway: scope check.
 ---
 diff --git a/ports/rp2/mpconfigport.h b/ports/rp2/mpconfigport.h
 --- a/ports/rp2/mpconfigport.h
