@@ -348,7 +348,7 @@
    "sha256": "6ccc6b2392392ed79cfe22a5df574bf01286e7e3f1b89d6bc9131b64e2280da5"
   },
   "0118-micropython-rp2-fat-takes-the-filesystem-lock-too.patch": {
-   "sha256": "691d146de49730e818d0f874f65319cfa11c6d43df074be79f24c711303a1fd8"
+   "sha256": "39e82476304dce031203156ad39263f7330845161beabb7f4efca56697370810"
   }
  },
  "tinyusb_patches": {

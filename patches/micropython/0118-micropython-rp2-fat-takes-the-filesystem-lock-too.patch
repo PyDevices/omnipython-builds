@@ -10,17 +10,20 @@ VfsFat method and file operation now holds the lock that patch 0114 takes in
 littlefs's, until it returns or raises. The lock's code moves from vfs_lfs.c to
 vfs.c so a port with FAT and no littlefs gets it too. A FAT open() waits for the
 lock before it makes the file object, so a Ctrl-C during the wait leaves no
-object for the finaliser to close.
+object for the finaliser to close. mount(readonly=True) takes the lock before it
+clears the write slot. A block device written in Python must not wait on a
+micropython.schedule() callback or on the other core while it holds the lock.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- extmod/vfs.c          | 44 ++++++++++++++++++++++++++++++++
- extmod/vfs.h          | 27 ++++++++++++++++++++
- extmod/vfs_fat.c      | 30 ++++++++++++++++++++++
- extmod/vfs_fat_file.c | 18 ++++++++++++-
- extmod/vfs_lfs.c      | 59 -------------------------------------------
- py/mpconfig.h         |  4 +--
- 6 files changed, 120 insertions(+), 62 deletions(-)
+ extmod/vfs.c          | 44 ++++++++++++++++++++++++++++++++++++++
+ extmod/vfs.h          | 27 +++++++++++++++++++++++
+ extmod/vfs_fat.c      | 31 +++++++++++++++++++++++++++
+ extmod/vfs_fat_file.c | 18 +++++++++++++++-
+ extmod/vfs_lfs.c      | 59 ---------------------------------------------------
+ py/mpconfig.h         |  4 ++--
+ py/mpstate.h          |  2 +-
+ 7 files changed, 122 insertions(+), 63 deletions(-)
 
 diff --git a/extmod/vfs.c b/extmod/vfs.c
 index c8297be3c..1a687b5d0 100644
@@ -114,7 +117,7 @@ index e9a6e54f0..1c2d50c9a 100644
 +
  #endif // MICROPY_INCLUDED_EXTMOD_VFS_H
 diff --git a/extmod/vfs_fat.c b/extmod/vfs_fat.c
-index e832992f4..0fda380a1 100644
+index e832992f4..2ff2dcadf 100644
 --- a/extmod/vfs_fat.c
 +++ b/extmod/vfs_fat.c
 @@ -55,7 +55,9 @@ static mp_import_stat_t fat_vfs_import_stat(void *vfs_in, const char *path) {
@@ -298,15 +301,16 @@ index e832992f4..0fda380a1 100644
  
      mp_obj_tuple_t *t = MP_OBJ_TO_PTR(mp_obj_new_tuple(10, NULL));
  
-@@ -390,6 +418,7 @@ static mp_obj_t vfs_fat_mount(mp_obj_t self_in, mp_obj_t readonly, mp_obj_t mkfs
-     }
- 
-     // check if we need to make the filesystem
+@@ -385,6 +413,8 @@ static mp_obj_t vfs_fat_mount(mp_obj_t self_in, mp_obj_t readonly, mp_obj_t mkfs
+     // User can specify read-only device by:
+     //  1. readonly=True keyword argument
+     //  2. nonexistent writeblocks method (then writeblocks[0] == MP_OBJ_NULL already)
++    // The lock comes first, so another core inside a write can't see the slot change.
 +    MP_VFS_LFS_ENTER();
-     FRESULT res = (self->blockdev.flags & MP_BLOCKDEV_FLAG_NO_FILESYSTEM) ? FR_NO_FILESYSTEM : FR_OK;
-     if (res == FR_NO_FILESYSTEM && mp_obj_is_true(mkfs)) {
-         uint8_t working_buf[FF_MAX_SS];
-@@ -399,6 +428,7 @@ static mp_obj_t vfs_fat_mount(mp_obj_t self_in, mp_obj_t readonly, mp_obj_t mkfs
+     if (mp_obj_is_true(readonly)) {
+         self->blockdev.writeblocks[0] = MP_OBJ_NULL;
+     }
+@@ -399,6 +429,7 @@ static mp_obj_t vfs_fat_mount(mp_obj_t self_in, mp_obj_t readonly, mp_obj_t mkfs
          mp_raise_OSError(fresult_to_errno_table[res]);
      }
      self->blockdev.flags &= ~MP_BLOCKDEV_FLAG_NO_FILESYSTEM;
@@ -466,3 +470,16 @@ index c3a1d7859..1db3f6411 100644
  #ifndef MICROPY_VFS_LFS_LOCK
  #define MICROPY_VFS_LFS_LOCK (0)
  #endif
+diff --git a/py/mpstate.h b/py/mpstate.h
+index 7b5ca95ea..1ad4a60e6 100644
+--- a/py/mpstate.h
++++ b/py/mpstate.h
+@@ -182,7 +182,7 @@ typedef struct _mp_state_mem_t {
+     #endif
+ 
+     #if MICROPY_VFS_LFS_LOCK
+-    // Held for each littlefs filesystem call, and by the GC while it collects.
++    // Held for each littlefs and FAT filesystem call, and by the GC while it collects.
+     mp_thread_recursive_mutex_t vfs_mutex;
+     #endif
+ } mp_state_mem_t;

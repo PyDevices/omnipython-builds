@@ -167,4 +167,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0115 | esp32 | A failed `SDCard()` constructor leaves the slot another card holds alone | fix | upstream |
 | 0116 | extmod | A failed `r+` open no longer syncs an unfilled cache over the file | fix | upstream |
 | 0117 | rp2 | `mem_info(1)` takes the filesystem lock before the GC's, and a board can turn the lock off | fix | upstream |
-| 0118 | rp2, extmod | FAT calls take the same lock | fix | upstream |
+| 0118 | rp2, extmod | FAT calls take the same lock. A block device written in Python, which every SD card is on rp2, must not wait on a `micropython.schedule()` callback or on the other core while a filesystem call holds it | fix | upstream |
