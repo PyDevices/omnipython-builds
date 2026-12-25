@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 -0600
+Subject: [PATCH] py/map: a reader on another core never misses a key while a
+ map rehashes.
+
+rp2 runs core 1's Python without a GIL. mp_map_rehash() published the new
+table and its size, zeroed the count, and only then added the old keys back,
+so core 1 looking up a global or a shared dict key during the refill found
+nothing: a NameError or KeyError for a name that was there all along, about
+12 per 1000 new globals on a Pimoroni Pico Plus 2 W, one per rehash. A reader
+could also pair the new size with the old table, and the old table was freed
+under it.
+
+With threads and no GIL (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL) the
+rehash now fills the new table while the map still points at the old one, then
+publishes the table, a memory barrier, and the size. It leaves the old table
+to the GC. A lookup that only reads a hash table reads the size, a barrier,
+then the table, so it never sees a new size with the old table. A new table
+with the old size stays in bounds, because tables only grow, and may miss; a
+miss is retried when the size or table has changed. Builds with a GIL, and
+without threads, compile the same code as before.
+
+Two cores changing the keys of one map at once still need a lock. A key added
+or deleted on one core while the other adds or deletes in the same map can be
+lost, as can a value stored into an existing key during a refill. A reader can
+also find a key just added before its value is stored. dict.clear() frees the
+table under a reader. OrderedDict is not covered.
+
+tests/thread/stress_globals.py reads globals and a shared dict on one thread
+while the main thread adds a thousand keys to each.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ py/map.c                       | 104 +++++++++++++++++++++++++++++++++
+ tests/thread/stress_globals.py |  57 ++++++++++++++++++
+ 2 files changed, 161 insertions(+)
+ create mode 100644 tests/thread/stress_globals.py
+
+diff --git a/py/map.c b/py/map.c
+index d40e3dc4d..d171c88cf 100644
+--- a/py/map.c
++++ b/py/map.c
+@@ -40,6 +40,17 @@
+ #define DEBUG_printf(...) (void)0
+ #endif
+ 
++// With threads and no GIL, two cores can run Python at once. A core that only
++// reads a hash map (a global, a shared dict) must not see it half rehashed, so
++// a rehash fills its new table before publishing it, and lookups read the map
++// through a snapshot. Writers still need a lock: see mp_map_rehash().
++#if MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL
++#define MAP_LOCKFREE_READS (1)
++#define MAP_BARRIER() __sync_synchronize()
++#else
++#define MAP_LOCKFREE_READS (0)
++#endif
++
+ #if MICROPY_OPT_MAP_LOOKUP_CACHE
+ // MP_STATE_VM(map_lookup_cache) provides a cache of index to the last known
+ // position of that index in any map. On a cache hit, this allows
+@@ -128,12 +139,98 @@ void mp_map_clear(mp_map_t *map) {
+     map->table = NULL;
+ }
+ 
++#if MAP_LOCKFREE_READS
++
++// A lookup that only reads a hash table, while another core may rehash it.
++// The writer publishes a new table first and its size second, so a reader that
++// reads the size first and the table second never pairs a new size with the old
++// table. It can pair the old size with a new table: tables only grow, so its
++// index stays in bounds, it probes the wrong slots, and may miss the key. So a
++// miss is believed only if the size and table are still what it read.
++static mp_map_elem_t *map_lookup_shared(mp_map_t *map, mp_obj_t index) {
++    for (;;) {
++        size_t alloc = map->alloc;
++        MAP_BARRIER();
++        mp_map_elem_t *table = map->table;
++        if (alloc == 0) {
++            return NULL;
++        }
++
++        #if MICROPY_OPT_MAP_LOOKUP_CACHE
++        mp_map_elem_t *cached = &table[MAP_CACHE_ENTRY(index) % alloc];
++        if (cached->key == index) {
++            return cached;
++        }
++        #endif
++
++        bool compare_only_ptrs = map->all_keys_are_qstrs;
++        if (compare_only_ptrs) {
++            if (mp_obj_is_qstr(index)) {
++                // Index is a qstr, so can just do ptr comparison.
++            } else if (mp_obj_is_exact_type(index, &mp_type_str)) {
++                compare_only_ptrs = false;
++            } else {
++                return NULL;
++            }
++        }
++
++        mp_uint_t hash;
++        if (mp_obj_is_qstr(index)) {
++            hash = qstr_hash(MP_OBJ_QSTR_VALUE(index));
++        } else {
++            hash = MP_OBJ_SMALL_INT_VALUE(mp_unary_op(MP_UNARY_OP_HASH, index));
++        }
++
++        size_t start_pos = hash % alloc;
++        size_t pos = start_pos;
++        do {
++            mp_map_elem_t *slot = &table[pos];
++            if (slot->key == MP_OBJ_NULL) {
++                break;
++            } else if (slot->key != MP_OBJ_SENTINEL
++                       && (slot->key == index || (!compare_only_ptrs && mp_obj_equal(slot->key, index)))) {
++                MAP_CACHE_SET(index, pos);
++                return slot;
++            }
++            pos = (pos + 1) % alloc;
++        } while (pos != start_pos);
++
++        // Not found. If the map was rehashed meanwhile, look again.
++        size_t alloc_now = map->alloc;
++        MAP_BARRIER();
++        if (alloc_now == alloc && map->table == table) {
++            return NULL;
++        }
++    }
++}
++
++#endif
++
+ static void mp_map_rehash(mp_map_t *map) {
+     size_t old_alloc = map->alloc;
+     size_t new_alloc = get_hash_alloc_greater_or_equal_to(map->alloc + 1);
+     DEBUG_printf("mp_map_rehash(%p): " UINT_FMT " -> " UINT_FMT "\n", map, old_alloc, new_alloc);
+     mp_map_elem_t *old_table = map->table;
+     mp_map_elem_t *new_table = m_new0(mp_map_elem_t, new_alloc);
++    #if MAP_LOCKFREE_READS
++    // Fill the new table while the map still points at the old one, so a reader
++    // on another core finds every key in one or the other. Publish the table,
++    // then the size. Don't free the old table: a reader may still hold it, and
++    // the GC frees it once it doesn't. Two cores changing the keys of one map at
++    // once still need a lock: a write made during this refill is lost.
++    mp_map_t filled = {.alloc = new_alloc, .table = new_table, .all_keys_are_qstrs = 1};
++    for (size_t i = 0; i < old_alloc; i++) {
++        if (old_table[i].key != MP_OBJ_NULL && old_table[i].key != MP_OBJ_SENTINEL) {
++            mp_map_lookup(&filled, old_table[i].key, MP_MAP_LOOKUP_ADD_IF_NOT_FOUND)->value = old_table[i].value;
++        }
++    }
++    map->used = filled.used;
++    map->all_keys_are_qstrs = filled.all_keys_are_qstrs;
++    MAP_BARRIER();
++    map->table = new_table;
++    MAP_BARRIER();
++    map->alloc = new_alloc;
++    #else
+     // If we reach this point, table resizing succeeded, now we can edit the old map.
+     map->alloc = new_alloc;
+     map->used = 0;
+@@ -145,6 +242,7 @@ static void mp_map_rehash(mp_map_t *map) {
+         }
+     }
+     m_del(mp_map_elem_t, old_table, old_alloc);
++    #endif
+ }
+ 
+ // MP_MAP_LOOKUP behaviour:
+@@ -157,6 +255,12 @@ mp_map_elem_t *MICROPY_WRAP_MP_MAP_LOOKUP(mp_map_lookup)(mp_map_t * map, mp_obj_
+     // If the map is a fixed array then we must only be called for a lookup
+     assert(!map->is_fixed || lookup_kind == MP_MAP_LOOKUP);
+ 
++    #if MAP_LOCKFREE_READS
++    if (lookup_kind == MP_MAP_LOOKUP && !map->is_fixed && !map->is_ordered) {
++        return map_lookup_shared(map, index);
++    }
++    #endif
++
+     #if MICROPY_OPT_MAP_LOOKUP_CACHE
+     // Try the cache for lookup or add-if-not-found.
+     if (lookup_kind != MP_MAP_LOOKUP_REMOVE_IF_FOUND && map->alloc) {
+diff --git a/tests/thread/stress_globals.py b/tests/thread/stress_globals.py
+new file mode 100644
+index 000000000..08f8fe3b3
+--- /dev/null
++++ b/tests/thread/stress_globals.py
+@@ -0,0 +1,57 @@
++# Test a thread reading globals and a shared dict while the main thread adds
++# new keys to both, which makes each hash table grow and be rehashed.
++
++import _thread
++
++N = 1000
++names = {}
++exec("NAMES = (" + ",".join('"s%d"' % i for i in range(N)) + ",)", names)
++NAMES = names["NAMES"]  # string literals, so each is an interned name
++
++G0 = 10
++G1 = 11
++G2 = 12
++G3 = 13
++D = {"k0": 0, "k1": 1, "k2": 2, "k3": 3}
++
++stop = [False]
++started = [False]
++missed = [0]  # global or dict lookups that found nothing
++wrong = [0]
++done = _thread.allocate_lock()
++
++
++def reader(stop, started, missed, wrong, done, shared):
++    # Everything but G0 and G3 is passed in: a global this reads by name could
++    # itself be missed while the globals are rehashed.
++    started[0] = True
++    try:
++        while not stop[0]:
++            try:
++                if G0 != 10 or G3 != 13:
++                    wrong[0] += 1
++            except NameError:
++                missed[0] += 1
++            try:
++                if shared["k0"] != 0 or shared["k3"] != 3:
++                    wrong[0] += 1
++            except KeyError:
++                missed[0] += 1
++    finally:
++        done.release()
++
++
++done.acquire()
++_thread.start_new_thread(reader, (stop, started, missed, wrong, done, D))
++while not started[0]:
++    pass
++
++g = globals()
++for i in range(N):
++    g[NAMES[i]] = i
++    D[NAMES[i]] = i
++
++stop[0] = True
++done.acquire()
++print("missed", missed[0], "wrong", wrong[0])
++print(g["s0"], g["s999"], D["s0"], D["s999"], len(D))
