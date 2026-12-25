@@ -340,6 +340,9 @@
   },
   "0115-micropython-esp32-sdcard-a-failed-constructor-leaves-a-held-slot-alone.patch": {
    "sha256": "0de17739867d38fe91fb5c5b453696ab9e872ce1cb7cacbc8bd9bae32f3d6d66"
+  },
+  "0116-micropython-littlefs-a-failed-r-open-no-longer-syncs-an-unfilled-cache.patch": {
+   "sha256": "dbf914de4b703be6f5385783dde2ddecae203c43901aee9b1fc3b96ef5b9b1e3"
   }
  },
  "tinyusb_patches": {
