@@ -358,6 +358,9 @@
   },
   "0121-micropython-esp32-native-lfs-marks-romfs-copy-stale.patch": {
    "sha256": "dfba107c849c76dd6cf52e6afcdfede5dea113ffe65eac58ea0899999f1d7a67"
+  },
+  "0122-micropython-esp32-soft-reset-waits-for-littlefs-calls-to-finish.patch": {
+   "sha256": "0fe85c6a6b146df765524e35014d98b6dd86521b7a10fda9dec7e523532ab821"
   }
  },
  "tinyusb_patches": {

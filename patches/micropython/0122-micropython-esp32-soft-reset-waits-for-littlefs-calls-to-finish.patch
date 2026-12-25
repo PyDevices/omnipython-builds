@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:30:00 -0600
+Subject: [PATCH] esp32: soft reset waits for native littlefs calls to finish
+ before deleting worker threads.
+
+With LFS2_THREADSAFE (patch 0097), a worker thread calling littlefs on an
+esp32.Partition releases the GIL and holds VfsLfs2.lock while running
+esp_partition_read/write/erase. When a soft reset calls mp_thread_deinit(),
+vTaskDelete() killed that worker in place, leaving two locks leaked:
+VfsLfs2.lock (so gc_sweep_all() deadlocked closing open files before
+"MPY: soft reboot") and ESP-IDF's s_spi1_flash_mutex / flash_mmap_lock
+(so the next soft boot deadlocked mounting / even with no open files).
+
+extmod/vfs_lfsx.c now tracks active GIL-released native littlefs calls with
+an atomic counter and quiesce flag under the same LFS2_THREADSAFE guard.
+The counter is incremented before MP_THREAD_GIL_EXIT() and decremented
+after mp_thread_mutex_unlock(&self->lock) and before MP_THREAD_GIL_ENTER(),
+so a finishing thread never blocks on the GIL while counted active. A thread
+that sees the quiesce flag releases self->lock if held, decrements the
+counter, parks on MP_THREAD_GIL_ENTER(), and starts no new flash I/O.
+
+At the top of mp_thread_deinit() on esp32 (while mp_task holds the GIL),
+quiescing is set and mp_task waits up to 5 s for the active count to reach
+0 before calling vTaskDelete() and clearing the flag. If the 5 s bound
+expires, mp_thread_deinit() prints one line and calls esp_restart() rather
+than hang. Ports without LFS2_THREADSAFE (unix, rp2, stm32, webassembly,
+windows) are unchanged.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ extmod/vfs_lfs.h           |  3 +++
+ extmod/vfs_lfsx.c          | 36 ++++++++++++++++++++++++++++++++++++
+ ports/esp32/mpthreadport.c | 25 +++++++++++++++++++++++++
+ 3 files changed, 64 insertions(+)
+
+diff --git a/extmod/vfs_lfs.h b/extmod/vfs_lfs.h
+index 04844e50b..2b62dd645 100644
+--- a/extmod/vfs_lfs.h
++++ b/extmod/vfs_lfs.h
+@@ -48,6 +48,9 @@ typedef struct _mp_vfs_lfs2_native_t {
+ } mp_vfs_lfs2_native_t;
+ 
+ const mp_vfs_lfs2_native_t *mp_vfs_lfs2_native_bdev(mp_obj_t bdev, void **ctx);
++void mp_vfs_lfs2_quiesce_start(void);
++void mp_vfs_lfs2_quiesce_end(void);
++unsigned int mp_vfs_lfs2_active_count(void);
+ #endif
+ 
+ #endif // MICROPY_INCLUDED_EXTMOD_VFS_LFS_H
+diff --git a/extmod/vfs_lfsx.c b/extmod/vfs_lfsx.c
+index 6ab1e8cc1..7d454bd05 100644
+--- a/extmod/vfs_lfsx.c
++++ b/extmod/vfs_lfsx.c
+@@ -74,6 +74,29 @@ static int MP_VFS_LFSx(dev_sync)(const struct LFSx_API (config) * c) {
+ #error "LFS2_THREADSAFE needs MICROPY_PY_THREAD_GIL"
+ #endif
+ 
++#include <stdatomic.h>
++
++// Quiesce gate for native littlefs calls that run without the GIL.
++// Before deleting worker threads on soft reset, the port calls
++// mp_vfs_lfs2_quiesce_start() while holding the GIL and waits for
++// mp_vfs_lfs2_active_count() to reach 0. lfs2_active is incremented before
++// releasing the GIL, and decremented after releasing self->lock and before
++// re-entering the GIL, so mp_task never waits on a thread blocked on the GIL.
++static atomic_uint lfs2_active;
++static atomic_bool lfs2_quiescing;
++
++void mp_vfs_lfs2_quiesce_start(void) {
++    atomic_store(&lfs2_quiescing, true);
++}
++
++void mp_vfs_lfs2_quiesce_end(void) {
++    atomic_store(&lfs2_quiescing, false);
++}
++
++unsigned int mp_vfs_lfs2_active_count(void) {
++    return atomic_load(&lfs2_active);
++}
++
+ // On a block device implemented in C, littlefs runs without the GIL, so a
+ // large filesystem's walk for free blocks, which takes hundreds of ms when
+ // nearly full, doesn't stop other Python threads. Each filesystem has a lock
+@@ -113,9 +136,21 @@ static int MP_VFS_LFSx(lock)(const struct LFSx_API (config) * c) {
+     }
+     bool release = !gc_is_locked();
+     if (release) {
++        atomic_fetch_add(&lfs2_active, 1);
+         MP_THREAD_GIL_EXIT();
++        if (atomic_load(&lfs2_quiescing)) {
++            atomic_fetch_sub(&lfs2_active, 1);
++            MP_THREAD_GIL_ENTER();
++            return LFS2_ERR_IO;
++        }
+     }
+     mp_thread_mutex_lock(&self->lock, 1);
++    if (release && atomic_load(&lfs2_quiescing)) {
++        mp_thread_mutex_unlock(&self->lock);
++        atomic_fetch_sub(&lfs2_active, 1);
++        MP_THREAD_GIL_ENTER();
++        return LFS2_ERR_IO;
++    }
+     self->gil_released = release;
+     return 0;
+ }
+@@ -128,6 +163,7 @@ static int MP_VFS_LFSx(unlock)(const struct LFSx_API (config) * c) {
+     bool released = self->gil_released;
+     mp_thread_mutex_unlock(&self->lock);
+     if (released) {
++        atomic_fetch_sub(&lfs2_active, 1);
+         MP_THREAD_GIL_ENTER();
+     }
+     return 0;
+diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
+index 67917e33e..6d453e70a 100644
+--- a/ports/esp32/mpthreadport.c
++++ b/ports/esp32/mpthreadport.c
+@@ -33,7 +33,11 @@
+ #include "py/mphal.h"
+ #include "mpthreadport.h"
+ 
++#include "esp_system.h"
+ #include "esp_task.h"
++#if MICROPY_VFS && MICROPY_VFS_LFS2 && defined(LFS2_THREADSAFE)
++#include "extmod/vfs_lfs.h"
++#endif
+ 
+ #if MICROPY_PY_THREAD
+ 
+@@ -213,6 +217,23 @@ void mp_thread_deinit(void) {
+     assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
+     assert(thread_entry0.next == NULL);
+ 
++    #if MICROPY_VFS && MICROPY_VFS_LFS2 && defined(LFS2_THREADSAFE)
++    // Wait for worker threads running native littlefs flash I/O without the
++    // GIL to release VfsLfs2.lock and ESP-IDF's SPI1 flash locks before
++    // vTaskDelete() stops them.
++    mp_vfs_lfs2_quiesce_start();
++    mp_uint_t start_ms = mp_hal_ticks_ms();
++    while (mp_vfs_lfs2_active_count() != 0) {
++        if ((mp_uint_t)(mp_hal_ticks_ms() - start_ms) >= 5000) {
++            printf("mp_thread_deinit: littlefs quiesce timed out (%u active), restarting\n",
++                mp_vfs_lfs2_active_count());
++            fflush(stdout);
++            esp_restart();
++        }
++        vTaskDelay(1);
++    }
++    #endif
++
+     // Delete all tasks except the main one.
+     mp_thread_mutex_lock(&thread_mutex, 1);
+     for (mp_thread_t *th = thread; th != NULL; th = th->next) {
+@@ -225,6 +246,10 @@ void mp_thread_deinit(void) {
+ 
+     // Give the idle task a chance to run, to clean up any deleted tasks.
+     vTaskDelay(1);
++
++    #if MICROPY_VFS && MICROPY_VFS_LFS2 && defined(LFS2_THREADSAFE)
++    mp_vfs_lfs2_quiesce_end();
++    #endif
+ }
+ 
+ #endif // MICROPY_PY_THREAD
