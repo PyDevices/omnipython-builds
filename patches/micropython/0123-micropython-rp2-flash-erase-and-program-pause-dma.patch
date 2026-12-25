@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 12:00:00 -0600
+Subject: [PATCH] rp2/rp2_flash: Pause DMA channels around flash erase and
+ program.
+
+On RP2350 boards with PSRAM on QMI CS1, a flash erase or program while a DMA
+channel is reading PSRAM wedges the QMI in direct mode and leaves the core
+spinning in the boot ROM polling QMI_DIRECT_CSR.BUSY with interrupts off.
+rp2_flash_range_op_internal() already locks out the other core and disables
+interrupts, but DMA channels continue issuing bus transfers independently.
+
+Before cleaning the XIP cache and calling flash_range_erase() or
+flash_range_program(), pause every enabled DMA channel by clearing CTRL.EN
+through the non-triggering al1_ctrl alias, wait for all in-flight DMA
+transfers to drain, and re-enable exactly the paused channels once flash
+timing is restored. Pausing all enabled channels also prevents a channel
+reading SRAM from chain-triggering one that reads PSRAM or flash. A flash
+erase takes tens of milliseconds, so live DMA streams such as audio will
+glitch during a write rather than hang the board.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/rp2/rp2_flash.c | 54 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 54 insertions(+)
+
+diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
+index 7999861..45f8d96 100644
+--- a/ports/rp2/rp2_flash.c
++++ b/ports/rp2/rp2_flash.c
+@@ -32,6 +32,7 @@
+ #include "extmod/vfs.h"
+ #include "modrp2.h"
+ #include "hardware/flash.h"
++#include "hardware/structs/dma.h"
+ #include "pico/binary_info.h"
+ #ifdef PICO_RP2350
+ #include "hardware/structs/ioqspi.h"
+@@ -181,9 +182,60 @@ static void end_critical_flash_section(uint32_t state) {
+     }
+ }
+ 
++// Pause every enabled DMA channel before leaving XIP so no transfer can hit
++// flash or PSRAM through the QMI (or chain-trigger a channel that does).
++// Live DMA streams such as audio will glitch for the duration of a flash write.
++//
++// Per RP2350 datasheet 12.6.10 (CHx_CTRL_TRIG.EN), clearing EN via the
++// non-triggering al1_ctrl alias stops a channel from issuing new transfers and
++// ignores triggers while leaving BUSY high, so BUSY cannot be polled to detect
++// completion. Instead, poll FIFO_LEVELS (RAF_LVL, WAF_LVL, TDF_LVL) until the
++// internal address and data FIFOs empty, wait 10 us for at most one final AHB
++// write already popped from WAF/TDF (including a slow QMI write or a control
++// block write that could re-enable a channel) to retire, and re-scan until no
++// channel is enabled and all FIFOs are empty. The same registers exist on
++// RP2040, where the pause is harmless.
++static uint32_t __no_inline_not_in_flash_func(rp2_flash_pause_dma)(void) {
++    uint32_t paused = 0;
++    for (;;) {
++        bool cleared = false;
++        for (uint ch = 0; ch < NUM_DMA_CHANNELS; ch++) {
++            if (dma_hw->ch[ch].al1_ctrl & DMA_CH0_CTRL_TRIG_EN_BITS) {
++                paused |= 1u << ch;
++                hw_clear_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
++                cleared = true;
++            }
++        }
++        if (paused == 0) {
++            return 0;
++        }
++        while (dma_hw->fifo_levels & DMA_FIFO_LEVELS_BITS) {
++            tight_loop_contents();
++        }
++        if (!cleared) {
++            break;
++        }
++        uint32_t start = time_us_32();
++        while ((uint32_t)(time_us_32() - start) < 10u) {
++            tight_loop_contents();
++        }
++    }
++    return paused;
++}
++
++static void __no_inline_not_in_flash_func(rp2_flash_resume_dma)(uint32_t paused) {
++    for (uint ch = 0; paused != 0; ch++, paused >>= 1) {
++        if (paused & 1u) {
++            hw_set_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
++        }
++    }
++}
++
+ // Erase (data == NULL) or program a range of flash.  Runs with interrupts
+ // disabled and the other core locked out.
+ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t offset, const uint8_t *data, size_t len) {
++    uint32_t paused_dma = rp2_flash_pause_dma();
++
+     #if MICROPY_HW_ENABLE_PSRAM
+     // We're about to invalidate the XIP cache, clean it first to commit any dirty writes to PSRAM
+     // Use the upper 16k of the maintenance space (0x1bffc000 through 0x1bffffff) to workaround
+@@ -205,6 +257,8 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
+     // defaults. (PSRAM timing is restored automatically by the SDK's flash
+     // routines via the QMI CS1 setup callback registered by psram_reinitialize.)
+     rp2_flash_set_timing_internal(clock_get_hz(clk_sys));
++
++    rp2_flash_resume_dma(paused_dma);
+ }
+ 
+ #if MICROPY_HW_ENABLE_PSRAM
