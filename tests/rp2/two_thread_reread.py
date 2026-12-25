@@ -70,10 +70,13 @@ class RAMBlockDevice:
         return 0
 
 
-def reader(opener, path, result, done):
+def reader(opener, path, result, done, label=None):
     first = None
     mismatches = errors = 0
-    for _ in range(READS):
+    for n in range(READS):
+        if label and n % (READS // 10) == 0:
+            # mcuctl run shows nothing until a script ends, so say how far it is.
+            print(label, n * 100 // READS, "%")
         try:
             with opener(path, "rb") as f:
                 got = f.read()
@@ -104,7 +107,7 @@ def run(name, opener, prefix, sync=False, overlaps=lambda: 0):
     _thread.start_new_thread(reader, (opener, paths[1], results[1], done))
     if sync:
         _thread.start_new_thread(syncer, (done,))
-    reader(opener, paths[0], results[0], [False])
+    reader(opener, paths[0], results[0], [False], name)
     while not done[0]:
         time.sleep_ms(10)
     time.sleep_ms(50)
