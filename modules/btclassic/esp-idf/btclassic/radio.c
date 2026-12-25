@@ -1095,6 +1095,27 @@ static int tune_start(const uint8_t *addr) {
     return BTC_OK;
 }
 
+#if CONFIG_IDF_TARGET_ESP32S31
+// An S31 that asks for a poll interval as the link's peripheral then sends
+// late until the link is dropped, whatever the interval. As central, or when
+// the other end asks, it doesn't. So the request is refused here, linked in
+// place of Bluedroid's BTM_SetQoS (--wrap): on the stack's own task, where
+// the link can't close or change role under the check.
+extern uint8_t BTM_GetRole(uint8_t *bd_addr, uint8_t *role);
+extern uint8_t __real_BTM_SetQoS(uint8_t *bd_addr, void *flow, void *cmpl);
+#define ROLE_PERIPHERAL 1
+#define BTM_ILLEGAL_VALUE 5
+
+uint8_t __wrap_BTM_SetQoS(uint8_t *bd_addr, void *flow, void *cmpl) {
+    uint8_t role;
+    if (BTM_GetRole(bd_addr, &role) == 0 && role == ROLE_PERIPHERAL) {
+        tune_done(bd_addr, false, 0);
+        return BTM_ILLEGAL_VALUE;
+    }
+    return __real_BTM_SetQoS(bd_addr, flow, cmpl);
+}
+#endif
+
 static int tune_sent(int err) {
     if (err != BTC_OK) {
         BTC_LOCK();

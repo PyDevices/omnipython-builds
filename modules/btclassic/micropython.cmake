@@ -94,6 +94,13 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
     include(${BTCLASSIC_IDF}/obex_slots.cmake)
     btclassic_obex_slots()
 
+    # An S31 peripheral's poll interval request is refused at link time
+    # (radio.c, --wrap=BTM_SetQoS).
+    if(IDF_TARGET STREQUAL "esp32s31")
+        target_link_libraries(usermod_btclassic INTERFACE
+            "-Wl,--wrap=BTM_SetQoS" "-Wl,-u,__wrap_BTM_SetQoS")
+    endif()
+
     # With audiodsp in the build, AudioSink and HandsFree are also sources the
     # audio pump pulls in C. It's found the way audioif finds it: among the
     # build's modules, then beside this one.

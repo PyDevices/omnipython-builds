@@ -500,6 +500,14 @@ a link that would encrypt with a shorter key. `tune` works on the ESP32 and
 the Pico W; `min_key_size` is ESP32 only, because the Pico W's controller
 refuses the command.
 
+On the ESP32-S31, `poll_ms` works only while the board is the link's central
+(its master). As the peripheral, which it can be even when the board made the
+connection, `tune(poll_ms=...)` raises `OSError` and leaves the interval as it
+was: asking anyway left the S31 sending audio late until the link was dropped.
+The other device can still set the interval. `packet_types` works in either
+role, and `tune` sets it first, so in the call below it takes effect even when
+`poll_ms` raises.
+
 ```python
 sink = btclassic.AudioSink(bt)
 # ... once sink.connected ...

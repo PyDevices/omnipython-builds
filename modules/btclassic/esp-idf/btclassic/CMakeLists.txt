@@ -36,4 +36,9 @@ if(srcs)
     btclassic_osi_psram()
     include(${CMAKE_CURRENT_LIST_DIR}/obex_slots.cmake)
     btclassic_obex_slots()
+    # An S31 peripheral's poll interval request is refused (radio.c).
+    if(IDF_TARGET STREQUAL "esp32s31")
+        target_link_libraries(${COMPONENT_LIB} PUBLIC
+            "-Wl,--wrap=BTM_SetQoS" "-Wl,-u,__wrap_BTM_SetQoS")
+    endif()
 endif()

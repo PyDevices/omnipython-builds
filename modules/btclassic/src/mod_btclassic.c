@@ -685,31 +685,38 @@ static mp_obj_t bluetooth_tune(size_t n_args, const mp_obj_t *pos_args, mp_map_t
     if (addr == NULL) {
         mp_raise_TypeError(MP_ERROR_TEXT("an address"));
     }
-    mp_obj_t result = mp_obj_new_dict(2);
-    uint32_t value = 0;
+    // Both values are checked before either is sent.
+    mp_int_t ms = 0, types = 0;
     if (args[ARG_poll_ms].u_obj != mp_const_none) {
-        mp_int_t ms = mp_obj_get_int(args[ARG_poll_ms].u_obj);
+        ms = mp_obj_get_int(args[ARG_poll_ms].u_obj);
         if (ms < BTC_POLL_MIN || ms > BTC_POLL_MAX) {
             mp_raise_ValueError(MP_ERROR_TEXT("poll_ms is 4 to 2560"));
         }
-        done(btc_radio_set_poll(addr, (uint32_t)ms));
-        int state = tune_wait(&value);
-        if (state < 0) {
-            raise_btc(state);
-        }
-        mp_obj_dict_store(result, MP_OBJ_NEW_QSTR(MP_QSTR_poll_ms), mp_obj_new_int_from_uint(value));
     }
     if (args[ARG_packet_types].u_obj != mp_const_none) {
-        mp_int_t types = mp_obj_get_int(args[ARG_packet_types].u_obj);
+        types = mp_obj_get_int(args[ARG_packet_types].u_obj);
         if (types < 0 || types & ~BTC_PKT_ALL) {
             mp_raise_ValueError(MP_ERROR_TEXT("packet_types is PKT_ bits"));
         }
+    }
+    mp_obj_t result = mp_obj_new_dict(2);
+    uint32_t value = 0;
+    // packet_types first: a refused poll_ms leaves it in force.
+    if (args[ARG_packet_types].u_obj != mp_const_none) {
         done(btc_radio_set_packet_types(addr, (uint32_t)types));
         int state = tune_wait(&value);
         if (state < 0) {
             raise_btc(state);
         }
         mp_obj_dict_store(result, MP_OBJ_NEW_QSTR(MP_QSTR_packet_types), mp_obj_new_int_from_uint(value));
+    }
+    if (args[ARG_poll_ms].u_obj != mp_const_none) {
+        done(btc_radio_set_poll(addr, (uint32_t)ms));
+        int state = tune_wait(&value);
+        if (state < 0) {
+            raise_btc(state);
+        }
+        mp_obj_dict_store(result, MP_OBJ_NEW_QSTR(MP_QSTR_poll_ms), mp_obj_new_int_from_uint(value));
     }
     return result;
 }

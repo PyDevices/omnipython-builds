@@ -327,6 +327,7 @@ class Bluetooth:
         """Set how one connected device's link is run, and say what the
         controller reports back for each setting given. A link starts with
         every packet type allowed and a poll interval the two devices agree.
+        `packet_types` is set first, and stays set if `poll_ms` then raises.
         Waits up to two seconds for each answer.
 
         Args:
@@ -334,7 +335,8 @@ class Bluetooth:
             poll_ms: the longest the master may go without sending to the
                 slave, 4 to 2560 ms. A shorter one keeps a keyboard or a
                 game pad responsive and costs air time; a longer one saves
-                power. Either end of the link can ask.
+                power. Either end of the link can ask, except an ESP32-S31
+                that is the link's peripheral: it raises `OSError`.
             packet_types: the packet types the link may use, `PKT_` bits
                 added together: `PKT_DH1 | PKT_DH3` keeps to 1- and 3-slot
                 packets. Short, error-corrected ones (`PKT_DM1`, `PKT_DM3`)
