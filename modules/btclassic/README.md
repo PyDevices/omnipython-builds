@@ -159,10 +159,11 @@ garbage and stalls.
 
 ## Before you start
 
-Wi-Fi and Bluetooth share the ESP32's one radio. Music on the classic ESP32
-stays clean with Wi-Fi up, even under a steady download, though Wi-Fi gets
-only a small share of the air while it plays. If you hear gaps, or for calls,
-turn Wi-Fi off, as the examples do.
+Wi-Fi and Bluetooth share the ESP32's one radio. Music the classic ESP32
+receives stays clean with Wi-Fi up, even under a steady download, though Wi-Fi
+gets only a small share of the air while it plays. If you hear gaps, or for
+calls, turn Wi-Fi off, as the examples do. If the board is the one sending
+music, read [Gaps when Wi-Fi is joined](#gaps-when-wi-fi-is-joined).
 
 While `bluetooth.BLE().gap_connect()` waits for its link, Wi-Fi that has power
 saving off sleeps between beacons, and goes back once the link is up or the
@@ -346,6 +347,25 @@ one task, at any rate, and returns how much it took.
 The same folder is also an ESP-IDF component of its own. CI builds it in a
 plain ESP-IDF 6.1 app for the ESP32-S31, which has Bluetooth Classic too, so
 it is ready for that chip once MicroPython supports it.
+
+### Gaps when Wi-Fi is joined
+
+With Wi-Fi joined, an ESP32-S31 or classic ESP32 sometimes sends `AudioSource`
+audio late, because Wi-Fi and Bluetooth share one radio. A sink with a small
+buffer drops out: the Windows A2DP sink starts to at gaps of about 70 to 80 ms.
+To stream to one, leave Wi-Fi off or disconnected. That cuts the dropouts but
+may not end them: a Windows PC still had one about every 12 seconds from an S31
+with Wi-Fi off.
+
+| Board's Wi-Fi | Gaps over 60 ms, per second | Longest gap |
+|---|---|---|
+| Started, not joined | 0.2 or less | about 70 ms |
+| Joined, idle | 0.3 to 0.6 | about 95 ms |
+| Joined, pings or UDP traffic | about 2 to 3.4 | about 105 ms |
+
+Nothing is lost on the way: the source's `underruns` and `dropped` stay at 0,
+and a BlueZ sink received every packet. Wi-Fi power saving modes, 11b/g only,
+lower transmit power and EDR packet types don't remove the gaps.
 
 ## Keyboards, mice and game controllers
 
