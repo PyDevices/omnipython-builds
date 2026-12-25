@@ -32,6 +32,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pins
+
 REPO = Path(__file__).resolve().parent.parent
 
 # A glob over the path from the repo root: `*` stays in one directory, `**`
@@ -104,8 +106,45 @@ def cp_reach(path):
 
 FIRMWARE = "scripts/release_firmware.py"
 FIRMWARE_WORKFLOW = ".github/workflows/release-firmware.yml"
-# The pins every build fetches, and their reader: a change to one can break any board.
-FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
+# The pins every build fetches, and their reader: a change to the reader can break any board.
+FIRMWARE_LOCK = pins.LOCK
+FIRMWARE_PINS_READER = "scripts/pins.py"
+# The release cells a move of each pin in DEPENDENCIES.lock builds, beside the
+# smoke set; [] is the smoke set alone (a pin only the browser, Windows or a
+# smoke cell reads, or CircuitPython's camera components, which
+# circuitpython.yml compiles for the P4 on any lock change). A pin that isn't
+# here builds the whole set, so add one only when you know what compiles it.
+# The nightly whole set catches what these cells miss.
+_S31 = ["mp-s31-zero", "mp-s31-box"]
+PIN_CELLS = {
+    "micropython": ["mp-s3", "mp-p4-devkit", "mp-esp32-pico", "mp-s31-zero", "mp-pico", "mp-pico-plus2-w",
+                    "mp-giga-shield"],
+    "circuitpython": ["cp-s3-lcd7", "cp-feather-rp2040"],
+    "esp-idf": ["mp-s3", "mp-p4-devkit", "mp-esp32-pico", "mp-xiao-c5"],
+    "esp-idf6": _S31,
+    "micropython-s31": _S31,
+    "omnipython-lvgl": ["mp-s3", "mp-s31-zero", "mp-pico", "mp-giga-shield", "cp-s3-lcd7", "cp-feather-rp2040"],
+    # Frozen into every cell: the risk is size, so the tightest ones.
+    "omnipython-lib": ["mp-pico", "mp-rp2040-plus", "mp-s3-8mb", "mp-s3", "mp-esp32-pico", "cp-feather-rp2040"],
+    "pygraphics": ["mp-s3", "mp-pico", "mp-giga-shield", "cp-s3-lcd7", "cp-feather-rp2040"],
+    "audiodsp": ["mp-s3", "mp-pico-plus2-w", "mp-giga-shield", "cp-s3-lcd7"],
+    "ulab": ["mp-s3", "mp-giga-shield"],
+    "espressif__tinyusb": ["mp-s3", "mp-p4-devkit"],
+    "espressif__esp_hosted": ["mp-p4-devkit", "mp-p4-panel"],
+    "esp_h264": ["mp-p4-devkit"],
+    "usb": ["mp-p4-devkit"],
+    "esp_cam_sensor": [],
+    "esp_sccb_intf": [],
+    "cmake_utilities": [],
+    "esp-vision": ["mp-p4-devkit", "mp-s3-16mb"],
+    "emsdk": [],
+    "pyodide": [],
+    "onnxruntime-web": [],
+    "yolox-nano": [],
+    "micro-wake-word-models": [],
+    "esp-tflite-micro": [],
+    "SDL2": [],
+}
 # One cheap cell for each port, built beside whatever a change reaches, so a
 # change to shared code compiles on every port before it merges.
 SMOKE_CELLS = (
@@ -163,6 +202,21 @@ def cells_of(source):
 def patched_files(text):
     """The files a patch's text touches."""
     return set(re.findall(r"^(?:diff --git a/|\+\+\+ b/|--- a/)(\S+)", text, re.M))
+
+
+def pins_reach(old, new):
+    """The cells the pins that moved between two locks reach, or "all": for a
+    lock that can't be read, a pin added or removed, and one PIN_CELLS lacks."""
+    try:
+        old, new = pins.parse(old), pins.parse(new)
+    except pins.LockError:
+        return "all"
+    if not old or set(old) != set(new):
+        return "all"
+    moved = [name for name in new if old[name] != new[name]]
+    if any(name not in PIN_CELLS for name in moved):
+        return "all"
+    return {cell for name in moved for cell in PIN_CELLS[name]}
 
 
 def firmware_reach(path, cells, read):
@@ -233,10 +287,11 @@ def firmware_scope(files, show_base, show_head):
     """(build, full, only): anything to build, the whole set, or just these cells.
 
     `show_base` and `show_head` give a path's text on each side ("" if absent).
-    The workflow, a pin in DEPENDENCIES.lock, anything in release_firmware.py
-    besides CELLS, a cell added or removed, and a file no rule names build the
-    whole set. Anything else builds the cells it reaches plus SMOKE_CELLS."""
-    if FIRMWARE_WORKFLOW in files or any(p in files for p in FIRMWARE_PINS):
+    The workflow, scripts/pins.py, anything in release_firmware.py besides
+    CELLS, a cell added or removed, and a file no rule names build the whole
+    set, and so does a DEPENDENCIES.lock change PIN_CELLS can't place. Anything
+    else builds the cells it reaches plus SMOKE_CELLS."""
+    if FIRMWARE_WORKFLOW in files or FIRMWARE_PINS_READER in files:
         return True, True, []
     cells, rest = cells_of(show_head(FIRMWARE))
     changed, reached = set(), False
@@ -246,6 +301,8 @@ def firmware_scope(files, show_base, show_head):
             if old_rest != rest or set(old) != set(cells):
                 return True, True, []
             reach = {i for i in cells if old[i] != cells[i] and not cells[i].get("optional")} or None
+        elif path == FIRMWARE_LOCK:
+            reach = pins_reach(show_base(path), show_head(path))
         else:
             reach = firmware_reach(path, cells, lambda: show_base(path) + show_head(path))
         if reach == "all":
