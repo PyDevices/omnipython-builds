@@ -434,6 +434,13 @@ jobs:
 
       - name: Create the draft Release
         run: |
+          # GitHub refuses this token a Release at a commit holding a workflow file
+          # main has since deleted.
+          refused() {
+            if grep -q "Resource not accessible by integration" "$1"; then
+              echo "::error::GitHub refused a Release at $GITHUB_SHA: main has deleted a workflow file this commit still has. Run the round again from main."
+            fi
+          }
           flags=()
           if [[ "$PRERELEASE" == true ]]; then
             flags=(--prerelease --latest=false)
@@ -443,8 +450,12 @@ jobs:
           if [[ -d resolved-locks ]]; then
             locks=(resolved-locks/DEPENDENCIES.lock resolved-locks/lib-lock.json)
           fi
-          gh release create "$TAG" firmware/* "${locks[@]}" --draft "${flags[@]}" --target "$GITHUB_SHA" \
-            --title "OmniPython firmware $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          if ! gh release create "$TAG" firmware/* "${locks[@]}" --draft "${flags[@]}" --target "$GITHUB_SHA" \
+            --title "OmniPython firmware $TAG" --notes-file "$RUNNER_TEMP/notes.md" 2> "$RUNNER_TEMP/create.err"; then
+            cat "$RUNNER_TEMP/create.err" >&2
+            refused "$RUNNER_TEMP/create.err"
+            exit 1
+          fi
           gh release view "$TAG" --json isDraft,url,assets --jq '"draft=\(.isDraft) \(.url) assets=\(.assets|length)"'
 
       - name: It is still a draft and no tag was made
@@ -480,16 +491,33 @@ jobs:
       # it back.
       - name: Replace the nightly pre-release
         run: |
+          # GitHub refuses this token a Release at a commit holding a workflow file
+          # main has since deleted.
+          refused() {
+            if grep -q "Resource not accessible by integration" "$1"; then
+              echo "::error::GitHub refused the nightly tag or Release at $GITHUB_SHA: main has deleted a workflow file this commit still has. The next night builds main again."
+            fi
+          }
           mv firmware/firmware.json firmware/nightly-firmware.json
           if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=false
+            if ! gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=false \
+              2> "$RUNNER_TEMP/tag.err"; then
+              cat "$RUNNER_TEMP/tag.err" >&2
+              refused "$RUNNER_TEMP/tag.err"
+              exit 1
+            fi
           fi
           if gh release view nightly >/dev/null 2>&1; then
             gh release delete nightly --yes
           fi
-          gh release create nightly firmware/* --prerelease --latest=false --target "$GITHUB_SHA" \
+          if ! gh release create nightly firmware/* --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "OmniPython nightly" \
-            --notes "Built $(date -u +%Y-%m-%d) from commit $GITHUB_SHA of main. Nothing here has been tested on a board. Releases are on the [firmware page](https://omnipython.org/firmware/)."
+            --notes "Built $(date -u +%Y-%m-%d) from commit $GITHUB_SHA of main. Nothing here has been tested on a board. Releases are on the [firmware page](https://omnipython.org/firmware/)." \
+            2> "$RUNNER_TEMP/create.err"; then
+            cat "$RUNNER_TEMP/create.err" >&2
+            refused "$RUNNER_TEMP/create.err"
+            exit 1
+          fi
 
   # Once the whole set builds on main from filled locks, main's locks become
   # the ones this run used.
