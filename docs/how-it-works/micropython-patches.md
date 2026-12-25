@@ -164,3 +164,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0112 | esp32 | `machine.CAN` on chips with a TWAI controller, from upstream's open pull request | feature | upstream |
 | 0113 | esp32 | `machine.CAN` takes `tx=` and `rx=`, USB pins are freed while CAN holds them, and the TWAI frame queue stays in flash | feature | here |
 | 0114 | rp2, extmod | A littlefs call holds a lock, so both cores can use files | fix | upstream |
+| 0116 | extmod | A failed `r+` open no longer syncs an unfilled cache over the file | fix | upstream |

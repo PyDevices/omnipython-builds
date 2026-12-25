@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 -0600
+Subject: [PATCH] lib/littlefs: a failed r+ open no longer syncs an unfilled
+ cache over the file.
+
+Opening a small file r+ with attributes (VfsLfs2 stores a modification time
+by default) marked the file dirty while it loaded the attributes, before it
+read the file's inline data into the file's cache. A block device that raises
+during that read leaves littlefs through MicroPython's exception, not through
+an error return, so littlefs never cleans up the half-opened file. The file
+object's finaliser then closes it, and the close wrote the cache, which was
+never filled, over the file in flash.
+
+The attributes are now marked dirty only once the open has read everything.
+A file that fails to open is clean, and closing it writes nothing. Upstream
+littlefs, at v2.11.3 and on its master and devel branches, still marks the
+file dirty first. It cannot reach this through its own error returns, which
+set LFS2_F_ERRED and skip the sync, so the change stays here.
+
+The test reads a small file that has a modification time and many entries
+after it, so the device is read again for the data after the attribute is
+read. It raises at each read an r+ open makes, lets the finaliser run, and
+compares the file's contents.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ lib/littlefs/lfs2.c                         | 11 ++-
+ tests/extmod/vfs_lfs_open_attr_raise.py     | 77 +++++++++++++++++++++
+ tests/extmod/vfs_lfs_open_attr_raise.py.exp |  2 +
+ 3 files changed, 89 insertions(+), 1 deletion(-)
+ create mode 100644 tests/extmod/vfs_lfs_open_attr_raise.py
+ create mode 100644 tests/extmod/vfs_lfs_open_attr_raise.py.exp
+
+diff --git a/lib/littlefs/lfs2.c b/lib/littlefs/lfs2.c
+index 039bd0f09..9216934a0 100644
+--- a/lib/littlefs/lfs2.c
++++ b/lib/littlefs/lfs2.c
+@@ -3160,6 +3160,7 @@ static int lfs2_file_opencfg_(lfs2_t *lfs2, lfs2_file_t *file,
+     }
+ 
+     // fetch attrs
++    bool attrs_dirty = false;
+     for (unsigned i = 0; i < file->cfg->attr_count; i++) {
+         // if opened for read / read-write operations
+         if ((file->flags & LFS2_O_RDONLY) == LFS2_O_RDONLY) {
+@@ -3182,7 +3183,7 @@ static int lfs2_file_opencfg_(lfs2_t *lfs2, lfs2_file_t *file,
+                 goto cleanup;
+             }
+ 
+-            file->flags |= LFS2_F_DIRTY;
++            attrs_dirty = true;
+         }
+ #endif
+     }
+@@ -3224,6 +3225,14 @@ static int lfs2_file_opencfg_(lfs2_t *lfs2, lfs2_file_t *file,
+         }
+     }
+ 
++    // Mark the attrs dirty only now. MicroPython's block device can raise
++    // out of the reads above without returning here, and a file left dirty
++    // before its cache is filled would have that cache synced over its data
++    // when the finaliser closes it.
++    if (attrs_dirty) {
++        file->flags |= LFS2_F_DIRTY;
++    }
++
+     return 0;
+ 
+ cleanup:
+diff --git a/tests/extmod/vfs_lfs_open_attr_raise.py b/tests/extmod/vfs_lfs_open_attr_raise.py
+new file mode 100644
+index 000000000..d7db05466
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_open_attr_raise.py
+@@ -0,0 +1,77 @@
++# A block device that raises while open() reads an r+ file must not change the
++# file when the finaliser closes the half-opened object.
++
++try:
++    import gc, vfs
++
++    vfs.VfsLfs2
++except (ImportError, AttributeError):
++    print("SKIP")
++    raise SystemExit
++
++
++class RAMBlockDevice:
++    ERASE_BLOCK_SIZE = 4096
++
++    def __init__(self, blocks):
++        self.data = bytearray(blocks * self.ERASE_BLOCK_SIZE)
++        self.reads_left = -1
++
++    def readblocks(self, block, buf, off=0):
++        if self.reads_left == 0:
++            self.reads_left = -1
++            raise KeyboardInterrupt
++        self.reads_left -= 1
++        # Copy without allocating: the finaliser's close reads with the heap locked.
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        for i in range(len(buf)):
++            buf[i] = self.data[addr + i]
++
++    def writeblocks(self, block, buf, off=0):
++        addr = block * self.ERASE_BLOCK_SIZE + off
++        self.data[addr : addr + len(buf)] = buf
++
++    def ioctl(self, op, arg):
++        if op == 4:  # block count
++            return len(self.data) // self.ERASE_BLOCK_SIZE
++        if op == 5:  # block size
++            return self.ERASE_BLOCK_SIZE
++        if op == 6:  # erase
++            return 0
++
++
++bdev = RAMBlockDevice(16)
++vfs.VfsLfs2.mkfs(bdev)
++fs = vfs.VfsLfs2(bdev)
++
++# A small file is stored inline, in its directory's metadata. Many entries after
++# it put its attribute and its data in different cached windows of the block, so
++# the device is read again for the data after the attribute has been read.
++text = b"hello, inline file"
++with fs.open("f", "wb") as f:
++    f.write(text)
++for i in range(30):
++    with fs.open("g%d" % i, "wb") as f:
++        f.write(b"x" * 20)
++
++# Raise at each read that an r+ open makes, in turn, and let the finaliser run.
++n = 0
++damaged = 0
++while True:
++    bdev.reads_left = n
++    try:
++        f = fs.open("f", "r+b")
++    except KeyboardInterrupt:
++        f = None
++    if f is not None:
++        bdev.reads_left = -1
++        f.close()
++        break
++    gc.collect()
++    fs = vfs.VfsLfs2(bdev)
++    with fs.open("f", "rb") as g:
++        if g.read() != text:
++            damaged += 1
++    n += 1
++print("raised", n > 0)
++print("damaged", damaged > 0)
+diff --git a/tests/extmod/vfs_lfs_open_attr_raise.py.exp b/tests/extmod/vfs_lfs_open_attr_raise.py.exp
+new file mode 100644
+index 000000000..0d8e2d9c2
+--- /dev/null
++++ b/tests/extmod/vfs_lfs_open_attr_raise.py.exp
+@@ -0,0 +1,2 @@
++raised True
++damaged False
