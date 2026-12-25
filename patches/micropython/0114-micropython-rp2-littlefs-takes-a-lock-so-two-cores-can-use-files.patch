@@ -32,8 +32,6 @@ could close a file that was never opened, which only an optimised build with
 no asserts survives. A block device that raises later, inside the open, may
 leave littlefs holding the file, so that one the finaliser still closes.
 
-FAT filesystems are not locked.
-
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
  extmod/vfs_lfs.c                            | 59 +++++++++++++

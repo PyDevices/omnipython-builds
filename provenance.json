@@ -336,7 +336,7 @@
    "sha256": "995e09d3f03a33671d623f0d24ba6968fd097ebab89373c8bd172e1a30662bb7"
   },
   "0114-micropython-rp2-littlefs-takes-a-lock-so-two-cores-can-use-files.patch": {
-   "sha256": "61ca287fbaa6a67073c7f5075534f626f19c8928a9e2d1c6a738f595889c8aa8"
+   "sha256": "b2688ff3b53b89f8714d0f7ab219515997421a502f8fa83bacce197af643a334"
   },
   "0115-micropython-esp32-sdcard-a-failed-constructor-leaves-a-held-slot-alone.patch": {
    "sha256": "0de17739867d38fe91fb5c5b453696ab9e872ce1cb7cacbc8bd9bae32f3d6d66"
@@ -346,6 +346,9 @@
   },
   "0117-micropython-rp2-mem-info-and-the-filesystem-lock-dont-wait-on-each-other.patch": {
    "sha256": "6ccc6b2392392ed79cfe22a5df574bf01286e7e3f1b89d6bc9131b64e2280da5"
+  },
+  "0118-micropython-rp2-fat-takes-the-filesystem-lock-too.patch": {
+   "sha256": "ac5d47361d51941893bae6926ebd508d24f65d8fc074b8f89706f716647ece02"
   }
  },
  "tinyusb_patches": {
