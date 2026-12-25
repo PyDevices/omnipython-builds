@@ -9,7 +9,7 @@
 # Each thread reads its own file 2000 times and compares every read with its
 # first. It does that on the board's littlefs, and on a FAT filesystem (vfs.VfsFat)
 # that lives on a block device in RAM, which stands in for an SD card. It prints
-# the mismatches and OSErrors for each, then PASS or FAIL. A build without the
+# the mismatches, OSErrors and overlaps inside the block device for each, then PASS or FAIL. A build without the
 # filesystem lock fails within seconds, with OSErrors, wrong data or a hard fault
 # that drops the connection.
 import _thread
@@ -29,20 +29,40 @@ DATA = (body(65, 7100), body(97, 5700))
 
 
 class RAMBlockDevice:
+    # The filesystem lock lets one thread at a time into the block device, so
+    # two threads inside it at once are counted as overlaps.
     def __init__(self, blocks):
         self.data = bytearray(blocks * 512)
+        self.inside = 0
+        self.overlaps = 0
+
+    def enter(self):
+        self.inside += 1
+        if self.inside > 1:
+            self.overlaps += 1
+        for _ in range(30):  # time for another thread to arrive
+            pass
+
+    def leave(self):
+        self.inside -= 1
 
     def readblocks(self, block, buf, offset=0):
+        self.enter()
         addr = block * 512 + offset
         buf[:] = memoryview(self.data)[addr : addr + len(buf)]
+        self.leave()
 
     def writeblocks(self, block, buf, offset=None):
+        self.enter()
         if offset is None:
             offset = 0
         addr = block * 512 + offset
         self.data[addr : addr + len(buf)] = buf
+        self.leave()
 
     def ioctl(self, op, arg):
+        self.enter()
+        self.leave()
         if op == 4:  # block count
             return len(self.data) // 512
         if op == 5:  # block size
@@ -68,7 +88,12 @@ def reader(opener, path, result, done):
     done[0] = True
 
 
-def run(name, opener, prefix):
+def syncer(done):
+    while not done[0]:
+        os.sync()
+
+
+def run(name, opener, prefix, sync=False, overlaps=lambda: 0):
     paths = [prefix + "a", prefix + "b"]
     for path, data in zip(paths, DATA):
         with opener(path, "wb") as f:
@@ -77,9 +102,12 @@ def run(name, opener, prefix):
     done = [False]
     start = time.ticks_ms()
     _thread.start_new_thread(reader, (opener, paths[1], results[1], done))
+    if sync:
+        _thread.start_new_thread(syncer, (done,))
     reader(opener, paths[0], results[0], [False])
     while not done[0]:
         time.sleep_ms(10)
+    time.sleep_ms(50)
     # Each thread's file also has to hold what was written.
     wrong = 0
     for path, data in zip(paths, DATA):
@@ -88,7 +116,8 @@ def run(name, opener, prefix):
                 wrong += 1
     mismatches = results[0][0] + results[1][0] + wrong
     errors = results[0][1] + results[1][1]
-    print(name, "mismatches", mismatches, "OSErrors", errors, "in", time.ticks_diff(time.ticks_ms(), start), "ms")
+    errors += overlaps()
+    print(name, "mismatches", mismatches, "OSErrors and overlaps", errors, "in", time.ticks_diff(time.ticks_ms(), start), "ms")
     return mismatches + errors
 
 
@@ -106,9 +135,15 @@ finally:
         os.remove(DIR + "/" + name)
     os.rmdir(DIR)
 
-# FAT on a RAM block device.
+# FAT on a RAM block device, mounted so os.sync() reaches it, with a third
+# thread calling os.sync() while the other two read.
 bdev = RAMBlockDevice(256)
 vfs.VfsFat.mkfs(bdev)
-bad += run("FAT on RAM", vfs.VfsFat(bdev).open, "/")
+os.mount(vfs.VfsFat(bdev), "/ram")
+bdev.overlaps = 0
+try:
+    bad += run("FAT on RAM, with os.sync()", open, "/ram/", True, lambda: bdev.overlaps)
+finally:
+    os.umount("/ram")
 
 print("FAIL" if bad else "PASS", bad, "faults")

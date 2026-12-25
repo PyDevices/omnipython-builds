@@ -11,20 +11,39 @@ littlefs's, until it returns or raises. The lock's code moves from vfs_lfs.c to
 vfs.c so a port with FAT and no littlefs gets it too. A FAT open() waits for the
 lock before it makes the file object, so a Ctrl-C during the wait leaves no
 object for the finaliser to close. mount(readonly=True) takes the lock before it
-clears the write slot. A block device written in Python must not wait on a
+clears the write slot, and os.sync() holds it while it syncs every FAT filesystem. A block device written in Python must not wait on a
 micropython.schedule() callback or on the other core while it holds the lock.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
+ extmod/modos.c        |  2 ++
  extmod/vfs.c          | 44 ++++++++++++++++++++++++++++++++++++++
- extmod/vfs.h          | 27 +++++++++++++++++++++++
+ extmod/vfs.h          | 29 +++++++++++++++++++++++++
  extmod/vfs_fat.c      | 31 +++++++++++++++++++++++++++
  extmod/vfs_fat_file.c | 18 +++++++++++++++-
  extmod/vfs_lfs.c      | 59 ---------------------------------------------------
  py/mpconfig.h         |  4 ++--
  py/mpstate.h          |  2 +-
- 7 files changed, 122 insertions(+), 63 deletions(-)
+ 8 files changed, 126 insertions(+), 63 deletions(-)
 
+diff --git a/extmod/modos.c b/extmod/modos.c
+index 3d4e2d428..53851fa15 100644
+--- a/extmod/modos.c
++++ b/extmod/modos.c
+@@ -89,11 +89,13 @@
+ // Sync all filesystems.
+ static mp_obj_t mp_os_sync(void) {
+     #if MICROPY_VFS_FAT
++    MP_VFS_LFS_ENTER();
+     for (mp_vfs_mount_t *vfs = MP_STATE_VM(vfs_mount_table); vfs != NULL; vfs = vfs->next) {
+         if (mp_obj_is_type(vfs->obj, &mp_fat_vfs_type)) {
+             disk_ioctl(MP_OBJ_TO_PTR(vfs->obj), CTRL_SYNC, NULL);
+         }
+     }
++    MP_VFS_LFS_EXIT();
+     #endif
+     return mp_const_none;
+ }
 diff --git a/extmod/vfs.c b/extmod/vfs.c
 index c8297be3c..1a687b5d0 100644
 --- a/extmod/vfs.c
@@ -81,14 +100,16 @@ index c8297be3c..1a687b5d0 100644
  // A fixed maximum size is used to avoid the need for a costly variable array.
  #define PROXY_MAX_ARGS (2)
 diff --git a/extmod/vfs.h b/extmod/vfs.h
-index e9a6e54f0..1c2d50c9a 100644
+index e9a6e54f0..d9e5e140d 100644
 --- a/extmod/vfs.h
 +++ b/extmod/vfs.h
-@@ -151,4 +151,31 @@ MP_DECLARE_CONST_FUN_OBJ_1(mp_vfs_statvfs_obj);
+@@ -151,4 +151,33 @@ MP_DECLARE_CONST_FUN_OBJ_1(mp_vfs_statvfs_obj);
  mp_obj_t mp_vfs_rom_ioctl(size_t n_args, const mp_obj_t *args);
  #endif
  
 +#if MICROPY_VFS_LFS_LOCK
++
++#include "py/nlr.h"
 +
 +// A port whose threads run without the GIL (rp2's second core) takes this lock
 +// in every call into littlefs and FAT, and the garbage collector holds it while
