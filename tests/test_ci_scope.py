@@ -118,9 +118,10 @@ class FirmwareCells(unittest.TestCase):
                                      "variants/unix/omnipython/manifest.py", ".github/workflows/jpegio.yml",
                                      "boards/micropython/esp32/LILYGO_T_EMBED_S3/README.md"]), (False, False, []))
 
-    def test_the_workflow_and_a_pin_build_the_whole_set(self):
-        for path in (ci_scope.FIRMWARE_WORKFLOW, "DEPENDENCIES.lock", "scripts/pins.py"):
+    def test_the_workflow_and_the_pin_reader_build_the_whole_set(self):
+        for path in (ci_scope.FIRMWARE_WORKFLOW, "scripts/pins.py"):
             self.whole([path])
+            self.whole([path, "DEPENDENCIES.lock"])
 
     def test_a_path_no_rule_names_builds_the_whole_set(self):
         for path in ("a_new_file.txt", "scripts/new_tool.py", "patches/new-component/0001-x.patch",
@@ -205,7 +206,76 @@ class FirmwareCells(unittest.TestCase):
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (False, False, []))
 
 
+class PinMoves(unittest.TestCase):
+    LOCK = (HERE / "DEPENDENCIES.lock").read_text()
+
+    def moved(self, *names, lock=LOCK):
+        """The lock with these pins at another ref."""
+        for name in names:
+            ref = ci_scope.pins.parse(lock)[name].ref
+            new = "0" * 40 if len(ref) == 40 else ref + ".1"
+            line = re.search(r"^%s\s.*$" % re.escape(name), lock, re.M)[0]
+            lock = lock.replace(line, line.replace(" " + ref, " " + new))
+        return lock
+
+    def scope(self, head, base=LOCK, files=("DEPENDENCIES.lock",), script=SOURCE):
+        def show(lock, source):
+            return lambda path: {"DEPENDENCIES.lock": lock, ci_scope.FIRMWARE: source}.get(path, "")
+        return ci_scope.firmware_scope(list(files), show(base, SOURCE), show(head, script))
+
+    def cells(self, *names):
+        return (True, False, sorted(set(ci_scope.SMOKE_CELLS).union(*(ci_scope.PIN_CELLS[n] for n in names))))
+
+    def test_one_pin_builds_its_cells_and_the_smoke_set(self):
+        result = self.scope(self.moved("espressif__esp_hosted"))
+        self.assertEqual(result, self.cells("espressif__esp_hosted"))
+        self.assertIn("mp-p4-panel", result[2])
+        self.assertNotIn("mp-s31-box", result[2])
+
+    def test_two_pins_build_the_union(self):
+        result = self.scope(self.moved("esp-idf6", "esp-vision"))
+        self.assertEqual(result, self.cells("esp-idf6", "esp-vision"))
+        self.assertLessEqual({"mp-s31-box", "mp-s3-16mb"}, set(result[2]))
+
+    def test_a_browser_only_pin_builds_the_smoke_set(self):
+        self.assertEqual(self.scope(self.moved("pyodide", "emsdk")), self.cells())
+
+    def test_an_unknown_pin_builds_the_whole_set(self):
+        planted = self.LOCK + "new-thing https://example.com/new-thing.git %s\n" % ("1" * 40)
+        whole = (True, True, [])
+        self.assertEqual(self.scope(planted), whole)                    # added
+        self.assertEqual(self.scope(self.LOCK, base=planted), whole)    # removed
+        self.assertEqual(self.scope(self.moved("new-thing", lock=planted), base=planted), whole)
+
+    def test_a_lock_that_cannot_be_read_builds_the_whole_set(self):
+        self.assertEqual(self.scope(self.LOCK + "a line of another format at all\n"), (True, True, []))
+        self.assertEqual(self.scope(self.LOCK, base=""), (True, True, []))
+
+    def test_a_cells_row_in_the_same_change_is_built_too(self):
+        script = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
+        result = self.scope(self.moved("ulab"), files=["DEPENDENCIES.lock", ci_scope.FIRMWARE], script=script)
+        self.assertEqual(result[:2], (True, False))
+        self.assertEqual(set(result[2]), set(self.cells("ulab")[2]) | {"mp-s3-lcd43"})
+
+    def test_the_table_names_real_pins_and_cells(self):
+        self.assertEqual(set(ci_scope.PIN_CELLS) - set(ci_scope.pins.parse(self.LOCK)), set())
+        cells = ci_scope.cells_of(SOURCE)[0]
+        for name, listed in ci_scope.PIN_CELLS.items():
+            self.assertEqual(set(listed) - set(cells), set(), name)
+
+
 class Nightly(unittest.TestCase):
+    def test_only_the_nightly_run_on_main_publishes_the_pre_release(self):
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        job = workflow.split("\n  nightly:\n")[1].split("\n  record:\n")[0]
+        cron = re.findall(r"- cron: '([^']+)'", workflow)[1]
+        self.assertIn("if: ${{ !cancelled() && github.event.schedule == '%s' && github.ref == 'refs/heads/main' "
+                      "&& needs.assemble.result == 'success' }}" % cron, job)
+        self.assertIn("mv firmware/firmware.json firmware/nightly-firmware.json", job)
+        self.assertIn("--prerelease --latest=false", job)
+        self.assertNotIn("--cleanup-tag", job)
+        self.assertEqual(workflow.count("contents: write"), 2)    # this job and draft
+
     def artifacts(self, branch, sha, run=1):
         return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}
 

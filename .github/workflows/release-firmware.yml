@@ -3,16 +3,17 @@
 # checked and described in one firmware.json. Cells are in
 # scripts/release_firmware.py.
 #
-# This workflow publishes nothing. It builds every cell, checks the files and
-# keeps them as a run artifact (14 days). Run it by hand under Actions >
-# Release firmware > Run workflow (name some cells to build just those), or let it run every Monday: that run keeps
-# the caches warm and says the week an upstream pin moves and a board stops
+# This workflow publishes nothing but the nightly pre-release below. It builds
+# every cell, checks the files and keeps them as a run artifact (14 days). Run
+# it by hand under Actions > Release firmware > Run workflow (name some cells
+# to build just those), or let it run every Monday: that run keeps the caches warm and says the week an upstream pin moves and a board stops
 # building.
 #
 # A pull request builds the cells its changed files reach and a smoke set with
 # one cheap cell for each port (scripts/ci_scope.py); a file no rule names
 # builds the whole set. The other nights of the week, the whole set is built
-# from main's recorded lock, unless main already has one from that commit.
+# from main's recorded lock, unless main already has one from that commit; a set
+# that passes its checks replaces the untested `nightly` pre-release.
 #
 # A manual or Monday run builds from the newest published releases: it fills
 # DEPENDENCIES.lock first (scripts/fill_locks.py), keeps the result as the
@@ -25,8 +26,8 @@
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
-# Give a pre-release version if the set uses preview pins. Only the draft job
-# can write, and only on a manual run.
+# Give a pre-release version if the set uses preview pins. Only two jobs can
+# write: draft, on a manual run, and nightly, on the nightly run on main.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
@@ -452,6 +453,43 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG exists after a draft"; exit 1
           fi
+
+  # The nightly run's checked set, as a pre-release anyone can download. Only a
+  # whole set that passed `assemble` gets here, so a failed or skipped night
+  # leaves the last one. The manifest is nightly-firmware.json: mcuctl and
+  # `release_firmware.py previous` take a release with a firmware.json for a
+  # firmware round.
+  nightly:
+    if: ${{ !cancelled() && github.event.schedule == '17 8 * * 0,2-6' && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' }}
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: firmware
+
+      # The repository's tags can't be deleted, only moved forward, so the tag
+      # moves first and only the release is replaced. An older run can't move
+      # it back.
+      - name: Replace the nightly pre-release
+        run: |
+          mv firmware/firmware.json firmware/nightly-firmware.json
+          if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=false
+          fi
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release delete nightly --yes
+          fi
+          gh release create nightly firmware/* --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "OmniPython nightly" \
+            --notes "Built $(date -u +%Y-%m-%d) from commit $GITHUB_SHA of main. Nothing here has been tested on a board. Releases are on the [firmware page](https://omnipython.org/firmware/)."
 
   # Once the whole set builds on main from filled locks, main's locks become
   # the ones this run used.
