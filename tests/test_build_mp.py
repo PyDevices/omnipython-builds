@@ -1466,7 +1466,7 @@ class PicoPlus2WBoard(unittest.TestCase):
         self.assertEqual((cell["board"], cell["variant"]), (self.BOARD, self.VARIANT))
         self.assertEqual(rf.asset_stem(cell), "rpi_pico2_w-pimoroni_pico_plus2_w")
         storage = build_mp.release_romfs_fs("rp2", self.BOARD, self.VARIANT)
-        self.assertEqual(16 * rf.MB - storage, 0x4B0000)
+        self.assertEqual(16 * rf.MB - storage, 0x4F0000)
         self.assertEqual(build_mp.frozen_manifest("rp2", self.BOARD, self.VARIANT),
                          build_mp.MODULES_DIR / "manifest.py")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1501,7 +1501,7 @@ class PicoPlus2WBoard(unittest.TestCase):
                 '    message(FATAL_ERROR "Unexpected board hardware settings")\n'
                 'endif()\n'
             )
-            for storage, args in ((13631488, []), (11862016, ["-DMICROPY_HW_FLASH_STORAGE_BYTES=11862016"])):
+            for storage, args in ((13631488, []), (11599872, ["-DMICROPY_HW_FLASH_STORAGE_BYTES=11599872"])):
                 with self.subTest(storage=storage):
                     subprocess.run(["cmake", f"-Dexpected={storage}", *args, "-P", str(check)],
                                    check=True, timeout=10)

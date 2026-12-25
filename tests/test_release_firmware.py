@@ -104,7 +104,7 @@ def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dir
     if c["kind"] == "rp2" and c.get("romfs"):
         from rp2_uf2 import merge
 
-        start, end = rf.XIP_BASE + 0x490000, rf.XIP_BASE + 0x4B0000
+        start, end = rf.XIP_BASE + 0x4D0000, rf.XIP_BASE + 0x4F0000
         files.update(romfs_files(d))
         blocks = []
         for i in range(1024):
@@ -115,9 +115,9 @@ def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dir
     files["elf"] = put(d, "firmware.elf", b"\x7fELF" + b"\x00" * 4096)
     link_map = b"m" * 4096
     if c["kind"] == "rp2" and c.get("romfs"):
-        link_map = (b"FLASH 0x10000000 0x490000 xr\n"
-                    b"FLASH_ROMFS 0x10490000 0x20000 xr\n"
-                    b"FLASH_FS 0x104b0000 0xb50000 xr\n") + link_map
+        link_map = (b"FLASH 0x10000000 0x4d0000 xr\n"
+                    b"FLASH_ROMFS 0x104d0000 0x20000 xr\n"
+                    b"FLASH_FS 0x104f0000 0xb10000 xr\n") + link_map
     files["map"] = put(d, "firmware.map", link_map)
     meta = {k: c[k] for k in ("id", "label", "interpreter", "port", "board", "variant", "chip", "flash", "modules")}
     if c["kind"] == "stm32":
@@ -150,7 +150,7 @@ class Rp2Romfs(unittest.TestCase):
         absolute += b"\xef" * 256 + struct.pack("<I", 0x9957E304) + bytes(216) + rf.UF2_MAGICS[2]
         app = Assemble.uf2_block(rf.XIP_BASE)
         image = b"ROMFS" * 100
-        start, end = rf.XIP_BASE + 0x490000, rf.XIP_BASE + 0x4B0000
+        start, end = rf.XIP_BASE + 0x4D0000, rf.XIP_BASE + 0x4F0000
         merged = merge(absolute + app, image, start, end)
         self.assertEqual(merged[:512], absolute)
         self.assertEqual(len(merged), 4 * 512)
@@ -744,9 +744,9 @@ class Assemble(unittest.TestCase):
     def test_an_rp2_filesystem_that_moved_is_caught(self):
         d = self.indir / "mp-pico-plus2-w"
         meta = json.loads((d / "cell.json").read_text())
-        meta["rp2_storage_bytes"] = 11520 * 1024
+        meta["rp2_storage_bytes"] = 11264 * 1024
         (d / "cell.json").write_text(json.dumps(meta))
-        self.fails_with("mp-pico-plus2-w: the filesystem is 11520 KB at 0x4c0000, not the 11584K at 0x4b0000")
+        self.fails_with("mp-pico-plus2-w: the filesystem is 11264 KB at 0x500000, not the 11328K at 0x4f0000")
 
     def test_an_rp2_build_that_recorded_no_filesystem_is_caught(self):
         d = self.pico2_set()
@@ -759,8 +759,8 @@ class Assemble(unittest.TestCase):
     def test_rp2_romfs_must_match_the_link_map(self):
         link_map = (self.indir / "mp-pico-plus2-w" / "firmware.map").read_bytes()
         self.rewrite("mp-pico-plus2-w", "map", link_map.replace(
-            b"0x490000", b"0x48f000").replace(b"0x10490000 0x20000", b"0x1048f000 0x21000"))
-        self.fails_with("mp-pico-plus2-w: UF2 ROMFS is not contiguous at 0x1048f000")
+            b"0x4d0000", b"0x4cf000").replace(b"0x104d0000 0x20000", b"0x104cf000 0x21000"))
+        self.fails_with("mp-pico-plus2-w: UF2 ROMFS is not contiguous at 0x104cf000")
 
     def test_a_uf2_that_writes_into_the_filesystem_is_caught(self):
         self.pico2_set()
