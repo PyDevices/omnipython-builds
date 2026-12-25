@@ -10,16 +10,16 @@ readers split its frames with no error (builds#1106).
     mcuctl run --follow -d COM119 camera_busy.py
 """
 
-import board_config
+import board_peripherals
 
-first = board_config.camera()
+first = board_peripherals.camera()
 frames = 0
 for _ in range(5):
     first.frame(timeout=1000)
     frames += 1
 
 try:
-    board_config.camera()
+    board_peripherals.camera()
 except OSError as e:
     assert e.args[0] == 16, e.args  # errno.EBUSY
     print("second Camera() refused:", e.args[1])
@@ -29,12 +29,12 @@ else:
 first.frame(timeout=1000)  # the first is still streaming
 first.deinit()
 
-second = board_config.camera()
+second = board_peripherals.camera()
 second.frame(timeout=1000)
 second.deinit()
 second.deinit()  # twice is fine
 
-third = board_config.camera()  # a deinited camera frees the sensor for the next
+third = board_peripherals.camera()  # a deinited camera frees the sensor for the next
 third.frame(timeout=1000)
 third.deinit()
 print("camera_busy: ok")
