@@ -15,6 +15,8 @@ Bars fixed before the first run:
   bits changing nothing;
 - a stride wider than the image, and decode() at (x, y) into a bigger
   target, place pixels where they belong and touch nothing else;
+- decode(alpha=) writes 255 for an opaque PNG, placed as the pixels are
+  (check_pngio_pillow.py checks the transparent kinds);
 - a flat 480x270 UI frame encodes to under 2 % of the stored 389 KB;
 - bad arguments and bad data raise, naming the problem.
 
@@ -168,6 +170,29 @@ def main():
             else:
                 assert got == 0x5555, (x, y)
     print("a 30x10 block from a 50-wide stride lands at (7, 4) of a 60x25 target, nothing else touched")
+    alpha = bytearray(b"\x5a" * (60 * 25))
+    d.open(png)
+    d.decode(target, 7, 4, stride=60, alpha=alpha)
+    for y in range(25):
+        for x in range(60):
+            want = 255 if 7 <= x < 37 and 4 <= y < 14 else 0x5A
+            assert alpha[y * 60 + x] == want, (x, y, alpha[y * 60 + x])
+    d.open(png)
+    expect_raises(ValueError, lambda: d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 36)), "alpha has")
+    d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 37))
+    print("alpha is 255 over the same block of an opaque PNG, and a short alpha buffer is refused")
+    # 2**40 rows of 2**30 pixels wraps a size_t to a few bytes if it is multiplied unchecked
+    d.open(png)
+    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30), "beyond")
+    d.open(png)
+    expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30, alpha=alpha), "beyond")
+    # on a 1-pixel-wide PNG, an x at the top of the port's int wraps x + width negative if they
+    # are added before the compare; stride 0 would then divide by zero, stride 1 write past the end
+    dot = pngio.PngEncoder().encode(bytearray(2), 1, 1)
+    for stride in (0, 1):
+        d.open(dot)
+        expect_raises(ValueError, lambda: d.decode(target, sys.maxsize, 0, stride=stride), "doesn't fit")
+    print("a y and stride past any buffer are refused before anything is written")
 
     print("== 4. a UI frame's size, and the time")
     ui = picture(480, 270, "ui")

@@ -259,15 +259,17 @@ static const char *pngio_inflate_finish(pngio_inflate_t *z) {
 }
 #endif
 
-// decode(target, x=0, y=0, *, stride=None): native-order RGB565 into target
+// decode(target, x=0, y=0, *, stride=None, alpha=None): native-order RGB565
+// into target, and the opacity into alpha
 static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_t *kw) {
-    enum { ARG_self, ARG_target, ARG_x, ARG_y, ARG_stride };
+    enum { ARG_self, ARG_target, ARG_x, ARG_y, ARG_stride, ARG_alpha };
     PNGIO_ARG_TABLE mp_arg_t allowed[] = {
         { MP_QSTR_self, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_target, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
         { MP_QSTR_x, MP_ARG_INT, { .u_int = 0 } },
         { MP_QSTR_y, MP_ARG_INT, { .u_int = 0 } },
         { MP_QSTR_stride, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
+        { MP_QSTR_alpha, MP_ARG_KW_ONLY | MP_ARG_OBJ, { .u_rom_obj = MP_ROM_NONE } },
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all(n_args, pos, kw, MP_ARRAY_SIZE(allowed), allowed, a);
@@ -281,15 +283,33 @@ static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     const pngio_info_t *info = &self->info;
     const mp_int_t x = a[ARG_x].u_int, y = a[ARG_y].u_int;
     const mp_int_t stride = a[ARG_stride].u_obj == mp_const_none ? (mp_int_t)info->width : mp_obj_get_int(a[ARG_stride].u_obj);
-    if (x < 0 || y < 0 || x + (mp_int_t)info->width > stride) {
+    if (x < 0 || y < 0 || stride < (mp_int_t)info->width || (size_t)x > (size_t)stride - info->width) {
         mp_raise_ValueError(MP_ERROR_TEXT("the image doesn't fit across the target at that x and stride"));
     }
     mp_buffer_info_t dst;
     mp_get_buffer_raise(a[ARG_target].u_obj, &dst, MP_BUFFER_WRITE);
-    const size_t need = (((size_t)(y + info->height - 1)) * stride + x + info->width) * 2;
+    // Pixels from the target's start to the image's last one, checked before the multiply so a
+    // huge y or stride can't wrap it on a 32-bit port and let a short buffer through.
+    const size_t last_row = (size_t)y + info->height - 1;
+    const size_t tail = (size_t)x + info->width;
+    if (last_row > (SIZE_MAX / 2 - tail) / (size_t)stride) {
+        mp_raise_ValueError(MP_ERROR_TEXT("y and stride put the image beyond any buffer"));
+    }
+    const size_t pixels = last_row * (size_t)stride + tail;
+    const size_t need = pixels * 2;
     if (dst.len < need) {
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("target has %d bytes; %dx%d at (%d, %d) with stride %d needs %d"),
             (int)dst.len, (int)info->width, (int)info->height, (int)x, (int)y, (int)stride, (int)need);
+    }
+    uint8_t *alpha = NULL;
+    if (a[ARG_alpha].u_obj != mp_const_none) {
+        mp_buffer_info_t abuf;
+        mp_get_buffer_raise(a[ARG_alpha].u_obj, &abuf, MP_BUFFER_WRITE);
+        if (abuf.len < pixels) {
+            mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("alpha has %d bytes; %dx%d at (%d, %d) with stride %d needs %d"),
+                (int)abuf.len, (int)info->width, (int)info->height, (int)x, (int)y, (int)stride, (int)(pixels));
+        }
+        alpha = abuf.buf;
     }
     mp_buffer_info_t src;
     mp_get_buffer_raise(self->source, &src, MP_BUFFER_READ);
@@ -329,7 +349,11 @@ static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
                 why = pngio_unfilter(cur[0], cur + 1, prev + 1, info->rowbytes, info->bpp);
             }
             if (why == NULL) {
-                pngio_row_to_565(info, cur + 1, out + (size_t)(y + r) * stride + x, info->width);
+                const size_t at = (size_t)(y + r) * stride + x;
+                pngio_row_to_565(info, cur + 1, out + at, info->width);
+                if (alpha != NULL) {
+                    pngio_row_to_alpha(info, cur + 1, alpha + at, info->width);
+                }
                 uint8_t *t = prev;
                 prev = cur;
                 cur = t;

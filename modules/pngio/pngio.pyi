@@ -4,9 +4,10 @@
 """PNG encoding and decoding.
 
 `PngEncoder` turns an RGB565, greyscale, RGB888 or one-bit buffer into a compressed PNG
-and `PngDecoder` reads one back into RGB565, a row at a time, so a decode
-holds two rows and a 32 KB window rather than the whole image. A 480x270
-screen of flat panels encodes to about 3 KB.
+and `PngDecoder` reads one back into RGB565, and its transparency into a byte
+a pixel if you ask, a row at a time, so a decode holds two rows and a 32 KB
+window rather than the whole image. A 480x270 screen of flat panels encodes to
+about 3 KB.
 
 The same code runs on every MicroPython port. On CPython, the `pngio` module
 in the desktop package gives the same API over Pillow.
@@ -79,8 +80,10 @@ class PngDecoder:
     """Reads PNGs into RGB565.
 
     It reads 8-bit grey, RGB, palette, grey with alpha and RGBA, and 1, 2 and
-    4-bit grey and palette. Alpha is dropped. Interlaced PNGs and 16-bit
-    depth are refused. A corrupt image is caught by its checksum.
+    4-bit grey and palette. The colour goes into the target as it is, not
+    blended; `decode` writes the opacity too when you give it an `alpha`
+    buffer. Interlaced PNGs and 16-bit depth are refused. A corrupt image is
+    caught by its checksum.
 
     Decoding inflates through MicroPython's `deflate` module, so a firmware
     without it raises OSError from `decode`.
@@ -113,10 +116,16 @@ class PngDecoder:
         y: int = 0,
         *,
         stride: int | None = None,
+        alpha: bytearray | memoryview | None = None,
     ) -> None:
         """Write the image that `open` accepted into a buffer, once.
 
-        Pixels of the buffer outside the image are left alone. Call `open`
+        With an `alpha` buffer, the same pass also writes each pixel's opacity,
+        0 (transparent) to 255 (opaque): the alpha channel for grey with alpha
+        and RGBA, the `tRNS` table for palette, grey and RGB files that have
+        one, and 255 for an opaque PNG.
+
+        Pixels of either buffer outside the image are left alone. Call `open`
         again before the next decode.
 
         Args:
@@ -125,9 +134,12 @@ class PngDecoder:
             y: Where its top edge lands.
             stride: Pixels from the start of one row of the target to the
                 next, which is the image's width when None.
+            alpha: A writable buffer of one byte a pixel, with the same `x`,
+                `y` and `stride` as the target.
 
         Raises:
-            ValueError: The target is too small, or the data is corrupt.
+            ValueError: The target or `alpha` is too small, or the data is
+                corrupt.
             OSError: The firmware has no `deflate` module.
         """
 

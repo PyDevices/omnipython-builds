@@ -61,14 +61,15 @@ typedef struct {
     size_t rowbytes;        // bytes of one scanline, without its filter byte
 } pngio_info_t;
 
-// Read the signature, IHDR and PLTE. NULL when the image can be decoded
+// Read the signature, IHDR, PLTE and tRNS. NULL when the image can be decoded
 // (8-bit gray, RGB, palette, gray+alpha, RGBA; 1/2/4-bit gray and palette;
 // not interlaced), else why not.
 const char *pngio_parse(const uint8_t *png, size_t len, pngio_info_t *info);
 
-// The same for the LVGL decoder, which also takes Adam7 interlace and tRNS, and
-// refuses a bad chunk CRC. It reads up to the first IDAT, so `png` can be the
-// start of a file: it returns pngio_truncated itself when it needs more.
+// The same for the LVGL decoder, which also takes Adam7 interlace, and
+// refuses a bad tRNS or chunk CRC. It reads up to the first IDAT, so `png`
+// can be the start of a file: it returns pngio_truncated itself when it needs
+// more.
 extern const char pngio_truncated[];
 const char *pngio_parse_lvgl(const uint8_t *png, size_t len, pngio_info_t *info);
 
@@ -83,8 +84,11 @@ bool pngio_next_idat(const uint8_t *png, size_t len, size_t *pos, const uint8_t 
 // zeros for the first). NULL, or why the filter type is bad.
 const char *pngio_unfilter(uint8_t ftype, uint8_t *row, const uint8_t *prev, size_t rowbytes, int bpp);
 
-// One unfiltered row to native-order RGB565 (alpha is dropped).
+// One unfiltered row to native-order RGB565 (the colour only).
 void pngio_row_to_565(const pngio_info_t *info, const uint8_t *row, uint16_t *dst, uint32_t w);
+
+// One unfiltered row to its opacity, a byte a pixel (255: opaque).
+void pngio_row_to_alpha(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w);
 
 // One unfiltered row to LVGL's B, G, R (3 bytes/px) or B, G, R, A (4 bytes/px).
 void pngio_row_to_bgr888(const pngio_info_t *info, const uint8_t *row, uint8_t *dst, uint32_t w);
