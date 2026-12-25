@@ -343,6 +343,9 @@
   },
   "0116-micropython-littlefs-a-failed-r-open-no-longer-syncs-an-unfilled-cache.patch": {
    "sha256": "dbf914de4b703be6f5385783dde2ddecae203c43901aee9b1fc3b96ef5b9b1e3"
+  },
+  "0117-micropython-rp2-mem-info-and-the-filesystem-lock-dont-wait-on-each-other.patch": {
+   "sha256": "6ccc6b2392392ed79cfe22a5df574bf01286e7e3f1b89d6bc9131b64e2280da5"
   }
  },
  "tinyusb_patches": {
