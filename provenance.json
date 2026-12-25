@@ -355,6 +355,9 @@
   },
   "0120-micropython-esp32-romfs-reads-from-psram-when-code-runs-from-psram.patch": {
    "sha256": "a6f1e185c466d37037af35814f5acbc25c0ac1ad37d3a4dd053f2f4dfb0b5c09"
+  },
+  "0121-micropython-esp32-native-lfs-marks-romfs-copy-stale.patch": {
+   "sha256": "dfba107c849c76dd6cf52e6afcdfede5dea113ffe65eac58ea0899999f1d7a67"
   }
  },
  "tinyusb_patches": {

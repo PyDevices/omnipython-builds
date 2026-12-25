@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:30:00 -0600
+Subject: [PATCH] esp32/esp32_partition: native littlefs callbacks mark the
+ ROMFS PSRAM copy stale.
+
+When CONFIG_SPIRAM_XIP_FROM_PSRAM is enabled, patch 0120 keeps a PSRAM copy
+of the ROMFS partition and marks it stale on writes through writeblocks(),
+the block-erase ioctl, esp.flash_write() and esp.flash_erase(). With patch
+0097, littlefs on a native 4 KB esp32.Partition bypasses those methods and
+calls esp32_partition_native_prog() and esp32_partition_native_erase()
+directly, so formatting or writing the ROMFS partition with littlefs left
+the PSRAM copy marked valid and a soft reset still mounted the old /rom.
+
+Factor out esp32_partition_romfs_mark_stale_part() and call it from both
+native callbacks after the flash operation. Those callbacks run without the
+GIL, so another thread may reload the copy while a write is in flight. The
+stale flag becomes a write counter, incremented atomically: a load records
+the count it started from, and any write that lands during or after the
+load bumps the counter, so the next get_buffer() reloads from flash.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/esp32/esp32_partition.c | 43 ++++++++++++++++++++++++++---------
+ 1 file changed, 32 insertions(+), 11 deletions(-)
+
+diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
+index 4768ad93f..2e6ebf890 100644
+--- a/ports/esp32/esp32_partition.c
++++ b/ports/esp32/esp32_partition.c
+@@ -71,7 +71,11 @@ static esp32_partition_obj_t esp32_partition_romfs_obj = {
+ static uint8_t *esp32_partition_romfs_ptr = NULL;
+ static size_t esp32_partition_romfs_len = 0;
+ static size_t esp32_partition_romfs_cap = 0;
+-static bool esp32_partition_romfs_stale = false;
++// Writes to the ROMFS partition bump romfs_writes atomically; a load records
++// the count it started from. LittleFS writes through the native callbacks
++// without the GIL, so a load racing one must leave the copy stale.
++static volatile uint32_t esp32_partition_romfs_writes = 0;
++static uint32_t esp32_partition_romfs_loaded = 0;
+ #else
+ static const void *esp32_partition_romfs_ptr = NULL;
+ static esp_partition_mmap_handle_t esp32_partition_romfs_handle;
+@@ -142,15 +146,22 @@ static mp_obj_t esp32_partition_make_new(const mp_obj_type_t *type, size_t n_arg
+ 
+ #if MICROPY_VFS_ROM_IOCTL
+ #if defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
++static void esp32_partition_romfs_mark_stale_part(const esp_partition_t *part) {
++    if (esp32_partition_romfs_obj.part != NULL && part == esp32_partition_romfs_obj.part) {
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
++    }
++}
++
+ // When the firmware executes from PSRAM, keeping a flash partition mapped
+ // leaves esp-idf's flash_mmap_remain() true, so every flash erase or write
+ // falls back to disabling caches and non-IRAM interrupts on both cores.
+ // Copy the used bytes of the ROMFS image into PSRAM via esp_partition_read()
+ // instead, so flash writes leave caches and interrupts running.
+ static void esp32_partition_romfs_mark_stale(const esp32_partition_obj_t *self) {
+-    if (self == &esp32_partition_romfs_obj
+-        || (esp32_partition_romfs_obj.part != NULL && self->part == esp32_partition_romfs_obj.part)) {
+-        esp32_partition_romfs_stale = true;
++    if (self == &esp32_partition_romfs_obj) {
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
++    } else {
++        esp32_partition_romfs_mark_stale_part(self->part);
+     }
+ }
+ 
+@@ -164,11 +175,12 @@ static void esp32_partition_romfs_load(const esp_partition_t *part) {
+     // serve those raw header bytes instead of raising: mpremote romfs query
+     // inspects memoryview(dev)[:12], while VfsRom still raises ENODEV on the
+     // invalid buffer at boot.
++    uint32_t writes = __atomic_load_n(&esp32_partition_romfs_writes, __ATOMIC_SEQ_CST);
+     uint8_t header[16];
+     size_t hdr_len = part->size < sizeof(header) ? part->size : sizeof(header);
+     if (hdr_len == 0) {
+         esp32_partition_romfs_len = 0;
+-        esp32_partition_romfs_stale = false;
++        esp32_partition_romfs_loaded = writes;
+         return;
+     }
+     check_esp_err(esp_partition_read(part, 0, header, hdr_len));
+@@ -203,7 +215,7 @@ static void esp32_partition_romfs_load(const esp_partition_t *part) {
+             check_esp_err(esp_partition_read(part, 0, esp32_partition_romfs_ptr, total_len));
+         }
+         esp32_partition_romfs_len = total_len;
+-        esp32_partition_romfs_stale = false;
++        esp32_partition_romfs_loaded = writes;
+         return;
+     }
+ 
+@@ -226,7 +238,7 @@ static void esp32_partition_romfs_load(const esp_partition_t *part) {
+     esp32_partition_romfs_ptr = buf;
+     esp32_partition_romfs_len = total_len;
+     esp32_partition_romfs_cap = total_len;
+-    esp32_partition_romfs_stale = false;
++    esp32_partition_romfs_loaded = writes;
+ }
+ #endif
+ 
+@@ -234,7 +246,7 @@ static mp_int_t esp32_partition_get_buffer(mp_obj_t self_in, mp_buffer_info_t *b
+     esp32_partition_obj_t *self = MP_OBJ_TO_PTR(self_in);
+     if (self == &esp32_partition_romfs_obj && flags == MP_BUFFER_READ) {
+         #if defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
+-        if (esp32_partition_romfs_ptr == NULL || esp32_partition_romfs_stale) {
++        if (esp32_partition_romfs_ptr == NULL || esp32_partition_romfs_loaded != __atomic_load_n(&esp32_partition_romfs_writes, __ATOMIC_SEQ_CST)) {
+             esp32_partition_romfs_load(self->part);
+         }
+         bufinfo->buf = esp32_partition_romfs_ptr;
+@@ -400,7 +412,12 @@ static int esp32_partition_native_read(void *ctx, uint32_t block, uint32_t off,
+ 
+ static int esp32_partition_native_prog(void *ctx, uint32_t block, uint32_t off, const void *buf, size_t len) {
+     uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
+-    return esp_partition_write(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
++    esp_err_t err = esp_partition_write(ctx, addr, buf, len);
++    // After the write, so a reload that raced it is invalidated again.
++    #if MICROPY_VFS_ROM_IOCTL && defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
++    esp32_partition_romfs_mark_stale_part(ctx);
++    #endif
++    return err == ESP_OK ? 0 : -MP_EIO;
+ }
+ 
+ #if CONFIG_IDF_TARGET_ESP32
+@@ -410,7 +427,11 @@ extern void audioif_after_flash_erase(void) __attribute__((weak));
+ 
+ static int esp32_partition_native_erase(void *ctx, uint32_t block) {
+     uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES;
+-    if (esp_partition_erase_range(ctx, addr, NATIVE_BLOCK_SIZE_BYTES) != ESP_OK) {
++    esp_err_t err = esp_partition_erase_range(ctx, addr, NATIVE_BLOCK_SIZE_BYTES);
++    #if MICROPY_VFS_ROM_IOCTL && defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
++    esp32_partition_romfs_mark_stale_part(ctx);
++    #endif
++    if (err != ESP_OK) {
+         return -MP_EIO;
+     }
+     #if CONFIG_IDF_TARGET_ESP32
+@@ -544,7 +565,7 @@ void esp32_partition_romfs_flash_written(uint32_t offset, size_t len) {
+     uint64_t part_start = part->address;
+     uint64_t part_end = part_start + part->size;
+     if (write_start < part_end && write_end > part_start) {
+-        esp32_partition_romfs_stale = true;
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
+     }
+     #else
+     (void)offset;
