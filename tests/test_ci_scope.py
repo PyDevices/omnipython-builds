@@ -265,6 +265,17 @@ class PinMoves(unittest.TestCase):
 
 
 class Nightly(unittest.TestCase):
+    def test_only_the_nightly_run_on_main_publishes_the_pre_release(self):
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        job = workflow.split("\n  nightly:\n")[1].split("\n  record:\n")[0]
+        cron = re.findall(r"- cron: '([^']+)'", workflow)[1]
+        self.assertIn("if: ${{ !cancelled() && github.event.schedule == '%s' && github.ref == 'refs/heads/main' "
+                      "&& needs.assemble.result == 'success' }}" % cron, job)
+        self.assertIn("mv firmware/firmware.json firmware/nightly-firmware.json", job)
+        self.assertIn("--prerelease --latest=false", job)
+        self.assertNotIn("--cleanup-tag", job)
+        self.assertEqual(workflow.count("contents: write"), 2)    # this job and draft
+
     def artifacts(self, branch, sha, run=1):
         return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}
 

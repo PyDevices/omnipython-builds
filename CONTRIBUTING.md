@@ -205,6 +205,12 @@ doesn't know builds the whole set. The whole set is also built on Mondays from
 the newest releases, and on the other nights from `main`'s recorded lock if
 `main` has moved since its last one.
 
+A night's set that passes its checks replaces the
+[`nightly` pre-release](https://github.com/PyDevices/omnipython-builds/releases/tag/nightly).
+Its manifest is `nightly-firmware.json`, so nothing that looks for a round's
+`firmware.json` picks it up, and its `tag` there is the run's
+`0.0.0.dev<run id>`. The `nightly` git tag moves forward with it.
+
 A change to `DEPENDENCIES.lock` builds the cells that compile the pins that
 moved, plus that one cell for each port. `PIN_CELLS` in
 [`scripts/ci_scope.py`](scripts/ci_scope.py) says which cells those are. A pin
