@@ -227,6 +227,11 @@ the flash images, the `.elf` and `.map` of each build, and `firmware.json`. A
 draft is seen only by people who can push to the repository, and GitHub makes no
 tag until someone publishes it.
 
+Don't merge a change that deletes a file in `.github/workflows` while a round
+runs. GitHub then refuses the workflow's token a Release at the round's commit,
+which still holds that file, so `draft` fails with HTTP 403 after every cell has
+built. If that happens, start the round again from `main`.
+
 The tag is `firmware-<version>`. Use a three-part version with an optional
 `aN`, `bN`, `rcN` or `.devN` suffix in PEP 440 form. A suffix makes the set a
 pre-release. A final requires a tagged MicroPython release and a
