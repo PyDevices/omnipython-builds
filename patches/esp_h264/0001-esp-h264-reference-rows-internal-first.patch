@@ -32,7 +32,7 @@ index c33a835..3a0bb6d 100644
  static const char *TAG = "H264_ENC.HW.SET";
  
 +/* PyDevices: how many bytes of the last encoder's buffers came from internal
-+ * RAM (0: all from PSRAM), read by h264enc's stats(). Set each time one opens. */
++ * RAM (0: all from PSRAM), for a debugger or a C caller. Set each time one opens. */
 +size_t esp_h264_pydevices_ref_internal_bytes;
 +size_t esp_h264_pydevices_db_tmp_internal_bytes;
 +/* PyDevices: when set (the default), the reference rows and the de-blocking

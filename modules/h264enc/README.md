@@ -63,8 +63,8 @@ from the next frame. `stats()` is a dict: `frames` and `keyframes` returned so
 far, `bytes`, `errors`, the last conversion's `ppa_us` and the last encode's
 `enc_us`, and `wall_us`, how long the last `encode()` kept its caller.
 An `Encoder` keeps its reference rows in internal RAM (138 KB at 1920 wide),
-because its P-frames are about 30% faster there, and takes PSRAM when no piece
-of internal RAM is big enough. A `castio` cast takes PSRAM first instead, so
+because its P-frames are about 30% faster there. On MicroPython it takes PSRAM
+when no piece of internal RAM is big enough. A `castio` cast takes PSRAM first instead, so
 Wi-Fi and BLE keep their internal RAM while it runs.
 `pipeline` says which kind of encoder this is. `close()` returns what
 `flush()` would have, or `None` for a plain encoder; leaving a `with` block

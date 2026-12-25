@@ -87,13 +87,12 @@ struct h264enc_session {
 // The one session the hardware can hold.
 static h264enc_session_t *h264enc_owner;
 extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
-// Set by patches/esp_h264 each time an encoder opens; absent from an esp_h264
-// that is built as it ships (CircuitPython's), which only uses internal RAM.
-// When set, the encoder's reference rows and de-blocking row try PSRAM before
-// internal RAM. Set by default, so a cast and the vision module keep internal
-// RAM free for Wi-Fi and BLE; an h264enc.Encoder clears it for its own open,
-// because its P-frames are 30% faster with the rows inside. Absent in
-// CircuitPython.
+// Defined by patches/esp_h264 and set by h264enc before each open. When set,
+// the encoder's reference rows and de-blocking row try PSRAM before internal
+// RAM. Set by default, so a cast and the vision module keep internal RAM free
+// for Wi-Fi and BLE; an h264enc.Encoder clears it for its own open, because
+// its P-frames are 30% faster with the rows inside. Absent from an esp_h264
+// built as it ships (CircuitPython's), which keeps the rows in internal RAM.
 extern bool esp_h264_pydevices_psram_first __attribute__((weak));
 
 // --- the pipeline's worker ---------------------------------------------------
@@ -291,7 +290,8 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         }
     }
     // The pipeline's worker first, so its 8 KB stack never competes with the
-    // encoder's reference rows for the largest piece of internal RAM.
+    // encoder's reference rows for the largest piece of internal RAM. It lives
+    // as long as the firmware, so an open that fails after this keeps it.
     if (pipeline) {
         why = h264enc_worker_start();
         if (why != NULL) {
@@ -313,9 +313,11 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         esp_h264_pydevices_psram_first = !internal_first;
     }
     esp_h264_err_t herr = h264enc_new_open(s, &cfg, &in_open);
-    if (herr == ESP_H264_ERR_MEM && has_switch && internal_first) {
-        // Internal RAM ran out after the reference rows took its largest piece
-        // (the DMA descriptors, say) with PSRAM still free: try PSRAM first.
+    if (has_switch && internal_first && (herr == ESP_H264_ERR_MEM || in_open)) {
+        // The reference rows took internal RAM's largest piece and something
+        // after them found too little: the DMA descriptors (an ESP_H264_ERR_MEM)
+        // or, inside the open, the interrupt allocator (which esp_h264 reports
+        // as ESP_H264_ERR_FAIL). Try once more with PSRAM first.
         esp_h264_pydevices_psram_first = true;
         herr = h264enc_new_open(s, &cfg, &in_open);
     }
@@ -323,10 +325,11 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         esp_h264_pydevices_psram_first = true;
     }
     if (herr != ESP_H264_ERR_OK) {
-        // Its reference rows and de-blocking row come from internal RAM, or
-        // PSRAM when no piece of internal RAM is big enough, and an open that
-        // still ran out of memory is retried with PSRAM first (patches/esp_h264);
-        // the canvases and the output buffer come from PSRAM. A pool can be
+        // An Encoder's reference rows and de-blocking row come from internal
+        // RAM, or PSRAM when no piece of internal RAM is big enough, and its
+        // failed open was retried with PSRAM first above; a cast (any other
+        // h264enc_open caller) tries PSRAM first and isn't retried. The
+        // canvases and the output buffer come from PSRAM. A pool can be
         // free in total but in pieces, so say how big each one's largest piece
         // is.
         if (herr == ESP_H264_ERR_MEM) {
