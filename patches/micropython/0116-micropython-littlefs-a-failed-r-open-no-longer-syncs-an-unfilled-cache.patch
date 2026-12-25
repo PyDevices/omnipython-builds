@@ -13,7 +13,7 @@ object's finaliser then closes it, and the close wrote the cache, which was
 never filled, over the file in flash.
 
 The attributes are now marked dirty only once the open has read everything.
-A file that fails to open is clean, and closing it writes nothing. Upstream
+A file whose r+ open fails is clean, and closing it writes nothing. Upstream
 littlefs, at v2.11.3 and on its master and devel branches, still marks the
 file dirty first. It cannot reach this through its own error returns, which
 set LFS2_F_ERRED and skip the sync, so the change stays here.

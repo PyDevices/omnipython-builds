@@ -342,7 +342,7 @@
    "sha256": "0de17739867d38fe91fb5c5b453696ab9e872ce1cb7cacbc8bd9bae32f3d6d66"
   },
   "0116-micropython-littlefs-a-failed-r-open-no-longer-syncs-an-unfilled-cache.patch": {
-   "sha256": "7c133cfa3e00e2710dd8fb58e5e799494be55fe90178aca11ef38b74242fa7e1"
+   "sha256": "b183e495c50159a42076194ea83f88f74bfa088de20987ca2d613233ea493c2a"
   }
  },
  "tinyusb_patches": {
