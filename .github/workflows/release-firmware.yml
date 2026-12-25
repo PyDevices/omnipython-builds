@@ -7,9 +7,14 @@
 # keeps them as a run artifact (14 days). Run it by hand under Actions >
 # Release firmware > Run workflow (name some cells to build just those), or let it run every Monday: that run keeps
 # the caches warm and says the week an upstream pin moves and a board stops
-# building. Changes to the recipe run the same builds on their pull request.
+# building.
 #
-# A manual or weekly run builds from the newest published releases: it fills
+# A pull request builds the cells its changed files reach and a smoke set with
+# one cheap cell for each port (scripts/ci_scope.py); a file no rule names
+# builds the whole set. The other nights of the week, the whole set is built
+# from main's recorded lock, unless main already has one from that commit.
+#
+# A manual or Monday run builds from the newest published releases: it fills
 # DEPENDENCIES.lock first (scripts/fill_locks.py), keeps the result as the
 # resolved-locks artifact and on a draft Release, and, once the whole set
 # builds on main, opens a pull request for the filled locks in each repository (record-locks.yml). Tick
@@ -56,34 +61,17 @@ on:
         default: ''
         type: string
   schedule:
+    # Mondays, from the newest releases.
     - cron: '17 5 * * 1'
+    # Every other night, main as recorded.
+    - cron: '17 8 * * 0,2-6'
+  # Every pull request but a docs-only one: the gate job decides what it builds.
   pull_request:
-    paths:
-      - '.github/workflows/release-firmware.yml'
-      - 'scripts/release_firmware.py'
-      - 'scripts/rp2_uf2.py'
-      - 'scripts/pin_lvgl_ref.sh'
-      - 'scripts/stage_firmware_page.py'
-      - 'scripts/ci_scope.py'
-      - 'build.py'
-      - 'build_micropython.py'
-      - 'build_circuitpython.py'
-      - 'build_mp.py'
-      - 'boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/**'
-      - 'boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/**'
-      - 'boards/micropython/esp32/ESPRESSIF_ESP32_P4X_EYE/**'
-      - 'boards/micropython/esp32/LILYGO_T_EMBED_S3/**'
-      - 'boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT/**'
-      - 'boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/**'
-      - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3/**'
-      - 'boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/**'
-      - 'boards/micropython/rp2/PIMORONI_PICO_PLUS2_W/**'
-      - 'boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/**'
-      - 'scripts/pins.py'
-      - 'DEPENDENCIES.lock'
-      - 'tests/test_release_firmware.py'
-      - 'tests/test_stage_firmware_page.py'
-      - 'tests/test_ci_scope.py'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'NOTICE'
 
 permissions:
   contents: read
@@ -99,14 +87,14 @@ defaults:
     shell: bash
 
 jobs:
-  # A manual or weekly run fills the locks from the newest releases first. A
-  # run from the recorded lock only lists the pins that trail. A pull request
-  # only checks that the two locks agree.
+  # A manual or Monday run fills the locks from the newest releases first. A
+  # run from the recorded lock, the nightly one included, only lists the pins
+  # that trail. A pull request only checks that the two locks agree.
   drift:
     uses: ./.github/workflows/lock-drift.yml
     with:
-      fill_locks: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
-      allow_stale_pins: ${{ inputs.use_recorded_lock == true }}
+      fill_locks: ${{ github.event.schedule == '17 5 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
+      allow_stale_pins: ${{ inputs.use_recorded_lock == true || (github.event_name == 'schedule' && github.event.schedule != '17 5 * * 1') }}
       library_from_lock: true
 
   gate:
@@ -120,10 +108,9 @@ jobs:
       build: ${{ steps.scope.outputs.build }}
       full: ${{ steps.scope.outputs.full }}
     steps:
-      # A pull request builds what its change can reach (scripts/ci_scope.py):
-      # nothing for the stager or the tests, the cells whose row in CELLS changed,
-      # the whole set for anything else in release_firmware.py or this workflow.
-      # A manual or weekly run, or a base git can't find, builds the whole set.
+      # What a pull request builds is scripts/ci_scope.py's answer. A manual or
+      # Monday run, or a base git can't find, builds the whole set; a nightly
+      # run does unless this commit of main has one.
       - uses: actions/checkout@v7
       # A manual run that names its cells builds just those, so a fix can be
       # tried on one board without waiting for the whole set.
@@ -134,6 +121,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           CELLS: ${{ inputs.cells }}
           DRAFT: ${{ inputs.draft_release }}
+          SCHEDULE: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -n "$CELLS" ]; then
             if [ "$DRAFT" = "true" ]; then
@@ -141,6 +130,10 @@ jobs:
               exit 1
             fi
             { echo "build=true"; echo "full=false"; echo "only=$CELLS"; } | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = schedule ] && [ "$SCHEDULE" != '17 5 * * 1' ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=firmware&per_page=100" > "$RUNNER_TEMP/artifacts.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" > "$RUNNER_TEMP/filled.json"
+            python3 scripts/ci_scope.py firmware --nightly "$GITHUB_SHA" --artifacts "$RUNNER_TEMP/artifacts.json" --filled "$RUNNER_TEMP/filled.json"
           else
             python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
           fi

@@ -389,7 +389,7 @@ jobs:
           done
 
   # The release cell compiles module sources on the P4, including paths that
-  # build to nothing on unix. qrio's workflow also builds this cell on its changes.
+  # build to nothing on unix.
   p4-release:
     needs: scope
     if: needs.scope.outputs.p4 == 'true'

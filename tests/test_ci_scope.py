@@ -88,89 +88,142 @@ class CircuitPythonJobs(unittest.TestCase):
 
 
 class FirmwareCells(unittest.TestCase):
-    def scope(self, files, head=SOURCE, base=SOURCE):
-        return ci_scope.firmware_scope(files, lambda: base, lambda: head)
+    def scope(self, files, head=SOURCE, base=SOURCE, patches=None):
+        def show(source):
+            return lambda path: source if path == ci_scope.FIRMWARE else (patches or {}).get(path, "")
+        return ci_scope.firmware_scope(files, show(base), show(head))
+
+    def assert_cells(self, files, *cells, **kw):
+        """The change builds these cells and the smoke set."""
+        self.assertEqual(self.scope(files, **kw), (True, False, sorted(set(cells) | set(ci_scope.SMOKE_CELLS))), files)
+
+    def whole(self, files, **kw):
+        self.assertEqual(self.scope(files, **kw), (True, True, []), files)
 
     def test_the_cells_parse(self):
         cells, rest = ci_scope.cells_of(SOURCE)
         self.assertEqual(len(cells), 32)
         self.assertIn("cp-twatch", cells)
         self.assertTrue(rest)
+        self.assertEqual(set(ci_scope.SMOKE_CELLS) - set(cells), set())
 
-    def test_the_stager_and_the_tests_build_nothing(self):
-        self.assertEqual(self.scope(["scripts/stage_firmware_page.py", "tests/test_stage_firmware_page.py",
-                                     "tests/test_release_firmware.py"]), (False, False, []))
+    def test_the_smoke_set_has_every_port(self):
+        cells = ci_scope.cells_of(SOURCE)[0]
+        smoke = {(cells[i]["interpreter"], cells[i]["port"]) for i in ci_scope.SMOKE_CELLS}
+        self.assertEqual(smoke, {(c["interpreter"], c["port"]) for c in cells.values()})
 
-    def test_the_workflow_builds_the_whole_set(self):
-        self.assertEqual(self.scope([ci_scope.FIRMWARE_WORKFLOW]), (True, True, []))
+    def test_docs_tests_and_other_builds_build_nothing(self):
+        self.assertEqual(self.scope(["scripts/stage_firmware_page.py", "tests/test_release_firmware.py",
+                                     "README.md", "modules/pngio/tests/test_a.py", "natmod/natmod.mk",
+                                     "variants/unix/omnipython/manifest.py", ".github/workflows/jpegio.yml",
+                                     "boards/micropython/esp32/LILYGO_T_EMBED_S3/README.md"]), (False, False, []))
 
-    def test_a_pin_builds_the_whole_set(self):
-        self.assertEqual(self.scope(["DEPENDENCIES.lock"]), (True, True, []))
-        self.assertEqual(self.scope(["scripts/pins.py"]), (True, True, []))
+    def test_the_workflow_and_a_pin_build_the_whole_set(self):
+        for path in (ci_scope.FIRMWARE_WORKFLOW, "DEPENDENCIES.lock", "scripts/pins.py"):
+            self.whole([path])
 
-    def test_either_build_entry_point_builds_the_giga_and_pico_plus_2_w(self):
-        self.assertEqual(self.scope(["scripts/rp2_uf2.py"]), (True, False, ["mp-pico-plus2-w"]))
-        head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
-        for path in ("build.py", "build_mp.py", "build_micropython.py", "build_circuitpython.py"):
-            self.assertEqual(self.scope([path]), (True, False, ["mp-giga-shield", "mp-pico-plus2-w"]), path)
-            self.assertEqual(self.scope([path, ci_scope.FIRMWARE], head),
-                             (True, False, ["mp-giga-shield", "mp-pico-plus2-w", "mp-s3-lcd43"]), path)
+    def test_a_path_no_rule_names_builds_the_whole_set(self):
+        for path in ("a_new_file.txt", "scripts/new_tool.py", "patches/new-component/0001-x.patch",
+                     "boards/micropython/esp32/A_NEW_BOARD/pins.csv",
+                     "boards/circuitpython/espressif/a_new_board/pins.c",
+                     "variants/esp32/sdkconfig.coredump"):
+            self.whole([path])
+
+    def test_shared_code_builds_the_smoke_set(self):
+        for path in ("build.py", "build_mp.py", "micropython.cmake", "modules/pngio/src/pngio.c",
+                     "modules/manifest.py", "lib-overrides/mip/__init__.py", "scripts/rp2_uf2.py"):
+            self.assert_cells([path])
+        self.assert_cells(["modules/openthread/a.c"], "mp-s31-zero")
+
+    def test_a_patch_reaches_the_ports_it_touches(self):
+        rp2 = ("mp-pico-plus2-w", "mp-feather-rp2040", "mp-qtpy-rp2040", "mp-rp2040-plus", "mp-pico")
+        for path, text, cells in (
+            ("patches/micropython/0900-x.patch", "diff --git a/ports/rp2/main.c b/ports/rp2/main.c\n", rp2),
+            ("patches/micropython/0900-x.patch", "+++ b/ports/stm32/main.c\n+++ b/py/gc.c\n", ("mp-giga-shield",)),
+            ("patches/micropython/0900-x.patch", "+++ b/py/gc.c\n+++ b/extmod/vfs.c\n", ()),
+            ("modules/cameraio/patches/0001-x.patch", "+++ b/ports/rp2/main.c\n", rp2),
+            ("patches/circuitpython/0900-x.patch", "+++ b/ports/raspberrypi/a.c\n", ("cp-feather-rp2040",)),
+            # esp32: one cell per chip, the smoke cell where the chip has one.
+            ("patches/micropython/0900-x.patch", "+++ b/ports/esp32/main.c\n",
+             ("mp-s31-box", "mp-xiao-c5")),
+        ):
+            with self.subTest(path=path, text=text):
+                self.assert_cells([path], *cells, patches={path: text})
+        # A patch whose text can't be read is not guessed at.
+        self.whole(["patches/micropython/0900-x.patch"])
+
+    def test_every_patch_here_is_understood(self):
+        cells = ci_scope.cells_of(SOURCE)[0]
+        for folder in ("micropython", "circuitpython"):
+            for patch in (HERE / "patches" / folder).glob("*.patch"):
+                with self.subTest(patch=patch.name):
+                    path = f"patches/{folder}/{patch.name}"
+                    self.assertNotEqual(ci_scope.firmware_reach(path, cells, patch.read_text), "all")
+
+    def test_idf_patches_reach_their_idf(self):
+        cells = ci_scope.cells_of(SOURCE)[0]
+        s31 = ("mp-s31-box", "mp-s31-zero")
+        for path in ("patches/esp-idf6/heap/0001-x.patch", "patches/micropython-s31/0001-x.patch",
+                     "variants/esp32/sdkconfig.esp32s31", "variants/esp32/ESP32_GENERIC_S31/ZERO/sdkconfig"):
+            expected = ("mp-s31-zero",) if "ZERO" in path else s31
+            self.assert_cells([path], *expected)
+        reach = ci_scope.firmware_reach("patches/esp-idf/bt/0001-x.patch", cells, str)
+        self.assertIn("mp-s3-tembed", reach)
+        self.assertFalse(reach & set(s31))
+
+    def test_board_and_variant_files_build_their_cells(self):
+        for path, cell in (
+            ("boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/pins.csv", "mp-giga-shield"),
+            ("boards/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43/sdkconfig", "cp-s3-lcd43"),
+            ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
+            ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
+            ("variants/esp32/ESP32_GENERIC_S3/T_EMBED/mpconfigvariant.cmake", "mp-s3-tembed"),
+            ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),
+        ):
+            with self.subTest(path=path):
+                self.assert_cells([path], cell)
+        for directory, cell in ci_scope.FIRMWARE_BOARD_CELLS.items():
+            self.assert_cells([directory + "mpconfigboard.cmake"], cell)
 
     def test_one_cells_row_builds_that_cell(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
-        self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["mp-s3-lcd43"]))
-
-    def test_product_board_files_build_their_release_cells(self):
-        root = "boards/micropython/"
-        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
-        paths = []
-        for folder, cell in (
-            ("esp32/ADAFRUIT_QTPY_ESP32_PICO", "mp-esp32-pico"),
-            ("esp32/AI_THINKER_ESP32_AUDIO_KIT", "mp-esp32-audiokit"),
-            ("esp32/ESPRESSIF_ESP32_P4X_EYE", "mp-p4-eye"),
-            ("esp32/LILYGO_T_EMBED_S3", "mp-s3-tembed"),
-            ("esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT", "mp-p4-devkit"),
-            ("esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3", "mp-p4-panel"),
-            ("esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "mp-s3-lcd43"),
-            ("esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7", "mp-s3-lcd7"),
-            ("rp2/PIMORONI_PICO_PLUS2_W", "mp-pico-plus2-w"),
-        ):
-            path = f"{root}{folder}/mpconfigboard.cmake"
-            with self.subTest(cell=cell):
-                self.assertIn(f"'{root}{folder}/**'", workflow)
-                self.assertEqual(self.scope([path]), (True, False, [cell]))
-            paths.append(path)
-        self.assertEqual(self.scope(paths), (True, False, [
-            "mp-esp32-audiokit", "mp-esp32-pico", "mp-p4-devkit", "mp-p4-eye",
-            "mp-p4-panel", "mp-pico-plus2-w", "mp-s3-lcd43", "mp-s3-lcd7", "mp-s3-tembed",
-        ]))
-        self.assertEqual(self.scope([f"{root}esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3C/mpconfigboard.cmake"]),
-                         (False, False, []))
-
-    def test_two_rows_build_two_cells(self):
-        head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
+        self.assert_cells([ci_scope.FIRMWARE], "mp-s3-lcd43", head=head)
         head = with_cell(head, "cp-twatch", 'flash="16MB"', 'flash="8MB"')
-        self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, False, ["cp-twatch", "mp-s3-lcd43"]))
-
-    def test_giga_board_folder_builds_the_shield_cell(self):
-        root = "boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/"
-        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
-        self.assertIn(f"'{root}**'", workflow)
-        self.assertEqual(self.scope([f"{root}pins.csv", f"{root}stm32h747.ld"]),
-                         (True, False, ["mp-giga-shield"]))
+        self.assert_cells([ci_scope.FIRMWARE, "build.py"], "cp-twatch", "mp-s3-lcd43", head=head)
 
     def test_code_outside_cells_builds_the_whole_set(self):
-        head = SOURCE.replace("class Failed(Exception):", "MORE = 1\n\n\nclass Failed(Exception):", 1)
-        self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, True, []))
+        self.whole([ci_scope.FIRMWARE],
+                   head=SOURCE.replace("class Failed(Exception):", "MORE = 1\n\n\nclass Failed(Exception):", 1))
 
     def test_a_cell_added_or_removed_builds_the_whole_set(self):
         head = re.sub(r'    dict\(id="cp-twatch".*?kind="espressif", deps="cp-esp"\),\n', "", SOURCE, flags=re.S)
         self.assertNotEqual(head, SOURCE)
-        self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (True, True, []))
+        self.whole([ci_scope.FIRMWARE], head=head)
 
     def test_an_off_by_default_cell_builds_nothing(self):
         head = with_cell(SOURCE, "mp-pico2", 'flash="4MB"', 'flash="8MB"')
         self.assertEqual(self.scope([ci_scope.FIRMWARE], head), (False, False, []))
+
+
+class Nightly(unittest.TestCase):
+    def artifacts(self, branch, sha, run=1):
+        return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}
+
+    def test_a_set_built_from_filled_locks_does_not_count(self):
+        filled = {"artifacts": [{"workflow_run": {"id": 7}}]}
+        self.assertFalse(ci_scope.built_already(self.artifacts("main", "abc", 7), "abc", filled))
+        self.assertTrue(ci_scope.built_already(self.artifacts("main", "abc", 8), "abc", filled))
+
+    def test_only_a_whole_set_of_this_commit_of_main_skips_the_run(self):
+        self.assertTrue(ci_scope.built_already(self.artifacts("main", "abc"), "abc"))
+        self.assertFalse(ci_scope.built_already(self.artifacts("main", "old"), "abc"))
+        self.assertFalse(ci_scope.built_already(self.artifacts("a-branch", "abc"), "abc"))
+        self.assertFalse(ci_scope.built_already({"artifacts": []}, "abc"))
+
+    def test_the_workflow_asks_and_only_monday_fills_the_locks(self):
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        self.assertIn('--nightly "$GITHUB_SHA"', workflow)
+        self.assertIn("fill_locks: ${{ github.event.schedule == '17 5 * * 1' ||", workflow)
 
 
 if __name__ == "__main__":
