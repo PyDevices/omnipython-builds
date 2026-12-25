@@ -186,6 +186,12 @@ def main():
     expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30), "beyond")
     d.open(png)
     expect_raises(ValueError, lambda: d.decode(target, 0, 1 << 40, stride=1 << 30, alpha=alpha), "beyond")
+    # on a 1-pixel-wide PNG, an x at the top of the port's int wraps x + width negative if they
+    # are added before the compare; stride 0 would then divide by zero, stride 1 write past the end
+    dot = pngio.PngEncoder().encode(bytearray(2), 1, 1)
+    for stride in (0, 1):
+        d.open(dot)
+        expect_raises(ValueError, lambda: d.decode(target, sys.maxsize, 0, stride=stride), "doesn't fit")
     print("a y and stride past any buffer are refused before anything is written")
 
     print("== 4. a UI frame's size, and the time")
