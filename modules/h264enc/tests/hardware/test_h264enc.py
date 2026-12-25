@@ -85,6 +85,8 @@ def main():
     print("frames", st["frames"], "keyframes at", keys, "bytes", total,
           "mean encode+ppa %d us" % (enc_us // N))
     assert keys[0] == 0 and 30 in keys and 45 in keys, keys
+    print("reference rows in internal RAM: %d bytes, de-blocking row: %d bytes (0 is PSRAM)"
+          % (st["ref_internal"], st["db_tmp_internal"]))
     assert st["frames"] == N and st["errors"] == 0
 
     # the first session is untouched by the refused second one, and close()

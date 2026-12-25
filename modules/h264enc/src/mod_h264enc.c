@@ -82,11 +82,18 @@ struct h264enc_session {
     uint16_t w, h, cw, ch;
     uint32_t frames;
     uint32_t ppa_us, enc_us;
+    // Bytes of the encoder's reference rows and de-blocking row that sit in
+    // internal RAM (0: in PSRAM); -1 when this build's esp_h264 doesn't say.
+    int32_t ref_internal, db_tmp_internal;
 };
 
 // The one session the hardware can hold.
 static h264enc_session_t *h264enc_owner;
 extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
+// Set by patches/esp_h264 each time an encoder opens; absent from an esp_h264
+// that is built as it ships (CircuitPython's), which only uses internal RAM.
+extern size_t esp_h264_pydevices_ref_internal_bytes __attribute__((weak));
+extern size_t esp_h264_pydevices_db_tmp_internal_bytes __attribute__((weak));
 
 // --- the pipeline's worker ---------------------------------------------------
 //
@@ -267,10 +274,11 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     esp_h264_err_t herr = esp_h264_enc_hw_new(&cfg, &s->enc);
     if (herr != ESP_H264_ERR_OK) {
         s->enc = NULL;
-        // Its buffers come from PSRAM: the canvases, the output buffer, and
-        // (patches/esp_h264) its reference rows, which take internal RAM only
-        // when PSRAM has no piece big enough. A pool can be free in total but
-        // in pieces, so say how big each one's largest piece is.
+        // Its reference rows and de-blocking row come from internal RAM, or
+        // PSRAM when no piece of internal RAM is big enough (patches/esp_h264);
+        // the canvases and the output buffer come from PSRAM. A pool can be
+        // free in total but in pieces, so say how big each one's largest piece
+        // is.
         if (herr == ESP_H264_ERR_MEM) {
             static char msg[160];
             snprintf(msg, sizeof(msg), "not enough memory in one piece for the encoder (largest free piece: PSRAM %u bytes, internal RAM %u)",
@@ -287,6 +295,8 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         goto fail;
     }
     s->enc_open = true;
+    s->ref_internal = &esp_h264_pydevices_ref_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_ref_internal_bytes : -1;
+    s->db_tmp_internal = &esp_h264_pydevices_db_tmp_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_db_tmp_internal_bytes : -1;
     if (esp_h264_enc_hw_get_param_hd(s->enc, &s->param) != ESP_H264_ERR_OK) {
         why = "no encoder parameter handle";
         goto fail;
@@ -302,8 +312,8 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         why = "no memory for the output buffer";
         goto fail;
     }
-    // After the encoder, whose reference rows take internal RAM if PSRAM is
-    // short: the task's stack comes from what is left.
+    // After the encoder, whose reference rows want the largest piece of
+    // internal RAM: the task's stack comes from what is left.
     if (pipeline) {
         why = h264enc_worker_start();
         if (why != NULL) {
@@ -578,6 +588,7 @@ static mp_obj_t h264enc_encoder_stats(mp_obj_t self_in) {
     h264enc_session_t *s = h264enc_get(self);
     mp_obj_t d = mp_obj_new_dict(0);
     #define PUT(k, v) mp_obj_dict_store(d, MP_ROM_QSTR(k), mp_obj_new_int_from_ull(v))
+    #define PUT_INT(k, v) mp_obj_dict_store(d, MP_ROM_QSTR(k), mp_obj_new_int(v))
     PUT(MP_QSTR_frames, self->frames);
     PUT(MP_QSTR_keyframes, self->keyframes);
     PUT(MP_QSTR_bytes, self->bytes);
@@ -585,6 +596,9 @@ static mp_obj_t h264enc_encoder_stats(mp_obj_t self_in) {
     PUT(MP_QSTR_ppa_us, s->ppa_us);
     PUT(MP_QSTR_enc_us, s->enc_us);
     PUT(MP_QSTR_wall_us, self->wall_us);
+    PUT_INT(MP_QSTR_ref_internal, s->ref_internal);
+    PUT_INT(MP_QSTR_db_tmp_internal, s->db_tmp_internal);
+    #undef PUT_INT
     #undef PUT
     return d;
 }

@@ -1,0 +1,73 @@
+esp_h264: the hardware encoder's reference rows and de-blocking rows in internal RAM first, PSRAM when it has no room.
+
+The ESP32-P4 encoder's DMA reads its reference rows (1,152 bytes per 16 pixels
+of width: 138 KB at 1920) on every P-frame, and it is faster with them in
+internal RAM: a 1080p P-frame took 71.7 ms there and 104.4 ms with the rows in
+PSRAM, while keyframes took 72 ms either way. So both the reference rows and
+the de-blocking scratch row come from internal RAM, and from PSRAM only when no
+piece of internal RAM is big enough, which keeps an encoder opening on a board
+that has run for a while.
+
+Two counters, esp_h264_pydevices_ref_internal_bytes and
+esp_h264_pydevices_db_tmp_internal_bytes, say how many bytes of each the
+last encoder got from internal RAM (0 when it got PSRAM). h264enc's stats()
+reports them. The DMA descriptors stay in internal RAM.
+
+diff --git a/hw/src/esp_h264_enc_hw_param.c b/hw/src/esp_h264_enc_hw_param.c
+index c33a835..1e6c1ff 100644
+--- a/hw/src/esp_h264_enc_hw_param.c
++++ b/hw/src/esp_h264_enc_hw_param.c
+@@ -12,6 +12,11 @@
+ 
+ static const char *TAG = "H264_ENC.HW.SET";
+ 
++/* PyDevices: how many bytes of the last encoder's buffers came from internal
++ * RAM (0: all from PSRAM), read by h264enc's stats(). Set each time one opens. */
++size_t esp_h264_pydevices_ref_internal_bytes;
++size_t esp_h264_pydevices_db_tmp_internal_bytes;
++
+ #define ESP_H264_ROI_SUP_NUM    (8)
+ #define ESP_H264_REDUNDANT_BYTE (8 + 64)
+ #define SPS_PPS_BUF_SIZE        (160)
+@@ -379,7 +384,15 @@ esp_h264_err_t esp_h264_enc_hw_new_param(esp_h264_enc_hw_param_cfg_t *cfg, esp_h
+     param->nal_bit_len += esp_h264_enc_set_pps(param->nal_buf + (param->nal_bit_len >> 3), param->nal_buf_len - (param->nal_bit_len >> 3), param->qp_init, true);
+ 
+     /** Allocated reference frame and DB memory (malloc: large buffers, no need to zero) */
++    /* PyDevices: internal RAM first, as the encoder is fastest with it: the DMA
++     * reads this every P-frame, and in PSRAM a 1080p P-frame took 104 ms to
++     * 72 ms. PSRAM when no piece of internal RAM is big enough, so a program
++     * that has run a while can still open it. */
+     param->ref = (uint8_t *)esp_h264_aligned_malloc(16, 1, max_refame_buffer_size(param->mb_width), &actual_size, ESP_H264_MEM_INTERNAL);
++    esp_h264_pydevices_ref_internal_bytes = param->ref ? actual_size : 0;
++    if (param->ref == NULL) {
++        param->ref = (uint8_t *)esp_h264_aligned_malloc(16, 1, max_refame_buffer_size(param->mb_width), &actual_size, ESP_H264_MEM_SPIRAM);
++    }
+     ESP_H264_GOTO_ON_FALSE(param->ref, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for reference frame");
+     param->db = (uint8_t *)esp_h264_malloc_prefer(1, max_db_buffer_size(param->mb_width, param->mb_height), &actual_size, ESP_H264_MEM_INTERNAL, ESP_H264_MEM_SPIRAM);
+     ESP_H264_GOTO_ON_FALSE(param->db, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for data");
+diff --git a/hw/src/esp_h264_enc_single_hw.c b/hw/src/esp_h264_enc_single_hw.c
+index 0102369..be56dc6 100644
+--- a/hw/src/esp_h264_enc_single_hw.c
++++ b/hw/src/esp_h264_enc_single_hw.c
+@@ -10,6 +10,8 @@
+ #include "esp_h264_enc_hw_param.h"
+ #include "esp_h264_intr_alloc.h"
+ 
++extern size_t esp_h264_pydevices_db_tmp_internal_bytes; /* esp_h264_enc_hw_param.c */
++
+ static const char *TAG = "H264_ENC.HW";
+ 
+ typedef struct esp_h264_hw_handle {
+@@ -404,7 +406,12 @@ esp_h264_err_t esp_h264_enc_hw_new(const esp_h264_enc_cfg_hw_t *cfg, esp_h264_en
+ #endif
+ 
+     /** Allocated de-blocking filter temporary parameter memory*/
++    /* PyDevices: internal RAM first, PSRAM when it has no piece big enough. */
+     hw_hd->db_tmp = (uint8_t *)esp_h264_aligned_calloc(16, 1, esp_h264_enc_hw_max_db_tmp_buffer_size(cfg->res.width), &actual_size, ESP_H264_MEM_INTERNAL);
++    esp_h264_pydevices_db_tmp_internal_bytes = hw_hd->db_tmp ? actual_size : 0;
++    if (hw_hd->db_tmp == NULL) {
++        hw_hd->db_tmp = (uint8_t *)esp_h264_aligned_calloc(16, 1, esp_h264_enc_hw_max_db_tmp_buffer_size(cfg->res.width), &actual_size, ESP_H264_MEM_SPIRAM);
++    }
+     ESP_H264_GOTO_ON_FALSE(hw_hd->db_tmp != NULL, ESP_H264_ERR_MEM, __exit__, TAG, "No memory for db_tmp");
+ 
+     /** Allocated descriptor memory*/

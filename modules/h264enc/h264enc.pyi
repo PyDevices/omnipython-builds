@@ -115,7 +115,10 @@ class Encoder:
             A dict with `frames` and `keyframes` returned so far, `bytes` and
             `errors`, the last conversion's `ppa_us` and the last encode's
             `enc_us` in microseconds, and `wall_us`, how long the last
-            `encode` kept its caller.
+            `encode` kept its caller. `ref_internal` and `db_tmp_internal`
+            are the bytes of the encoder's reference rows and its
+            de-blocking row that are in internal RAM: 0 means PSRAM, where the
+            encoder is slower, and -1 means this firmware doesn't say.
         """
     def close(self) -> bytes | None:
         """Give the encoder back.
