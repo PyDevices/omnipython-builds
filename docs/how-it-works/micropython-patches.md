@@ -1,14 +1,14 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 118 patches in
+`DEPENDENCIES.lock` pins, plus the 119 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (81).** A fix or build change any MicroPython user could hit,
-  with no new names but `machine.CAN` (0112). All but five (0089, 0114, 0115, 0117 and 0118) apply cleanly to
+- **Upstream (82).** A fix or build change any MicroPython user could hit,
+  with no new names but `machine.CAN` (0112). All but six (0089, 0114, 0115, 0117, 0118 and 0121) apply cleanly to
   upstream's `master`, and each would leave our series if upstream took it.
 - **Here (36).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
@@ -27,7 +27,9 @@ Seven patches change what existing code sees, rather than adding a name.
   checks next.
 - TLS, `json.load()` and `json.loads()`, littlefs on a native block device, and
   `machine.SDCard` on esp32 give the GIL back while they work, so other threads
-  keep running (0069, 0072, 0097, 0121).
+  keep running (0069, 0072, 0097, 0122). On esp32 the GIL is what serialises
+  FatFs (built with `FF_FS_REENTRANT 0`) and non-native littlefs, so a patch
+  that releases it under a filesystem must take the filesystem lock (0121).
 - A Ctrl-C that lands in a scheduled callback also stops the code it
   interrupted (0066). Upstream stops only the callback.
 
@@ -170,4 +172,5 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0117 | rp2 | `mem_info(1)` takes the filesystem lock before the GC's, and a board can turn the lock off | fix | upstream |
 | 0118 | rp2, extmod | FAT calls and `os.sync()` take the same lock. A block device written in Python, which every SD card is on rp2, must not wait on a `micropython.schedule()` callback or on the other core while a filesystem call holds it | fix | upstream |
 | 0119 | py | On rp2, a reader on the other core never misses a name or dict key while a table is rehashed | fix | upstream |
-| 0121 | esp32 | `machine.SDCard` gives the GIL back while it transfers, behind a per-card lock | behaviour | here |
+| 0121 | esp32, extmod | FAT and non-native littlefs take the filesystem lock under the GIL, releasing the GIL while waiting and resetting the lock on soft reset | fix | upstream |
+| 0122 | esp32 | `machine.SDCard` gives the GIL back while it transfers, behind a controller-wide SDMMC lock (or per-bus SPI lock) with bounded teardown | behaviour | here |

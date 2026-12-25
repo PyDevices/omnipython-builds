@@ -353,8 +353,11 @@
   "0119-micropython-py-map-a-reader-on-another-core-never-misses-a-key-while-a-map-rehashes.patch": {
    "sha256": "8589d2be12504d7e6d1d7ea55212278aa185e6a569592e6e763c9b0d67d755be"
   },
-  "0121-micropython-esp32-sdcard-releases-the-gil-while-it-transfers.patch": {
-   "sha256": "1946c13504e1a9d862950fdf054fda964369b65e4aabd6cfb6e2681c35825ab4"
+  "0121-micropython-esp32-vfs-takes-the-filesystem-lock-under-the-gil.patch": {
+   "sha256": "0c41d8617fc7cf75779d270a54de729514d7de74f59f899c1349a2b09d788f59"
+  },
+  "0122-micropython-esp32-sdcard-releases-the-gil-while-it-transfers.patch": {
+   "sha256": "34dce3b2d221d353daa8b433448e11fbb5e2e1d7e4f77eb3b9c4ab961a18ed6c"
   }
  },
  "tinyusb_patches": {

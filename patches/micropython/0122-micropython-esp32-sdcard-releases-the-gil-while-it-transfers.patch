@@ -1,0 +1,638 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 08:05:00 -0600
+Subject: [PATCH] esp32/machine_sdcard: release the GIL while transferring,
+ behind a controller lock.
+
+SDCard reads, writes, card initialisation and recovery ran with the GIL
+held, so a thread writing to a microSD card stopped every other Python
+thread for the length of each blocking ESP-IDF transfer (and across
+consecutive writes in a tight loop). On an ESP32-P4 playing audio while
+writing to /sd, the thread feeding I2S starved and its queue ran dry.
+
+Release the GIL around blocking ESP-IDF SDCard operations, serialised by
+a controller-wide static mutex for SDMMC (both slots share one controller
+and clock, so constructor, transfer, recovery and deinit on one slot
+cannot disturb another slot's transfer) and a static per-bus mutex for
+SPI-mode cards:
+- Normal calls (!gc_is_locked()) release the GIL before taking the lock
+  and re-acquire it after releasing the lock, so a lock holder never
+  waits for the GIL.
+- Heap-locked/finaliser calls (gc_is_locked()) keep the GIL and wait
+  only up to SDCARD_FINALISER_LOCK_TIMEOUT_MS (2 s), so teardown can
+  never hang on a dead or wedged owner.
+- On soft reset, mp_thread_deinit() calls machine_sdcard_quiesce()
+  (bounded) before deleting worker tasks so an active transfer can finish
+  cleanly, and machine_sdcard_reset_locks() after deleting them so
+  gc_sweep_all() finalisers never block on a deleted worker's mutex.
+- sdcard_release() also clears CARD_INIT_DONE and
+  sdcard_ensure_card_init() checks HOST_INIT_DONE | SLOT_INIT_DONE inside
+  the lock so a concurrent deinit() cannot race with a waiting transfer.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/esp32/machine_sdcard.c | 399 ++++++++++++++++++++++++++---------
+ ports/esp32/machine_sdcard.h |   5 +
+ ports/esp32/mpthreadport.c   |  14 ++
+ 3 files changed, 314 insertions(+), 104 deletions(-)
+
+diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
+index c1af99c34..6de2187f0 100644
+--- a/ports/esp32/machine_sdcard.c
++++ b/ports/esp32/machine_sdcard.c
+@@ -27,6 +27,8 @@
+ #include <string.h>
+ 
+ #include "py/runtime.h"
++#include "py/gc.h"
++#include "py/mpthread.h"
+ #include "py/mphal.h"
+ #include "py/mperrno.h"
+ #include "extmod/modmachine.h"
+@@ -79,6 +81,12 @@ typedef struct _sdcard_obj_t {
+     // Kept to set the slot up again after a failed transfer.
+     sdmmc_slot_config_t slot_config;
+     #endif
++    #if MICROPY_PY_THREAD
++    // Controller-wide lock for SDMMC slots, or per-SPI-bus lock for SPI mode.
++    // Always taken after releasing the GIL and released before taking the GIL
++    // back, so its holder never waits for the GIL.
++    mp_thread_mutex_t *lock;
++    #endif
+ } sdcard_card_obj_t;
+ 
+ // Sectors staged per transfer when the caller's buffer isn't DMA-capable.
+@@ -102,6 +110,131 @@ typedef struct _sdcard_obj_t {
+ // Number SPI buses available for firmware app (including for SD)
+ #define NUM_SD_SPI_BUS (SOC_SPI_PERIPH_NUM - 1)
+ 
++#if MICROPY_PY_THREAD
++// Maximum time a finaliser or soft-reset quiesce waits for an in-flight transfer.
++#define SDCARD_FINALISER_LOCK_TIMEOUT_MS (2000)
++
++#if SOC_SDMMC_HOST_SUPPORTED
++// Shared across all SDMMC slots: two slots share one controller and clock, so
++// constructor, transfer, recovery and deinit on any slot serialise here.
++static mp_thread_mutex_t sdmmc_controller_lock;
++static bool sdmmc_controller_lock_inited = false;
++#endif
++
++static mp_thread_mutex_t sdspi_locks[NUM_SD_SPI_BUS];
++static bool sdspi_locks_inited[NUM_SD_SPI_BUS];
++
++static mp_thread_mutex_t *sdcard_lock_by_index(int idx, bool create) {
++    #if SOC_SDMMC_HOST_SUPPORTED
++    if (idx == 0) {
++        if (!sdmmc_controller_lock_inited) {
++            if (!create) {
++                return NULL;
++            }
++            mp_thread_mutex_init(&sdmmc_controller_lock);
++            sdmmc_controller_lock_inited = true;
++        }
++        return &sdmmc_controller_lock;
++    }
++    int spi_idx = idx - 1;
++    #else
++    int spi_idx = idx;
++    #endif
++    if (!sdspi_locks_inited[spi_idx]) {
++        if (!create) {
++            return NULL;
++        }
++        mp_thread_mutex_init(&sdspi_locks[spi_idx]);
++        sdspi_locks_inited[spi_idx] = true;
++    }
++    return &sdspi_locks[spi_idx];
++}
++
++#if SOC_SDMMC_HOST_SUPPORTED
++#define SDCARD_NUM_LOCKS (1 + NUM_SD_SPI_BUS)
++#else
++#define SDCARD_NUM_LOCKS (NUM_SD_SPI_BUS)
++#endif
++
++static mp_thread_mutex_t *sdcard_get_lock(bool is_spi, int slot_num) {
++    #if SOC_SDMMC_HOST_SUPPORTED
++    return sdcard_lock_by_index(is_spi ? slot_num + 1 : 0, true);
++    #else
++    (void)is_spi;
++    return sdcard_lock_by_index(slot_num, true);
++    #endif
++}
++
++uint32_t machine_sdcard_quiesce(void) {
++    uint32_t held = 0;
++    TickType_t timeout = pdMS_TO_TICKS(SDCARD_FINALISER_LOCK_TIMEOUT_MS);
++    for (int i = 0; i < SDCARD_NUM_LOCKS; ++i) {
++        mp_thread_mutex_t *lock = sdcard_lock_by_index(i, false);
++        if (lock != NULL && xSemaphoreTake(lock->handle, timeout) == pdTRUE) {
++            held |= (1u << i);
++        }
++    }
++    return held;
++}
++
++void machine_sdcard_reset_locks(uint32_t held) {
++    for (int i = 0; i < SDCARD_NUM_LOCKS; ++i) {
++        mp_thread_mutex_t *lock = sdcard_lock_by_index(i, false);
++        if (lock != NULL) {
++            if (held & (1u << i)) {
++                mp_thread_mutex_unlock(lock);
++            } else {
++                mp_thread_mutex_init(lock);
++            }
++        }
++    }
++}
++#endif
++
++// Release the GIL and take this card's controller/bus lock so other Python
++// threads run while ESP-IDF blocks on the card. When the heap is locked (e.g.
++// a finaliser during GC or soft reset), keep the GIL and wait only for a
++// bounded time so teardown can never hang; the lock holder never needs the GIL.
++static bool sdcard_lock(sdcard_card_obj_t *self, bool *gil_released) {
++    *gil_released = false;
++    #if MICROPY_PY_THREAD
++    if (self->lock == NULL) {
++        return true;
++    }
++    #if MICROPY_PY_THREAD_GIL
++    if (!gc_is_locked()) {
++        MP_THREAD_GIL_EXIT();
++        mp_thread_mutex_lock(self->lock, 1);
++        *gil_released = true;
++        return true;
++    }
++    #endif
++    return pdTRUE == xSemaphoreTake(self->lock->handle, pdMS_TO_TICKS(SDCARD_FINALISER_LOCK_TIMEOUT_MS));
++    #else
++    (void)self;
++    return true;
++    #endif
++}
++
++static void sdcard_unlock(sdcard_card_obj_t *self, bool gil_released) {
++    #if MICROPY_PY_THREAD
++    if (self->lock == NULL) {
++        return;
++    }
++    mp_thread_mutex_unlock(self->lock);
++    #if MICROPY_PY_THREAD_GIL
++    if (gil_released) {
++        MP_THREAD_GIL_ENTER();
++    }
++    #else
++    (void)gil_released;
++    #endif
++    #else
++    (void)self;
++    (void)gil_released;
++    #endif
++}
++
+ #if CONFIG_IDF_TARGET_ESP32
+ #define SD_SLOT_MIN 1
+ #elif SOC_SDMMC_HOST_SUPPORTED
+@@ -289,6 +422,9 @@ static esp_err_t sdcard_power_cycle(sdcard_card_obj_t *self) {
+ #endif
+ 
+ static esp_err_t sdcard_ensure_card_init(sdcard_card_obj_t *self, bool force) {
++    if (!(self->flags & (SDCARD_CARD_FLAGS_HOST_INIT_DONE | SDCARD_CARD_FLAGS_SLOT_INIT_DONE))) {
++        return ESP_ERR_INVALID_STATE;
++    }
+     if (force || !(self->flags & SDCARD_CARD_FLAGS_CARD_INIT_DONE)) {
+         DEBUG_printf("  Calling card init");
+ 
+@@ -366,7 +502,7 @@ static void sdcard_release(sdcard_card_obj_t *self) {
+             #endif
+         }
+     }
+-    self->flags &= ~(SDCARD_CARD_FLAGS_HOST_INIT_DONE | SDCARD_CARD_FLAGS_SLOT_INIT_DONE);
++    self->flags &= ~(SDCARD_CARD_FLAGS_HOST_INIT_DONE | SDCARD_CARD_FLAGS_SLOT_INIT_DONE | SDCARD_CARD_FLAGS_CARD_INIT_DONE);
+     #if SOC_SDMMC_IO_POWER_EXTERNAL
+     if (self->host.pwr_ctrl_handle) {
+         sd_pwr_ctrl_del_on_chip_ldo(self->host.pwr_ctrl_handle);
+@@ -485,15 +621,14 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+     sdcard_card_obj_t *self = mp_obj_malloc_with_finaliser(sdcard_card_obj_t, &machine_sdcard_type);
+     self->flags = 0;
+     self->bounce = NULL;
++    #if MICROPY_PY_THREAD
++    self->lock = sdcard_get_lock(is_spi, slot_num);
++    #endif
+     #if SOC_SDMMC_IO_POWER_EXTERNAL
+     self->host.pwr_ctrl_handle = NULL;
++    bool has_ldo = (arg_vals[ARG_ldo].u_obj != mp_const_none);
++    int ldo_chan_id = has_ldo ? mp_obj_get_int(arg_vals[ARG_ldo].u_obj) : 0;
+     #endif
+-    // Any error from here on releases what was taken before it is re-raised.
+-    nlr_buf_t nlr;
+-    if (nlr_push(&nlr) != 0) {
+-        sdcard_release(self);
+-        nlr_jump(nlr.ret_val);
+-    }
+     // Note that these defaults are macros that expand to structure
+     // constants so we can't directly assign them to fields.
+     int freq = arg_vals[ARG_freq].u_int;
+@@ -512,48 +647,28 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         self->host = _temp_host;
+     }
+     #endif
+-    #if SOC_SDMMC_IO_POWER_EXTERNAL
+-    if (arg_vals[ARG_ldo].u_obj != mp_const_none) {
+-        sd_pwr_ctrl_ldo_config_t ldo_config = {
+-            .ldo_chan_id = mp_obj_get_int(arg_vals[ARG_ldo].u_obj),
+-        };
+-        sd_pwr_ctrl_handle_t pwr_ctrl_handle = NULL;
+-        check_esp_err(sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &pwr_ctrl_handle));
+-        self->host.pwr_ctrl_handle = pwr_ctrl_handle;
+-    }
+-    #endif
+-
+-    DEBUG_printf("  Calling host.init()");
+ 
+-    // The SDMMC controller is shared by its slots, and host.init() succeeds
+-    // when it already exists. This object undoes the controller only when it
+-    // created it, and a slot only once it has set the slot up: a second
+-    // SDCard on a slot another one holds fails in init_slot(), and must not
+-    // take down the controller and slot the first one is using.
+-    bool owns_host = true;
++    // Parse all pin and slot arguments while holding the GIL, before taking
++    // the controller/bus lock around the ESP-IDF setup calls.
++    spi_host_device_t spi_host_id = 0;
++    spi_bus_config_t bus_config = {0};
++    spi_dma_chan_t dma_channel = 0;
++    sdspi_device_config_t dev_config = {0};
+     #if SOC_SDMMC_HOST_SUPPORTED
+-    if (!is_spi) {
+-        sdmmc_host_state_t state = {0};
+-        sdmmc_host_get_state(&state);
+-        owns_host = !state.host_initialized;
+-    }
++    sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
+     #endif
+-    check_esp_err(self->host.init());
+-    if (owns_host) {
+-        self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
+-    }
+ 
+     if (is_spi) {
+         // SPI interface
+         DEBUG_printf("  Setting up SPI slot configuration");
+-        spi_host_device_t spi_host_id = self->host.slot;
+-        spi_bus_config_t bus_config = spi_bus_defaults[slot_num];
++        spi_host_id = self->host.slot;
++        bus_config = spi_bus_defaults[slot_num];
+         #if CONFIG_IDF_TARGET_ESP32
+-        spi_dma_chan_t dma_channel = spi_dma_channel_defaults[slot_num];
++        dma_channel = spi_dma_channel_defaults[slot_num];
+         #else
+-        spi_dma_chan_t dma_channel = SPI_DMA_CH_AUTO;
++        dma_channel = SPI_DMA_CH_AUTO;
+         #endif
+-        sdspi_device_config_t dev_config = spi_dev_defaults[slot_num];
++        dev_config = spi_dev_defaults[slot_num];
+ 
+         #if NUM_SD_SPI_BUS == 1
+         // Single-bus chips use SDSPI_DEVICE_CONFIG_DEFAULT() for the only SPI SD
+@@ -581,28 +696,11 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+             || bus_config.sclk_io_num == GPIO_NUM_NC) {
+             mp_raise_ValueError(MP_ERROR_TEXT("SPI pin values required"));
+         }
+-
+-        DEBUG_printf("  Calling spi_bus_initialize()");
+-        check_esp_err(spi_bus_initialize(spi_host_id, &bus_config, dma_channel));
+-
+-        DEBUG_printf("  Calling sdspi_host_init_device()");
+-        sdspi_dev_handle_t sdspi_handle;
+-        esp_err_t ret = sdspi_host_init_device(&dev_config, &sdspi_handle);
+-        if (ret != ESP_OK) {
+-            spi_bus_free(spi_host_id);
+-            check_esp_err(ret);
+-        }
+-        if (self->host.slot != sdspi_handle) {
+-            // MicroPython restriction: the SPI bus must be exclusively for the SD card.
+-            spi_bus_free(spi_host_id);
+-            mp_raise_ValueError(MP_ERROR_TEXT("SPI bus already in use"));
+-        }
+     }
+     #if SOC_SDMMC_HOST_SUPPORTED
+     else {
+         // SD/MMC interface
+         DEBUG_printf("  Setting up SDMMC slot configuration");
+-        sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
+ 
+         // Stronger external pull-ups are still needed but apparently
+         // it is a good idea to set the internal pull-ups anyway.
+@@ -663,15 +761,84 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+             }
+         }
+         #endif
+-
+-        DEBUG_printf("  Calling init_slot()");
+-        check_esp_err(sdmmc_host_init_slot(self->host.slot, &slot_config));
+-        self->flags |= SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
+-        self->slot_config = slot_config;
+     }
+     #endif // SOC_SDMMC_HOST_SUPPORTED
+ 
+-    nlr_pop();
++    bool gil_released;
++    if (!sdcard_lock(self, &gil_released)) {
++        mp_raise_OSError(MP_EBUSY);
++    }
++
++    esp_err_t err = ESP_OK;
++    bool spi_bus_busy = false;
++    #if SOC_SDMMC_IO_POWER_EXTERNAL
++    if (has_ldo) {
++        sd_pwr_ctrl_ldo_config_t ldo_config = { .ldo_chan_id = ldo_chan_id };
++        sd_pwr_ctrl_handle_t pwr_ctrl_handle = NULL;
++        err = sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &pwr_ctrl_handle);
++        if (err == ESP_OK) {
++            self->host.pwr_ctrl_handle = pwr_ctrl_handle;
++        }
++    }
++    #endif
++
++    if (err == ESP_OK) {
++        DEBUG_printf("  Calling host.init()");
++        // The SDMMC controller is shared by its slots, and host.init() succeeds
++        // when it already exists. This object undoes the controller only when it
++        // created it, and a slot only once it has set the slot up: a second
++        // SDCard on a slot another one holds fails in init_slot(), and must not
++        // take down the controller and slot the first one is using.
++        bool owns_host = true;
++        #if SOC_SDMMC_HOST_SUPPORTED
++        if (!is_spi) {
++            sdmmc_host_state_t state = {0};
++            sdmmc_host_get_state(&state);
++            owns_host = !state.host_initialized;
++        }
++        #endif
++        err = self->host.init();
++        if (err == ESP_OK && owns_host) {
++            self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
++        }
++    }
++
++    if (err == ESP_OK) {
++        if (is_spi) {
++            DEBUG_printf("  Calling spi_bus_initialize()");
++            err = spi_bus_initialize(spi_host_id, &bus_config, dma_channel);
++            if (err == ESP_OK) {
++                DEBUG_printf("  Calling sdspi_host_init_device()");
++                sdspi_dev_handle_t sdspi_handle;
++                err = sdspi_host_init_device(&dev_config, &sdspi_handle);
++                if (err == ESP_OK && self->host.slot != sdspi_handle) {
++                    // MicroPython restriction: the SPI bus must be exclusively for the SD card.
++                    spi_bus_busy = true;
++                }
++            }
++        }
++        #if SOC_SDMMC_HOST_SUPPORTED
++        else {
++            DEBUG_printf("  Calling init_slot()");
++            err = sdmmc_host_init_slot(self->host.slot, &slot_config);
++            if (err == ESP_OK) {
++                self->flags |= SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
++                self->slot_config = slot_config;
++            }
++        }
++        #endif
++    }
++
++    if (err != ESP_OK || spi_bus_busy) {
++        sdcard_release(self);
++    }
++    sdcard_unlock(self, gil_released);
++
++    if (spi_bus_busy) {
++        mp_raise_ValueError(MP_ERROR_TEXT("SPI bus already in use"));
++    }
++    check_esp_err(err);
++
+     DEBUG_printf("  Returning new card object: %p", self);
+     return MP_OBJ_FROM_PTR(self);
+ }
+@@ -681,11 +848,16 @@ static mp_obj_t sd_deinit(mp_obj_t self_in) {
+ 
+     DEBUG_printf("De-init host\n");
+ 
++    bool gil_released;
++    if (!sdcard_lock(self, &gil_released)) {
++        return mp_const_none;
++    }
+     sdcard_release(self);
+     if (self->bounce) {
+         heap_caps_free(self->bounce);
+         self->bounce = NULL;
+     }
++    sdcard_unlock(self, gil_released);
+ 
+     return mp_const_none;
+ }
+@@ -698,10 +870,20 @@ static mp_obj_t sd_info(mp_obj_t self_in) {
+     // so. For the most part people only care about the card size and
+     // block size.
+ 
+-    check_esp_err(sdcard_ensure_card_init((sdcard_card_obj_t *)self, false));
++    bool gil_released;
++    esp_err_t err = ESP_ERR_TIMEOUT;
++    uint32_t log_block_nbr = 0;
++    uint32_t log_block_size = 0;
++    if (sdcard_lock(self, &gil_released)) {
++        err = sdcard_ensure_card_init(self, false);
++        if (err == ESP_OK) {
++            log_block_nbr = self->card.csd.capacity;
++            log_block_size = _SECTOR_SIZE(self);
++        }
++        sdcard_unlock(self, gil_released);
++    }
+ 
+-    uint32_t log_block_nbr = self->card.csd.capacity;
+-    uint32_t log_block_size = _SECTOR_SIZE(self);
++    check_esp_err(err);
+ 
+     mp_obj_t tuple[2] = {
+         mp_obj_new_int_from_ull((uint64_t)log_block_nbr * (uint64_t)log_block_size),
+@@ -846,78 +1028,87 @@ static esp_err_t sdcard_transfer(sdcard_card_obj_t *self, uint8_t *buf, size_t b
+     return err;
+ }
+ 
+-static mp_obj_t machine_sdcard_readblocks(mp_obj_t self_in, mp_obj_t block_num, mp_obj_t buf) {
++static mp_obj_t sdcard_rw(mp_obj_t self_in, mp_obj_t block_num, mp_obj_t buf, bool write) {
+     sdcard_card_obj_t *self = self_in;
+     mp_buffer_info_t bufinfo;
+-    esp_err_t err;
+-
+-    err = sdcard_ensure_card_init((sdcard_card_obj_t *)self, false);
+-    if (err != ESP_OK) {
+-        return mp_const_false;
++    mp_get_buffer_raise(buf, &bufinfo, write ? MP_BUFFER_READ : MP_BUFFER_WRITE);
++    size_t block = mp_obj_get_int(block_num);
++
++    bool init_ok = false;
++    bool gil_released;
++    esp_err_t err = ESP_ERR_TIMEOUT;
++    if (sdcard_lock(self, &gil_released)) {
++        err = sdcard_ensure_card_init(self, false);
++        if (err == ESP_OK) {
++            init_ok = true;
++            size_t sector = _SECTOR_SIZE(self);
++            err = sector == 0 ? ESP_ERR_INVALID_STATE
++                : sdcard_transfer(self, bufinfo.buf, block, bufinfo.len / sector, write);
++        }
++        sdcard_unlock(self, gil_released);
+     }
+ 
+-    mp_get_buffer_raise(buf, &bufinfo, MP_BUFFER_WRITE);
+-    err = sdcard_transfer(self, bufinfo.buf, mp_obj_get_int(block_num), bufinfo.len / _SECTOR_SIZE(self), false);
++    if (!init_ok) {
++        return err == ESP_ERR_TIMEOUT ? MP_OBJ_NEW_SMALL_INT(-MP_EIO) : mp_const_false;
++    }
+ 
+     int ret = err == ESP_OK ? 0 : -MP_EIO;
+     return MP_OBJ_NEW_SMALL_INT(ret);
+ }
++
++static mp_obj_t machine_sdcard_readblocks(mp_obj_t self_in, mp_obj_t block_num, mp_obj_t buf) {
++    return sdcard_rw(self_in, block_num, buf, false);
++}
+ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_readblocks_obj, machine_sdcard_readblocks);
+ 
+ static mp_obj_t machine_sdcard_writeblocks(mp_obj_t self_in, mp_obj_t block_num, mp_obj_t buf) {
+-    sdcard_card_obj_t *self = self_in;
+-    mp_buffer_info_t bufinfo;
+-    esp_err_t err;
+-
+-    err = sdcard_ensure_card_init((sdcard_card_obj_t *)self, false);
+-    if (err != ESP_OK) {
+-        return mp_const_false;
+-    }
+-
+-    mp_get_buffer_raise(buf, &bufinfo, MP_BUFFER_READ);
+-    err = sdcard_transfer(self, bufinfo.buf, mp_obj_get_int(block_num), bufinfo.len / _SECTOR_SIZE(self), true);
+-
+-    int ret = err == ESP_OK ? 0 : -MP_EIO;
+-    return MP_OBJ_NEW_SMALL_INT(ret);
++    return sdcard_rw(self_in, block_num, buf, true);
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_writeblocks_obj, machine_sdcard_writeblocks);
+ 
+ static mp_obj_t machine_sdcard_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_t arg_in) {
+     sdcard_card_obj_t *self = self_in;
+-    esp_err_t err = ESP_OK;
+     mp_int_t cmd = mp_obj_get_int(cmd_in);
+ 
++    if (cmd == MP_BLOCKDEV_IOCTL_SYNC) {
++        return MP_OBJ_NEW_SMALL_INT(0); // success
++    }
++
++    bool gil_released;
++    if (!sdcard_lock(self, &gil_released)) {
++        return MP_OBJ_NEW_SMALL_INT(-1);
++    }
++
++    mp_int_t ret = -1;
+     switch (cmd) {
+         case MP_BLOCKDEV_IOCTL_INIT:
+-            err = sdcard_ensure_card_init(self, false);
+-            return MP_OBJ_NEW_SMALL_INT((err == ESP_OK) ? 0 : -1);
++            ret = (sdcard_ensure_card_init(self, false) == ESP_OK) ? 0 : -1;
++            break;
+ 
+         case MP_BLOCKDEV_IOCTL_DEINIT:
+             // Ensure that future attempts to look at info re-read the card
+             self->flags &= ~SDCARD_CARD_FLAGS_CARD_INIT_DONE;
+-            return MP_OBJ_NEW_SMALL_INT(0); // success
+-
+-        case MP_BLOCKDEV_IOCTL_SYNC:
+-            // nothing to do
+-            return MP_OBJ_NEW_SMALL_INT(0); // success
++            ret = 0;
++            break;
+ 
+         case MP_BLOCKDEV_IOCTL_BLOCK_COUNT:
+-            err = sdcard_ensure_card_init(self, false);
+-            if (err != ESP_OK) {
+-                return MP_OBJ_NEW_SMALL_INT(-1);
++            if (sdcard_ensure_card_init(self, false) == ESP_OK) {
++                ret = self->card.csd.capacity;
+             }
+-            return MP_OBJ_NEW_SMALL_INT(self->card.csd.capacity);
++            break;
+ 
+         case MP_BLOCKDEV_IOCTL_BLOCK_SIZE:
+-            err = sdcard_ensure_card_init(self, false);
+-            if (err != ESP_OK) {
+-                return MP_OBJ_NEW_SMALL_INT(-1);
++            if (sdcard_ensure_card_init(self, false) == ESP_OK) {
++                ret = _SECTOR_SIZE(self);
+             }
+-            return MP_OBJ_NEW_SMALL_INT(_SECTOR_SIZE(self));
++            break;
+ 
+         default: // unknown command
+-            return MP_OBJ_NEW_SMALL_INT(-1); // error
++            break;
+     }
++
++    sdcard_unlock(self, gil_released);
++    return MP_OBJ_NEW_SMALL_INT(ret);
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_ioctl_obj, machine_sdcard_ioctl);
+ 
+diff --git a/ports/esp32/machine_sdcard.h b/ports/esp32/machine_sdcard.h
+index 9cdf7a038..1d91116b9 100644
+--- a/ports/esp32/machine_sdcard.h
++++ b/ports/esp32/machine_sdcard.h
+@@ -84,4 +84,9 @@
+ #define MICROPY_HW_SDMMC_D7 (GPIO_NUM_NC)
+ #endif
+ 
++#if MICROPY_PY_MACHINE_SDCARD && MICROPY_PY_THREAD
++uint32_t machine_sdcard_quiesce(void);
++void machine_sdcard_reset_locks(uint32_t held);
++#endif
++
+ #endif // MICROPY_INCLUDED_ESP32_MACHINE_SDCARD_H
+diff --git a/ports/esp32/mpthreadport.c b/ports/esp32/mpthreadport.c
+index 50b08f9f3..870a9c47a 100644
+--- a/ports/esp32/mpthreadport.c
++++ b/ports/esp32/mpthreadport.c
+@@ -32,6 +32,9 @@
+ #include "py/mpthread.h"
+ #include "py/mphal.h"
+ #include "mpthreadport.h"
++#if MICROPY_PY_MACHINE_SDCARD
++#include "machine_sdcard.h"
++#endif
+ 
+ #include "esp_task.h"
+ 
+@@ -227,6 +230,12 @@ void mp_thread_deinit(void) {
+     assert(thread_entry0.id == xTaskGetCurrentTaskHandle());
+     assert(thread_entry0.next == NULL);
+ 
++    #if MICROPY_PY_MACHINE_SDCARD
++    // Let any worker inside a blocking SD transfer finish before deleting it,
++    // so ESP-IDF's SDMMC/SPI driver lock and DMA aren't abandoned mid-transfer.
++    uint32_t sd_held = machine_sdcard_quiesce();
++    #endif
++
+     // Delete all tasks except the main one.
+     mp_thread_mutex_lock(&thread_mutex, 1);
+     for (mp_thread_t *th = thread; th != NULL; th = th->next) {
+@@ -240,6 +249,11 @@ void mp_thread_deinit(void) {
+     // Give the idle task a chance to run, to clean up any deleted tasks.
+     vTaskDelay(1);
+ 
++    #if MICROPY_PY_MACHINE_SDCARD
++    // Release or re-initialise the SD controller locks before gc_sweep_all().
++    machine_sdcard_reset_locks(sd_held);
++    #endif
++
+     #if MICROPY_VFS_LFS_LOCK
+     // A deleted worker may have owned vfs_mutex while waiting for the GIL.
+     // Re-initialise it before gc_sweep_all() runs file finalisers.
