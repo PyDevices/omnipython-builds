@@ -182,7 +182,7 @@ def main():
     d.decode(target, 7, 4, stride=60, alpha=bytearray(13 * 60 + 37))
     print("alpha is 255 over the same block of an opaque PNG, and a short alpha buffer is refused")
     # rows times stride wraps a size_t to a few bytes if it is multiplied unchecked: 2**40 rows of
-    # 2**30 pixels on a 64-bit port, 2**20 rows of 2**12 on a 32-bit one (the largest y it takes)
+    # 2**30 pixels on a 64-bit port, 2**20 rows of 2**12 on a 32-bit one
     big_y, big_stride = (1 << 40, 1 << 30) if sys.maxsize > 1 << 32 else (1 << 20, 1 << 12)
     d.open(png)
     expect_raises(ValueError, lambda: d.decode(target, 0, big_y, stride=big_stride), "beyond")
@@ -194,6 +194,15 @@ def main():
     for stride in (0, 1):
         d.open(dot)
         expect_raises(ValueError, lambda: d.decode(target, sys.maxsize, 0, stride=stride), "doesn't fit")
+    # where the port's int is wider than size_t (a nan-boxed 32-bit build) an x or y of 2**32
+    # must be refused, not cut to 0; a port whose int can't hold 2**32 refuses it as an overflow
+    for x, y in ((1 << 32, 0), (0, 1 << 32)):
+        d.open(png)
+        try:
+            d.decode(target, x, y, stride=60)
+        except (ValueError, OverflowError):
+            continue
+        raise AssertionError("decode() at x=%d, y=%d wasn't refused" % (x, y))
     print("a y and stride past any buffer are refused before anything is written")
 
     print("== 4. a UI frame's size, and the time")

@@ -284,13 +284,17 @@ static mp_obj_t pngio_decoder_decode(size_t n_args, const mp_obj_t *pos, mp_map_
     const mp_int_t x = a[ARG_x].u_int, y = a[ARG_y].u_int;
     const mp_int_t stride = a[ARG_stride].u_obj == mp_const_none ? (mp_int_t)info->width : mp_obj_get_int(a[ARG_stride].u_obj);
     if (x < 0 || y < 0 || stride < (mp_int_t)info->width || (unsigned long long)stride > SIZE_MAX
-        || (size_t)x > (size_t)stride - info->width) {
+        || (unsigned long long)x > (unsigned long long)((size_t)stride - info->width)) {
         mp_raise_ValueError(MP_ERROR_TEXT("the image doesn't fit across the target at that x and stride"));
     }
     mp_buffer_info_t dst;
     mp_get_buffer_raise(a[ARG_target].u_obj, &dst, MP_BUFFER_WRITE);
     // Pixels from the target's start to the image's last one, checked before the multiply so a
     // huge y or stride can't wrap it on a 32-bit port and let a short buffer through.
+    // y is tested before its cast: where mp_int_t is wider than size_t a cast would drop its top bits.
+    if ((unsigned long long)y > SIZE_MAX / 2) {
+        mp_raise_ValueError(MP_ERROR_TEXT("y and stride put the image beyond any buffer"));
+    }
     const size_t last_row = (size_t)y + info->height - 1;
     const size_t tail = (size_t)x + info->width;
     if (last_row > (SIZE_MAX / 2 - tail) / (size_t)stride) {
