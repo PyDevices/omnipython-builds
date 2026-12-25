@@ -1347,6 +1347,13 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     }
     int take_size = args[ARG_frame_size].u_obj == mp_const_none ? -1
         : mp_obj_get_int(args[ARG_frame_size].u_obj);
+    // exposure= and gain= are converted here, with the rest, so a bad one
+    // raises before the camera opens: Camera(exposure="10") has no handle to
+    // deinit(), and an open camera nobody holds refuses every Camera() after.
+    const bool set_exposure = args[ARG_exposure].u_obj != mp_const_none;
+    const mp_int_t exposure = set_exposure ? mp_obj_get_int(args[ARG_exposure].u_obj) : 0;
+    const bool set_gain = args[ARG_gain].u_obj != mp_const_none;
+    const mp_int_t gain = set_gain ? mp_obj_get_int(args[ARG_gain].u_obj) : 0;
     // One camera is open at a time, and the object this returns is the
     // singleton: a second Camera() would rebuild it under the first caller,
     // and the two readers would split the frames on one frame-ready signal
@@ -1858,6 +1865,15 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     esp_cam_ctlr_start(c->cam);
     c->open = true;
 
+    // From here the camera is open and nobody holds it: a raise that left it
+    // so would answer EBUSY to every Camera() until a soft reset. Close it
+    // again on any raise below.
+    nlr_buf_t open_nlr;
+    if (nlr_push(&open_nlr) != 0) {
+        cameraio_teardown();
+        nlr_jump(open_nlr.ret_val);
+    }
+
     // OV5647 quirk, applied only to an OV5647.
     //
     // esp_cam_sensor 2.5.0's ov5647_set_stream() computes the correct
@@ -1883,7 +1899,6 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         esp_cam_sensor_reg_val_t mipi_ctrl00 = { .regaddr = 0x4800, .value = 0x34 };
         if (esp_cam_sensor_ioctl(c->sensor, ESP_CAM_SENSOR_IOC_S_REG,
                 &mipi_ctrl00) != ESP_OK) {
-            cameraio_teardown();
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("MIPI_CTRL00 write failed"));
         }
     }
@@ -1895,14 +1910,13 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
     // aims it at 142 of 255 in raw terms, which gamma lifts to a picture a
     // third clipped. Its driver's mode tables aim at about 84.
     const bool self_exposing = c->sensor->id.pid == CAMERAIO_OV5647_PID;
-    if (args[ARG_exposure].u_obj != mp_const_none) {
-        cameraio_set_para(ESP_CAM_SENSOR_EXPOSURE_VAL,
-            mp_obj_get_int(args[ARG_exposure].u_obj));
+    if (set_exposure) {
+        cameraio_set_para(ESP_CAM_SENSOR_EXPOSURE_VAL, exposure);
     } else if (!self_exposing) {
         cameraio_set_para_fraction(ESP_CAM_SENSOR_EXPOSURE_VAL, 60);
     }
-    if (args[ARG_gain].u_obj != mp_const_none) {
-        cameraio_set_para(ESP_CAM_SENSOR_GAIN, mp_obj_get_int(args[ARG_gain].u_obj));
+    if (set_gain) {
+        cameraio_set_para(ESP_CAM_SENSOR_GAIN, gain);
     } else if (!self_exposing) {
         cameraio_set_para_fraction(ESP_CAM_SENSOR_GAIN, 25);
     }
@@ -1914,6 +1928,7 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         int on = 1;
         c->test_pattern = esp_cam_sensor_ioctl(c->sensor, ESP_CAM_SENSOR_IOC_S_TEST_PATTERN, &on) == ESP_OK;
     }
+    nlr_pop();
 
     return MP_OBJ_FROM_PTR(c);
 }
