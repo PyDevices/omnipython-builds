@@ -46,6 +46,11 @@ For a board, name its port, board and variant, and the modules you want:
     --flash 16MB --modules displayif,pygraphics
 ```
 
+Ready-built board files are on the
+[firmware page](https://omnipython.org/firmware/). The
+[`nightly` pre-release](https://github.com/PyDevices/omnipython-builds/releases/tag/nightly)
+holds the latest nightly build of `main`, untested on any board.
+
 [Docs](docs/index.md) · [Examples](https://gallery.omnipython.org/) · [Roadmap](ROADMAP.md)
 
 Made by [PyDevices](https://pydevices.com).
