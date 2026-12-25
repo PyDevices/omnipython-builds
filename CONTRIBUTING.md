@@ -205,6 +205,13 @@ doesn't know builds the whole set. The whole set is also built on Mondays from
 the newest releases, and on the other nights from `main`'s recorded lock if
 `main` has moved since its last one.
 
+A change to `DEPENDENCIES.lock` builds the cells that compile the pins that
+moved, plus that one cell for each port. `PIN_CELLS` in
+[`scripts/ci_scope.py`](scripts/ci_scope.py) says which cells those are. A pin
+that isn't in the table builds the whole set, as does a pin added or removed or
+a change to `scripts/pins.py`, and the nightly whole set catches what a subset
+misses.
+
 ### Put a set on a draft Release
 
 Tick **draft_release** when you enter the **version**. After `assemble`, the `draft` job
