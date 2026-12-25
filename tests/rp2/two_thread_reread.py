@@ -6,10 +6,11 @@
 #
 #     mcuctl run tests/rp2/two_thread_reread.py
 #
-# Each thread reads its own file 2000 times and compares every read with its
-# first. It does that on the board's littlefs, and on a FAT filesystem (vfs.VfsFat)
+# Core 1 reads one file and this thread another, 2000 times each, and compares
+# every read with its first. It does that on the board's littlefs, and on a FAT filesystem (vfs.VfsFat)
 # that lives on a block device in RAM, which stands in for an SD card. It prints
-# the mismatches, OSErrors and overlaps inside the block device for each, then PASS or FAIL. A build without the
+# the mismatches, OSErrors and overlaps inside the block device for each, then PASS or FAIL. It uses just
+# the one extra thread rp2 has. A build without the
 # filesystem lock fails within seconds, with OSErrors, wrong data or a hard fault
 # that drops the connection.
 import _thread
@@ -18,6 +19,8 @@ import time
 import vfs
 
 READS = 2000
+TIMEOUT_S = 900
+stuck = []
 DIR = "two_thread_reread"
 
 
@@ -70,7 +73,19 @@ class RAMBlockDevice:
         return 0
 
 
-def reader(opener, path, result, done, label=None):
+def start(fn, args):
+    # rp2 runs one extra thread, on core 1. It frees the core a moment after the
+    # thread's last statement, so a start right after one can need a retry.
+    for _ in range(100):
+        try:
+            _thread.start_new_thread(fn, args)
+            return
+        except OSError:
+            time.sleep_ms(10)
+    raise OSError("core 1 stayed in use")
+
+
+def reader(opener, path, result, done, label=None, extra=None):
     first = None
     mismatches = errors = 0
     for n in range(READS):
@@ -87,13 +102,10 @@ def reader(opener, path, result, done, label=None):
             first = got
         elif got != first:
             mismatches += 1
+        if extra:
+            extra()
     result[:] = [mismatches, errors]
     done[0] = True
-
-
-def syncer(done):
-    while not done[0]:
-        os.sync()
 
 
 def run(name, opener, prefix, sync=False, overlaps=lambda: 0):
@@ -103,14 +115,20 @@ def run(name, opener, prefix, sync=False, overlaps=lambda: 0):
             f.write(data)
     results = [[0, 0], [0, 0]]
     done = [False]
-    start = time.ticks_ms()
-    _thread.start_new_thread(reader, (opener, paths[1], results[1], done))
-    if sync:
-        _thread.start_new_thread(syncer, (done,))
-    reader(opener, paths[0], results[0], [False], name)
-    while not done[0]:
+    t0 = time.ticks_ms()
+    # Core 1 reads one file. This thread reads the other and, with sync, calls
+    # os.sync() after every read.
+    start(reader, (opener, paths[1], results[1], done))
+    reader(opener, paths[0], results[0], [False], name, os.sync if sync else None)
+    for _ in range(TIMEOUT_S * 100):
+        if done[0]:
+            break
         time.sleep_ms(10)
-    time.sleep_ms(50)
+    else:
+        # The thread on core 1 is still reading: leave everything as it is.
+        print(name, "FAIL: the thread on core 1 never finished")
+        stuck.append(name)
+        return 1
     # Each thread's file also has to hold what was written.
     wrong = 0
     for path, data in zip(paths, DATA):
@@ -120,7 +138,7 @@ def run(name, opener, prefix, sync=False, overlaps=lambda: 0):
     mismatches = results[0][0] + results[1][0] + wrong
     errors = results[0][1] + results[1][1]
     errors += overlaps()
-    print(name, "mismatches", mismatches, "OSErrors and overlaps", errors, "in", time.ticks_diff(time.ticks_ms(), start), "ms")
+    print(name, "mismatches", mismatches, "OSErrors and overlaps", errors, "in", time.ticks_diff(time.ticks_ms(), t0), "ms")
     return mismatches + errors
 
 
@@ -134,19 +152,22 @@ except OSError:
 try:
     bad += run("littlefs", open, DIR + "/")
 finally:
-    for name in os.listdir(DIR):
-        os.remove(DIR + "/" + name)
-    os.rmdir(DIR)
+    if not stuck:
+        for name in os.listdir(DIR):
+            os.remove(DIR + "/" + name)
+        os.rmdir(DIR)
 
-# FAT on a RAM block device, mounted so os.sync() reaches it, with a third
-# thread calling os.sync() while the other two read.
-bdev = RAMBlockDevice(256)
-vfs.VfsFat.mkfs(bdev)
-os.mount(vfs.VfsFat(bdev), "/ram")
-bdev.overlaps = 0
-try:
-    bad += run("FAT on RAM, with os.sync()", open, "/ram/", True, lambda: bdev.overlaps)
-finally:
-    os.umount("/ram")
+# FAT on a RAM block device, mounted so os.sync() reaches it. This thread calls
+# os.sync() after each read while core 1 reads.
+if not stuck:
+    bdev = RAMBlockDevice(256)
+    vfs.VfsFat.mkfs(bdev)
+    os.mount(vfs.VfsFat(bdev), "/ram")
+    bdev.overlaps = 0
+    try:
+        bad += run("FAT on RAM, with os.sync()", open, "/ram/", True, lambda: bdev.overlaps)
+    finally:
+        if not stuck:
+            os.umount("/ram")
 
 print("FAIL" if bad else "PASS", bad, "faults")

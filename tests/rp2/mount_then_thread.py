@@ -32,15 +32,29 @@ class RAMBlockDevice:
         return {4: len(self.data) // 512, 5: 512}.get(op, 0)
 
 
-def other_core(step, results):
-    results[step] = os.listdir("/ram")
+def other_core(results, done):
+    results.append(os.listdir("/ram"))
+    done[0] = True
 
 
-def second_thread_can_use_it(step):
-    results = {}
-    _thread.start_new_thread(other_core, (step, results))
+def start(fn, args):
+    # rp2 runs one extra thread, on core 1, and frees the core a moment after
+    # the thread's last statement, so a start right after one can need a retry.
+    for _ in range(100):
+        try:
+            _thread.start_new_thread(fn, args)
+            return
+        except OSError:
+            time.sleep_ms(10)
+    raise OSError("core 1 stayed in use")
+
+
+def second_thread_can_use_it():
+    results = []
+    done = [False]
+    start(other_core, (results, done))
     for _ in range(500):
-        if step in results:
+        if done[0]:
             return True
         time.sleep_ms(10)
     return False
@@ -51,10 +65,9 @@ vfs.VfsFat.mkfs(bdev)
 bad = []
 for step, readonly in (("read-only mount", True), ("read-write mount", False)):
     os.mount(vfs.VfsFat(bdev), "/ram", readonly=readonly)
-    try:
-        if not second_thread_can_use_it(step):
-            bad.append(step)
-            break
-    finally:
-        os.umount("/ram")
+    if not second_thread_can_use_it():
+        # The thread is still waiting: leave the filesystem mounted under it.
+        bad.append(step)
+        break
+    os.umount("/ram")
 print("FAIL, stalled after the" if bad else "PASS", *bad)

@@ -63,6 +63,7 @@ log = fs.open("log", "wb")
 term = FileTerm(log)
 stop = [False]
 lists = [0]
+lister_done = [False]
 
 
 def lister():
@@ -70,6 +71,7 @@ def lister():
         list(fs.ilistdir("/"))
         fs.getcwd()
         lists[0] += 1
+    lister_done[0] = True
 
 
 _thread.start_new_thread(lister, ())
@@ -82,7 +84,15 @@ for _ in range(DUMPS):
 during = lists[0] - before
 kept = os.dupterm(None)
 stop[0] = True
-time.sleep_ms(100)
+# rp2 has one extra thread, the lister: wait for its last statement before the
+# log closes.
+for _ in range(1000):
+    if lister_done[0]:
+        break
+    time.sleep_ms(10)
+else:
+    print("FAIL: the lister never finished")
+    raise SystemExit
 log.close()
 print("bytes to the file", term.written, "directory listings during the dumps", during)
 print("PASS" if kept is term and term.written and during else "FAIL")
