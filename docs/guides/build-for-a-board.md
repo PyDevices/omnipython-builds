@@ -93,8 +93,8 @@ make -C ports/rp2 BOARD_DIR="$board_dir"
 The build writes `ports/rp2/build-PIMORONI_PICO_PLUS2_W/firmware.uf2`.
 Back up your files before switching from an OmniPython release image.
 Stock MicroPython defaults to a 13 MiB filesystem at `0x300000`. To build
-with the release's writable boundary at `0x4b0000`, use a fresh build
-directory and pass `MICROPY_HW_FLASH_STORAGE_BYTES=11862016` to make.
+with the release's writable boundary at `0x4f0000`, use a fresh build
+directory and pass `MICROPY_HW_FLASH_STORAGE_BYTES=11599872` to make.
 
 ## Build stock MicroPython for the Arduino GIGA Display Shield
 

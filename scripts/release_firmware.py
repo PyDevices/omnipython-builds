@@ -241,7 +241,7 @@ CELLS = [
     # 16 MB of flash and 8 MB of PSRAM: "all" and the opt-in modules that run on rp2.
     dict(id="mp-pico-plus2-w", label="Pimoroni Pico Plus 2 W", interpreter="micropython", port="rp2",
          board="RPI_PICO2_W", variant="PIMORONI_PICO_PLUS2_W", flash="16MB", modules="all,btclassic,picotts,pdwidgets",
-         chip="rp2350", offset=None, kind="rp2", deps="none", fs="11584K", romfs=True),
+         chip="rp2350", offset=None, kind="rp2", deps="none", fs="11328K", romfs=True),
     # The RP2040s have 264 KB of RAM and no PSRAM: enough for LVGL and a display, not for the apps.
     dict(id="mp-feather-rp2040", label="Adafruit Feather RP2040", interpreter="micropython", port="rp2",
          board="ADAFRUIT_FEATHER_RP2040", variant=None, flash="8MB", modules="all",
