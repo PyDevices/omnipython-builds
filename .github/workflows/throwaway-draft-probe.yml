@@ -9,16 +9,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Draft at old commits and at main
+      - name: Draft with no target, then set the target to daf8033d
         run: |
-          main=$(gh api repos/$GH_REPO/commits/main --jq .sha)
-          for pair in "old-daf8033d:daf8033d6c82cc5a4e364183fb60b43246801c2e" "old-ab16caa5:$(gh api repos/$GH_REPO/commits/ab16caa5 --jq .sha)" "main:$main" "notarget:"; do
-            name=${pair%%:*}; sha=${pair#*:}
-            args=(-f tag_name="throwaway-probe-$name" -F draft=true -f name="throwaway probe $name")
-            [[ -n "$sha" ]] && args+=(-f target_commitish="$sha")
-            if out=$(gh api -X POST repos/$GH_REPO/releases "${args[@]}" --jq .id 2>&1); then
-              echo "RESULT $name ($sha): created $out"; gh api -X DELETE repos/$GH_REPO/releases/$out
-            else
-              echo "RESULT $name ($sha): FAILED $out"
-            fi
-          done
+          id=$(gh api -X POST repos/$GH_REPO/releases -f tag_name=throwaway-probe-patch -F draft=true -f name="throwaway probe patch" --jq .id)
+          echo "RESULT created $id"
+          if out=$(gh api -X PATCH repos/$GH_REPO/releases/$id -f target_commitish=daf8033d6c82cc5a4e364183fb60b43246801c2e --jq .target_commitish 2>&1); then
+            echo "RESULT patch ok: $out"
+          else
+            echo "RESULT patch FAILED: $out"
+          fi
+          echo "RESULT asset upload:"; echo hi > probe.txt; gh release upload throwaway-probe-patch probe.txt 2>&1 | tail -1; echo "RESULT upload exit $?"
+          gh api -X DELETE repos/$GH_REPO/releases/$id && echo "RESULT deleted"
