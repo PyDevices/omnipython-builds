@@ -132,7 +132,8 @@ jobs:
             { echo "build=true"; echo "full=false"; echo "only=$CELLS"; } | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = schedule ] && [ "$SCHEDULE" != '17 5 * * 1' ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=firmware&per_page=100" > "$RUNNER_TEMP/artifacts.json"
-            python3 scripts/ci_scope.py firmware --nightly "$GITHUB_SHA" --artifacts "$RUNNER_TEMP/artifacts.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" > "$RUNNER_TEMP/filled.json"
+            python3 scripts/ci_scope.py firmware --nightly "$GITHUB_SHA" --artifacts "$RUNNER_TEMP/artifacts.json" --filled "$RUNNER_TEMP/filled.json"
           else
             python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
           fi

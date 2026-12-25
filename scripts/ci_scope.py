@@ -15,7 +15,7 @@ a file no rule names reach everything.
         release-firmware.yml: build (anything to build), full (the whole set,
         so the assemble job can check it) and only (the cells to build when it
         is not the whole set: the ones the change reaches and the smoke set)
-    ci_scope.py firmware --nightly <sha> --artifacts <artifacts.json>
+    ci_scope.py firmware --nightly <sha> --artifacts <firmware.json> --filled <resolved-locks.json>
         the nightly run: the whole set, unless main at <sha> already has one
 
     ci_scope.py circuitpython --files modules/pngio/src/pngio.c
@@ -187,7 +187,19 @@ def firmware_reach(path, cells, read):
         if not touched:
             return "all"
         ports = {f.split("/")[1] for f in touched if f.startswith("ports/")}
-        return set().union(*(pick(interpreter=interpreter, port=p) for p in ports))
+        reach = set()
+        for port in ports:
+            hit = pick(interpreter=interpreter, port=port)
+            if port == "esp32":
+                # One cell per chip, a smoke cell where there is one: the
+                # port's code builds the same for every board of a chip, and
+                # the nightly whole set catches a board that no longer fits.
+                first = {}
+                for i in sorted(hit, key=lambda i: (i not in SMOKE_CELLS, i)):
+                    first.setdefault(cells[i].get("chip"), i)
+                hit = set(first.values())
+            reach |= hit
+        return reach
     if parts[0] == "modules":
         # OpenThread compiles to nothing off the S31.
         return pick(id="mp-s31-zero") if parts[1] == "openthread" else set()
@@ -245,10 +257,14 @@ def firmware_scope(files, show_base, show_head):
     return True, False, sorted(changed | set(SMOKE_CELLS))
 
 
-def built_already(artifacts, sha):
-    """Whether main at `sha` has a whole set: the assemble job's `firmware`
-    artifact, which only a set that passed its checks gets."""
+def built_already(artifacts, sha, filled=None):
+    """Whether main at `sha` has a whole set from its recorded lock: the
+    assemble job's `firmware` artifact, which only a set that passed its checks
+    gets, from a run that kept no `resolved-locks` artifact (`filled`): a
+    Monday or manual run builds from newer pins than main records."""
+    skip = {a["workflow_run"]["id"] for a in (filled or {"artifacts": []})["artifacts"]}
     return any(a["workflow_run"]["head_branch"] == "main" and a["workflow_run"]["head_sha"] == sha
+               and a["workflow_run"].get("id") not in skip
                for a in artifacts["artifacts"])
 
 
@@ -303,10 +319,12 @@ def main(argv=None):
     ap.add_argument("--files", nargs="*")
     ap.add_argument("--nightly", metavar="SHA")
     ap.add_argument("--artifacts", metavar="JSON")
+    ap.add_argument("--filled", metavar="JSON")
     args = ap.parse_args(argv)
 
     if args.nightly:
-        done = built_already(json.loads(Path(args.artifacts).read_text()), args.nightly)
+        filled = json.loads(Path(args.filled).read_text()) if args.filled else None
+        done = built_already(json.loads(Path(args.artifacts).read_text()), args.nightly, filled)
         print("A whole set %s for %s." % ("exists" if done else "is missing", args.nightly))
         emit({"build": str(not done).lower(), "full": str(not done).lower(), "only": ""})
         return 0

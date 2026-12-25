@@ -143,6 +143,9 @@ class FirmwareCells(unittest.TestCase):
             ("patches/micropython/0900-x.patch", "+++ b/py/gc.c\n+++ b/extmod/vfs.c\n", ()),
             ("modules/cameraio/patches/0001-x.patch", "+++ b/ports/rp2/main.c\n", rp2),
             ("patches/circuitpython/0900-x.patch", "+++ b/ports/raspberrypi/a.c\n", ("cp-feather-rp2040",)),
+            # esp32: one cell per chip, the smoke cell where the chip has one.
+            ("patches/micropython/0900-x.patch", "+++ b/ports/esp32/main.c\n",
+             ("mp-s31-box", "mp-xiao-c5")),
         ):
             with self.subTest(path=path, text=text):
                 self.assert_cells([path], *cells, patches={path: text})
@@ -203,8 +206,13 @@ class FirmwareCells(unittest.TestCase):
 
 
 class Nightly(unittest.TestCase):
-    def artifacts(self, branch, sha):
-        return {"artifacts": [{"workflow_run": {"head_branch": branch, "head_sha": sha}}]}
+    def artifacts(self, branch, sha, run=1):
+        return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}
+
+    def test_a_set_built_from_filled_locks_does_not_count(self):
+        filled = {"artifacts": [{"workflow_run": {"id": 7}}]}
+        self.assertFalse(ci_scope.built_already(self.artifacts("main", "abc", 7), "abc", filled))
+        self.assertTrue(ci_scope.built_already(self.artifacts("main", "abc", 8), "abc", filled))
 
     def test_only_a_whole_set_of_this_commit_of_main_skips_the_run(self):
         self.assertTrue(ci_scope.built_already(self.artifacts("main", "abc"), "abc"))
