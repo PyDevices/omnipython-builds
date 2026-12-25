@@ -16,8 +16,11 @@ remounts and compares the file's contents. It needs os.VfsLfs2, which the
 unix port has when built with MICROPY_VFS_LFS2=1. That build didn't compile:
 extmod.mk names extmod/littlefs-include/lfs2_defines.h, which CircuitPython
 doesn't carry, lfs2.c trips -Werror=shadow, and nothing on unix defines
-get_fattime_ns(). The header is added here as MicroPython has it, lfs2.o is
-built with -Wno-shadow, and the unix port gets get_fattime_ns().
+get_fattime_ns(). The header is added here as MicroPython has it, except that
+it takes uzlib's CRC32 only when MICROPY_PY_ZLIB is on: CircuitPython links
+uzlib_crc32 through modzlib.c, so keying it on MICROPY_PY_DEFLATE as
+MicroPython does fails to link with zlib off. lfs2.o is built with
+-Wno-shadow, and the unix port gets get_fattime_ns().
 
 diff --git a/extmod/extmod.mk b/extmod/extmod.mk
 index 5b2772e4e2..0ba20dbf1d 100644
@@ -26,8 +29,9 @@ index 5b2772e4e2..0ba20dbf1d 100644
 @@ -169,7 +169,7 @@ SRC_THIRDPARTY_C += $(addprefix $(LITTLEFS_DIR)/,\
  	)
  
- # CIRCUITPY-CHANGE: -Wno-missing-field-initializers instead of -Wno-shadow
+-# CIRCUITPY-CHANGE: -Wno-missing-field-initializers instead of -Wno-shadow
 -$(BUILD)/$(LITTLEFS_DIR)/lfs2.o: CFLAGS += -Wno-missing-field-initializers
++# CIRCUITPY-CHANGE: -Wno-missing-field-initializers as well as -Wno-shadow
 +$(BUILD)/$(LITTLEFS_DIR)/lfs2.o: CFLAGS += -Wno-missing-field-initializers -Wno-shadow
  endif
  
@@ -36,14 +40,15 @@ diff --git a/extmod/littlefs-include/lfs2_defines.h b/extmod/littlefs-include/lf
 new file mode 100644
 --- /dev/null
 +++ b/extmod/littlefs-include/lfs2_defines.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +#ifndef LFS2_DEFINES_H
 +#define LFS2_DEFINES_H
 +
 +#include "py/mpconfig.h"
 +
-+#if MICROPY_PY_DEFLATE
-+// We reuse the CRC32 implementation from uzlib to save a few bytes
++// CIRCUITPY-CHANGE: MICROPY_PY_ZLIB, not MICROPY_PY_DEFLATE: uzlib_crc32 is
++// linked only through modzlib.c. Reuse its CRC32 to save a few bytes.
++#if MICROPY_PY_ZLIB
 +#include "lib/uzlib/uzlib.h"
 +#define LFS2_CRC(crc, buffer, size) uzlib_crc32(buffer, size, crc)
 +#endif

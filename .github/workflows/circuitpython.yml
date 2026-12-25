@@ -166,7 +166,8 @@ jobs:
       - name: A failed r+ open leaves a littlefs file as it was
         run: |
           test=deps/circuitpython/tests/extmod/vfs_lfs_open_attr_raise.py
-          timeout 30 ./builds/circuitpython/unix/coverage/micropython "$test" | tee lfs.out
+          timeout 30 ./builds/circuitpython/unix/coverage/micropython "$test" > lfs.out
+          cat lfs.out
           diff "$test.exp" lfs.out
 
       - name: Fill a caller-owned audio buffer
