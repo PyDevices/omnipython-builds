@@ -1,4 +1,4 @@
-esp_h264: the hardware encoder's reference rows and de-blocking rows in internal RAM first, PSRAM when it has no room.
+esp_h264: the hardware encoder's reference rows and de-blocking rows in internal RAM when the caller asks, PSRAM when it has no room.
 
 The ESP32-P4 encoder's DMA reads its reference rows (1,152 bytes per 16 pixels
 of width: 138 KB at 1920) on every P-frame, and it is faster with them in
@@ -15,9 +15,12 @@ reports them. The DMA descriptors stay in internal RAM.
 
 A switch, esp_h264_pydevices_psram_first, turns the order round: the rows and
 the de-blocking row try PSRAM first and internal RAM second, and the counters
-still report what landed in internal RAM. It is clear by default. h264enc sets
-it to retry an open that ran out of memory, because the rows can take the
-largest internal piece and leave the DMA descriptors nothing.
+still report what landed in internal RAM. It is set by default, so a caller
+that says nothing keeps internal RAM for Wi-Fi and BLE: a 1280x720 cast with
+the rows inside left 21 KB as the largest internal piece and BLE could not
+start. h264enc clears it for an h264enc.Encoder's open and sets it again to
+retry an open that ran out of memory, because the rows can take the largest
+internal piece and leave the DMA descriptors nothing.
 
 diff --git a/hw/src/esp_h264_enc_hw_param.c b/hw/src/esp_h264_enc_hw_param.c
 index c33a835..3a0bb6d 100644
@@ -31,11 +34,11 @@ index c33a835..3a0bb6d 100644
 + * RAM (0: all from PSRAM), read by h264enc's stats(). Set each time one opens. */
 +size_t esp_h264_pydevices_ref_internal_bytes;
 +size_t esp_h264_pydevices_db_tmp_internal_bytes;
-+/* PyDevices: when set, the reference rows and the de-blocking row try PSRAM
-+ * first and internal RAM second. h264enc sets it for a retry after an open ran
-+ * out of memory, so a later internal allocation (the DMA descriptors) is not
-+ * left with nothing after the rows took the largest internal piece. */
-+bool esp_h264_pydevices_psram_first;
++/* PyDevices: when set (the default), the reference rows and the de-blocking
++ * row try PSRAM first and internal RAM second. h264enc clears it for an
++ * encoder that wants the rows inside, and sets it again for a retry after an
++ * open ran out of memory, so the DMA descriptors still find internal RAM. */
++bool esp_h264_pydevices_psram_first = true;
 +
  #define ESP_H264_ROI_SUP_NUM    (8)
  #define ESP_H264_REDUNDANT_BYTE (8 + 64)

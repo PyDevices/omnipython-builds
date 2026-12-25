@@ -95,7 +95,10 @@ extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
 extern size_t esp_h264_pydevices_ref_internal_bytes __attribute__((weak));
 extern size_t esp_h264_pydevices_db_tmp_internal_bytes __attribute__((weak));
 // When set, the encoder's reference rows and de-blocking row try PSRAM before
-// internal RAM. Clear by default; only a retry sets it. Absent in CircuitPython.
+// internal RAM. Set by default, so a cast and the vision module keep internal
+// RAM free for Wi-Fi and BLE; an h264enc.Encoder clears it for its own open,
+// because its P-frames are 30% faster with the rows inside. Absent in
+// CircuitPython.
 extern bool esp_h264_pydevices_psram_first __attribute__((weak));
 
 // --- the pipeline's worker ---------------------------------------------------
@@ -209,7 +212,8 @@ static uint8_t *h264enc_canvas(h264enc_session_t *s) {
 }
 
 static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, int height, int canvas_w,
-    int canvas_h, int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size, bool pipeline);
+    int canvas_h, int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size, bool pipeline,
+    bool internal_first);
 
 // Makes and opens the encoder; on failure s->enc is NULL and *in_open says
 // whether it was the open (not the making) that failed.
@@ -234,11 +238,14 @@ static esp_h264_err_t h264enc_new_open(h264enc_session_t *s, const esp_h264_enc_
 const char *h264enc_open(h264enc_session_t **out, int width, int height, int canvas_w, int canvas_h,
     int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size) {
     return h264enc_open_pipelined(out, width, height, canvas_w, canvas_h, fps, gop, bitrate, qp_min, qp_max,
-        out_size, false);
+        out_size, false, false);
 }
 
+// internal_first: the reference rows try internal RAM first (an h264enc.Encoder,
+// such as a recorder's); otherwise PSRAM first, as a cast wants.
 static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, int height, int canvas_w,
-    int canvas_h, int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size, bool pipeline) {
+    int canvas_h, int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size, bool pipeline,
+    bool internal_first) {
     *out = NULL;
     if (h264enc_owner != NULL) {
         return "busy";
@@ -306,13 +313,19 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     cfg.rc.qp_min = qp_min;
     cfg.rc.qp_max = qp_max;
     bool in_open;
+    bool has_switch = &esp_h264_pydevices_psram_first != NULL;
+    if (has_switch) {
+        esp_h264_pydevices_psram_first = !internal_first;
+    }
     esp_h264_err_t herr = h264enc_new_open(s, &cfg, &in_open);
-    if (herr == ESP_H264_ERR_MEM && &esp_h264_pydevices_psram_first != NULL && !esp_h264_pydevices_psram_first) {
+    if (herr == ESP_H264_ERR_MEM && has_switch && internal_first) {
         // Internal RAM ran out after the reference rows took its largest piece
         // (the DMA descriptors, say) with PSRAM still free: try PSRAM first.
         esp_h264_pydevices_psram_first = true;
         herr = h264enc_new_open(s, &cfg, &in_open);
-        esp_h264_pydevices_psram_first = false;
+    }
+    if (has_switch) {
+        esp_h264_pydevices_psram_first = true;
     }
     if (herr != ESP_H264_ERR_OK) {
         // Its reference rows and de-blocking row come from internal RAM, or
@@ -484,7 +497,7 @@ static mp_obj_t h264enc_encoder_make_new(const mp_obj_type_t *type, size_t n_arg
     const char *why = h264enc_open_pipelined(&s, args[ARG_width].u_int, args[ARG_height].u_int,
         args[ARG_canvas_w].u_int, args[ARG_canvas_h].u_int, args[ARG_fps].u_int, args[ARG_gop].u_int,
         args[ARG_bitrate].u_int, args[ARG_qp_min].u_int, args[ARG_qp_max].u_int, (uint32_t)args[ARG_out_size].u_int,
-        args[ARG_pipeline].u_bool);
+        args[ARG_pipeline].u_bool, true);
     if (why != NULL) {
         if (strcmp(why, "busy") == 0) {
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("h264enc: the H.264 encoder is busy (a cast or another Encoder has it)"));

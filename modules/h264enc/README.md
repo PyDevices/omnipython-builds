@@ -63,10 +63,11 @@ from the next frame. `stats()` is a dict: `frames` and `keyframes` returned so
 far, `bytes`, `errors`, the last conversion's `ppa_us` and the last encode's
 `enc_us`, and `wall_us`, how long the last `encode()` kept its caller.
 `ref_internal` and `db_tmp_internal` are the bytes of the encoder's reference
-rows and de-blocking row that sit in internal RAM. The encoder takes internal
-RAM first, because it encodes faster with it, and PSRAM when no piece of
-internal RAM is big enough: 0 means it got PSRAM, and -1 means this firmware
-doesn't say.
+rows and de-blocking row that sit in internal RAM. An `Encoder` takes internal
+RAM first, because its P-frames are about 30% faster with it, and PSRAM when no
+piece of internal RAM is big enough: 0 means it got PSRAM, and -1 means this
+firmware doesn't say. A `castio` cast takes PSRAM first instead, so Wi-Fi and
+BLE keep their internal RAM while it runs.
 `pipeline` says which kind of encoder this is. `close()` returns what
 `flush()` would have, or `None` for a plain encoder; leaving a `with` block
 discards it, so flush first.
