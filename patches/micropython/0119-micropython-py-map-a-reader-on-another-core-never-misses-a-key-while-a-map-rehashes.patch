@@ -63,11 +63,11 @@ Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
  py/map.c                                   | 201 ++++++++++++++++++++++++++++-
  tests/basics/dict_eq_changes_dict.py       |  42 ++++++
- tests/basics/dict_hash_changes_dict.py     |  72 +++++++++++
+ tests/basics/dict_hash_changes_dict.py     |  73 +++++++++++
  tests/basics/dict_hash_changes_dict.py.exp |   6 +
  tests/thread/stress_globals.py             | 119 +++++++++++++++++
  tests/thread/stress_globals.py.exp         |   3 +
- 6 files changed, 439 insertions(+), 4 deletions(-)
+ 6 files changed, 440 insertions(+), 4 deletions(-)
  create mode 100644 tests/basics/dict_eq_changes_dict.py
  create mode 100644 tests/basics/dict_hash_changes_dict.py
  create mode 100644 tests/basics/dict_hash_changes_dict.py.exp
@@ -377,10 +377,10 @@ index 000000000..b96eefd70
 +print(len(d) > 20, all(d[i] == i - 1000 for i in d if i is not k))
 diff --git a/tests/basics/dict_hash_changes_dict.py b/tests/basics/dict_hash_changes_dict.py
 new file mode 100644
-index 000000000..be5f4b30c
+index 000000000..d4d0cfc6f
 --- /dev/null
 +++ b/tests/basics/dict_hash_changes_dict.py
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,73 @@
 +# A key's __hash__ can add to the dict the key is in. MicroPython hashes the
 +# keys again when the table grows, so that can happen while it is growing, and
 +# nothing may be lost. CPython keeps each hash, so this has its own .exp file.
@@ -428,6 +428,7 @@ index 000000000..be5f4b30c
 +d[2] = 2
 +print(d[200], len(d), d[(k, 5)], d[1], d[2])
 +
++
 +# It adds a key every time it is hashed.
 +class Adder:
 +    n = 100
@@ -467,7 +468,7 @@ index 000000000..34cab59d3
 +False
 diff --git a/tests/thread/stress_globals.py b/tests/thread/stress_globals.py
 new file mode 100644
-index 000000000..15cf6ba8b
+index 000000000..11365ce9b
 --- /dev/null
 +++ b/tests/thread/stress_globals.py
 @@ -0,0 +1,119 @@
@@ -589,13 +590,13 @@ index 000000000..15cf6ba8b
 +
 +print("missed", state[3], "wrong", state[4])
 +print(gd["s0"], gd["s999"], shared["s0"], shared["s999"], len(shared))
-+print("reader ran during rehashes:", overlaps >= OVERLAPS)
++print("reader ran during rehashes:", "enough" if overlaps >= OVERLAPS else overlaps)
 diff --git a/tests/thread/stress_globals.py.exp b/tests/thread/stress_globals.py.exp
 new file mode 100644
-index 000000000..6c1782898
+index 000000000..91de31bd5
 --- /dev/null
 +++ b/tests/thread/stress_globals.py.exp
 @@ -0,0 +1,3 @@
 +missed 0 wrong 0
 +0 999 0 999 1004
-+reader ran during rehashes: True
++reader ran during rehashes: enough

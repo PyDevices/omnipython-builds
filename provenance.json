@@ -351,7 +351,7 @@
    "sha256": "ac5d47361d51941893bae6926ebd508d24f65d8fc074b8f89706f716647ece02"
   },
   "0119-micropython-py-map-a-reader-on-another-core-never-misses-a-key-while-a-map-rehashes.patch": {
-   "sha256": "8c43adaed171a610185a618c03d04b6e031df9dec40f0b81506a99edff019dd9"
+   "sha256": "8589d2be12504d7e6d1d7ea55212278aa185e6a569592e6e763c9b0d67d755be"
   }
  },
  "tinyusb_patches": {
