@@ -2018,7 +2018,7 @@ class Esp32ReleaseRomfs(unittest.TestCase):
         "mp-s3-lcd7": (0x5C0000, 2359296),
         "mp-s3-lcd43": (0x5C0000, 2359296),
         "mp-s3-octal": (0x8A0000, 7733248),
-        "mp-s3-octal-8mb": (0x5E0000, 2228224),
+        "mp-s3-octal-8mb": (0x5C0000, 2359296),
         "mp-s3-16mb": (0x8A0000, 7733248),
         "mp-s3": (0x5C0000, 2359296),
         "mp-s3-tembed": (0x8A0000, 7733248),
