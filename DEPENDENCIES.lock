@@ -20,7 +20,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository.
 audiodsp          https://github.com/PyDevices/audiodsp.git           b6896ebad2443c94101f787de5f1cdbc90ebdbac  # tag v0.6.21rc14
-pygraphics        https://github.com/PyDevices/pygraphics.git         592308a4141bdfd348b2d264efa46934b534b152  # tag v0.3.1rc6
+pygraphics        https://github.com/PyDevices/pygraphics.git         7b4d944a2cca9e9dab53d492c31a33f1eea017ee  # tag v0.3.1rc7
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
 # omnipython-lvgl is not a module directory: it is LVGL, its generated
