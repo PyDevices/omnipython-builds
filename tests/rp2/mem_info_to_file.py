@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 Brad Barnett
+#
+# SPDX-License-Identifier: MIT
+
+# micropython.mem_info(1) printing to a littlefs file while the other core uses
+# the filesystem, on an rp2 board:
+#
+#     mcuctl run tests/rp2/mem_info_to_file.py
+#
+# The print goes to a file through os.dupterm, and the other core lists a
+# directory in a loop. It takes a few seconds and ends with PASS. A build where
+# the two wait on each other hangs without printing it.
+import io
+import _thread
+import micropython
+import os
+import time
+import vfs
+
+DUMPS = 200
+
+
+class RAMBlockDevice:
+    def __init__(self, blocks):
+        self.data = bytearray(blocks * 512)
+
+    def readblocks(self, block, buf, offset=0):
+        addr = block * 512 + offset
+        buf[:] = memoryview(self.data)[addr : addr + len(buf)]
+
+    def writeblocks(self, block, buf, offset=None):
+        addr = block * 512 + (offset or 0)
+        self.data[addr : addr + len(buf)] = buf
+
+    def ioctl(self, op, arg):
+        return {4: len(self.data) // 512, 5: 512}.get(op, 0)
+
+
+class FileTerm(io.IOBase):
+    def __init__(self, f):
+        self.f = f
+
+    def readinto(self, buf):
+        return None
+
+    def write(self, data):
+        self.f.write(data)
+        return len(data)
+
+
+bdev = RAMBlockDevice(256)
+vfs.VfsLfs2.mkfs(bdev)
+fs = vfs.VfsLfs2(bdev)
+fs.mkdir("d")
+log = fs.open("log", "wb")
+stop = [False]
+lists = [0]
+
+
+def lister():
+    while not stop[0]:
+        list(fs.ilistdir("/"))
+        fs.getcwd()
+        lists[0] += 1
+
+
+_thread.start_new_thread(lister, ())
+os.dupterm(FileTerm(log))
+for _ in range(DUMPS):
+    micropython.mem_info(1)
+os.dupterm(None)
+stop[0] = True
+time.sleep_ms(100)
+log.close()
+print("directory listings meanwhile", lists[0])
+print("PASS" if lists[0] else "FAIL")

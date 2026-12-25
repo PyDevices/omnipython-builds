@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:00:00 -0600
+Subject: [PATCH] rp2: mem_info(1) can't deadlock with the filesystem lock, and a board can turn the lock off.
+
+micropython.mem_info(1) holds the GC's lock while it prints, and the print can
+go to a file through os.dupterm. A thread inside littlefs holds the filesystem's
+lock while it waits to allocate, so the two could wait on each other forever.
+mem_info(1) now takes the filesystem's lock first, as a collection does.
+
+rp2 defined MICROPY_VFS_LFS_LOCK without #ifndef, so a board couldn't turn the
+lock off. It can now, with -DMICROPY_VFS_LFS_LOCK=0.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/rp2/mpconfigport.h | 5 ++++-
+ py/gc.c                  | 4 ++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/ports/rp2/mpconfigport.h b/ports/rp2/mpconfigport.h
+index 47a0e5eed..ed4afd215 100644
+--- a/ports/rp2/mpconfigport.h
++++ b/ports/rp2/mpconfigport.h
+@@ -159,8 +159,11 @@
+ #define MICROPY_THREAD_YIELD()                  mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS)
+ #endif
+ // Core 1 runs Python without a GIL, so a filesystem call takes a lock. It holds
+-// back scheduled callbacks only while core 1 is running.
++// back scheduled callbacks only while core 1 is running. A board turns it off
++// with -DMICROPY_VFS_LFS_LOCK=0.
++#ifndef MICROPY_VFS_LFS_LOCK
+ #define MICROPY_VFS_LFS_LOCK                    (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL)
++#endif
+ #define MICROPY_VFS_LFS_LOCK_SHARED()           (core1_entry != NULL)
+ 
+ // Extended modules
+diff --git a/py/gc.c b/py/gc.c
+index a6c71a072..1a8d87e49 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -1534,6 +1534,9 @@ void gc_dump_info(const mp_print_t *print) {
+ }
+ 
+ void gc_dump_alloc_table(const mp_print_t *print) {
++    // The print can go to a file (os.dupterm) and so take the filesystem lock,
++    // which a thread inside the filesystem holds while it waits to allocate.
++    VFS_ENTER();
+     GC_ENTER();
+     static const size_t DUMP_BYTES_PER_LINE = 64;
+     for (mp_state_mem_area_t *area = &MP_STATE_MEM(area); area != NULL; area = NEXT_AREA(area)) {
+@@ -1661,6 +1664,7 @@ void gc_dump_alloc_table(const mp_print_t *print) {
+         mp_print_str(print, "\n");
+     }
+     GC_EXIT();
++    VFS_EXIT();
+ }
+ 
+ #endif // MICROPY_ENABLE_GC

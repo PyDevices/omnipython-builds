@@ -7,8 +7,8 @@ This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (78).** A fix or build change any MicroPython user could hit,
-  with no new names but `machine.CAN` (0112). All but three (0089, 0114 and 0115) apply cleanly to
+- **Upstream (79).** A fix or build change any MicroPython user could hit,
+  with no new names but `machine.CAN` (0112). All but four (0089, 0114, 0115 and 0117) apply cleanly to
   upstream's `master`, and each would leave our series if upstream took it.
 - **Here (35).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
@@ -166,3 +166,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0114 | rp2, extmod | A littlefs call holds a lock, so both cores can use files | fix | upstream |
 | 0115 | esp32 | A failed `SDCard()` constructor leaves the slot another card holds alone | fix | upstream |
 | 0116 | extmod | A failed `r+` open no longer syncs an unfilled cache over the file | fix | upstream |
+| 0117 | rp2 | `mem_info(1)` takes the filesystem lock before the GC's, and a board can turn the lock off | fix | upstream |
