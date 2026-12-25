@@ -17,3 +17,4 @@ if(NOT MICROPY_BOARD_VARIANT)
 endif()
 
 set(MICROPY_FROZEN_MANIFEST ${CMAKE_CURRENT_LIST_DIR}/manifest.py)
+# throwaway: scope check
