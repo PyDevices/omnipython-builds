@@ -64,8 +64,10 @@ far, `bytes`, `errors`, the last conversion's `ppa_us` and the last encode's
 `enc_us`, and `wall_us`, how long the last `encode()` kept its caller.
 An `Encoder` keeps its reference rows in internal RAM (138 KB at 1920 wide),
 because its P-frames are about 30% faster there. On MicroPython it takes PSRAM
-when no piece of internal RAM is big enough. A `castio` cast takes PSRAM first instead, so
-Wi-Fi and BLE keep their internal RAM while it runs.
+when no piece of internal RAM is big enough, and a `castio` cast takes PSRAM
+first instead, so Wi-Fi and BLE keep their internal RAM while it runs.
+CircuitPython builds an unpatched esp_h264, which keeps the rows in internal
+RAM for both.
 `pipeline` says which kind of encoder this is. `close()` returns what
 `flush()` would have, or `None` for a plain encoder; leaving a `with` block
 discards it, so flush first.
