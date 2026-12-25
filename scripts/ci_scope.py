@@ -14,7 +14,9 @@ a file no rule names reach everything.
     ci_scope.py firmware --event pull_request --base <sha>
         release-firmware.yml: build (anything to build), full (the whole set,
         so the assemble job can check it) and only (the cells to build when it
-        is not the whole set)
+        is not the whole set: the ones the change reaches and the smoke set)
+    ci_scope.py firmware --nightly <sha> --artifacts <artifacts.json>
+        the nightly run: the whole set, unless main at <sha> already has one
 
     ci_scope.py circuitpython --files modules/pngio/src/pngio.c
 
@@ -104,11 +106,32 @@ FIRMWARE = "scripts/release_firmware.py"
 FIRMWARE_WORKFLOW = ".github/workflows/release-firmware.yml"
 # The pins every build fetches, and their reader: a change to one can break any board.
 FIRMWARE_PINS = ("DEPENDENCIES.lock", "scripts/pins.py")
-# The build command reaches every board, and the btclassic, h264enc and circuitpython
-# workflows already build esp32, rp2 and CircuitPython boards through it on a
-# change. Build the GIGA and Pico Plus 2 W here to check their specific flash
-# layouts.
-BUILD_ENTRY_CELLS = ("mp-giga-shield", "mp-pico-plus2-w")
+# One cheap cell for each port, built beside whatever a change reaches, so a
+# change to shared code compiles on every port before it merges.
+SMOKE_CELLS = (
+    "mp-esp32-pico", "mp-s3", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-giga-shield",
+    "cp-s3-lcd7", "cp-feather-rp2040",
+)
+# Files no release cell is built from.
+FIRMWARE_INERT = (
+    "**.md", "docs/**", "NOTICE", "LICENSE", "provenance.json", "tests/**", "natmod/**", ".github/**",
+    ".devcontainer/**", ".gitignore", ".gitattributes", ".style-exclude", ".readthedocs.yaml",
+    "modules/*/tests/**", "modules/*/examples/**", "modules/*/docs/**", "modules/*/tools/**",
+    "scripts/ci_scope.py", "scripts/stage_firmware_page.py", "scripts/pin_lvgl_ref.sh",
+    "scripts/update_provenance.py", "scripts/freeze_list.py", "scripts/serve_workbench.sh",
+    "scripts/exercise_build.sh", "scripts/check_lock_drift.py", "scripts/fill_locks.py",
+    "scripts/move_locks.py", "scripts/build_wasm_allapps.py", "scripts/build_pyodide_allapps.py",
+    "scripts/wasm_provenance.py",
+    # Desktop and browser variants, and the S3 debug build: no release cell.
+    "variants/unix/**", "variants/windows/**", "variants/webassembly/**", "variants/desktop-board.py",
+    "variants/esp32/ESP32_GENERIC_S3/SPIRAM_OCT_DEBUG/**",
+    "boards/micropython/esp32/ESP32_GENERIC_S3_SPIRAM_OCT_DEBUG/**",
+)
+# Shared by every port: the smoke set answers for them.
+FIRMWARE_SHARED = BUILD_ENTRY_POINTS + (
+    "micropython.cmake", "micropython.mk", "lib-overrides/**", "scripts/rp2_uf2.py", "scripts/firmware_info.py",
+    "patches/apply_patches.py", "patches/micropython-lib/**", "patches/ulab/**",
+)
 FIRMWARE_BOARD_CELLS = {
     "boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/": "mp-esp32-pico",
     "boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/": "mp-esp32-audiokit",
@@ -137,31 +160,96 @@ def cells_of(source):
     return cells, ast.dump(rest)
 
 
+def patched_files(text):
+    """The files a patch's text touches."""
+    return set(re.findall(r"^(?:diff --git a/|\+\+\+ b/|--- a/)(\S+)", text, re.M))
+
+
+def firmware_reach(path, cells, read):
+    """What one changed file reaches: None when no cell is built from it, "all",
+    or the cells it needs besides the smoke set. `read` gives a changed patch's
+    text before and after."""
+    def pick(**want):
+        return {i for i, c in cells.items()
+                if not c.get("optional") and all(c.get(k) == v for k, v in want.items())}
+
+    if matches(path, FIRMWARE_INERT):
+        return None
+    if matches(path, FIRMWARE_SHARED):
+        return set()
+    parts = path.split("/")
+    in_module = parts[0] == "modules" and path.endswith(".patch")
+    if in_module or path.startswith(("patches/micropython/", "patches/circuitpython/")):
+        # A patch to a port reaches that port's cells; one to py/, extmod/ and
+        # the like is shared code.
+        interpreter = "micropython" if in_module else parts[1]
+        touched = patched_files(read())
+        if not touched:
+            return "all"
+        ports = {f.split("/")[1] for f in touched if f.startswith("ports/")}
+        return set().union(*(pick(interpreter=interpreter, port=p) for p in ports))
+    if parts[0] == "modules":
+        # OpenThread compiles to nothing off the S31.
+        return pick(id="mp-s31-zero") if parts[1] == "openthread" else set()
+    if path.startswith(("patches/micropython-s31/", "patches/esp-idf6/")):
+        return pick(deps="idf6")
+    if path.startswith("patches/esp-idf/"):
+        return pick(interpreter="micropython", deps="idf")
+    if path.startswith("patches/lib-tinyusb/"):
+        return pick(interpreter="micropython", port="rp2") | pick(port="stm32")
+    if path.startswith("patches/lib-btstack/"):
+        return pick(interpreter="micropython", port="rp2")
+    if parts[0] == "boards" and len(parts) > 4:
+        if parts[1] == "circuitpython":
+            return pick(interpreter="circuitpython", port=parts[2], board=parts[3]) or "all"
+        cell = FIRMWARE_BOARD_CELLS.get("/".join(parts[:4]) + "/")
+        return {cell} if cell else "all"
+    if parts[0] == "variants":
+        if path == "variants/rp2/board.cmake":
+            return pick(interpreter="micropython", port="rp2")
+        chip = re.fullmatch(r"variants/esp32/(?:sdkconfig|partitions)\.(esp32\w+?)(?:\.csv)?", path)
+        if chip:
+            return pick(interpreter="micropython", chip=chip[1]) or "all"
+        if len(parts) > 4:
+            # WIFI6_DEV_KIT_H2 includes WIFI6_DEV_KIT.
+            variant = "WIFI6_DEV_KIT_H2" if parts[3] == "WIFI6_DEV_KIT" else parts[3]
+            return pick(interpreter="micropython", port=parts[1], board=parts[2], variant=variant) or "all"
+    return "all"
+
+
 def firmware_scope(files, show_base, show_head):
     """(build, full, only): anything to build, the whole set, or just these cells.
 
-    The workflow, or anything in release_firmware.py besides CELLS, builds the
-    whole set. A change to CELLS builds the cells whose row changed, and the
-    whole set when a cell is added or removed. A pin in DEPENDENCIES.lock
-    builds the whole set too. A change to either build entry point checks the
-    cells the other workflows miss. A change under a product board directory
-    builds its release cell. The unit tests in the gate job read the rest of the
-    files the workflow watches."""
+    `show_base` and `show_head` give a path's text on each side ("" if absent).
+    The workflow, a pin in DEPENDENCIES.lock, anything in release_firmware.py
+    besides CELLS, a cell added or removed, and a file no rule names build the
+    whole set. Anything else builds the cells it reaches plus SMOKE_CELLS."""
     if FIRMWARE_WORKFLOW in files or any(p in files for p in FIRMWARE_PINS):
         return True, True, []
-    changed = set(BUILD_ENTRY_CELLS) if any(p in files for p in BUILD_ENTRY_POINTS) else set()
-    for directory, cell in FIRMWARE_BOARD_CELLS.items():
-        if any(p.startswith(directory) for p in files):
-            changed.add(cell)
-    if "scripts/rp2_uf2.py" in files:
-        changed.add("mp-pico-plus2-w")
-    if FIRMWARE in files:
-        old, old_rest = cells_of(show_base())
-        new, new_rest = cells_of(show_head())
-        if old_rest != new_rest or set(old) != set(new):
+    cells, rest = cells_of(show_head(FIRMWARE))
+    changed, reached = set(), False
+    for path in files:
+        if path == FIRMWARE:
+            old, old_rest = cells_of(show_base(FIRMWARE))
+            if old_rest != rest or set(old) != set(cells):
+                return True, True, []
+            reach = {i for i in cells if old[i] != cells[i] and not cells[i].get("optional")} or None
+        else:
+            reach = firmware_reach(path, cells, lambda: show_base(path) + show_head(path))
+        if reach == "all":
             return True, True, []
-        changed |= {i for i in new if old[i] != new[i] and not new[i].get("optional")}
-    return bool(changed), False, sorted(changed)
+        if reach is not None:
+            reached, changed = True, changed | reach
+    if not reached:
+        return False, False, []
+    return True, False, sorted(changed | set(SMOKE_CELLS))
+
+
+def built_already(artifacts, sha):
+    """Whether main at `sha` has a whole set: the assemble job's `firmware`
+    artifact, which only a set that passed its checks gets."""
+    return any(a["workflow_run"]["head_branch"] == "main" and a["workflow_run"]["head_sha"] == sha
+               for a in artifacts["artifacts"])
 
 
 # ---- git -------------------------------------------------------------------
@@ -186,6 +274,16 @@ def changed_files(base, head):
         return None
 
 
+def show(rev, path):
+    """A file's text at `rev` ("HEAD" reads the checkout), "" if it isn't there."""
+    if rev == "HEAD":
+        return (REPO / path).read_text() if (REPO / path).is_file() else ""
+    try:
+        return git("show", "%s:%s" % (rev, path))
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def emit(values):
     for k, v in values.items():
         print("%s=%s" % (k, v))
@@ -203,7 +301,15 @@ def main(argv=None):
     ap.add_argument("--base", default="")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--files", nargs="*")
+    ap.add_argument("--nightly", metavar="SHA")
+    ap.add_argument("--artifacts", metavar="JSON")
     args = ap.parse_args(argv)
+
+    if args.nightly:
+        done = built_already(json.loads(Path(args.artifacts).read_text()), args.nightly)
+        print("A whole set %s for %s." % ("exists" if done else "is missing", args.nightly))
+        emit({"build": str(not done).lower(), "full": str(not done).lower(), "only": ""})
+        return 0
 
     if args.files is not None:
         files = args.files
@@ -227,9 +333,7 @@ def main(argv=None):
             emit({"build": "true", "full": "true", "only": ""})
         else:
             build, full, only = firmware_scope(
-                files,
-                lambda: git("show", "%s:%s" % (args.base, FIRMWARE)),
-                lambda: (REPO / FIRMWARE).read_text() if args.head == "HEAD" else git("show", "%s:%s" % (args.head, FIRMWARE)))
+                files, lambda p: show(args.base, p), lambda p: show(args.head, p))
             emit({"build": str(build).lower(), "full": str(full).lower(), "only": ",".join(only)})
     return 0
 

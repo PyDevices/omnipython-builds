@@ -121,28 +121,6 @@ jobs:
           "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/tests/check_eci.py"
           "$RUNNER_TEMP/clean/bin/python" "$GITHUB_WORKSPACE/modules/qrio/examples/qrio_simpletest.py" | grep -q '^0123456789012345$'
 
-  circuitpython-p4:
-    if: github.event_name != 'release'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install firmware build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gettext cmake ninja-build pkg-config libffi-dev
-
-      - name: Build CircuitPython firmware for the P4 Devkit
-        run: python3 scripts/release_firmware.py build cp-p4-devkit out
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qrio-cp-p4-devkit
-          path: out
-          if-no-files-found: error
-          retention-days: 14
-
   # qrio as a native .mpy for stock MicroPython, one file per architecture.
   # The .mpy format is tied to the MicroPython release it's built against.
   natmod:

@@ -34,7 +34,7 @@ describe what each of these does.
 - Publishing binaries is a separate decision from this source repository.
 
 Published packages lead, and the locks follow. A firmware round
-([Release firmware](.github/workflows/release-firmware.yml), manual or weekly)
+([Release firmware](.github/workflows/release-firmware.yml), manual or Monday)
 and an All Apps page build from the locks
 ([All-apps browser page](.github/workflows/wasm-allapps.yml), manual with no
 omnipython ref) start by filling both from the newest published releases with
@@ -195,9 +195,15 @@ module list and filesystem size for both builds when measuring RAM.
 ### Build a set
 
 Open Actions > Release firmware > Run workflow and enter a **version** such as
-`1.0.0`, `1.0.1rc1` or `1.0.1.dev3`. Pull requests that reach the whole matrix
-and the Monday run use `0.0.0.dev<run id>`. These builds keep the files as a run
-artifact for 14 days.
+`1.0.0`, `1.0.1rc1` or `1.0.1.dev3`. Pull requests and scheduled runs use
+`0.0.0.dev<run id>`. These builds keep the files as a run artifact for 14 days.
+
+A pull request builds the cells its changed files reach, plus one cell for each
+port so shared code compiles everywhere;
+[`scripts/ci_scope.py`](scripts/ci_scope.py) holds the rules, and a file it
+doesn't know builds the whole set. The whole set is also built on Mondays from
+the newest releases, and on the other nights from `main`'s recorded lock if
+`main` has moved since its last one.
 
 ### Put a set on a draft Release
 
