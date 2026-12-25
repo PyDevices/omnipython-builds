@@ -9,7 +9,9 @@
 #
 # The print goes to a file through os.dupterm, and the other core lists a
 # directory in a loop. It takes a few seconds and ends with PASS. A build where
-# the two wait on each other hangs without printing it.
+# the two wait on each other hangs without printing it. It prints FAIL if the
+# file sink stops taking the output (os.dupterm drops a sink whose write
+# raises) or if the other core listed nothing while the dumps ran.
 import io
 import _thread
 import micropython
@@ -39,12 +41,17 @@ class RAMBlockDevice:
 class FileTerm(io.IOBase):
     def __init__(self, f):
         self.f = f
+        self.written = 0
 
     def readinto(self, buf):
         return None
 
     def write(self, data):
         self.f.write(data)
+        self.written += len(data)
+        # Rewind often, so the small disk never fills.
+        if self.f.tell() > 16384:
+            self.f.seek(0)
         return len(data)
 
 
@@ -53,6 +60,7 @@ vfs.VfsLfs2.mkfs(bdev)
 fs = vfs.VfsLfs2(bdev)
 fs.mkdir("d")
 log = fs.open("log", "wb")
+term = FileTerm(log)
 stop = [False]
 lists = [0]
 
@@ -65,12 +73,16 @@ def lister():
 
 
 _thread.start_new_thread(lister, ())
-os.dupterm(FileTerm(log))
+while not lists[0]:
+    time.sleep_ms(1)
+os.dupterm(term)
+before = lists[0]
 for _ in range(DUMPS):
     micropython.mem_info(1)
-os.dupterm(None)
+during = lists[0] - before
+kept = os.dupterm(None)
 stop[0] = True
 time.sleep_ms(100)
 log.close()
-print("directory listings meanwhile", lists[0])
-print("PASS" if lists[0] else "FAIL")
+print("bytes to the file", term.written, "directory listings during the dumps", during)
+print("PASS" if kept is term and term.written and during else "FAIL")
