@@ -203,6 +203,15 @@ def main():
         except (ValueError, OverflowError):
             continue
         raise AssertionError("decode() at x=%d, y=%d wasn't refused" % (x, y))
+    # a stride past half of size_t lets x + width pass it too, and the room left for rows wraps:
+    # a nan-boxed 32-bit build took this 4-byte target for a 1-pixel PNG two gigapixels in
+    d.open(dot)
+    try:
+        d.decode(bytearray(4), 1 << 31, 1, stride=(1 << 31) + 1)
+    except (ValueError, OverflowError):
+        pass
+    else:
+        raise AssertionError("a stride of 2**31 + 1 put a 1-pixel PNG in a 4-byte target")
     print("a y and stride past any buffer are refused before anything is written")
 
     print("== 4. a UI frame's size, and the time")

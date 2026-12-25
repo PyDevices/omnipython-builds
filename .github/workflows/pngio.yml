@@ -129,6 +129,37 @@ jobs:
       - name: PNGs through lv.image after lv.init() alone
         run: ./builds/unix/standard/micropython modules/pngio/tests/test_pngio_lvgl.py
 
+  # A 32-bit build whose ints are 64 bits wide, MicroPython's nan-boxed variant: the one
+  # build where an x, y or stride can outgrow size_t, so the size guards are tested here.
+  unix-nanbox:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'pngio-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies and a 32-bit x86 compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config gcc-i686-linux-gnu
+
+      - name: Fetch and patch the MicroPython sources
+        run: python3 build_mp.py --port unix --modules pngio
+
+      - name: Build the nanbox variant for 32-bit x86 with pngio
+        run: |
+          mkdir -p nanbox-modules
+          ln -s "$PWD/modules/pngio" nanbox-modules/pngio
+          make -C micropython/ports/unix -j4 VARIANT=nanbox CROSS_COMPILE=i686-linux-gnu- \
+            MICROPY_PY_FFI=0 MICROPY_PY_BTREE=0 MICROPY_PY_SSL=0 MICROPY_USE_READLINE=0 \
+            BUILD="$PWD/build-nanbox" USER_C_MODULES="$PWD/nanbox-modules"
+          file build-nanbox/micropython | grep -q 'ELF 32-bit'
+
+      - name: Round trips, sizes and errors with a 32-bit size_t and 64-bit ints
+        run: |
+          mkdir -p pngout
+          ./build-nanbox/micropython -X heapsize=32M modules/pngio/tests/test_pngio.py --out pngout
+
   # pngio as a native .mpy for stock MicroPython, one file per architecture.
   # The .mpy format is tied to the MicroPython release it's built against.
   natmod:
