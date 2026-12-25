@@ -148,26 +148,26 @@ static void usdl2_subview_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         case MP_QSTR_x:
             // SDL_TouchFingerEvent.x/y are normalized floats at union+16/+20.
             if (usdl2_is_finger_event(usdl2_read_u32(data, 0))) {
-                dest[0] = mp_obj_new_float(usdl2_read_f32(data, base + 16));
+                dest[0] = mp_obj_new_float((mp_float_t)usdl2_read_f32(data, base + 16));
             } else {
                 dest[0] = mp_obj_new_int(usdl2_read_i32(data, base + 12));
             }
             return;
         case MP_QSTR_y:
             if (usdl2_is_finger_event(usdl2_read_u32(data, 0))) {
-                dest[0] = mp_obj_new_float(usdl2_read_f32(data, base + 20));
+                dest[0] = mp_obj_new_float((mp_float_t)usdl2_read_f32(data, base + 20));
             } else {
                 dest[0] = mp_obj_new_int(usdl2_read_i32(data, base + 16));
             }
             return;
         case MP_QSTR_dx:
-            dest[0] = mp_obj_new_float(usdl2_read_f32(data, base + 24));
+            dest[0] = mp_obj_new_float((mp_float_t)usdl2_read_f32(data, base + 24));
             return;
         case MP_QSTR_dy:
-            dest[0] = mp_obj_new_float(usdl2_read_f32(data, base + 28));
+            dest[0] = mp_obj_new_float((mp_float_t)usdl2_read_f32(data, base + 28));
             return;
         case MP_QSTR_pressure:
-            dest[0] = mp_obj_new_float(usdl2_read_f32(data, base + 32));
+            dest[0] = mp_obj_new_float((mp_float_t)usdl2_read_f32(data, base + 32));
             return;
         case MP_QSTR_xrel: {
             uint32_t type = usdl2_read_u32(data, 0);
@@ -205,13 +205,13 @@ static void usdl2_subview_attr(mp_obj_t self_in, qstr attr, mp_obj_t *dest) {
         case MP_QSTR_preciseX: {
             float value;
             memcpy(&value, data + base + 20, sizeof(value));
-            dest[0] = mp_obj_new_float(value);
+            dest[0] = mp_obj_new_float((mp_float_t)value);
             return;
         }
         case MP_QSTR_preciseY: {
             float value;
             memcpy(&value, data + base + 24, sizeof(value));
-            dest[0] = mp_obj_new_float(value);
+            dest[0] = mp_obj_new_float((mp_float_t)value);
             return;
         }
         case MP_QSTR_repeat:
