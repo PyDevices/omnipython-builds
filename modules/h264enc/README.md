@@ -62,12 +62,10 @@ starts an IDR (a viewer joining late needs one). `set_bitrate()` takes effect
 from the next frame. `stats()` is a dict: `frames` and `keyframes` returned so
 far, `bytes`, `errors`, the last conversion's `ppa_us` and the last encode's
 `enc_us`, and `wall_us`, how long the last `encode()` kept its caller.
-`ref_internal` and `db_tmp_internal` are the bytes of the encoder's reference
-rows and de-blocking row that sit in internal RAM. An `Encoder` takes internal
-RAM first, because its P-frames are about 30% faster with it, and PSRAM when no
-piece of internal RAM is big enough: 0 means it got PSRAM, and -1 means this
-firmware doesn't say. A `castio` cast takes PSRAM first instead, so Wi-Fi and
-BLE keep their internal RAM while it runs.
+An `Encoder` keeps its reference rows in internal RAM (138 KB at 1920 wide),
+because its P-frames are about 30% faster there, and takes PSRAM when no piece
+of internal RAM is big enough. A `castio` cast takes PSRAM first instead, so
+Wi-Fi and BLE keep their internal RAM while it runs.
 `pipeline` says which kind of encoder this is. `close()` returns what
 `flush()` would have, or `None` for a plain encoder; leaving a `with` block
 discards it, so flush first.
@@ -125,7 +123,9 @@ h264enc.
 ## Tests
 
 [`tests/hardware/test_h264enc.py`](tests/hardware/test_h264enc.py) runs on a P4 with [`tests/h264_frames.py`](tests/h264_frames.py) beside it:
-60 frames of a moving box, IDR placement, `force_idr()`, the busy rule. It
+60 frames of a moving box, IDR placement, `force_idr()`, the busy rule, and on
+MicroPython that a 1920-wide encoder takes its reference rows, 138,240 bytes,
+from internal RAM. It
 writes `h264enc.h264`, and [`tests/check_h264_ffmpeg.py`](tests/check_h264_ffmpeg.py) has ffmpeg on the PC
 decode it: every frame, at 30 dB or better against the source (33.3 dB
 measured), and a frame-late comparison that must fail.

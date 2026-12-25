@@ -82,9 +82,6 @@ struct h264enc_session {
     uint16_t w, h, cw, ch;
     uint32_t frames;
     uint32_t ppa_us, enc_us;
-    // Bytes of the encoder's reference rows and de-blocking row that sit in
-    // internal RAM (0: in PSRAM); -1 when this build's esp_h264 doesn't say.
-    int32_t ref_internal, db_tmp_internal;
 };
 
 // The one session the hardware can hold.
@@ -92,8 +89,6 @@ static h264enc_session_t *h264enc_owner;
 extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
 // Set by patches/esp_h264 each time an encoder opens; absent from an esp_h264
 // that is built as it ships (CircuitPython's), which only uses internal RAM.
-extern size_t esp_h264_pydevices_ref_internal_bytes __attribute__((weak));
-extern size_t esp_h264_pydevices_db_tmp_internal_bytes __attribute__((weak));
 // When set, the encoder's reference rows and de-blocking row try PSRAM before
 // internal RAM. Set by default, so a cast and the vision module keep internal
 // RAM free for Wi-Fi and BLE; an h264enc.Encoder clears it for its own open,
@@ -347,8 +342,6 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         }
         goto fail;
     }
-    s->ref_internal = &esp_h264_pydevices_ref_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_ref_internal_bytes : -1;
-    s->db_tmp_internal = &esp_h264_pydevices_db_tmp_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_db_tmp_internal_bytes : -1;
     if (esp_h264_enc_hw_get_param_hd(s->enc, &s->param) != ESP_H264_ERR_OK) {
         why = "no encoder parameter handle";
         goto fail;
@@ -632,7 +625,6 @@ static mp_obj_t h264enc_encoder_stats(mp_obj_t self_in) {
     h264enc_session_t *s = h264enc_get(self);
     mp_obj_t d = mp_obj_new_dict(0);
     #define PUT(k, v) mp_obj_dict_store(d, MP_ROM_QSTR(k), mp_obj_new_int_from_ull(v))
-    #define PUT_INT(k, v) mp_obj_dict_store(d, MP_ROM_QSTR(k), mp_obj_new_int(v))
     PUT(MP_QSTR_frames, self->frames);
     PUT(MP_QSTR_keyframes, self->keyframes);
     PUT(MP_QSTR_bytes, self->bytes);
@@ -640,9 +632,6 @@ static mp_obj_t h264enc_encoder_stats(mp_obj_t self_in) {
     PUT(MP_QSTR_ppa_us, s->ppa_us);
     PUT(MP_QSTR_enc_us, s->enc_us);
     PUT(MP_QSTR_wall_us, self->wall_us);
-    PUT_INT(MP_QSTR_ref_internal, s->ref_internal);
-    PUT_INT(MP_QSTR_db_tmp_internal, s->db_tmp_internal);
-    #undef PUT_INT
     #undef PUT
     return d;
 }

@@ -10,8 +10,9 @@ that has run for a while.
 
 Two counters, esp_h264_pydevices_ref_internal_bytes and
 esp_h264_pydevices_db_tmp_internal_bytes, say how many bytes of each the
-last encoder got from internal RAM (0 when it got PSRAM). h264enc's stats()
-reports them. The DMA descriptors stay in internal RAM.
+last encoder got from internal RAM (0 when it got PSRAM), for a debugger or a
+C caller checking where the rows went. The DMA descriptors stay in internal
+RAM.
 
 A switch, esp_h264_pydevices_psram_first, turns the order round: the rows and
 the de-blocking row try PSRAM first and internal RAM second, and the counters
