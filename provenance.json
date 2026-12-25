@@ -357,7 +357,7 @@
    "sha256": "a6f1e185c466d37037af35814f5acbc25c0ac1ad37d3a4dd053f2f4dfb0b5c09"
   },
   "0121-micropython-esp32-native-lfs-marks-romfs-copy-stale.patch": {
-   "sha256": "ec737d5749bc7c5df67ecd79fbf67d5b32f0086348eec3dac78d89e0671a6165"
+   "sha256": "dfba107c849c76dd6cf52e6afcdfede5dea113ffe65eac58ea0899999f1d7a67"
   }
  },
  "tinyusb_patches": {

@@ -15,9 +15,9 @@ the PSRAM copy marked valid and a soft reset still mounted the old /rom.
 Factor out esp32_partition_romfs_mark_stale_part() and call it from both
 native callbacks after the flash operation. Those callbacks run without the
 GIL, so another thread may reload the copy while a write is in flight. The
-stale flag becomes a write counter: a load records the count it started
-from, and any write that lands during or after the load bumps the counter,
-so the next get_buffer() reloads from flash.
+stale flag becomes a write counter, incremented atomically: a load records
+the count it started from, and any write that lands during or after the
+load bumps the counter, so the next get_buffer() reloads from flash.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
@@ -33,9 +33,9 @@ index 4768ad93f..2e6ebf890 100644
  static size_t esp32_partition_romfs_len = 0;
  static size_t esp32_partition_romfs_cap = 0;
 -static bool esp32_partition_romfs_stale = false;
-+// Writes to the ROMFS partition bump romfs_writes; a load records the count it
-+// started from. LittleFS writes through the native callbacks without the GIL,
-+// so a load racing one of them must leave the copy stale, not clear it.
++// Writes to the ROMFS partition bump romfs_writes atomically; a load records
++// the count it started from. LittleFS writes through the native callbacks
++// without the GIL, so a load racing one must leave the copy stale.
 +static volatile uint32_t esp32_partition_romfs_writes = 0;
 +static uint32_t esp32_partition_romfs_loaded = 0;
  #else
@@ -47,7 +47,7 @@ index 4768ad93f..2e6ebf890 100644
  #if defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
 +static void esp32_partition_romfs_mark_stale_part(const esp_partition_t *part) {
 +    if (esp32_partition_romfs_obj.part != NULL && part == esp32_partition_romfs_obj.part) {
-+        esp32_partition_romfs_writes++;
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
 +    }
 +}
 +
@@ -61,7 +61,7 @@ index 4768ad93f..2e6ebf890 100644
 -        || (esp32_partition_romfs_obj.part != NULL && self->part == esp32_partition_romfs_obj.part)) {
 -        esp32_partition_romfs_stale = true;
 +    if (self == &esp32_partition_romfs_obj) {
-+        esp32_partition_romfs_writes++;
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
 +    } else {
 +        esp32_partition_romfs_mark_stale_part(self->part);
      }
@@ -71,7 +71,7 @@ index 4768ad93f..2e6ebf890 100644
      // serve those raw header bytes instead of raising: mpremote romfs query
      // inspects memoryview(dev)[:12], while VfsRom still raises ENODEV on the
      // invalid buffer at boot.
-+    uint32_t writes = esp32_partition_romfs_writes;
++    uint32_t writes = __atomic_load_n(&esp32_partition_romfs_writes, __ATOMIC_SEQ_CST);
      uint8_t header[16];
      size_t hdr_len = part->size < sizeof(header) ? part->size : sizeof(header);
      if (hdr_len == 0) {
@@ -104,7 +104,7 @@ index 4768ad93f..2e6ebf890 100644
      if (self == &esp32_partition_romfs_obj && flags == MP_BUFFER_READ) {
          #if defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
 -        if (esp32_partition_romfs_ptr == NULL || esp32_partition_romfs_stale) {
-+        if (esp32_partition_romfs_ptr == NULL || esp32_partition_romfs_loaded != esp32_partition_romfs_writes) {
++        if (esp32_partition_romfs_ptr == NULL || esp32_partition_romfs_loaded != __atomic_load_n(&esp32_partition_romfs_writes, __ATOMIC_SEQ_CST)) {
              esp32_partition_romfs_load(self->part);
          }
          bufinfo->buf = esp32_partition_romfs_ptr;
@@ -140,7 +140,7 @@ index 4768ad93f..2e6ebf890 100644
      uint64_t part_end = part_start + part->size;
      if (write_start < part_end && write_end > part_start) {
 -        esp32_partition_romfs_stale = true;
-+        esp32_partition_romfs_writes++;
++        __atomic_add_fetch(&esp32_partition_romfs_writes, 1, __ATOMIC_SEQ_CST);
      }
      #else
      (void)offset;
