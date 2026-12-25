@@ -94,6 +94,9 @@ extern const pixelops_api_t *pixelops_firmware_api(void) __attribute__((weak));
 // that is built as it ships (CircuitPython's), which only uses internal RAM.
 extern size_t esp_h264_pydevices_ref_internal_bytes __attribute__((weak));
 extern size_t esp_h264_pydevices_db_tmp_internal_bytes __attribute__((weak));
+// When set, the encoder's reference rows and de-blocking row try PSRAM before
+// internal RAM. Clear by default; only a retry sets it. Absent in CircuitPython.
+extern bool esp_h264_pydevices_psram_first __attribute__((weak));
 
 // --- the pipeline's worker ---------------------------------------------------
 //
@@ -121,12 +124,15 @@ static const char *h264enc_worker_start(void) {
     if (h264enc_worker_task != NULL) {
         return NULL;
     }
+    // Each one on its own: a failed allocation can leave one made and not the other.
     if (h264enc_go == NULL) {
         h264enc_go = xSemaphoreCreateBinary();
+    }
+    if (h264enc_done == NULL) {
         h264enc_done = xSemaphoreCreateBinary();
-        if (h264enc_go == NULL || h264enc_done == NULL) {
-            return "no memory for the pipeline's semaphores";
-        }
+    }
+    if (h264enc_go == NULL || h264enc_done == NULL) {
+        return "no memory for the pipeline's semaphores";
     }
     // The encoder call blocks on its interrupt for nearly all of a frame; the
     // stack is for its rate control and its error log.
@@ -205,6 +211,26 @@ static uint8_t *h264enc_canvas(h264enc_session_t *s) {
 static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, int height, int canvas_w,
     int canvas_h, int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size, bool pipeline);
 
+// Makes and opens the encoder; on failure s->enc is NULL and *in_open says
+// whether it was the open (not the making) that failed.
+static esp_h264_err_t h264enc_new_open(h264enc_session_t *s, const esp_h264_enc_cfg_hw_t *cfg, bool *in_open) {
+    *in_open = false;
+    esp_h264_err_t herr = esp_h264_enc_hw_new(cfg, &s->enc);
+    if (herr != ESP_H264_ERR_OK) {
+        s->enc = NULL;
+        return herr;
+    }
+    herr = esp_h264_enc_open(s->enc);
+    if (herr != ESP_H264_ERR_OK) {
+        *in_open = true;
+        esp_h264_enc_del(s->enc);
+        s->enc = NULL;
+        return herr;
+    }
+    s->enc_open = true;
+    return ESP_H264_ERR_OK;
+}
+
 const char *h264enc_open(h264enc_session_t **out, int width, int height, int canvas_w, int canvas_h,
     int fps, int gop, int bitrate, int qp_min, int qp_max, uint32_t out_size) {
     return h264enc_open_pipelined(out, width, height, canvas_w, canvas_h, fps, gop, bitrate, qp_min, qp_max,
@@ -262,6 +288,14 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
             goto fail;
         }
     }
+    // The pipeline's worker first, so its 8 KB stack never competes with the
+    // encoder's reference rows for the largest piece of internal RAM.
+    if (pipeline) {
+        why = h264enc_worker_start();
+        if (why != NULL) {
+            goto fail;
+        }
+    }
     esp_h264_enc_cfg_hw_t cfg = {0};
     cfg.pic_type = ESP_H264_RAW_FMT_O_UYY_E_VYY;
     cfg.gop = (uint8_t)gop;
@@ -271,11 +305,19 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
     cfg.rc.bitrate = bitrate;
     cfg.rc.qp_min = qp_min;
     cfg.rc.qp_max = qp_max;
-    esp_h264_err_t herr = esp_h264_enc_hw_new(&cfg, &s->enc);
+    bool in_open;
+    esp_h264_err_t herr = h264enc_new_open(s, &cfg, &in_open);
+    if (herr == ESP_H264_ERR_MEM && &esp_h264_pydevices_psram_first != NULL && !esp_h264_pydevices_psram_first) {
+        // Internal RAM ran out after the reference rows took its largest piece
+        // (the DMA descriptors, say) with PSRAM still free: try PSRAM first.
+        esp_h264_pydevices_psram_first = true;
+        herr = h264enc_new_open(s, &cfg, &in_open);
+        esp_h264_pydevices_psram_first = false;
+    }
     if (herr != ESP_H264_ERR_OK) {
-        s->enc = NULL;
         // Its reference rows and de-blocking row come from internal RAM, or
-        // PSRAM when no piece of internal RAM is big enough (patches/esp_h264);
+        // PSRAM when no piece of internal RAM is big enough, and an open that
+        // still ran out of memory is retried with PSRAM first (patches/esp_h264);
         // the canvases and the output buffer come from PSRAM. A pool can be
         // free in total but in pieces, so say how big each one's largest piece
         // is.
@@ -285,16 +327,13 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             why = msg;
+        } else if (in_open) {
+            why = "the encoder would not open";
         } else {
             why = "the encoder refused these settings (qp_min <= qp_max <= 51?)";
         }
         goto fail;
     }
-    if (esp_h264_enc_open(s->enc) != ESP_H264_ERR_OK) {
-        why = "the encoder would not open";
-        goto fail;
-    }
-    s->enc_open = true;
     s->ref_internal = &esp_h264_pydevices_ref_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_ref_internal_bytes : -1;
     s->db_tmp_internal = &esp_h264_pydevices_db_tmp_internal_bytes != NULL ? (int32_t)esp_h264_pydevices_db_tmp_internal_bytes : -1;
     if (esp_h264_enc_hw_get_param_hd(s->enc, &s->param) != ESP_H264_ERR_OK) {
@@ -312,15 +351,7 @@ static const char *h264enc_open_pipelined(h264enc_session_t **out, int width, in
         why = "no memory for the output buffer";
         goto fail;
     }
-    // After the encoder, whose reference rows want the largest piece of
-    // internal RAM: the task's stack comes from what is left.
-    if (pipeline) {
-        why = h264enc_worker_start();
-        if (why != NULL) {
-            goto fail;
-        }
-        s->pipeline = true;
-    }
+    s->pipeline = pipeline;
     h264enc_owner = s;
     *out = s;
     return NULL;
