@@ -16,6 +16,9 @@ b"", every later one the frame before, flush() the last; the access units
 match the plain Encoder's byte for byte up to the forced IDR; and the time a
 frame keeps its caller (wall_us) is printed beside the plain one's.
 
+On MicroPython, a 1920x1072 Encoder must take at least its reference rows'
+138,240 bytes from internal RAM, where it encodes P-frames about 30% faster.
+
     run on the board with h264_frames.py beside it (mcuctl probe; see the README),
     MicroPython or CircuitPython, with a /jt folder for the stream
 """
@@ -99,8 +102,45 @@ def main():
     except ValueError:
         pass
     print("after close(): a new Encoder opens; the closed one refuses encode()")
+    if sys.implementation.name == "micropython":
+        reference_rows(bg)
     pipelined(bg, buf, digests, wall_us // N)
     print("h264enc board test passed, %d frames, %.1f s" % (N, ticks_diff(ticks_ms(), t0) / 1000))
+
+
+def internal_free():
+    import esp32
+    # each entry is (size, free, largest free, least free); PSRAM is the one
+    # region of megabytes, internal RAM the rest
+    return sum(r[1] for r in esp32.idf_heap_info(esp32.HEAP_DATA) if r[0] < 4 * 1024 * 1024)
+
+
+def reference_rows(bg):
+    # On a freshly booted board an Encoder keeps its reference rows (1,152 bytes
+    # per 16 pixels of width: 138,240 at 1920) in internal RAM, where a 1080p
+    # P-frame encodes about 30% faster than with them in PSRAM. CircuitPython's
+    # esp_h264 isn't patched for this.
+    w, h = 1920, 1072
+    n = w * h * 2
+    big = bytearray(n + 64 * 12)
+    for i in range(0, len(big), len(bg)):
+        k = min(len(bg), len(big) - i)
+        big[i:i + k] = bg[:k]
+    mv = memoryview(big)
+    before = internal_free()
+    enc = h264enc.Encoder(w, h, 25, 25, 6_000_000, out_size=1024 * 1024)
+    taken = before - internal_free()
+    p_us = []
+    for k in range(13):
+        enc.encode(mv[64 * k:64 * k + n])
+        if not enc.keyframe:
+            p_us.append(enc.stats()["enc_us"])
+    enc.close()
+    del big, mv
+    p_us.sort()
+    print("1080p Encoder took %d bytes of internal RAM; P-frame encode, median of %d: %.1f ms"
+          % (taken, len(p_us), p_us[len(p_us) // 2] / 1000))
+    assert taken >= 138_240, "the reference rows are not in internal RAM (%d bytes taken)" % taken
 
 
 def pipelined(bg, buf, digests, plain_wall_us):
