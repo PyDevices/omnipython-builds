@@ -245,7 +245,7 @@ class Table(unittest.TestCase):
         self.assertIn("mp-pico-plus2-w", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertEqual(len(set(ids)), len(ids))
 
-    def test_twenty_one_micropython_and_nine_circuitpython(self):
+    def test_twenty_two_micropython_and_nine_circuitpython(self):
         rows = rf.wanted(False)
         self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 22)
         self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 9)
