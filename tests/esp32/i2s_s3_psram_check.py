@@ -8,11 +8,13 @@ Run on a LILYGO T-Watch S3 with
 `mcuctl run -d COM52 --follow --timeout 120 tests/esp32/i2s_s3_psram_check.py`.
 It plays a quiet tone through the MAX98357A on I2S1 with blocking and irq()
 writes, with a flash write under the last one, then records 2 seconds from the
-PDM microphone on I2S0 into /i2s_rec.pcm (16 kHz, mono, 16-bit). Without the
+PDM microphone on I2S0 into /i2s_rec.pcm (16 kHz, mono, 16-bit), and runs both
+through asyncio streams. Without the
 fix, constructing machine.I2S raises OSError(-258, ESP_ERR_INVALID_ARG).
 """
 
 import array
+import asyncio
 import math
 import os
 import time
@@ -88,10 +90,12 @@ def play():
         # The time is only printed: a write's own duration varies and blocks the callback.
         fired[0] = 0
         t0 = time.ticks_ms()
-        dac.write(tone(FLASH_TONE_SECONDS))
+        buf = tone(FLASH_TONE_SECONDS)  # write() only queues a pointer: keep it alive
+        dac.write(buf)
         with open("/i2s_flash_row.bin", "wb") as f:
             f.write(bytes(FLASH_WRITE_BYTES))
         ms = wait_for(1, t0, 8000)
+        del buf
         os.remove("/i2s_flash_row.bin")
         check("flash write under playback", fired[0] == 1,
               "%d byte file written, %d ms tone done in %d ms, %d callback"
@@ -121,8 +125,39 @@ def record():
           % (got, len(buf), ms, want, distinct, span))
 
 
+async def stream_rows(dac):
+    # asyncio drives the MP_STREAM_POLL path, which reads the DMA status.
+    out = asyncio.StreamWriter(dac)
+    buf = tone(1)
+    t0 = time.ticks_ms()
+    out.write(buf)
+    await out.drain()
+    ms = time.ticks_diff(time.ticks_ms(), t0)
+    check("asyncio write", on_time(ms, 1000), "%d bytes drained in %d ms (tone is 1000 ms)" % (len(buf), ms))
+    # Start the microphone only now: it buffers a quarter second while it waits.
+    mic = I2S(0, sck=Pin(MIC_CLK), sd=Pin(MIC_DATA), mode=I2S.PDM_RX, bits=16,
+              format=I2S.MONO, rate=RATE, ibuf=8000)
+    inp = asyncio.StreamReader(mic)
+    rec = bytearray(RATE * 2)
+    t0, got = time.ticks_ms(), 0
+    while got < len(rec):
+        got += await inp.readinto(memoryview(rec)[got:])
+    ms = time.ticks_diff(time.ticks_ms(), t0)
+    mic.deinit()
+    check("asyncio read", on_time(ms, 1000, 0.9), "%d of %d bytes in %d ms (want 1000)" % (got, len(rec), ms))
+
+
+def stream():
+    dac = I2S(1, sck=Pin(AMP_BCLK), ws=Pin(AMP_WS), sd=Pin(AMP_DOUT), mode=I2S.TX,
+              bits=16, format=I2S.STEREO, rate=RATE, ibuf=8000)
+    try:
+        asyncio.run(stream_rows(dac))
+    finally:
+        dac.deinit()
+
+
 board_config.audio_power(True)  # the amplifier's supply rail
-for step in (play, record):
+for step in (play, record, stream):
     try:
         step()
     except Exception as e:
