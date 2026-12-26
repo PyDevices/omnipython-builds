@@ -574,6 +574,45 @@ static void test_underrun_mid_trim_conserves_frames(void) {
     }
 }
 
+// Stretching a full-scale wave makes the curve between samples overshoot the
+// 16-bit range. Played at half volume, those peaks fit, so they must come out
+// taller than a clipped full-scale sample would at that volume.
+static void test_trim_keeps_overshoot_at_low_volume(void) {
+    static int16_t wave[BLOCK * 2];
+    static const int16_t shape[4] = {-32768, 32767, 32767, -32768};
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        wave[2 * i] = wave[2 * i + 1] = shape[i % 4];
+    }
+    const int32_t half = 16129 / 2;
+    const uint32_t size = 3200;     // target = 1600, low edge 1200
+    static btc_ring_t r;
+    btc_ring_init(&r, storage, size, 2);
+    for (int i = 0; i < 7; i++) {   // past half full, so it starts playing
+        btc_ring_write(&r, wave, BLOCK, 2);
+    }
+    for (int i = 0; i < 3; i++) {
+        btc_ring_read(&r, block, BLOCK, 2, half);
+    }
+    int32_t peak = 0;
+    btc_ring_stats_t before, after;
+    btc_ring_stats(&r, &before);
+    for (int i = 0; i < 128; i++) {
+        btc_ring_read(&r, block, BLOCK, 2, half);
+        btc_ring_write(&r, wave, BLOCK, 2);
+        for (uint32_t j = 0; j < BLOCK * 2; j++) {
+            int32_t v = block[j] < 0 ? -(int32_t)block[j] : block[j];
+            if (v > peak) {
+                peak = v;
+            }
+        }
+    }
+    btc_ring_stats(&r, &after);
+    int32_t clipped = 32767 * half / 16129;
+    CHECK(after.repeated > before.repeated && peak > clipped,
+        "repeated %u, peak %d at half volume, a clipped sample gives %d",
+        (unsigned)(after.repeated - before.repeated), (int)peak, (int)clipped);
+}
+
 int main(void) {
     test_ordinary_bursts_drop_nothing();
     test_bursts_alone_are_never_trimmed();
@@ -587,6 +626,7 @@ int main(void) {
     test_trim_returns_to_target();
     test_trim_is_click_free_on_sine();
     test_underrun_mid_trim_conserves_frames();
+    test_trim_keeps_overshoot_at_low_volume();
     if (failures) {
         printf("%d failed\n", failures);
         return EXIT_FAILURE;

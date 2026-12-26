@@ -87,22 +87,30 @@ static void level_restart(btc_ring_t *r) {
 }
 
 // Four-point cubic Hermite (Catmull-Rom) interpolation between y1 and y2 at
-// fraction `frac` / 65536. Pure integer arithmetic, exact at frac == 0.
-static inline int16_t hermite(int32_t y0, int32_t y1, int32_t y2, int32_t y3, uint32_t frac) {
+// fraction `frac` / 65536. Pure integer arithmetic, exact at frac == 0. The
+// curve can overshoot the 16-bit range near a full-scale peak: the caller
+// clips after applying the gain, so a peak played at low volume keeps its
+// height.
+static inline int32_t hermite(int32_t y0, int32_t y1, int32_t y2, int32_t y3, uint32_t frac) {
     int64_t t = (int64_t)(frac >> 1);   // Q15 (0..32767)
     int64_t a3 = -y0 + 3 * y1 - 3 * y2 + y3;
     int64_t a2 = 2 * y0 - 5 * y1 + 4 * y2 - y3;
     int64_t a1 = y2 - y0;
     int64_t acc = ((a3 * t) >> 15) + a2;
     acc = ((acc * t) >> 15) + a1;
-    int32_t v = (int32_t)(((acc * t + (1 << 15)) >> 16) + y1);
-    if (v > 32767) {
+    return (int32_t)(((acc * t + (1 << 15)) >> 16) + y1);
+}
+
+// A sample scaled by gain / 16129, clipped to 16 bits.
+static inline int16_t scaled(int32_t v, int32_t gain) {
+    int32_t x = (v * gain) / 16129;
+    if (x > 32767) {
         return 32767;
     }
-    if (v < -32768) {
+    if (x < -32768) {
         return -32768;
     }
-    return (int16_t)v;
+    return (int16_t)x;
 }
 
 static inline uint32_t trim_step_for(const btc_ring_t *r, uint32_t level, uint32_t hi_edge, uint32_t lo_edge) {
@@ -306,7 +314,7 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
                 r->prev[1] = cur_r;
                 r->have_prev = true;
             }
-            int16_t val_l, val_r;
+            int32_t val_l, val_r;
             if (r->frac == 0) {
                 val_l = cur_l;
                 val_r = cur_r;
@@ -320,9 +328,9 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
                     ? hermite(r->prev[1], cur_r, s2[1], s3[1], r->frac) : val_l;
             }
             int16_t *o = &dst[out * width];
-            o[0] = (int16_t)(((int32_t)val_l * gain) / 16129);
+            o[0] = scaled(val_l, gain);
             if (width == 2) {
-                o[1] = (int16_t)(((int32_t)val_r * gain) / 16129);
+                o[1] = scaled(val_r, gain);
             }
 
             uint32_t adv = 1;
