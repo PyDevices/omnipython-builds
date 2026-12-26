@@ -80,8 +80,8 @@ typedef struct {
     uint32_t received;      // since start
     uint32_t underruns;     // reads that ran the ring dry
     uint32_t overruns;      // writes that found the ring full
-    uint32_t dropped;       // frames dropped to keep up with the sender
-    uint32_t repeated;      // frames repeated to wait for it
+    uint32_t dropped;       // input frames absorbed by resampling to keep up with the sender
+    uint32_t repeated;      // output frames added by resampling to wait for it
     uint32_t skipped;       // frames skipped to start at the fill point
 } btc_ring_stats_t;
 
@@ -311,7 +311,8 @@ bool btc_sink_started(void);
 
 // Fill `dst` with `frames` stereo frames (16-bit, interleaved L R) at the
 // stream's rate, scaled by the volume. Silence while nothing is buffered.
-// Always fills every frame; returns how many came from the stream.
+// Always fills every frame; returns how many were produced from the stream
+// (including frames added by resampling), before any trailing silence.
 size_t btc_sink_read(int16_t *dst, size_t frames);
 uint32_t btc_sink_changes(void);
 void btc_sink_status(btc_sink_status_t *out);
