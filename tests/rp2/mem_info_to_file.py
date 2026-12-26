@@ -8,8 +8,8 @@
 #     mcuctl run --follow --timeout 600 tests/rp2/mem_info_to_file.py
 #
 # The print goes to a file through os.dupterm, and the other core lists a
-# directory in a loop. Each dump of an 8 MB PSRAM heap is about 1.5 MB, so the 60
-# dumps take about 3 minutes, and it ends with PASS. A build where
+# directory in a loop. It ends with PASS. On a board with an 8 MB PSRAM heap the
+# 200 dumps come to about 20 MB and take about 47 minutes. A build where
 # the two wait on each other hangs without printing it. It prints FAIL if the
 # file sink stops taking the output (os.dupterm drops a sink whose write
 # raises) or if the other core listed nothing while the dumps ran.
