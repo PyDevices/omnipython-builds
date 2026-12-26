@@ -274,9 +274,26 @@ class Nightly(unittest.TestCase):
         self.assertIn("mv firmware/firmware.json firmware/nightly-firmware.json", job)
         self.assertIn("--prerelease --latest=false", job)
         self.assertNotIn("--cleanup-tag", job)
-        self.assertEqual(workflow.count("contents: write"), 3)    # this job, draft and name
+        self.assertEqual(workflow.count("contents: write"), 4)    # this job, draft, name and promote
         name = workflow.split("\n  name:\n")[1].split("\n  gate:\n")[0]
         self.assertIn("if: ${{ github.event_name != 'pull_request' }}", name)
+
+    def test_promote_skips_builds_and_hands_firmware_artifact_to_draft(self):
+        workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        for name in ("from_run:", "from_draft:"):
+            self.assertIn(name, workflow)
+        drift = workflow.split("\n  drift:\n")[1].split("\n  name:\n")[0]
+        self.assertIn("inputs.from_run == '' && inputs.from_draft == ''", drift)
+        promote = workflow.split("\n  promote:\n")[1].split("\n  draft:\n")[0]
+        self.assertIn("needs: name", promote)
+        self.assertIn("github.event_name == 'workflow_dispatch' && (inputs.from_run != '' || inputs.from_draft != '')", promote)
+        self.assertIn("gh run download", promote)
+        self.assertIn("gh release download", promote)
+        self.assertIn("release_firmware.py rename", promote)
+        self.assertIn("name: firmware", promote)
+        draft = workflow.split("\n  draft:\n")[1].split("\n  nightly:\n")[0]
+        self.assertIn("needs: [drift, assemble, promote]", draft)
+        self.assertIn("needs.promote.result == 'success'", draft)
 
     def artifacts(self, branch, sha, run=1):
         return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}

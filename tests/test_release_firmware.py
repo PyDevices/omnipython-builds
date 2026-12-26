@@ -459,6 +459,7 @@ class Assemble(unittest.TestCase):
         doc = json.loads((self.out / "firmware.json").read_text()) if self.run_assemble() else None
         self.assertEqual(doc["run"], "https://run")
         lock = rf.pinfile.read(rf.REPO)
+        self.assertEqual(doc["omnipython"], lock["omnipython-lib"].tag.lstrip("v"))
         self.assertEqual(doc["pins"]["micropython"], {"commit": lock["micropython"].ref})
         self.assertEqual(doc["pins"]["esp-idf"], {"commit": lock["esp-idf"].ref, "tag": lock["esp-idf"].tag})
         self.assertEqual(doc["pins"]["SDL2"], {"version": lock["SDL2"].ref})
@@ -941,6 +942,18 @@ class DraftRelease(unittest.TestCase):
     def test_the_notes_warn_name_every_board_and_say_how_to_verify(self):
         text = rf.notes(self.doc)
         self.assertIn("Built on preview interpreters", text)
+        self.assertIn("### What's inside", text)
+        lock = rf.pinfile.read(rf.REPO)
+        for label, ver in (
+            ("OmniPython", lock["omnipython-lib"].tag.lstrip("v")),
+            ("MicroPython", "v1.30.0-preview"),
+            ("CircuitPython", "11.0.0-alpha.1"),
+            ("LVGL (omnipython-lvgl)", lock["omnipython-lvgl"].tag.lstrip("v")),
+            ("audiodsp", lock["audiodsp"].tag.lstrip("v")),
+            ("pygraphics", lock["pygraphics"].tag.lstrip("v")),
+        ):
+            self.assertIn(f"| {label} | {ver} |", text)
+        self.assertLess(text.index("### What's inside"), text.index("| Board | Interpreter |"))
         self.assertIn("settings.toml", text)
         self.assertIn("gh attestation verify", text)
         for b in self.doc["builds"]:
@@ -1081,6 +1094,84 @@ class SetName(unittest.TestCase):
         }
         with mock.patch.object(rf, "_gh_json", side_effect=lambda path, **_: responses[path]):
             self.assertEqual(run_name("--date", "2026-12-26"), (0, "2026.12.26.4"))
+
+
+class Rename(unittest.TestCase):
+    """Promoting an assembled set renames files and manifest without changing bytes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = Path(tempfile.mkdtemp())
+        (cls.base / "cells").mkdir()
+        fake_set(cls.base / "cells")
+        cls.src = cls.base / "src"
+        cls.doc = rf.assemble(cls.base / "cells", cls.src, False, "firmware-0.10.0rc20", "https://run")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base)
+
+    def copy_src(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(self.src, tmp / "in")
+        return tmp, tmp / "in"
+
+    def test_rename_preserves_hashes_updates_names_and_notes(self):
+        tmp, src = self.copy_src()
+        (src / "DEPENDENCIES.lock").write_text("# lock\n")
+        (src / "lib-lock.json").write_text("{}\n")
+        raw = json.loads((src / "firmware.json").read_text())
+        raw.pop("omnipython", None)  # older pre-omnipython-field manifest
+        (src / "firmware.json").write_text(json.dumps(raw))
+        dst = tmp / "out"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["rename", str(src), str(dst), "--tag", "firmware-2026.12.26"]), 0)
+        doc = json.loads((dst / "firmware.json").read_text())
+        self.assertEqual((doc["tag"], doc["version"], doc["renamed_from"], doc["prerelease"]),
+                         ("firmware-2026.12.26", "2026.12.26", "firmware-0.10.0rc20", True))
+        self.assertEqual(doc["omnipython"], rf.pinfile.read(rf.REPO)["omnipython-lib"].tag.lstrip("v"))
+        self.assertTrue((dst / "DEPENDENCIES.lock").is_file() and (dst / "lib-lock.json").is_file())
+        for old_b, new_b in zip(self.doc["builds"], doc["builds"]):
+            for old_f, new_f in zip(old_b["files"], new_b["files"]):
+                self.assertEqual(new_f["name"], "omnipython-2026.12.26-" + old_f["name"].removeprefix("omnipython-0.10.0rc20-"))
+                self.assertEqual((new_f["size"], new_f["sha256"]), (old_f["size"], old_f["sha256"]))
+                self.assertEqual(rf.sha256(dst / new_f["name"]), old_f["sha256"])
+        rf.check_draft_tag(doc)
+        text = rf.notes(doc)
+        for want in ("Renamed from `firmware-0.10.0rc20`", "sha256", "### What's inside"):
+            self.assertIn(want, text)
+
+    def test_rename_from_nightly_and_final_pins(self):
+        tmp, src = self.copy_src()
+        (src / "firmware.json").rename(src / "nightly-firmware.json")
+        dst = tmp / "out"
+        doc = rf.rename(src, dst, "firmware-2026.12.26.2")
+        self.assertTrue((dst / "firmware.json").is_file() and not (dst / "nightly-firmware.json").exists())
+        self.assertEqual((doc["tag"], doc["version"]), ("firmware-2026.12.26.2", "2026.12.26.2"))
+        raw = json.loads((src / "nightly-firmware.json").read_text())
+        raw.update(preview=False, preview_reasons=[], prerelease=True)
+        (src / "nightly-firmware.json").write_text(json.dumps(raw))
+        final_doc = rf.rename(src, tmp / "final", "firmware-2026.12.26")
+        self.assertEqual((final_doc["preview"], final_doc["prerelease"]), (False, False))
+
+    def test_rename_refuses_changed_byte_missing_file_and_non_date_tag(self):
+        tmp, src = self.copy_src()
+        first = src / self.doc["builds"][0]["files"][0]["name"]
+        data = bytearray(first.read_bytes())
+        data[0] ^= 0xFF
+        first.write_bytes(data)
+        for pattern in ("sha256", "is missing"):
+            dst = tmp / pattern.replace(" ", "_")
+            with self.assertRaisesRegex(rf.Failed, pattern):
+                rf.rename(src, dst, "firmware-2026.12.26")
+            self.assertFalse(dst.exists())
+            first.unlink(missing_ok=True)
+        for bad in ("firmware-0.10.0rc21", "firmware-1.0.0", "staged-20261226", "firmware-2026.02.30"):
+            with self.subTest(tag=bad):
+                with self.assertRaises(rf.Failed):
+                    rf.rename(self.src, tmp / ("bad-" + bad), bad)
+                self.assertFalse((tmp / ("bad-" + bad)).exists())
 
 
 if __name__ == "__main__":

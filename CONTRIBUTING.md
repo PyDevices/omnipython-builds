@@ -253,6 +253,17 @@ marked as such and leave **Set as latest** unticked. You can download it with
 `mcuctl firmware download --source omnipython --preview`. Read the notes before
 publishing. They become the release description.
 
+### Publish a burned-in set
+
+To draft a set that has already been built and tested without rebuilding it,
+open Actions > Release firmware > Run workflow, set either **from_draft** (the
+tag of an existing draft or release, such as `firmware-0.10.0rc20`) or
+**from_run** (the run id of an earlier Release firmware run whose `firmware`
+artifact is still kept, nightly runs included), and tick **draft_release**. The
+run checks every file's sha256 against the source manifest, renames the files
+and `firmware.json` under the new date name, attests them, and creates the draft
+Release. Check the draft's notes and publish it on the Releases page.
+
 ### The download page
 
 [`scripts/stage_firmware_page.py`](scripts/stage_firmware_page.py) writes the
