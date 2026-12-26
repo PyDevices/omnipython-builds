@@ -1,13 +1,13 @@
-# Waveshare ESP32-S31-Touch-LCD-4.3C: flash auto-suspend. Without it a flash
-# erase turns the cache off and stops both cores until it finishes: a 4 KB
-# file write cost Bluetooth audio about 15 ms of silence, and a slow erase
-# 1.4 s. With it the cores run through the erase and playback loses nothing.
-# IDF supports it only on particular flash chips ("READ DOCS FIRST",
-# components/spi_flash/Kconfig), so it's a board setting, not a chip one.
-# This board's flash is XMC (JEDEC 0x46 0x4018), the XM25xxD series IDF
-# lists as one that suspends.
-CONFIG_SPI_FLASH_AUTO_SUSPEND=y
-CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y
+# Waveshare ESP32-S31-Touch-LCD-4.3C: flash auto-suspend stays off (IDF's
+# default). With it on, a flash write while Bluetooth audio played crashed the
+# board: any task reading PSRAM or flash-mapped data while a write was
+# suspended took a load or store access fault (the USB host task filling an
+# isochronous OUT buffer, the A2DP SBC decoder, the HCI receive path). IDF's
+# auto-suspend guide warns against it with frequent interrupts such as
+# Bluetooth, Wi-Fi or LCD flush, and this board runs all three. The cost of
+# leaving it off: the cache is off for the length of each erase or program,
+# so audio pauses during a flash write.
+# CONFIG_SPI_FLASH_AUTO_SUSPEND is not set
 
 # Keep Synth Station render pulls on core 0 while Bluedroid encodes on core 1.
 CONFIG_BT_BLUEDROID_PINNED_TO_CORE_1=y
