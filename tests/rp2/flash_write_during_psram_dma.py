@@ -11,7 +11,8 @@ size to keep QMI busy. Short chains expose duplicate and dropped triggers.
 A control block loop starts each transfer by writing a trigger alias.
 A three-writer loop races pause and restore in both channel orders.
 PIO TX checks that peripheral requests resume after the FIFO empties.
-PIO RX forces a refused flash operation and checks DMA and filesystem recovery.
+PIO RX triggers PIO TX through a DMA register in a feedback loop. A second
+RX writer forces a refused flash operation and checks DMA and filesystem recovery.
 """
 import errno
 import gc
@@ -502,6 +503,60 @@ def run_pio_tx(ring_addr, mode):
     return faults
 
 
+# PIO echoes each PSRAM word back as the address for the next transfer.
+# A lost trigger breaks the loop, so another write cannot hide it.
+@rp2.asm_pio()
+def echo_address():
+    pull(block)  # noqa: F821
+    mov(isr, osr)  # noqa: F821
+    push(block)  # noqa: F821
+
+
+def run_pio_writer(ring_addr):
+    gc.collect()
+    sm = rp2.StateMachine(4, echo_address, freq=1_000_000)
+    target, writer = rp2.DMA(), rp2.DMA()
+    faults = []
+    try:
+        assert target.channel < writer.channel
+        mem32[ring_addr] = ring_addr
+        # PIO1 TX0 consumes one word per trigger. PIO1 RX0 writes the
+        # lower channel's AL3_READ_ADDR_TRIG, with no CHAIN_TO link.
+        target.config(
+            read=ring_addr, write=sm, count=1,
+            ctrl=target.pack_ctrl(inc_read=False, inc_write=False, treq_sel=8),
+        )
+        writer.config(
+            read=sm, write=uctypes.addressof(target.registers) + 0x3C, count=TRANSFER_COUNT,
+            ctrl=writer.pack_ctrl(inc_read=False, inc_write=False, treq_sel=12), trigger=True,
+        )
+        sm.put(ring_addr)
+        sm.active(1)
+        time.sleep_ms(1)
+        if TRANSFER_COUNT - writer.count < 2:
+            return ["pio-writer: feedback did not start"]
+        for i in range(SHORT_ITERATIONS):
+            write_and_verify_files(1, faults, "pio-writer", i)
+            before = writer.count
+            time.sleep_ms(1)
+            beats = before - writer.count
+            if (target.ctrl | writer.ctrl) & AHB_ERROR:
+                faults.append("pio-writer: DMA bus error")
+            if beats < 2:
+                faults.append(f"pio-writer: lost trigger after file {i + 1}")
+            if faults:
+                break
+        print("pio-writer target", target.channel, "source", writer.channel, "files", i + 1, "triggers", beats)
+    finally:
+        writer.active(0)
+        writer.close()
+        target.active(0)
+        target.close()
+        sm.active(0)
+        rp2.PIO(1).remove_program(echo_address)
+    return faults
+
+
 # Repeat one CTRL word on PIO1 RX0 without driving pins.
 @rp2.asm_pio()
 def repeat_ctrl():
@@ -514,9 +569,9 @@ def repeat_ctrl():
 
 
 def run_busy(ring_addr, sink):
-    # The RX writer puts the data channel back on permanent requests
-    # during the drain before peripheral EN is cleared. The final check
-    # must refuse flash, then re-enable the writer and return to littlefs.
+    # A full CTRL write can change the target's pacing or chain. Refuse
+    # flash and return the error through littlefs. Both the writer and
+    # the data channel must keep running.
     gc.collect()
     directory = "/_dma_flash_busy"
     os.mkdir(directory)
@@ -610,6 +665,7 @@ all_faults.extend(run_nested_writers(ring_addr, True))
 for mode in ("ring", "self", "pair"):
     all_faults.extend(run_pio_tx(ring_addr, mode))
 
+all_faults.extend(run_pio_writer(ring_addr))
 all_faults.extend(run_busy(ring_addr, sink))
 
 for msg in all_faults:
