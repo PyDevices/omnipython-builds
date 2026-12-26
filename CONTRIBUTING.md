@@ -195,7 +195,7 @@ module list and filesystem size for both builds when measuring RAM.
 ### Build a set
 
 Open Actions > Release firmware > Run workflow. Leave **version** empty: a set
-is named for the UTC date its run picks the name, such as `2026.12.26`, and a
+is named for the UTC date of its run, such as `2026.12.26`, and a
 later set that day takes `2026.12.26.2`, `2026.12.26.3` and so on. A name is
 taken by a `firmware-<name>` tag, a Release or draft, or the current nightly.
 Scheduled runs are named the same way, and pull requests use the bare date.
