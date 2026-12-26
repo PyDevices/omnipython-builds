@@ -361,6 +361,9 @@
   },
   "0122-micropython-esp32-soft-reset-waits-for-littlefs-calls-to-finish.patch": {
    "sha256": "0fe85c6a6b146df765524e35014d98b6dd86521b7a10fda9dec7e523532ab821"
+  },
+  "0124-micropython-py-gc-mem-info-releases-locks-on-exception.patch": {
+   "sha256": "55b0ac0caaa210ed032f6a5307086710b9c83a6dac00ee34a03f5429064452e9"
   }
  },
  "tinyusb_patches": {
