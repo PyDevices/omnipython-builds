@@ -166,12 +166,13 @@ def run_chained_ping_pong(ring_addr, sink_addr):
             trigger=True,
         )
         time.sleep_ms(10)
-        if completions[0] == 0 or not (dma_a.active() or dma_b.active()):
+        if completions[0] == 0:
             faults.append("chained: ping-pong DMA did not start reading PSRAM")
 
         write_and_verify_files(ITERATIONS, faults, "chained")
 
-        still_active = dma_a.active() or dma_b.active()
+        # The buffer count shows whether the pair still runs. Reading active()
+        # on the two channels in turn races the chain hand-off between them.
         before = completions[0]
         time.sleep_ms(20)
         after = completions[0]
@@ -181,11 +182,9 @@ def run_chained_ping_pong(ring_addr, sink_addr):
             or dma_b.unpack_ctrl(dma_b.ctrl)["ahb_err"]
         )
 
-        if not still_active:
-            faults.append("chained: ping-pong DMA stopped during flash writes")
         if delta <= 0:
             faults.append(
-                f"chained: ping-pong DMA not advancing after flash writes ({before} -> {after})"
+                f"chained: ping-pong DMA stopped during flash writes ({before} -> {after})"
             )
         if ahb_err:
             faults.append("chained: DMA reported AHB bus error")
