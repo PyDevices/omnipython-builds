@@ -169,7 +169,7 @@ class FirmwareCells(unittest.TestCase):
         self.assertNotIn("mp-pico", got)
         self.assertNotIn("mp-giga-shield", got)
 
-    def test_rp2_only_module_builds_both_rp2040_and_rp2350(self):
+    def test_rp2_only_module_builds_the_rp2_chips_that_compile_it(self):
         # audiovorbis is opt-in and listed on no cell by default: place it on
         # rp2 cells only and check both rp2040 and rp2350 are covered cleanly.
         both = with_cell(SOURCE, "mp-feather-rp2040", 'modules="all"', 'modules="all,audiovorbis"')
@@ -177,10 +177,11 @@ class FirmwareCells(unittest.TestCase):
         both = with_cell(both, "mp-pico-plus2-w", 'modules="all,btclassic,picotts,pdwidgets"',
                          'modules="all,btclassic,picotts,pdwidgets,audiovorbis"')
         self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-feather-rp2040", "mp-pico-plus2-w", head=both)
-        # Even when listed on an rp2350 cell alone, rp2040 is built alongside it.
+        # Listed on an rp2350 cell alone, it builds that cell alone: no rp2040
+        # cell compiles it.
         rp2350_only = with_cell(SOURCE, "mp-pico-plus2-w", 'modules="all,btclassic,picotts,pdwidgets"',
                                 'modules="all,btclassic,picotts,pdwidgets,audiovorbis"')
-        self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-pico", "mp-pico-plus2-w", head=rp2350_only)
+        self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-pico-plus2-w", head=rp2350_only)
 
     def test_a_patch_reaches_the_ports_it_touches(self):
         mp_smoke = ("mp-esp32-pico", "mp-giga-shield", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-s3")
