@@ -275,7 +275,9 @@ def module_cells(mod, cells):
                 or ("all" in c.get("modules", "").split(",") and not opt_in)}
         if mod in MODULE_CHIPS:
             hits = {i for i in hits if active[i].get("chip") in MODULE_CHIPS[mod]}
-    return ensure_rp2_chips(one_per_chip(hits, active), active) if hits else None
+    # Already one cell for each chip that compiles the module: a chip that
+    # doesn't compile it proves nothing for it.
+    return one_per_chip(hits, active) if hits else None
 
 
 def firmware_reach(path, cells, read):
