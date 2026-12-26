@@ -48,6 +48,16 @@ static bool mic_paused = true;
 static btstack_sbc_encoder_state_t msbc_enc;
 static hfp_codec_t hfp_codec;
 
+static int clamp_gain(int gain) {
+    if (gain < 0) {
+        return 0;
+    }
+    if (gain > 15) {
+        return 15;
+    }
+    return gain;
+}
+
 static void set_text(btc_hf_text_t which, const char *value) {
     if (strncmp(text[which], value, TEXT_MAX - 1) == 0) {
         return;
@@ -355,11 +365,13 @@ static void on_hfp(uint8_t packet_type, uint16_t channel, uint8_t *event, uint16
             set_text(BTC_HF_SUBSCRIBER, (const char *)hfp_subevent_subscriber_number_information_get_bnip_number(event));
             break;
         case HFP_SUBEVENT_SPEAKER_VOLUME:
-            st.speaker_gain = hfp_subevent_speaker_volume_get_gain(event);
+            // HFP gains run 0 to 15; btstack passes the phone's value through
+            // unchecked, and btc_hf_read squares it.
+            st.speaker_gain = clamp_gain(hfp_subevent_speaker_volume_get_gain(event));
             changed |= BTC_CHANGED_PHONE;
             break;
         case HFP_SUBEVENT_MICROPHONE_VOLUME:
-            st.mic_gain = hfp_subevent_microphone_volume_get_gain(event);
+            st.mic_gain = clamp_gain(hfp_subevent_microphone_volume_get_gain(event));
             changed |= BTC_CHANGED_PHONE;
             break;
         case HFP_SUBEVENT_IN_BAND_RING_TONE:
