@@ -369,7 +369,7 @@
    "sha256": "55b0ac0caaa210ed032f6a5307086710b9c83a6dac00ee34a03f5429064452e9"
   },
   "0125-micropython-esp32-i2s-isr-context-in-internal-ram.patch": {
-   "sha256": "ae2af80ef32775bdadb2421f8358ae143b02c93cbfa91359a1be3552815e7f45"
+   "sha256": "a5cadf7a0166e9b98fcc564e2cc8509ac1e1afb9d3a40510e45f5efb751e1078"
   }
  },
  "tinyusb_patches": {

@@ -3,22 +3,19 @@ From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 00:00:00 -0600
 Subject: [PATCH] esp32: machine.I2S keeps its DMA callbacks' state in internal RAM.
 
-On an ESP32-S3 build with PSRAM, machine.I2S() raised
-OSError(-258, ESP_ERR_INVALID_ARG) and the console printed
-"user context not in internal RAM". The S3 builds set
-CONFIG_I2S_ISR_IRAM_SAFE=y so I2S audio keeps playing while flash is written,
-and with that option i2s_channel_register_event_callback() refuses a user
-context outside internal RAM. The port passed the machine_i2s_obj_t, a GC
-object that lives in PSRAM when PSRAM is enabled, as the context of
-i2s_rx_recv_callback() and i2s_tx_sent_callback().
+On an ESP32-S3 build with PSRAM, machine.I2S() raised OSError(-258,
+ESP_ERR_INVALID_ARG) with "user context not in internal RAM" on the console.
+The S3 builds set CONFIG_I2S_ISR_IRAM_SAFE=y so audio keeps playing while flash
+is written, and with it i2s_channel_register_event_callback() refuses a context
+outside internal RAM. The port passed the machine_i2s_obj_t, a GC object that
+lives in PSRAM, to i2s_rx_recv_callback() and i2s_tx_sent_callback().
 
-Those callbacks only write dma_buffer_status. An IRAM-safe interrupt handler
-must not touch PSRAM anyway: the cache is off during a flash write. Keep the
-status in a static array indexed by the I2S id, which is in .bss and so in
-internal RAM, and pass a pointer to its element as the context. extmod's
-poll reads the status through MICROPY_PY_MACHINE_I2S_DMA_STATUS(), which
-defaults to the object's field, so the other ports build as before. The
-deinit path passes no context to its null callbacks.
+The callbacks only write dma_buffer_status, and an IRAM-safe handler must not
+touch PSRAM anyway: the cache is off during a flash write. Keep the status in a
+static array indexed by the I2S id (.bss, so internal RAM) and pass a pointer
+to its element as the context. extmod's poll reads it through
+MICROPY_PY_MACHINE_I2S_DMA_STATUS(), which defaults to the object's field, so
+the other ports build as before.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
