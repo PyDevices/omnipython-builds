@@ -14,7 +14,8 @@ or missing for you, open an
 - **About 9 MB more PSRAM on the ESP32-P4.** P4 firmware runs from PSRAM so a
   flash write can't stop the sound; letting the flash suspend its erase instead,
   as the ESP32-S3 builds do, would keep the sound going and free that PSRAM,
-  if it holds up under Bluetooth audio (on the ESP32-S31 it didn't, #1167).
+  if it holds up with the radio and display busy (on the ESP32-S31 and the
+  P4X-EYE it didn't, #1167, #1171).
 - **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
   an LVGL image has no use for it; code that imports it installs it first.
 - **One P4 image for revision 3 boards with an ESP32-C6 radio.** It replaces
