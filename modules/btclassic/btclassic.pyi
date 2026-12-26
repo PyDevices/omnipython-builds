@@ -551,10 +551,10 @@ class AudioSink:
         32767, before `volume`."""
     def stats(self) -> dict[str, int]:
         """Counters for the buffer, in frames: buffered, capacity,
-        received, underruns, overruns, dropped and repeated (one at a time,
-        to follow the sender's clock), and skipped (the oldest, when a read
-        that came late finds the buffer over its fill point as playback
-        starts)."""
+        received, underruns, overruns, dropped and repeated (input frames
+        absorbed or output frames added by smooth resampling to follow the
+        sender's clock), and skipped (the oldest, when a read that came late
+        finds the buffer over its fill point as playback starts)."""
     def play(self) -> None: ...
     def pause(self) -> None: ...
     def stop(self) -> None: ...

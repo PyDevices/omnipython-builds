@@ -6,7 +6,7 @@
 // by the Bluetooth stack's task, read by the program at its output's pace.
 // One writer and one reader, so it needs no lock. The two clocks never
 // agree exactly, so the reader holds the ring near half full of its limit
-// by dropping or repeating one frame now and then.
+// by gently resampling the stream when the mean fill drifts past its edges.
 //
 // A source's ring runs the other way round: the program writes and the
 // stack reads at the stream's clock. A writer that waits for room is paced
@@ -37,11 +37,17 @@ typedef struct {
     volatile bool reset;        // set by the writer's side: start over from empty
     bool running;               // the reader's: false while it refills to half
     uint32_t resume;            // a paced ring: the frames it plays on from; 0 if not paced
-    // The reader's view of the fill: a sender's bursts swing it far either
-    // way, so the trim follows the middle of each window's swing.
-    uint32_t swing_lo, swing_hi, swing_frames;
-    uint32_t level;             // the last window's middle
+    // The reader's view of the fill: a running mean over two ring lengths so
+    // a sender's bursts and a single pause between reads don't move it, plus
+    // the smooth fractional resampler's state.
+    uint64_t level_sum;         // warm-up accumulator (fill * frames)
+    uint64_t level_q;           // running mean in Q16 frames
+    uint32_t level_frames;      // frames accumulated during warm-up
     bool have_level;
+    int8_t trim_dir;            // -1 stretching, 0 passthrough, +1 compressing
+    uint32_t frac;              // fractional input phase in Q16 (0..65535)
+    int16_t prev[2];            // frame before read_pos, for cubic interpolation
+    bool have_prev;
     // The writer's counters.
     volatile uint32_t received, overruns;
     volatile uint32_t peak_l, peak_r;
