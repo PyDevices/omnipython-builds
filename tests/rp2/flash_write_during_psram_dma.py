@@ -9,6 +9,7 @@ Run on a board with PSRAM, such as the Pimoroni Pico Plus 2 W, with
 The single and paced ping-pong cases stream a ring twice the XIP cache
 size to keep QMI busy. Short chains expose duplicate and dropped triggers.
 A control block loop starts each transfer by writing a trigger alias.
+A three-writer loop races pause and restore in both channel orders.
 PIO TX checks that peripheral requests resume after the FIFO empties.
 """
 import gc
@@ -372,6 +373,65 @@ def run_control_blocks(ring_addr):
     return faults
 
 
+def run_nested_writers(ring_addr, reverse):
+    # Source writes the target's full AL1_CTRL. Middle reloads the target
+    # from PSRAM, and the target reloads the source. A stalled target stops
+    # the next lap from hiding the error. Source last races the pause scan,
+    # source first races the restore.
+    label = "writers-reverse" if reverse else "writers"
+    gc.collect()
+    words = bytearray(8)
+    addr = aligned_sram(words, 4)
+    first, middle, last = rp2.DMA(), rp2.DMA(), rp2.DMA()
+    source, target = (first, last) if reverse else (last, first)
+    slow = rp2.DMATimer(freq=500_000)
+    fast = rp2.DMATimer(freq=2_500_000)
+    faults = []
+    try:
+        assert first.channel < middle.channel < last.channel
+        ctrl = target.pack_ctrl(inc_read=False, inc_write=False, chain_to=source.channel)
+        mem32[addr] = ctrl
+        mem32[addr + 4] = addr
+        for j in range(0, 256, 4):
+            mem32[ring_addr + j] = addr + 4
+        target.config(read=addr + 4, write=uctypes.addressof(source.registers), count=1, ctrl=ctrl)
+        middle.config(
+            read=ring_addr, write=uctypes.addressof(target.registers), count=1,
+            ctrl=middle.pack_ctrl(inc_write=False, ring_size=8, treq_sel=int(slow), chain_to=target.channel),
+        )
+        source.config(
+            read=addr, write=uctypes.addressof(target.registers) + 0x10, count=1,
+            ctrl=source.pack_ctrl(
+                inc_read=False, inc_write=False, treq_sel=int(fast), chain_to=middle.channel,
+            ),
+            trigger=True,
+        )
+        for i in range(SHORT_ITERATIONS):
+            write_and_verify_files(1, faults, label, i)
+            before = middle.read
+            start = time.ticks_ms()
+            while middle.read == before:
+                if time.ticks_diff(time.ticks_ms(), start) >= 10:
+                    faults.append(f"{label}: stalled after file {i + 1}")
+                    break
+            treq = target.unpack_ctrl(target.ctrl)["treq_sel"]
+            if treq != 63:
+                faults.append(f"{label}: target TREQ changed from 63 to {treq}")
+            if (target.ctrl | middle.ctrl | source.ctrl) & AHB_ERROR:
+                faults.append(f"{label}: DMA bus error")
+            if faults:
+                break
+        print(label, "target", target.channel, "source", source.channel, "files", i + 1, "target_treq", treq)
+    finally:
+        for d in (source, middle, target):
+            d.ctrl = d.pack_ctrl(enable=0)
+        for d in (source, middle, target):
+            d.close()
+        fast.close()
+        slow.close()
+    return faults
+
+
 # One word every 32 cycles. A blocking pull keeps requesting data even
 # after a flash write has left the TX FIFO empty. No pins are driven.
 @rp2.asm_pio()
@@ -465,6 +525,8 @@ all_faults.extend(run_chained_ping_pong(ring_addr, sink_addr))
 all_faults.extend(run_short_chain(ring_addr, False))
 all_faults.extend(run_short_chain(ring_addr, True))
 all_faults.extend(run_control_blocks(ring_addr))
+all_faults.extend(run_nested_writers(ring_addr, False))
+all_faults.extend(run_nested_writers(ring_addr, True))
 
 for mode in ("ring", "self", "pair"):
     all_faults.extend(run_pio_tx(ring_addr, mode))
