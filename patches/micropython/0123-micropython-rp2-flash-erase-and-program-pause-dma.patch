@@ -18,13 +18,16 @@ channels with EN in chain order. For a closed peripheral loop, latch
 completion on the one edge that crosses the pause boundary. Live audio
 can glitch for the duration of a flash write.
 
+Only PSRAM builds pause DMA. Without PSRAM on CS1 the QMI can't wedge,
+so DMA keeps running through a flash operation as before.
+
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- ports/rp2/rp2_flash.c | 220 ++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 215 insertions(+), 5 deletions(-)
+ ports/rp2/rp2_flash.c | 228 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 223 insertions(+), 5 deletions(-)
 
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index 7999861..0481ae2 100644
+index 7999861..fd365ed 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
 @@ -32,6 +32,7 @@
@@ -35,10 +38,14 @@ index 7999861..0481ae2 100644
  #include "pico/binary_info.h"
  #ifdef PICO_RP2350
  #include "hardware/structs/ioqspi.h"
-@@ -181,9 +182,216 @@ static void end_critical_flash_section(uint32_t state) {
+@@ -181,10 +182,223 @@ static void end_critical_flash_section(uint32_t state) {
      }
  }
-
+ 
++// Only PSRAM on QMI CS1 can wedge the QMI, so other builds leave DMA running
++// through a flash operation, as before.
++#if MICROPY_HW_ENABLE_PSRAM
++
 +#define RP2_FLASH_DMA_DRAIN_TIMEOUT_US (1000u)
 +#define RP2_FLASH_DMA_TREQ (DMA_CH0_CTRL_TRIG_TREQ_SEL_VALUE_TIMER3 << DMA_CH0_CTRL_TRIG_TREQ_SEL_LSB)
 +
@@ -126,7 +133,7 @@ index 7999861..0481ae2 100644
 +    if (completed && !busy && !(source->al1_ctrl & DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
 +        state->restart |= 1u << first;
 +    }
-+    if (quiet && completed && !pending) {
++    if (quiet && completed && !pending && !(source->al1_ctrl & DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
 +        dma_hw->intr = bit;
 +    }
 +    if (pending && !completed) {
@@ -244,40 +251,45 @@ index 7999861..0481ae2 100644
 +    dma_hw->timer[3] = state->timer;
 +}
 +
++#endif // MICROPY_HW_ENABLE_PSRAM
++
  // Erase (data == NULL) or program a range of flash.  Runs with interrupts
  // disabled and the other core locked out.
 -static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t offset, const uint8_t *data, size_t len) {
 +static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t offset, const uint8_t *data, size_t len, uint32_t clock_hz) {
+     #if MICROPY_HW_ENABLE_PSRAM
 +    rp2_flash_dma_state_t paused_dma;
 +    rp2_flash_pause_dma(&paused_dma);
-     #if MICROPY_HW_ENABLE_PSRAM
      // We're about to invalidate the XIP cache, clean it first to commit any dirty writes to PSRAM
      // Use the upper 16k of the maintenance space (0x1bffc000 through 0x1bffffff) to workaround
-@@ -204,7 +412,8 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
+     // incorrect behaviour of the XIP clean operation, where it also alters the tag of the associated
+@@ -204,7 +418,10 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
      // The ROM function to program flash will have reset the flash timing to
      // defaults. (PSRAM timing is restored automatically by the SDK's flash
      // routines via the QMI CS1 setup callback registered by psram_reinitialize.)
 -    rp2_flash_set_timing_internal(clock_get_hz(clk_sys));
 +    rp2_flash_set_timing_internal(clock_hz);
++    #if MICROPY_HW_ENABLE_PSRAM
 +    rp2_flash_resume_dma(&paused_dma);
++    #endif
  }
-
+ 
  #if MICROPY_HW_ENABLE_PSRAM
-@@ -223,11 +432,12 @@ typedef struct _rp2_flash_range_op_t {
+@@ -223,11 +440,12 @@ typedef struct _rp2_flash_range_op_t {
      uint32_t offset;
      const uint8_t *data;
      size_t len;
 +    uint32_t clock_hz;
  } rp2_flash_range_op_t;
-
+ 
  static void __no_inline_not_in_flash_func(rp2_flash_range_op_entry)(void *arg) {
      const rp2_flash_range_op_t *op = arg;
 -    rp2_flash_range_op_internal(op->offset, op->data, op->len);
 +    rp2_flash_range_op_internal(op->offset, op->data, op->len, op->clock_hz);
  }
-
+ 
  // Call fn(arg) with sp set to stack_top, and put the caller's sp back after.
-@@ -264,10 +474,10 @@ __attribute__((naked, noinline)) static void rp2_flash_call_on_stack(void *arg,
+@@ -264,10 +482,10 @@ __attribute__((naked, noinline)) static void rp2_flash_call_on_stack(void *arg,
  static void rp2_flash_range_op(uint32_t offset, const uint8_t *data, size_t len) {
      uint32_t state = begin_critical_flash_section();
      #if MICROPY_HW_ENABLE_PSRAM
