@@ -201,8 +201,12 @@ taken by a `firmware-<name>` tag, a Release or draft, or the current nightly.
 Scheduled runs are named the same way, and pull requests use the bare date.
 These builds keep the files as a run artifact for 14 days.
 
-A pull request builds the cells its changed files reach, plus one cell for each
-port so shared code compiles everywhere;
+A pull request builds the cells its changed files reach. A change to a module
+builds one cell for each chip that compiles it, and a patch builds one cell for
+each chip of the ports it touches, or every port when it changes shared code.
+Anything that reaches the rp2 port builds both an RP2040 and an RP2350 cell,
+since code that links on an RP2350 can still fail on an RP2040. Shared files,
+pins, boards and variants add one cell for each port.
 [`scripts/ci_scope.py`](scripts/ci_scope.py) holds the rules, and a file it
 doesn't know builds the whole set. The whole set is also built on Mondays from
 the newest releases, and on the other nights from `main`'s recorded lock if
