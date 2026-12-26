@@ -518,6 +518,62 @@ static void test_trim_is_click_free_on_sine(void) {
     }
 }
 
+// A short read (underrun) while resampling is active must still record the
+// frames dropped or repeated before the ring ran dry, so frame conservation
+// holds across underruns for both compressing and stretching.
+static void test_underrun_mid_trim_conserves_frames(void) {
+    static int16_t big[1024 * 2];
+    const uint32_t size = 3200;     // target = 1600, slack = 400, edges 1200 / 2000
+    for (int dir = -1; dir <= 1; dir += 2) {
+        static btc_ring_t r;
+        btc_ring_init(&r, storage, size, 2);
+        uint64_t total_played = 0;
+
+        // Prefill to target and read one block so playback starts cleanly.
+        btc_ring_write(&r, packet, size / 2, 2);
+        total_played += btc_ring_read(&r, block, BLOCK, 2, 16129);
+        btc_ring_write(&r, packet, BLOCK, 2);
+
+        // Move fill past the edge and run past the 2*size warm-up so trimming
+        // is active in `dir`.
+        if (dir > 0) {
+            btc_ring_write(&r, packet, 800, 2);
+        } else {
+            for (int i = 0; i < 3; i++) {
+                total_played += btc_ring_read(&r, block, BLOCK, 2, 16129);
+            }
+        }
+        for (int i = 0; i < 32; i++) {
+            total_played += btc_ring_read(&r, block, BLOCK, 2, 16129);
+            btc_ring_write(&r, packet, BLOCK, 2);
+        }
+
+        // Stop writing and drain in BLOCK reads until ~700 frames remain, then
+        // issue a 1024-frame read so it runs dry mid-trim after at least one
+        // frame drop or repeat (base step is 1 frame per <= 683 frames).
+        btc_ring_stats_t st;
+        btc_ring_stats(&r, &st);
+        while (st.buffered > 800) {
+            total_played += btc_ring_read(&r, block, BLOCK, 2, 16129);
+            btc_ring_stats(&r, &st);
+        }
+        btc_ring_stats_t before = st;
+        size_t got = btc_ring_read(&r, big, 1024, 2, 16129);
+        total_played += got;
+        btc_ring_stats(&r, &st);
+
+        int64_t conserved = (int64_t)st.received - (int64_t)st.skipped
+            - ((int64_t)total_played + (int64_t)st.dropped - (int64_t)st.repeated + (int64_t)st.buffered);
+        uint32_t delta = dir > 0 ? (st.dropped - before.dropped) : (st.repeated - before.repeated);
+        CHECK(got < 1024 && st.underruns == before.underruns + 1
+            && st.buffered == 0 && delta > 0 && conserved == 0,
+            "dir %+d underrun (avail %u -> got %u): delta %u, underruns %u, "
+            "buffered %u, conserved %lld",
+            dir, (unsigned)before.buffered, (unsigned)got, (unsigned)delta,
+            (unsigned)st.underruns, (unsigned)st.buffered, (long long)conserved);
+    }
+}
+
 int main(void) {
     test_ordinary_bursts_drop_nothing();
     test_bursts_alone_are_never_trimmed();
@@ -530,6 +586,7 @@ int main(void) {
     test_real_drift_tracked_without_bursts();
     test_trim_returns_to_target();
     test_trim_is_click_free_on_sine();
+    test_underrun_mid_trim_conserves_frames();
     if (failures) {
         printf("%d failed\n", failures);
         return EXIT_FAILURE;

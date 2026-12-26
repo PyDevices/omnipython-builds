@@ -78,7 +78,8 @@ uint32_t btc_ring_write(btc_ring_t *r, const int16_t *in, uint32_t frames, uint8
 
 // The reader: fill `dst` with `frames` frames of `out_channels`, each sample
 // scaled by gain / 16129 (16129 is unity: a 0..127 level squared). Silence
-// fills whatever the ring can't. Returns how many frames came from the ring.
+// fills whatever the ring can't. Returns how many frames were produced from
+// the ring (including frames added by resampling), before any trailing silence.
 size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_channels, int32_t gain);
 
 void btc_ring_stats(const btc_ring_t *r, btc_ring_stats_t *out);

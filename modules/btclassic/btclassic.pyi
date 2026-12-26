@@ -524,11 +524,12 @@ class AudioSink:
 
         Read a block when your output has room for one, so its clock sets
         the pace. The sender's clock and your output's never quite agree, so
-        the sink keeps its buffer near half full by dropping or repeating
-        one frame now and then.
+        the sink keeps its buffer near half full by smoothly resampling the
+        stream when the mean fill drifts past its edges.
 
         Returns:
-            How many frames came from the stream.
+            How many frames were produced from the stream (including frames
+            added by resampling), before any trailing silence on underrun.
 
         Raises:
             ValueError: `buf` doesn't hold whole frames.
@@ -713,10 +714,12 @@ class HandsFree:
         Read a block when your output has room for one, or by the clock at
         `sample_rate`, never just because the call has data: a reader that
         runs ahead empties the buffer, which then refills to half before
-        playing on and repeats frames while it is low.
+        playing on and stretches the audio by smooth resampling while it is
+        low.
 
         Returns:
-            How many frames came from the call.
+            How many frames were produced from the call (including frames
+            added by resampling), before any trailing silence on underrun.
 
         Raises:
             ValueError: `buf` doesn't hold whole frames.

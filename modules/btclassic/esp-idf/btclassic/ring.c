@@ -374,15 +374,14 @@ size_t btc_ring_read(btc_ring_t *r, int16_t *dst, size_t frames, uint8_t out_cha
         }
     }
     store(&r->read_pos, rp + idx);
+    r->dropped += dropped_now;
+    r->repeated += repeated_now;
 
     if (out < frames) {
         r->underruns++;
         memset(&dst[out * width], 0, (frames - out) * width * sizeof(int16_t));
         r->running = false;  // ran dry: refill before playing on
         level_restart(r);
-    } else {
-        r->dropped += dropped_now;
-        r->repeated += repeated_now;
     }
     return out;
 }
