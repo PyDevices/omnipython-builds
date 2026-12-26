@@ -97,6 +97,10 @@ class FirmwareCells(unittest.TestCase):
         """The change builds these cells and the smoke set."""
         self.assertEqual(self.scope(files, **kw), (True, False, sorted(set(cells) | set(ci_scope.SMOKE_CELLS))), files)
 
+    def assert_exact(self, files, *cells, **kw):
+        """The change builds these cells and nothing else."""
+        self.assertEqual(self.scope(files, **kw), (True, False, sorted(set(cells))), files)
+
     def whole(self, files, **kw):
         self.assertEqual(self.scope(files, **kw), (True, True, []), files)
 
@@ -131,35 +135,107 @@ class FirmwareCells(unittest.TestCase):
             self.whole([path])
 
     def test_shared_code_builds_the_smoke_set(self):
-        for path in ("build.py", "build_mp.py", "micropython.cmake", "modules/pngio/src/pngio.c",
+        for path in ("build.py", "build_mp.py", "micropython.cmake",
                      "modules/manifest.py", "lib-overrides/mip/__init__.py", "scripts/rp2_uf2.py"):
             self.assert_cells([path])
-        self.assert_cells(["modules/openthread/a.c"], "mp-s31-zero")
+
+    def test_a_module_builds_the_cells_that_include_it(self):
+        cells = ci_scope.cells_of(SOURCE)[0]
+        # pngio: one cell per chip family that includes it, using an rp2040 cell
+        # that actually builds pngio (not mp-pico) and leaving out stm32.
+        self.assert_exact(
+            ["modules/pngio/src/mod_pngio.c"],
+            "cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7",
+            "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
+            "mp-s3", "mp-s31-box", "mp-xiao-c5",
+        )
+        self.assert_exact(["modules/openthread/a.c"], "mp-s31-box")
+        self.assert_exact(["modules/tflite/src/a.c"], "mp-p4-devkit", "mp-s3-16mb", "mp-s31-box")
+        self.assert_exact(["modules/vision/src/vision_revision.c"], "mp-p4-devkit", "mp-s3-16mb")
+        self.assert_exact(["modules/vision/esp-vision-patches/0001-x.patch"], "mp-p4-devkit", "mp-s3-16mb")
+        # h264enc and its esp_h264 component patches reach only the P4 cells.
+        h264_pr = [
+            "modules/h264enc/README.md",
+            "modules/h264enc/src/mod_h264enc.c",
+            "modules/h264enc/tests/hardware/test_h264enc.py",
+            "patches/esp_h264/0001-esp-h264-reference-rows-in-psram.patch",
+            "patches/esp_h264/0001-esp-h264-reference-rows-internal-first.patch",
+        ]
+        self.assert_exact(h264_pr, "cp-p4-devkit", "mp-p4-devkit")
+        # Every chip returned for a module compiles it.
+        _, _, got = self.scope(["modules/pngio/src/mod_pngio.c"])
+        rp2_chips = {cells[i]["chip"] for i in got if cells[i]["port"] == "rp2"}
+        self.assertEqual(rp2_chips, {"rp2040", "rp2350"})
+        self.assertNotIn("mp-pico", got)
+        self.assertNotIn("mp-giga-shield", got)
+
+    def test_rp2_only_module_builds_both_rp2040_and_rp2350(self):
+        # audiovorbis is opt-in and listed on no cell by default: place it on
+        # rp2 cells only and check both rp2040 and rp2350 are covered cleanly.
+        both = with_cell(SOURCE, "mp-feather-rp2040", 'modules="all"', 'modules="all,audiovorbis"')
+        both = with_cell(both, "mp-qtpy-rp2040", 'modules="all"', 'modules="all,audiovorbis"')
+        both = with_cell(both, "mp-pico-plus2-w", 'modules="all,btclassic,picotts,pdwidgets"',
+                         'modules="all,btclassic,picotts,pdwidgets,audiovorbis"')
+        self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-feather-rp2040", "mp-pico-plus2-w", head=both)
+        # Even when listed on an rp2350 cell alone, rp2040 is built alongside it.
+        rp2350_only = with_cell(SOURCE, "mp-pico-plus2-w", 'modules="all,btclassic,picotts,pdwidgets"',
+                                'modules="all,btclassic,picotts,pdwidgets,audiovorbis"')
+        self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-pico", "mp-pico-plus2-w", head=rp2350_only)
 
     def test_a_patch_reaches_the_ports_it_touches(self):
-        rp2 = ("mp-pico-plus2-w", "mp-feather-rp2040", "mp-qtpy-rp2040", "mp-rp2040-plus", "mp-pico")
+        mp_smoke = ("mp-esp32-pico", "mp-giga-shield", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-s3")
+        cp_smoke = ("cp-feather-rp2040", "cp-s3-lcd7")
+        esp32 = ("mp-esp32-pico", "mp-p4-devkit", "mp-s3", "mp-s31-box", "mp-xiao-c5")
+        rp2 = ("mp-pico", "mp-pico-plus2-w")
         for path, text, cells in (
             ("patches/micropython/0900-x.patch", "diff --git a/ports/rp2/main.c b/ports/rp2/main.c\n", rp2),
-            ("patches/micropython/0900-x.patch", "+++ b/ports/stm32/main.c\n+++ b/py/gc.c\n", ("mp-giga-shield",)),
-            ("patches/micropython/0900-x.patch", "+++ b/py/gc.c\n+++ b/extmod/vfs.c\n", ()),
+            ("patches/micropython/0900-x.patch", "+++ b/ports/stm32/main.c\n+++ b/py/gc.c\n", mp_smoke),
+            ("patches/micropython/0900-x.patch", "+++ b/py/gc.c\n+++ b/extmod/vfs.c\n", mp_smoke),
             ("modules/cameraio/patches/0001-x.patch", "+++ b/ports/rp2/main.c\n", rp2),
             ("patches/circuitpython/0900-x.patch", "+++ b/ports/raspberrypi/a.c\n", ("cp-feather-rp2040",)),
-            # esp32: one cell per chip, the smoke cell where the chip has one.
-            ("patches/micropython/0900-x.patch", "+++ b/ports/esp32/main.c\n",
-             ("mp-s31-box", "mp-xiao-c5")),
+            ("patches/circuitpython/0900-x.patch", "+++ b/ports/espressif/a.c\n", ("cp-p4-devkit", "cp-s3-lcd7")),
+            ("patches/circuitpython/0900-x.patch", "+++ b/py/gc.c\n", cp_smoke),
+            # esp32: one cell per chip and no other port.
+            ("patches/micropython/0900-x.patch", "+++ b/ports/esp32/main.c\n", esp32),
         ):
             with self.subTest(path=path, text=text):
-                self.assert_cells([path], *cells, patches={path: text})
+                self.assert_exact([path], *cells, patches={path: text})
+        # A patch touching only a desktop port builds no release cell.
+        self.assertEqual(
+            self.scope(["patches/micropython/0900-x.patch"],
+                       patches={"patches/micropython/0900-x.patch": "+++ b/ports/unix/main.c\n"}),
+            (False, False, []),
+        )
         # A patch whose text can't be read is not guessed at.
         self.whole(["patches/micropython/0900-x.patch"])
 
+    def test_shared_py_patch_covers_every_port_and_both_rp2_chips(self):
+        patch = "patches/micropython/0119-micropython-py-map-a-reader-on-another-core-never-misses-a-key-while-a-map-rehashes.patch"
+        files = ["docs/how-it-works/micropython-patches.md", patch, "provenance.json"]
+        build, full, only = self.scope(files, patches={patch: (HERE / patch).read_text()})
+        self.assertEqual((build, full), (True, False))
+        cells = ci_scope.cells_of(SOURCE)[0]
+        self.assertEqual({cells[i]["port"] for i in only}, {"esp32", "rp2", "stm32"})
+        self.assertEqual({cells[i]["chip"] for i in only if cells[i]["port"] == "rp2"}, {"rp2040", "rp2350"})
+        self.assertTrue(all(cells[i]["interpreter"] == "micropython" for i in only))
+
+    def test_component_patches_build_their_cells(self):
+        for path, cells in (
+            ("patches/esp_h264/0001-x.patch", ("mp-p4-devkit",)),
+            ("patches/tinyusb/0001-x.patch", ("mp-p4-devkit", "mp-s3")),
+            ("patches/usb/0001-x.patch", ("mp-p4-devkit", "mp-s31-box")),
+            ("patches/lib-btstack/0001-x.patch", ("mp-pico", "mp-pico-plus2-w")),
+            ("patches/lib-tinyusb/0001-x.patch", ("mp-giga-shield", "mp-pico", "mp-pico-plus2-w")),
+        ):
+            with self.subTest(path=path):
+                self.assert_exact([path], *cells)
+
     def test_every_patch_here_is_understood(self):
         cells = ci_scope.cells_of(SOURCE)[0]
-        for folder in ("micropython", "circuitpython"):
-            for patch in (HERE / "patches" / folder).glob("*.patch"):
-                with self.subTest(patch=patch.name):
-                    path = f"patches/{folder}/{patch.name}"
-                    self.assertNotEqual(ci_scope.firmware_reach(path, cells, patch.read_text), "all")
+        for patch in sorted((HERE / "patches").rglob("*.patch")):
+            path = patch.relative_to(HERE).as_posix()
+            with self.subTest(patch=path):
+                self.assertNotEqual(ci_scope.firmware_reach(path, cells, patch.read_text), "all")
 
     def test_idf_patches_reach_their_idf(self):
         cells = ci_scope.cells_of(SOURCE)[0]
