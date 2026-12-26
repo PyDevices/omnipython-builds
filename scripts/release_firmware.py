@@ -33,6 +33,12 @@ on Linux or WSL.
         beside them in <out-dir>. Exits 1 if any check fails. It never
         uploads or publishes anything.
 
+    release_firmware.py rename <in-dir> <out-dir> --tag TAG
+        Check every file in an assembled set (<in-dir>, holding firmware.json
+        or nightly-firmware.json) against its recorded size and sha256, rename
+        its files to TAG's date name and write firmware.json beside them in
+        <out-dir>. Exits 1 if any check fails or TAG is not a date tag.
+
     release_firmware.py notes <firmware.json> [--previous FILE] [--out FILE]
         Check that the set's tag may go on a draft Release and write the
         Release's notes (to FILE, or stdout). A set built from preview pins
@@ -945,6 +951,15 @@ def check_preview_pins(tag, prerelease, reasons):
         raise Failed(f"{tag} is not marked as a pre-release, but this set uses preview pins ({'; '.join(reasons)}).")
 
 
+LOCK_FILES = ("DEPENDENCIES.lock", "lib-lock.json")
+
+
+def _pin_version(pins, key):
+    """The version a pin in firmware.json carries: its tag (without leading v), download version, or short commit."""
+    p = (pins or {}).get(key) or {}
+    return p["tag"].lstrip("v") if p.get("tag") else p.get("version") or (p["commit"][:12] if p.get("commit") else None)
+
+
 def assemble(indir, out, pico2, tag, run_url, now=None):
     version, suffix_pre = parse_firmware_tag(tag)
     check_cells()
@@ -1014,9 +1029,72 @@ def assemble(indir, out, pico2, tag, run_url, now=None):
     pins = {p.name: {"version": p.ref} if p.download else dict({"commit": p.ref}, **({"tag": p.tag} if p.tag else {}))
             for p in pinfile.read(REPO).values()}
     doc = {"schema": 2, "tag": tag, "version": version, "built": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "run": run_url, "micropython": mp_version, "circuitpython": cp_version,
+           "run": run_url, "omnipython": _pin_version(pins, "omnipython-lib"),
+           "micropython": mp_version, "circuitpython": cp_version,
            "prerelease": prerelease, "preview": bool(reasons), "preview_reasons": reasons,
            "pins": pins, "builds": builds}
+    (out / "firmware.json").write_text(json.dumps(doc, indent=1) + "\n")
+    return doc
+
+
+def rename(indir, out, tag):
+    """Check every file of an assembled set against its manifest and write it under a date tag."""
+    if not FINAL_TAG.fullmatch(tag):
+        raise Failed(f"{tag!r} must be a firmware date tag in the form firmware-YYYY.MM.DD (or .N, N>=2)")
+    new_version, _ = parse_firmware_tag(tag)
+    indir, out = Path(indir), Path(out)
+    if not indir.is_dir() or indir.resolve() == out.resolve():
+        raise Failed(f"in-dir {indir} must be an existing directory different from out-dir")
+    manifests = [p for name in ("firmware.json", "nightly-firmware.json") if (p := indir / name).is_file()]
+    if len(manifests) != 1:
+        raise Failed(f"{indir} must hold exactly one of firmware.json or nightly-firmware.json")
+    try:
+        src = json.loads(manifests[0].read_text())
+    except (OSError, ValueError) as e:
+        raise Failed(f"{manifests[0]} is not readable JSON ({e})")
+    old_tag, old_version, builds = src.get("tag"), src.get("version"), src.get("builds")
+    if not old_tag or not old_version or not isinstance(builds, list) or not builds:
+        raise Failed(f"{manifests[0].name} must have tag, version and builds")
+
+    old_prefix, new_prefix = f"omnipython-{old_version}-", f"omnipython-{new_version}-"
+    problems, copies, seen = [], [], set()
+    new_builds = json.loads(json.dumps(builds))
+    for b in new_builds:
+        for f in b.get("files") or []:
+            old_name = f.get("name") or ""
+            if not old_name or Path(old_name).name != old_name:
+                problems.append(f"{b.get('id', '?')}: bad file name {old_name!r}")
+                continue
+            path = indir / old_name
+            if not path.is_file():
+                problems.append(f"{b['id']}: {old_name} is missing")
+                continue
+            if (size := path.stat().st_size) != f.get("size"):
+                problems.append(f"{b['id']}: {old_name} is {size} bytes, manifest says {f.get('size')}")
+            if (got := sha256(path)) != f.get("sha256"):
+                problems.append(f"{b['id']}: {old_name} sha256 {got[:12]} is not the manifest's {str(f.get('sha256'))[:12]}")
+            new_name = new_prefix + old_name[len(old_prefix):] if old_name.startswith(old_prefix) else old_name
+            if new_name in seen:
+                problems.append(f"{b['id']}: duplicate file name {new_name}")
+            seen.add(new_name)
+            f["name"] = new_name
+            copies.append((path, new_name))
+    if problems:
+        raise Failed("\n".join(problems))
+
+    doc = json.loads(json.dumps(src))
+    reasons = list(doc.get("preview_reasons") or [])
+    doc.update(tag=tag, version=new_version, renamed_from=old_tag,
+               preview=bool(reasons), prerelease=bool(reasons), builds=new_builds)
+    if not doc.get("omnipython") and (ov := _pin_version(doc.get("pins"), "omnipython-lib")):
+        doc["omnipython"] = ov
+
+    out.mkdir(parents=True, exist_ok=True)
+    for src_path, new_name in copies:
+        shutil.copyfile(src_path, out / new_name)
+    for lock_name in LOCK_FILES:
+        if (lock_path := indir / lock_name).is_file():
+            shutil.copyfile(lock_path, out / lock_name)
     (out / "firmware.json").write_text(json.dumps(doc, indent=1) + "\n")
     return doc
 
@@ -1095,6 +1173,20 @@ def notes(doc, previous=None):
     lines += [f"OmniPython firmware {tag}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
+    if doc.get("renamed_from"):
+        lines += [f"Renamed from `{doc['renamed_from']}` without rebuilding; every file's sha256 is unchanged.", ""]
+    inside = [(label, ver) for label, ver in (
+        ("OmniPython", doc.get("omnipython") or _pin_version(doc.get("pins"), "omnipython-lib")),
+        ("MicroPython", doc.get("micropython")),
+        ("CircuitPython", doc.get("circuitpython")),
+        ("LVGL (omnipython-lvgl)", _pin_version(doc.get("pins"), "omnipython-lvgl")),
+        ("audiodsp", _pin_version(doc.get("pins"), "audiodsp")),
+        ("pygraphics", _pin_version(doc.get("pins"), "pygraphics")),
+    ) if ver]
+    if inside:
+        lines += ["### What's inside", "", "| Component | Version |", "|---|---|"]
+        lines += [f"| {label} | {ver} |" for label, ver in inside]
+        lines += [""]
     shifted = moved(doc, previous)
     if shifted:
         lines += [f"**This release moves the filesystem** on the boards below. Updating one from {previous['tag']} "
@@ -1189,6 +1281,10 @@ def main(argv=None):
     a.add_argument("--pico2", action="store_true")
     a.add_argument("--tag", required=True)
     a.add_argument("--run-url", default="")
+    rn = sub.add_parser("rename")
+    rn.add_argument("indir")
+    rn.add_argument("out")
+    rn.add_argument("--tag", required=True)
     n = sub.add_parser("notes")
     n.add_argument("firmware_json")
     n.add_argument("--previous", help="the firmware.json of the last set people could download")
@@ -1242,8 +1338,9 @@ def main(argv=None):
                 print(text)
         elif args.cmd == "build":
             build(args.cell, args.out)
-        elif args.cmd == "assemble":
-            doc = assemble(args.indir, args.out, args.pico2, args.tag, args.run_url)
+        elif args.cmd in ("assemble", "rename"):
+            doc = (assemble(args.indir, args.out, args.pico2, args.tag, args.run_url)
+                   if args.cmd == "assemble" else rename(args.indir, args.out, args.tag))
             text = summary(doc)
             print(text)
             if os.environ.get("GITHUB_STEP_SUMMARY"):

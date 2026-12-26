@@ -26,10 +26,10 @@
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
-# A set built from preview pins is drafted as a pre-release. Only three jobs
-# hold a write token: name, which only reads, because GitHub lists drafts only
-# to tokens that can push; draft, on a manual run; and nightly, on the nightly
-# run on main.
+# A set built from preview pins is drafted as a pre-release. Only four jobs
+# hold a write token: name and promote, which only read, because GitHub lists
+# and serves drafts only to tokens that can push; draft, on a manual run; and
+# nightly, on the nightly run on main.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
@@ -64,6 +64,16 @@ on:
         description: Build only these cells, as a comma list of ids such as mp-esp32-pico,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
         default: ''
         type: string
+      from_run:
+        description: Promote the firmware artifact of an earlier Release firmware run (run id, nightly runs included; kept 14 days; builds nothing; requires draft_release)
+        required: false
+        default: ''
+        type: string
+      from_draft:
+        description: Promote an existing draft or release by tag (such as firmware-0.10.0rc20; builds nothing; requires draft_release)
+        required: false
+        default: ''
+        type: string
   schedule:
     # Mondays, from the newest releases.
     - cron: '17 5 * * 1'
@@ -95,6 +105,7 @@ jobs:
   # run from the recorded lock, the nightly one included, only lists the pins
   # that trail. A pull request only checks that the two locks agree.
   drift:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.from_run == '' && inputs.from_draft == '') }}
     uses: ./.github/workflows/lock-drift.yml
     with:
       fill_locks: ${{ github.event.schedule == '17 5 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
@@ -401,13 +412,70 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Promote an already-built set (an earlier run's `firmware` artifact, or an
+  # existing draft or release) under today's date name without rebuilding. Only
+  # reads; a write token is needed because GitHub serves drafts only to tokens
+  # that can push.
+  promote:
+    needs: name
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.from_run != '' || inputs.from_draft != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check inputs and download the source set
+        env:
+          FROM_RUN: ${{ inputs.from_run }}
+          FROM_DRAFT: ${{ inputs.from_draft }}
+          DRAFT: ${{ inputs.draft_release }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "$FROM_RUN" && -n "$FROM_DRAFT" ]]; then
+            echo "::error::Give either from_run or from_draft, not both."; exit 1
+          fi
+          if [[ "$DRAFT" != true ]]; then
+            echo "::error::Promoting a set requires draft_release."; exit 1
+          fi
+          mkdir -p in
+          if [[ -n "$FROM_RUN" ]]; then
+            gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n firmware -D in
+            # The locks the set was built from go on the Release with it. A run
+            # that filled them kept them as resolved-locks; one that built from
+            # the recorded lock used DEPENDENCIES.lock at its own commit.
+            if ! gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n resolved-locks -D in; then
+              sha=$(gh run view "$FROM_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+              gh api -H "Accept: application/vnd.github.raw" \
+                "repos/$GITHUB_REPOSITORY/contents/DEPENDENCIES.lock?ref=$sha" > in/DEPENDENCIES.lock
+              echo "::warning::Run $FROM_RUN built from the recorded lock, so its DEPENDENCIES.lock at $sha goes on the Release. Its lib-lock.json is the one the omnipython-lib tag in that lock carries, and isn't attached."
+            fi
+          else
+            gh release download "$FROM_DRAFT" -R "$GITHUB_REPOSITORY" -D in
+          fi
+      - name: Verify and rename the set
+        env:
+          VERSION: ${{ needs.name.outputs.name }}
+        run: |
+          python3 scripts/release_firmware.py rename in firmware --tag "firmware-$VERSION"
+          ls -l firmware
+          cat firmware/firmware.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: firmware
+          if-no-files-found: error
+          retention-days: 14
+
   # A draft Release and nothing else. It reads the checked set that `assemble`
-  # kept, attests every file, and creates the draft. `--draft` never creates
-  # the tag (GitHub makes it when a draft is published), which the last step
-  # checks. If the tag or a release of that name already exists, it stops.
+  # or `promote` kept, attests every file, and creates the draft. `--draft`
+  # never creates the tag (GitHub makes it when a draft is published), which
+  # the last step checks. If the tag or a release of that name already exists,
+  # it stops.
   draft:
-    if: github.event_name == 'workflow_dispatch' && inputs.draft_release
-    needs: [drift, assemble]
+    needs: [drift, assemble, promote]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.draft_release && (needs.assemble.result == 'success' || needs.promote.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

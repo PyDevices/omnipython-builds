@@ -195,7 +195,7 @@ module list and filesystem size for both builds when measuring RAM.
 ### Build a set
 
 Open Actions > Release firmware > Run workflow. Leave **version** empty: a set
-is named for the UTC date its run picks the name, such as `2026.12.26`, and a
+is named for the UTC date of its run, such as `2026.12.26`, and a
 later set that day takes `2026.12.26.2`, `2026.12.26.3` and so on. A name is
 taken by a `firmware-<name>` tag, a Release or draft, or the current nightly.
 Scheduled runs are named the same way, and pull requests use the bare date.
@@ -256,6 +256,17 @@ version it carries, and press Publish. That makes the tag. Keep a pre-release
 marked as such and leave **Set as latest** unticked. You can download it with
 `mcuctl firmware download --source omnipython --preview`. Read the notes before
 publishing. They become the release description.
+
+### Publish a burned-in set
+
+To draft a set that has already been built and tested without rebuilding it,
+open Actions > Release firmware > Run workflow, set either **from_draft** (the
+tag of an existing draft or release, such as `firmware-0.10.0rc20`) or
+**from_run** (the run id of an earlier Release firmware run whose `firmware`
+artifact is still kept, nightly runs included), and tick **draft_release**. The
+run checks every file's sha256 against the source manifest, renames the files
+and `firmware.json` under the new date name, attests them, and creates the draft
+Release. Check the draft's notes and publish it on the Releases page.
 
 ### The download page
 
