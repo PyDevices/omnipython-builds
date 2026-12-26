@@ -473,14 +473,14 @@ static MP_DEFINE_CONST_FUN_OBJ_0(pngio___init___obj, pngio___init__);
 #ifndef PNGIO_REVISION
 #define PNGIO_REVISION "unknown"
 #endif
+#if !MICROPY_ENABLE_DYNRUNTIME
+static const MP_DEFINE_STR_OBJ(pngio_revision_obj, PNGIO_REVISION);
+
 static volatile int pngio_planted_count;
 static mp_obj_t pngio_planted(void) {
     return mp_obj_new_int(__sync_fetch_and_add(&pngio_planted_count, 1));
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(pngio_planted_obj, pngio_planted);
-#if !MICROPY_ENABLE_DYNRUNTIME
-static const MP_DEFINE_STR_OBJ(pngio_revision_obj, PNGIO_REVISION);
-
 
 static const mp_rom_map_elem_t pngio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_pngio) },
