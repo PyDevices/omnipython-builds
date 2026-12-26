@@ -5,11 +5,12 @@
 # Interrupting micropython.mem_info(1) must release the GC and filesystem locks
 # so core 1 can still allocate and use littlefs, on an rp2 board:
 #
-#     mcuctl run tests/rp2/mem_info_interrupt_releases_gc.py
+#     mcuctl run --follow --timeout 60 tests/rp2/mem_info_interrupt_releases_gc.py
 #
-# An os.dupterm sink schedules a keyboard interrupt on the first write from
-# mem_info(1) and detaches itself, so the interrupt lands while USB CDC output
-# is still inside gc_dump_alloc_table(). A build that skips GC_EXIT() or
+# An os.dupterm sink waits for the "GC memory layout" header, which
+# gc_dump_alloc_table() prints once it holds both locks, then schedules a
+# keyboard interrupt and detaches itself. The interrupt lands while USB CDC
+# output is still inside the dump. A build that skips GC_EXIT() or
 # VFS_EXIT() on the exception leaves core 1 blocked forever and prints FAIL.
 import io
 import _thread
@@ -38,13 +39,19 @@ class RAMBlockDevice:
 class InterruptTerm(io.IOBase):
     def __init__(self):
         self.fired = False
+        self.tail = b""
 
     def readinto(self, buf):
         return None
 
     def write(self, data):
         n = len(data)
-        if not self.fired:
+        if self.fired:
+            return n
+        # The header can arrive split across writes, so keep a short tail.
+        seen = self.tail + bytes(data)
+        self.tail = seen[-16:]
+        if b"memory layout" in seen:
             self.fired = True
             os.dupterm(None)
             micropython.schedule(micropython.kbd_intr, None)
