@@ -27,6 +27,11 @@ Six patches change what existing code sees, rather than adding a name.
   checks next.
 - TLS, `json.load()` and `json.loads()`, and littlefs on a native block device give the GIL back
   while they work, so other threads keep running (0069, 0072, 0097).
+  littlefs's native read, program and erase callbacks run without the GIL, so
+  a callback that changes state other threads read changes it after the flash
+  operation, not before. On esp32 FatFs is built without `FF_FS_REENTRANT`
+  and only the GIL serialises it: a FAT block-device call that gives the GIL
+  back needs a lock for each volume, as 0097 adds for littlefs.
 - A Ctrl-C that lands in a scheduled callback also stops the code it
   interrupted (0066). Upstream stops only the callback.
 
