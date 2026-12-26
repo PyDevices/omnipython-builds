@@ -15,7 +15,8 @@ CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=9
 # a write suspended, the Wi-Fi traffic, camera preview and microphone running
 # at once made a task fetch code from flash and fault, on the 30th 264,600-byte
 # write (omnipython-builds#1171, as on the ESP32-S31 in #1167). So a flash
-# write turns the cache off and stops both cores while it runs.
+# write turns the cache off and stops both cores while it runs: up to 29 ms at
+# a time during a big write, which a USB sound card hears as a gap (#451).
 #
 # The program still runs from flash, not from PSRAM as on the other P4 boards
 # (sdkconfig.esp32p4): that copy takes about 3.5 MB of PSRAM, and the 1080P and
