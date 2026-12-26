@@ -442,6 +442,15 @@ jobs:
           mkdir -p in
           if [[ -n "$FROM_RUN" ]]; then
             gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n firmware -D in
+            # The locks the set was built from go on the Release with it. A run
+            # that filled them kept them as resolved-locks; one that built from
+            # the recorded lock used DEPENDENCIES.lock at its own commit.
+            if ! gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n resolved-locks -D in; then
+              sha=$(gh run view "$FROM_RUN" -R "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+              gh api -H "Accept: application/vnd.github.raw" \
+                "repos/$GITHUB_REPOSITORY/contents/DEPENDENCIES.lock?ref=$sha" > in/DEPENDENCIES.lock
+              echo "::warning::Run $FROM_RUN built from the recorded lock, so its DEPENDENCIES.lock at $sha goes on the Release. Its lib-lock.json is the one the omnipython-lib tag in that lock carries, and isn't attached."
+            fi
           else
             gh release download "$FROM_DRAFT" -R "$GITHUB_REPOSITORY" -D in
           fi

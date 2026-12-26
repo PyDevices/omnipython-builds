@@ -288,6 +288,9 @@ class Nightly(unittest.TestCase):
         self.assertIn("needs: name", promote)
         self.assertIn("github.event_name == 'workflow_dispatch' && (inputs.from_run != '' || inputs.from_draft != '')", promote)
         self.assertIn("gh run download", promote)
+        # A from_run promotion brings the locks the set was built from.
+        self.assertIn('-n resolved-locks -D in', promote)
+        self.assertIn("contents/DEPENDENCIES.lock?ref=$sha", promote)
         self.assertIn("gh release download", promote)
         self.assertIn("release_firmware.py rename", promote)
         self.assertIn("name: firmware", promote)
