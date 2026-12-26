@@ -8,7 +8,7 @@
     stage_firmware_page.py <tag> <page-dir> [--repo OWNER/REPO]
                            [--interpreters-from-release OWNER/REPO]
 
-<tag> names a published final release, such as firmware-1.0.0.
+<tag> names a published firmware release, such as firmware-2026.12.26.
 <page-dir> is the `firmware/` folder of the site.
 This writes two files there, replacing what the last set left:
 
@@ -33,7 +33,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_firmware import FINAL_TAG, REPO_SLUG, fs_text, kind_of, write_command  # noqa: E402
+from release_firmware import (  # noqa: E402
+    FINAL_TAG, REPO_SLUG, Failed as FirmwareFailed, fs_text, kind_of, parse_firmware_tag, write_command,
+)
 
 MB = 1024 * 1024
 PLATFORMS = {"linux-x86_64": "Linux x86-64", "windows-amd64": "Windows x64", "wasm": "WebAssembly"}
@@ -77,12 +79,14 @@ def fetch_interpreters(repo):
 
 
 def check_release(release):
-    """Only published final firmware releases go on the download page."""
+    """Only published firmware releases with a date tag go on the download page."""
     tag = release["tag_name"]
-    if release.get("prerelease"):
-        raise Failed(f"{tag} is a pre-release. The download page takes final releases.")
     if not FINAL_TAG.fullmatch(tag):
-        raise Failed(f"{tag!r} must be a final firmware tag in the form firmware-X.Y.Z")
+        raise Failed(f"{tag!r} must be a firmware date tag in the form firmware-YYYY.MM.DD")
+    try:
+        parse_firmware_tag(tag)
+    except FirmwareFailed as err:
+        raise Failed(str(err))
     if release.get("draft"):
         raise Failed(f"{tag} is a draft. Publish it first so its files can be downloaded.")
 
@@ -92,6 +96,8 @@ def check(doc, release):
     check_release(release)
     if doc.get("tag") != release["tag_name"]:
         raise Failed(f"firmware.json names {doc.get('tag')}, but the release is {release['tag_name']}")
+    if release.get("prerelease") and not doc.get("preview"):
+        raise Failed(f"{release['tag_name']} is a pre-release without preview interpreters.")
     assets = {a["name"]: a for a in release.get("assets", [])}
     for b in doc["builds"]:
         for f in b["files"]:
@@ -205,6 +211,12 @@ def render(doc, release, assets, interp=None, interp_rel=None):
     tag = doc["tag"]
     finals = [f"{label} {doc['pins'][k]['tag'].lstrip('v')}" for k, label in OMNIPYTHON_PINS
               if doc["pins"].get(k, {}).get("tag")]
+    preview_html = ""
+    if doc.get("preview"):
+        preview_html = ("\n      <p>The interpreters underneath are previews ("
+                        + e("; ".join(doc["preview_reasons"]))
+                        + "), so the release is marked as a pre-release, and mcuctl takes it with "
+                        "<code>--preview</code>.</p>")
     rows = "\n".join(board_row(b, assets) for b in doc["builds"])
     steps = "\n".join(board_steps(b, assets) for b in doc["builds"])
     notes = []
@@ -221,6 +233,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
                      "its Features line.")
     notes_html = "\n".join(f"      <p class=\"prose\">{n}</p>" for n in notes)
     example = next((b for b in doc["builds"] if b["id"] == "mp-s3-octal"), doc["builds"][0])
+    pre = " --preview" if doc.get("preview") else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -249,7 +262,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
 
     <div class="fw-set">
       <p><strong>{e(release.get('name') or tag)}</strong> carries {e(', '.join(finals))}. Built {e(doc['built'][:10])}
-        by <a href="{e(doc['run'])}">this run</a>.</p>
+        by <a href="{e(doc['run'])}">this run</a>.</p>{preview_html}
     </div>
 
     <div class="fw-warn" role="note">
@@ -264,7 +277,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
       <p class="prose"><a href="https://pypi.org/project/mcuctl/">mcuctl</a> fetches a board's image from the release,
         checks its sha256 and writes it to an ESP32 over serial. The build id is the board's id in the table.</p>
       <pre><code>pip install mcuctl
-mcuctl firmware download --source omnipython --board {e(example['id'])}
+mcuctl firmware download --source omnipython --board {e(example['id'])}{pre}
 mcuctl firmware flash --port esp32 --artifact &lt;the file it printed&gt; --device &lt;serial port&gt;</code></pre>
     </div>
 

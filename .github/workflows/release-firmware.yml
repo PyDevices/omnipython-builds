@@ -26,8 +26,10 @@
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
-# Give a pre-release version if the set uses preview pins. Only two jobs can
-# write: draft, on a manual run, and nightly, on the nightly run on main.
+# A set built from preview pins is drafted as a pre-release. Only three jobs
+# hold a write token: name, which only reads, because GitHub lists drafts only
+# to tokens that can push; draft, on a manual run; and nightly, on the nightly
+# run on main.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
@@ -38,8 +40,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Firmware version, such as 1.0.0, 1.0.1rc1 or 1.0.1.dev3
-        required: true
+        description: Firmware date name, such as 2026.12.26 or 2026.12.26.2 (normally left empty to use today's UTC date)
+        required: false
+        default: ''
         type: string
       draft_release:
         description: Attest the files and put them on a draft GitHub Release (manual runs only; publishing it is a separate step on the Release page)
@@ -98,9 +101,33 @@ jobs:
       allow_stale_pins: ${{ inputs.use_recorded_lock == true || (github.event_name == 'schedule' && github.event.schedule != '17 5 * * 1') }}
       library_from_lock: true
 
+  # The set's name is the UTC date, with .2, .3 for a later set that day. A
+  # name is taken by a tag, a release, a draft or the nightly. Pull requests
+  # publish nothing, so they skip this and use the bare date.
+  name:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      name: ${{ steps.name.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick the set's name
+        id: name
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 scripts/release_firmware.py name --repo "$GITHUB_REPOSITORY")
+          fi
+          echo "name=$VERSION" | tee -a "$GITHUB_OUTPUT"
+
   gate:
-    needs: drift
-    if: ${{ !cancelled() && needs.drift.result == 'success' }}
+    needs: [drift, name]
+    if: ${{ !cancelled() && needs.drift.result == 'success' && needs.name.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -141,10 +168,10 @@ jobs:
       - name: Check the firmware version
         id: tag
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.name.outputs.name }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            VERSION="0.0.0.dev$GITHUB_RUN_ID"
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(python3 scripts/release_firmware.py name --offline)
           fi
           tag=$(python3 scripts/release_firmware.py tag "$VERSION")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -499,6 +526,7 @@ jobs:
             fi
           }
           mv firmware/firmware.json firmware/nightly-firmware.json
+          version=$(python3 -c 'import json; print(json.load(open("firmware/nightly-firmware.json"))["version"])')
           if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
             if ! gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=false \
               2> "$RUNNER_TEMP/tag.err"; then
@@ -511,7 +539,7 @@ jobs:
             gh release delete nightly --yes
           fi
           if ! gh release create nightly firmware/* --prerelease --latest=false --target "$GITHUB_SHA" \
-            --title "OmniPython nightly" \
+            --title "OmniPython nightly $version" \
             --notes "Built $(date -u +%Y-%m-%d) from commit $GITHUB_SHA of main. Nothing here has been tested on a board. Releases are on the [firmware page](https://omnipython.org/firmware/)." \
             2> "$RUNNER_TEMP/create.err"; then
             cat "$RUNNER_TEMP/create.err" >&2

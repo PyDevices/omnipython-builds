@@ -194,9 +194,12 @@ module list and filesystem size for both builds when measuring RAM.
 
 ### Build a set
 
-Open Actions > Release firmware > Run workflow and enter a **version** such as
-`1.0.0`, `1.0.1rc1` or `1.0.1.dev3`. Pull requests and scheduled runs use
-`0.0.0.dev<run id>`. These builds keep the files as a run artifact for 14 days.
+Open Actions > Release firmware > Run workflow. Leave **version** empty: a set
+is named for the UTC date its run picks the name, such as `2026.12.26`, and a
+later set that day takes `2026.12.26.2`, `2026.12.26.3` and so on. A name is
+taken by a `firmware-<name>` tag, a Release or draft, or the current nightly.
+Scheduled runs are named the same way, and pull requests use the bare date.
+These builds keep the files as a run artifact for 14 days.
 
 A pull request builds the cells its changed files reach, plus one cell for each
 port so shared code compiles everywhere;
@@ -208,8 +211,8 @@ the newest releases, and on the other nights from `main`'s recorded lock if
 A night's set that passes its checks replaces the
 [`nightly` pre-release](https://github.com/PyDevices/omnipython-builds/releases/tag/nightly).
 Its manifest is `nightly-firmware.json`, so nothing that looks for a round's
-`firmware.json` picks it up, and its `tag` there is the run's
-`0.0.0.dev<run id>`. The `nightly` git tag moves forward with it.
+`firmware.json` picks it up. It is named by date like any other set, and its
+title carries that name. The `nightly` git tag moves forward with it.
 
 A change to `DEPENDENCIES.lock` builds the cells that compile the pins that
 moved, plus that one cell for each port. `PIN_CELLS` in
@@ -220,7 +223,7 @@ misses.
 
 ### Put a set on a draft Release
 
-Tick **draft_release** when you enter the **version**. After `assemble`, the `draft` job
+Tick **draft_release** when you start the run. After `assemble`, the `draft` job
 attests every file (`gh attestation verify <file> --repo
 PyDevices/omnipython-builds`) and creates a *draft* GitHub Release holding
 the flash images, the `.elf` and `.map` of each build, and `firmware.json`. A
@@ -232,10 +235,11 @@ runs. GitHub then refuses the workflow's token a Release at the round's commit,
 which still holds that file, so `draft` fails with HTTP 403 after every cell has
 built. If that happens, start the round again from `main`.
 
-The tag is `firmware-<version>`. Use a three-part version with an optional
-`aN`, `bN`, `rcN` or `.devN` suffix in PEP 440 form. A suffix makes the set a
-pre-release. A final requires a tagged MicroPython release and a
-CircuitPython version without a pre-release suffix.
+The tag is `firmware-<name>`, such as `firmware-2026.12.26`. A set built on a
+MicroPython that isn't a tagged release, or on a CircuitPython pre-release, is
+drafted as a pre-release; `firmware.json` lists the reasons under
+`preview_reasons`. Sets made before date names, such as `firmware-0.10.0rc19`,
+keep their tags.
 
 MicroPython downloads start with `omnipython-<version>-<product>`.
 CircuitPython downloads start with `omnipython-<version>-cp-<board>`.
@@ -252,7 +256,9 @@ publishing. They become the release description.
 ### The download page
 
 [`scripts/stage_firmware_page.py`](scripts/stage_firmware_page.py) writes the
-site's `firmware/` page for a published final tagged `firmware-X.Y.Z`. It
+site's `firmware/` page for a published set tagged `firmware-<name>`. A set marked pre-release
+because its interpreters are previews goes on the page with a line saying so,
+and the command it shows adds `--preview`. It
 links each board's image, shows the command that writes it and lists the
 desktop interpreters from the newest OmniPython final. It checks that each
 release asset named in `firmware.json` exists and matches its recorded size.
