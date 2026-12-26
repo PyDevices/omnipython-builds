@@ -29,7 +29,7 @@ ulab              https://github.com/v923z/micropython-ulab.git       15e9997470
 # sibling checkout is linked there instead) and compiles the port for its
 # interpreter. Move the commit here to move every LVGL build, MicroPython's and
 # CircuitPython's.
-omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    14fe684e549d325e046f025afbced9350d493d25  # tag v9.6.4.dev5
+omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    5f7b6e93cc6713b7eb80d673039c86b15504177d  # tag v9.6.4.dev6
 
 # omnipython-lib is not a module either: it is the repository of our
 # Python-only packages (omnipython, palettes, pdwidgets, audioinstruments,
@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    14fe684e54
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          e7044e194f4f504f5ce7901ef5afb2c53f90334d  # tag v0.10.0rc55
+omnipython-lib    https://github.com/PyDevices/omnipython.git          2a26cf0553031803217dd209407802b861775a6f  # tag v0.10.0rc58
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at

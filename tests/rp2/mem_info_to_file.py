@@ -5,10 +5,14 @@
 # micropython.mem_info(1) printing to a littlefs file while the other core uses
 # the filesystem, on an rp2 board:
 #
-#     mcuctl run tests/rp2/mem_info_to_file.py
+#     mcuctl run --follow --timeout 600 tests/rp2/mem_info_to_file.py
 #
 # The print goes to a file through os.dupterm, and the other core lists a
-# directory in a loop. It takes a few seconds and ends with PASS. A build where
+# directory in a loop. It ends with PASS. On a Pimoroni Pico Plus 2 W (8 MB PSRAM
+# heap) the 200 dumps measured about 20.7 MB and 47 minutes: each dump grows as
+# the dumps fragment the heap (60 dumps came to 1.5 MB in under 4 minutes).
+# The output streams the whole time, so the runner's --timeout, which limits how
+# long the script may print nothing, can stay short. A build where
 # the two wait on each other hangs without printing it. It prints FAIL if the
 # file sink stops taking the output (os.dupterm drops a sink whose write
 # raises) or if the other core listed nothing while the dumps ran.

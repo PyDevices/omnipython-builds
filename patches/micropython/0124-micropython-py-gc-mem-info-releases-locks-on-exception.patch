@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:40:00 -0600
+Subject: [PATCH] py/gc: mem_info(1) releases the GC and filesystem locks when
+ interrupted.
+
+gc_dump_alloc_table() takes the filesystem lock and the GC lock before printing
+the allocation table. Printing can raise an exception: on rp2, USB CDC output
+calls mp_event_wait_ms() when the TX buffer fills, which raises a pending
+KeyboardInterrupt, and an NLR jump skips GC_EXIT() and VFS_EXIT().
+
+Because gc_init() runs only once at boot on rp2 and mp_thread_deinit() resets
+the filesystem mutex but not gc_mutex, a leaked gc_mutex stays owned by core 0
+even across soft resets. Core 0 keeps running because the mutex is recursive,
+while any GC allocation on core 1 blocks forever until a hard reset.
+
+Register an NLR jump callback in gc_dump_alloc_table() so an exception unwinds
+GC_EXIT() and VFS_EXIT() in reverse order before re-raising.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ py/gc.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/py/gc.c b/py/gc.c
+index 1a8d87e49..df4cb093b 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -1533,11 +1533,25 @@ void gc_dump_info(const mp_print_t *print) {
+         (uint)info.num_1block, (uint)info.num_2block, (uint)info.max_block, (uint)info.max_free);
+ }
+ 
++#if (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL) || MICROPY_VFS_LFS_LOCK
++static void gc_dump_alloc_table_unlock(void *ctx) {
++    (void)ctx;
++    GC_EXIT();
++    VFS_EXIT();
++}
++#endif
++
+ void gc_dump_alloc_table(const mp_print_t *print) {
+     // The print can go to a file (os.dupterm) and so take the filesystem lock,
+     // which a thread inside the filesystem holds while it waits to allocate.
++    // Printing can also raise (for instance KeyboardInterrupt while waiting on
++    // USB CDC), so unwind both locks on an NLR jump.
+     VFS_ENTER();
+     GC_ENTER();
++    #if (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL) || MICROPY_VFS_LFS_LOCK
++    nlr_jump_callback_node_t callback;
++    nlr_push_jump_callback(&callback, gc_dump_alloc_table_unlock);
++    #endif
+     static const size_t DUMP_BYTES_PER_LINE = 64;
+     for (mp_state_mem_area_t *area = &MP_STATE_MEM(area); area != NULL; area = NEXT_AREA(area)) {
+         #if !EXTENSIVE_HEAP_PROFILING
+@@ -1663,8 +1677,12 @@ void gc_dump_alloc_table(const mp_print_t *print) {
+         }
+         mp_print_str(print, "\n");
+     }
++    #if (MICROPY_PY_THREAD && !MICROPY_PY_THREAD_GIL) || MICROPY_VFS_LFS_LOCK
++    nlr_pop_jump_callback(true);
++    #else
+     GC_EXIT();
+     VFS_EXIT();
++    #endif
+ }
+ 
+ #endif // MICROPY_ENABLE_GC
