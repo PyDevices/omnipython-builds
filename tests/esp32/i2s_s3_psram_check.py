@@ -9,14 +9,15 @@ Run on a LILYGO T-Watch S3 with
 It plays a quiet tone through the MAX98357A on I2S1 with blocking and irq()
 writes, with a flash write under the last one, then records 2 seconds from the
 PDM microphone on I2S0 into /i2s_rec.pcm (16 kHz, mono, 16-bit), and runs both
-through asyncio streams. Without the
-fix, constructing machine.I2S raises OSError(-258, ESP_ERR_INVALID_ARG).
+through asyncio streams. Without the fix, constructing machine.I2S raises
+OSError(-258, ESP_ERR_INVALID_ARG).
 """
 
 import array
 import asyncio
 import math
 import os
+import select
 import time
 
 import board_config
@@ -126,24 +127,35 @@ def record():
 
 
 async def stream_rows(dac):
-    # asyncio drives the MP_STREAM_POLL path, which reads the DMA status.
+    # The first poll puts the object in asyncio mode (and reads the DMA status), so
+    # write() takes only what the DMA buffers hold and drain() has to wait to poll.
+    p = select.poll()
+    p.register(dac, select.POLLOUT)
+    p.poll(0)
     out = asyncio.StreamWriter(dac)
     buf = tone(1)
     t0 = time.ticks_ms()
     out.write(buf)
+    first = len(buf) - len(out.out_buf)
+    t1 = time.ticks_ms()
     await out.drain()
+    waited = time.ticks_diff(time.ticks_ms(), t1)
     ms = time.ticks_diff(time.ticks_ms(), t0)
-    check("asyncio write", on_time(ms, 1000), "%d bytes drained in %d ms (tone is 1000 ms)" % (len(buf), ms))
+    check("asyncio write", 0 < first < len(buf) and waited > 100 and on_time(ms, 1000),
+          "first write took %d of %d bytes, drain waited %d ms, %d ms in all (tone is 1000 ms)"
+          % (first, len(buf), waited, ms))
     # Start the microphone only now: it buffers a quarter second while it waits.
     mic = I2S(0, sck=Pin(MIC_CLK), sd=Pin(MIC_DATA), mode=I2S.PDM_RX, bits=16,
               format=I2S.MONO, rate=RATE, ibuf=8000)
-    inp = asyncio.StreamReader(mic)
-    rec = bytearray(RATE * 2)
-    t0, got = time.ticks_ms(), 0
-    while got < len(rec):
-        got += await inp.readinto(memoryview(rec)[got:])
-    ms = time.ticks_diff(time.ticks_ms(), t0)
-    mic.deinit()
+    try:
+        inp = asyncio.StreamReader(mic)
+        rec = bytearray(RATE * 2)
+        t0, got = time.ticks_ms(), 0
+        while got < len(rec):
+            got += await inp.readinto(memoryview(rec)[got:])
+        ms = time.ticks_diff(time.ticks_ms(), t0)
+    finally:
+        mic.deinit()
     check("asyncio read", on_time(ms, 1000, 0.9), "%d of %d bytes in %d ms (want 1000)" % (got, len(rec), ms))
 
 
