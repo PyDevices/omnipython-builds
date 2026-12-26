@@ -2,29 +2,25 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Flash writes on littlefs while DMA channels read PSRAM, on an rp2 board
-# with PSRAM (such as the Pimoroni Pico Plus 2 W):
-#
-#     mcuctl run tests/rp2/flash_write_during_psram_dma.py
-#
-# Runs two cases against a 32 KiB ring in PSRAM (twice the 16 KiB XIP cache,
-# so reads keep hitting QMI CS1) while 50 files are written, read back and
-# removed on littlefs:
-#   1. A single DMA channel reading PSRAM into SRAM. Without pausing DMA around
-#      flash erase and program, the QMI wedges and the board hangs.
-#   2. Two DMA channels chained ping-pong, paced by rp2.DMATimer with short
-#      buffers so buffer ends often land inside a flash write, rearming each
-#      channel's count from its IRQ without triggering (like rp2 I2S). Without
-#      recovering chain triggers dropped while channels are paused, the
-#      ping-pong stalls and stops advancing.
+"""Exercise flash writes while RP2350 DMA reads PSRAM.
+
+Run on a board with PSRAM, such as the Pimoroni Pico Plus 2 W, with
+`mcuctl run --follow --timeout 120 tests/rp2/flash_write_during_psram_dma.py`.
+The single and paced ping-pong cases stream a ring twice the XIP cache
+size to keep QMI busy. Short chains expose duplicate and dropped triggers.
+A control block loop starts each transfer by writing a trigger alias.
+PIO TX checks that peripheral requests resume after the FIFO empties.
+"""
 import gc
 import os
 import time
 
 import rp2
 import uctypes
+from machine import mem32
 
 ITERATIONS = 50
+SHORT_ITERATIONS = 12
 RING_BITS = 15  # 32 KiB (> 16 KiB XIP cache)
 RING_SIZE = 1 << RING_BITS
 PSRAM_BASE = 0x11000000
@@ -33,20 +29,30 @@ SRAM_BASE = 0x20000000
 PATH = "/_dma_flash_test.bin"
 TRANSFER_COUNT = 0x0FFFFFFF
 CHAIN_COUNT = 16  # 16 words at 200 kHz = 80 us per buffer
+SINK_BITS = 10
+SINK_SIZE = 1 << SINK_BITS
+DMA_INTR = 0x50000400
+DMA_INTE0_SET = 0x50002404
+DMA_INTE0_CLR = 0x50003404
+DMA_TIMER3 = 0x5000044C
+DMA_CTDREQ = 0x50000800
+PIO1_FSTAT = 0x50300004
+PIO1_FDEBUG = 0x50300008
+AHB_ERROR = 1 << 31
 
 
-def write_and_verify_files(iterations, faults, label):
-    for i in range(iterations):
+def write_and_verify_files(iterations, faults, label, start=0):
+    for i in range(start, start + iterations):
         # 5 KiB spans multiple flash pages and forces sector erases.
         payload = bytes(((i + j) & 0xFF) for j in range(5120))
         with open(PATH, "wb") as f:
             f.write(payload)
         with open(PATH, "rb") as f:
             got = f.read()
+        os.remove(PATH)
         if got != payload:
             faults.append(f"{label}: readback mismatch at iteration {i}")
             break
-        os.remove(PATH)
 
 
 def run_single_channel(ring_addr, sink_addr):
@@ -213,6 +219,227 @@ def run_chained_ping_pong(ring_addr, sink_addr):
     return faults
 
 
+def aligned_sram(buf, size):
+    addr = (uctypes.addressof(buf) + size - 1) & -size
+    if not SRAM_BASE <= addr < 0x20082000:
+        raise RuntimeError("DMA buffer not in SRAM")
+    return addr
+
+
+def run_short_chain(ring_addr, ping_pong):
+    # A finite A -> B exposes an extra B even if the pair would keep running.
+    # In ping-pong mode only hardware starts the next block. A Python IRQ on
+    # every short block would starve the foreground, so sample one IRQ from
+    # each channel per file. TRANS_COUNT reloads even between samples.
+    gc.collect()
+    label = "unpaced" if ping_pong else "finite"
+    sinks = bytearray(3 * SINK_SIZE)
+    first = aligned_sram(sinks, SINK_SIZE)
+    second = first + SINK_SIZE
+    count = 2 if ping_pong else 1
+    timer = None if ping_pong else rp2.DMATimer(freq=16_000)
+    a, b = rp2.DMA(), rp2.DMA()
+    mask = (1 << a.channel) | (1 << b.channel)
+    samples = [0, 0]
+    faults = []
+
+    def rearm(ch):
+        mem32[DMA_INTE0_CLR] = 1 << ch.channel
+        ch.count = count
+        samples[ch is b] += 1
+
+    def restart(ch):
+        # Only B's completion starts another finite pair. Leave enough time
+        # before A's next word for the foreground to keep writing flash.
+        samples[1] += 1
+        a.active(1)
+
+    try:
+        ctrl_a = a.pack_ctrl(
+            inc_read=False, ring_sel=1, ring_size=SINK_BITS, chain_to=b.channel,
+            treq_sel=63 if ping_pong else int(timer), irq_quiet=not ping_pong,
+        )
+        ctrl_b = b.pack_ctrl(
+            inc_read=False, ring_sel=1, ring_size=SINK_BITS, irq_quiet=False,
+            chain_to=a.channel if ping_pong else b.channel,
+        )
+        if ping_pong:
+            a.irq(handler=rearm, hard=True)
+        b.irq(handler=rearm if ping_pong else restart, hard=True)
+        b.config(read=ring_addr + 4, write=second, count=count, ctrl=ctrl_b)
+        a.config(read=ring_addr, write=first, count=count, ctrl=ctrl_a, trigger=True)
+        time.sleep_ms(1)
+        if not samples[1]:
+            faults.append(f"{label}: DMA did not start")
+        for i in range(SHORT_ITERATIONS):
+            write_and_verify_files(1, faults, label, i)
+            before = samples[1]
+            if ping_pong:
+                # Clear stale completions before unmasking either IRQ.
+                mem32[DMA_INTR] = mask
+                mem32[DMA_INTE0_SET] = mask
+            time.sleep_ms(1)
+            if samples[1] == before or (ping_pong and samples[0] != samples[1]):
+                faults.append(f"{label}: stopped after file {i + 1}")
+                break
+        if ping_pong:
+            a.irq(None)
+        b.irq(None)
+        # Break only the return link. A good run ends with exactly one B per
+        # A, so both sink pointers must agree modulo the ring, even if the
+        # IRQ flags coalesced. Never compare two live pointers mid-handoff.
+        b.ctrl = b.pack_ctrl(default=ctrl_b, chain_to=b.channel)
+        time.sleep_ms(1)
+        words_a = (a.write - first) // 4
+        words_b = (b.write - second) // 4
+        if a.active() or b.active() or (a.ctrl | b.ctrl) & AHB_ERROR:
+            faults.append(f"{label}: DMA busy or bus error at stop")
+        if words_a != words_b:
+            faults.append(f"{label}: unequal sink word counts ({words_a}, {words_b})")
+        print(label, "files", i + 1, "irqs", samples, "sink_words_mod", words_a, words_b)
+    finally:
+        if ping_pong:
+            a.irq(None)
+        b.irq(None)
+        a.ctrl = a.pack_ctrl(enable=0)
+        b.ctrl = b.pack_ctrl(enable=0)
+        a.close()
+        b.close()
+        if timer:
+            timer.close()
+    return faults
+
+
+def run_control_blocks(ring_addr):
+    # Control writes one pointer per block to AL3_READ_ADDR_TRIG. Data
+    # chains back, so a lost alias trigger leaves both channels idle.
+    gc.collect()
+    table = bytearray(32)
+    pointers = aligned_sram(table, 16)
+    sink = bytearray(2 * SINK_SIZE)
+    dest = aligned_sram(sink, SINK_SIZE)
+    for i in range(4):
+        addr = ring_addr + i * (RING_SIZE // 4)
+        mem32[addr] = i + 1
+        mem32[pointers + 4 * i] = addr
+
+    # Let the control channel wait for a beat after data completes so
+    # the trigger write can land while the flash code is stopping DMA.
+    timer = rp2.DMATimer(freq=2_500_000)
+    data, control = rp2.DMA(), rp2.DMA()
+    faults = []
+    try:
+        data.config(
+            read=ring_addr, write=dest, count=1,
+            ctrl=data.pack_ctrl(
+                inc_read=False, ring_sel=1, ring_size=SINK_BITS, chain_to=control.channel,
+            ),
+        )
+        control.config(
+            read=pointers, write=uctypes.addressof(data.registers) + 0x3C, count=1,
+            ctrl=control.pack_ctrl(inc_write=False, ring_size=4, treq_sel=int(timer)),
+            trigger=True,
+        )
+        for i in range(SHORT_ITERATIONS):
+            write_and_verify_files(1, faults, "control", i)
+            before = data.write
+            start = time.ticks_ms()
+            while data.write == before:
+                if time.ticks_diff(time.ticks_ms(), start) >= 10:
+                    faults.append(f"control: stopped after file {i + 1}")
+                    break
+            if faults:
+                break
+        # Let a final pointer write run its data block before comparing
+        # the table and sink positions.
+        data.ctrl = data.pack_ctrl(default=data.ctrl, chain_to=data.channel)
+        time.sleep_ms(1)
+        if (data.write - dest) % 16 != control.read - pointers:
+            faults.append("control: pointer and data counts disagree")
+        if (data.ctrl | control.ctrl) & AHB_ERROR:
+            faults.append("control: DMA bus error")
+        for j in range(SINK_SIZE // 4):
+            if mem32[dest + 4 * j] != (j % 4) + 1:
+                faults.append(f"control: bad sequence at sink word {j}")
+                break
+        print("control: files", i + 1, "sink_word", (data.write - dest) // 4)
+    finally:
+        control.ctrl = control.pack_ctrl(enable=0)
+        data.ctrl = data.pack_ctrl(enable=0)
+        control.close()
+        timer.close()
+        data.close()
+    return faults
+
+
+# One word every 32 cycles. A blocking pull keeps requesting data even
+# after a flash write has left the TX FIFO empty. No pins are driven.
+@rp2.asm_pio()
+def drain_tx():
+    pull(block)  # noqa: F821
+    nop()[30]  # noqa: F821
+
+
+def run_pio_tx(ring_addr, mode):
+    gc.collect()
+    label = "pio-" + mode
+    # PIO1 TX0 and TX1 have separate DREQs. Use a second state machine
+    # only for the one-word peripheral ping-pong loop.
+    n = 2 if mode == "pair" else 1
+    sms = [rp2.StateMachine(4 + i, drain_tx, freq=48_000 * 32) for i in range(n)]
+    channels = [rp2.DMA() for _ in range(n)]
+    count = {"ring": TRANSFER_COUNT, "self": 0x10000001, "pair": 1}[mode]
+    faults = []
+    stalled = 0
+    mask = (1 << n) - 1
+    try:
+        for i, dma in enumerate(channels):
+            dma.config(
+                read=ring_addr, write=sms[i], count=count,
+                ctrl=dma.pack_ctrl(
+                    inc_write=False, ring_size=RING_BITS, treq_sel=8 + i,
+                    chain_to=channels[(i + 1) % n].channel,
+                ),
+            )
+            sms[i].active(1)
+        channels[0].active(1)
+        time.sleep_ms(2)
+        for i in range(SHORT_ITERATIONS):
+            # Clear sticky TXSTALL and TXOVER before each file.
+            mem32[PIO1_FDEBUG] = (mask << 24) | (mask << 16)
+            write_and_verify_files(1, faults, label, i)
+            before = [d.read for d in channels]
+            time.sleep_ms(5)
+            debug = mem32[PIO1_FDEBUG]
+            stalled |= (debug >> 24) & mask
+            if debug & (mask << 16):
+                faults.append(f"{label}: TX overflow after file {i + 1}")
+            for j, d in enumerate(channels):
+                if before[j] == d.read or (d.ctrl & AHB_ERROR):
+                    faults.append(f"{label}: stopped or bus error after file {i + 1}")
+                    print(
+                        label, "ch", d.channel, "ctrl", hex(d.ctrl), "count", d.count,
+                        "treq", d.unpack_ctrl(d.ctrl)["treq_sel"],
+                        "credits", mem32[DMA_CTDREQ + 64 * d.channel],
+                        "timer3", hex(mem32[DMA_TIMER3]), "fstat", hex(mem32[PIO1_FSTAT]),
+                        "fdebug", hex(debug), "tx", sms[j].tx_fifo(),
+                    )
+            if faults:
+                break
+        if stalled != mask:
+            faults.append(f"{label}: did not exercise empty TX FIFO")
+        print(label, "files", i + 1, "tx_stall_mask", stalled)
+    finally:
+        for d in channels:
+            d.ctrl = d.pack_ctrl(enable=0)
+        for d in channels:
+            d.close()
+        for sm in sms:
+            sm.active(0)
+        rp2.PIO(1).remove_program(drain_tx)
+    return faults
+
+
 gc.collect()
 sink = bytearray(4)
 sink_addr = uctypes.addressof(sink)
@@ -235,6 +462,12 @@ for i in range(0, RING_SIZE, 256):
 all_faults = []
 all_faults.extend(run_single_channel(ring_addr, sink_addr))
 all_faults.extend(run_chained_ping_pong(ring_addr, sink_addr))
+all_faults.extend(run_short_chain(ring_addr, False))
+all_faults.extend(run_short_chain(ring_addr, True))
+all_faults.extend(run_control_blocks(ring_addr))
+
+for mode in ("ring", "self", "pair"):
+    all_faults.extend(run_pio_tx(ring_addr, mode))
 
 for msg in all_faults:
     print(" ", msg)
