@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 -0600
+Subject: [PATCH] esp32: machine.I2S keeps its DMA callbacks' state in internal RAM.
+
+On an ESP32-S3 build with PSRAM, machine.I2S() raised
+OSError(-258, ESP_ERR_INVALID_ARG) and the console printed
+"user context not in internal RAM". The S3 builds set
+CONFIG_I2S_ISR_IRAM_SAFE=y so I2S audio keeps playing while flash is written,
+and with that option i2s_channel_register_event_callback() refuses a user
+context outside internal RAM. The port passed the machine_i2s_obj_t, a GC
+object that lives in PSRAM when PSRAM is enabled, as the context of
+i2s_rx_recv_callback() and i2s_tx_sent_callback().
+
+Those callbacks only write dma_buffer_status. An IRAM-safe interrupt handler
+must not touch PSRAM anyway: the cache is off during a flash write. Keep the
+status in a static array indexed by the I2S id, which is in .bss and so in
+internal RAM, and pass a pointer to its element as the context. extmod's
+poll reads the status through MICROPY_PY_MACHINE_I2S_DMA_STATUS(), which
+defaults to the object's field, so the other ports build as before. The
+deinit path passes no context to its null callbacks.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ extmod/machine_i2s.c      |  9 +++++++--
+ ports/esp32/machine_i2s.c | 32 +++++++++++++++++---------------
+ 2 files changed, 24 insertions(+), 17 deletions(-)
+
+diff --git a/extmod/machine_i2s.c b/extmod/machine_i2s.c
+index a4c8cb4e2..00f10bb9d 100644
+--- a/extmod/machine_i2s.c
++++ b/extmod/machine_i2s.c
+@@ -127,6 +127,11 @@ static void mp_machine_i2s_irq_update(machine_i2s_obj_t *self);
+ // The port provides implementations of the above in this file.
+ #include MICROPY_PY_MACHINE_I2S_INCLUDEFILE
+ 
++// A port whose DMA callbacks can't write the object keeps the status elsewhere.
++#ifndef MICROPY_PY_MACHINE_I2S_DMA_STATUS
++#define MICROPY_PY_MACHINE_I2S_DMA_STATUS(self) ((self)->dma_buffer_status)
++#endif
++
+ #if MICROPY_PY_MACHINE_I2S_RING_BUF
+ 
+ // Ring Buffer
+@@ -642,7 +647,7 @@ static mp_uint_t machine_i2s_ioctl(mp_obj_t self_in, mp_uint_t request, uintptr_
+                 ret |= MP_STREAM_POLL_RD;
+             }
+             #else
+-            if (self->dma_buffer_status == DMA_MEMORY_NOT_EMPTY) {
++            if (MICROPY_PY_MACHINE_I2S_DMA_STATUS(self) == DMA_MEMORY_NOT_EMPTY) {
+                 ret |= MP_STREAM_POLL_RD;
+             }
+             #endif
+@@ -659,7 +664,7 @@ static mp_uint_t machine_i2s_ioctl(mp_obj_t self_in, mp_uint_t request, uintptr_
+                 ret |= MP_STREAM_POLL_WR;
+             }
+             #else
+-            if (self->dma_buffer_status == DMA_MEMORY_NOT_FULL) {
++            if (MICROPY_PY_MACHINE_I2S_DMA_STATUS(self) == DMA_MEMORY_NOT_FULL) {
+                 ret |= MP_STREAM_POLL_WR;
+             }
+             #endif
+diff --git a/ports/esp32/machine_i2s.c b/ports/esp32/machine_i2s.c
+index fe28ab244..5704b21b0 100644
+--- a/ports/esp32/machine_i2s.c
++++ b/ports/esp32/machine_i2s.c
+@@ -100,9 +100,13 @@ typedef struct _machine_i2s_obj_t {
+     uint8_t transform_buffer[SIZEOF_TRANSFORM_BUFFER_IN_BYTES];
+     QueueHandle_t non_blocking_mode_queue;
+     TaskHandle_t non_blocking_mode_task;
+-    dma_buffer_status_t dma_buffer_status;
+ } machine_i2s_obj_t;
+ 
++// Written by the IRAM-safe DMA callbacks, which run while flash is being written and
++// the cache is off: it lives in internal RAM (.bss), not in the PSRAM-allocated object.
++static volatile dma_buffer_status_t i2s_dma_buffer_status[SOC_I2S_NUM];
++#define MICROPY_PY_MACHINE_I2S_DMA_STATUS(self) (i2s_dma_buffer_status[(self)->i2s_id])
++
+ static mp_obj_t machine_i2s_deinit(mp_obj_t self_in);
+ 
+ // The frame map is used with the readinto() method to transform the audio sample data coming
+@@ -186,7 +190,7 @@ static uint32_t fill_appbuf_from_dma(machine_i2s_obj_t *self, mp_buffer_info_t *
+             check_esp_err(ret);
+         }
+         if ((self->io_mode == ASYNCIO) && (num_bytes_received_from_dma < appbuf->len)) {
+-            self->dma_buffer_status = DMA_MEMORY_EMPTY;
++            i2s_dma_buffer_status[self->i2s_id] = DMA_MEMORY_EMPTY;
+         }
+         return num_bytes_received_from_dma;
+     }
+@@ -260,7 +264,7 @@ static uint32_t fill_appbuf_from_dma(machine_i2s_obj_t *self, mp_buffer_info_t *
+ 
+         if ((self->io_mode == ASYNCIO) && (num_bytes_received_from_dma < num_bytes_requested_from_dma)) {
+             // Unable to fill the entire app buffer from DMA memory.  This indicates all DMA RX buffers are empty.
+-            self->dma_buffer_status = DMA_MEMORY_EMPTY;
++            i2s_dma_buffer_status[self->i2s_id] = DMA_MEMORY_EMPTY;
+             break;
+         }
+     }
+@@ -288,7 +292,7 @@ static size_t copy_appbuf_to_dma(machine_i2s_obj_t *self, mp_buffer_info_t *appb
+ 
+     if ((self->io_mode == ASYNCIO) && (num_bytes_written < appbuf->len)) {
+         // Unable to empty the entire app buffer into DMA memory.  This indicates all DMA TX buffers are full.
+-        self->dma_buffer_status = DMA_MEMORY_FULL;
++        i2s_dma_buffer_status[self->i2s_id] = DMA_MEMORY_FULL;
+     }
+ 
+     return num_bytes_written;
+@@ -313,16 +317,14 @@ static void task_for_non_blocking_mode(void *self_in) {
+ }
+ 
+ // callback indicating that a DMA buffer was just filled with samples received from an I2S port
+-static IRAM_ATTR bool i2s_rx_recv_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *self_in) {
+-    machine_i2s_obj_t *self = (machine_i2s_obj_t *)self_in;
+-    self->dma_buffer_status = DMA_MEMORY_NOT_EMPTY;
++static IRAM_ATTR bool i2s_rx_recv_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *status_in) {
++    *(volatile dma_buffer_status_t *)status_in = DMA_MEMORY_NOT_EMPTY;
+     return false;
+ }
+ 
+ // callback indicating that samples in a DMA buffer were just transmitted to an I2S port
+-static IRAM_ATTR bool i2s_tx_sent_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *self_in) {
+-    machine_i2s_obj_t *self = (machine_i2s_obj_t *)self_in;
+-    self->dma_buffer_status = DMA_MEMORY_NOT_FULL;
++static IRAM_ATTR bool i2s_tx_sent_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *status_in) {
++    *(volatile dma_buffer_status_t *)status_in = DMA_MEMORY_NOT_FULL;
+     return false;
+ }
+ 
+@@ -414,9 +416,9 @@ static void mp_machine_i2s_init_helper(machine_i2s_obj_t *self, mp_arg_val_t *ar
+     self->is_deinit = false;
+ 
+     if (mode == MICROPY_PY_MACHINE_I2S_CONSTANT_TX) {
+-        self->dma_buffer_status = DMA_MEMORY_NOT_FULL;
++        i2s_dma_buffer_status[self->i2s_id] = DMA_MEMORY_NOT_FULL;
+     } else { // rx
+-        self->dma_buffer_status = DMA_MEMORY_NOT_EMPTY;
++        i2s_dma_buffer_status[self->i2s_id] = DMA_MEMORY_NOT_EMPTY;
+     }
+ 
+     i2s_chan_config_t chan_config = I2S_CHANNEL_DEFAULT_CONFIG(self->i2s_id, I2S_ROLE_MASTER);
+@@ -446,7 +448,7 @@ static void mp_machine_i2s_init_helper(machine_i2s_obj_t *self, mp_arg_val_t *ar
+             },
+         };
+         check_esp_err(i2s_channel_init_pdm_rx_mode(self->i2s_chan_handle, &pdm_cfg));
+-        check_esp_err(i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks, self));
++        check_esp_err(i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks, (void *)&i2s_dma_buffer_status[self->i2s_id]));
+         check_esp_err(i2s_channel_enable(self->i2s_chan_handle));
+         return;
+     }
+@@ -479,7 +481,7 @@ static void mp_machine_i2s_init_helper(machine_i2s_obj_t *self, mp_arg_val_t *ar
+     }
+ 
+     check_esp_err(i2s_channel_init_std_mode(self->i2s_chan_handle, &std_cfg));
+-    check_esp_err(i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks, self));
++    check_esp_err(i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks, (void *)&i2s_dma_buffer_status[self->i2s_id]));
+     check_esp_err(i2s_channel_enable(self->i2s_chan_handle));
+ }
+ 
+@@ -505,7 +507,7 @@ static void mp_machine_i2s_deinit(machine_i2s_obj_t *self) {
+     if (!self->is_deinit) {
+         if (self->i2s_chan_handle) {
+             i2s_channel_disable(self->i2s_chan_handle);
+-            i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks_null, self);
++            i2s_channel_register_event_callback(self->i2s_chan_handle, &i2s_callbacks_null, NULL);
+             i2s_del_channel(self->i2s_chan_handle);
+             self->i2s_chan_handle = NULL;
+         }
