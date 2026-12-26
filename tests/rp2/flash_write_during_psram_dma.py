@@ -11,7 +11,9 @@ size to keep QMI busy. Short chains expose duplicate and dropped triggers.
 A control block loop starts each transfer by writing a trigger alias.
 A three-writer loop races pause and restore in both channel orders.
 PIO TX checks that peripheral requests resume after the FIFO empties.
+PIO RX forces a refused flash operation and checks DMA and filesystem recovery.
 """
+import errno
 import gc
 import os
 import time
@@ -500,6 +502,83 @@ def run_pio_tx(ring_addr, mode):
     return faults
 
 
+# Repeat one CTRL word on PIO1 RX0 without driving pins.
+@rp2.asm_pio()
+def repeat_ctrl():
+    pull(block)  # noqa: F821
+    mov(x, osr)  # noqa: F821
+    wrap_target()  # noqa: F821
+    mov(isr, x)  # noqa: F821
+    push(block)  # noqa: F821
+    wrap()  # noqa: F821
+
+
+def run_busy(ring_addr, sink):
+    # The RX writer puts the data channel back on permanent requests
+    # during the drain before peripheral EN is cleared. The final check
+    # must refuse flash, then re-enable the writer and return to littlefs.
+    gc.collect()
+    directory = "/_dma_flash_busy"
+    os.mkdir(directory)
+    sm = rp2.StateMachine(4, repeat_ctrl, freq=12_000_000)
+    data, writer = rp2.DMA(), rp2.DMA()
+    faults = []
+    try:
+        ctrl = data.pack_ctrl(inc_write=False, ring_size=RING_BITS)
+        data.config(read=ring_addr, write=sink, count=TRANSFER_COUNT, ctrl=ctrl, trigger=True)
+        sm.put(ctrl)
+        sm.active(1)
+        writer.config(
+            read=sm, write=uctypes.addressof(data.registers) + 0x10, count=TRANSFER_COUNT,
+            ctrl=writer.pack_ctrl(inc_read=False, inc_write=False, treq_sel=12), trigger=True,
+        )
+        time.sleep_ms(1)
+        if writer.count == TRANSFER_COUNT:
+            return ["ebusy: writer did not start"]
+
+        # An offset skips erase. The empty SRAM view reaches the direct
+        # program path without supplying any bytes to change on disk.
+        empty = memoryview(sink)[:0]
+        try:
+            status = rp2.Flash().writeblocks(0, empty, 0)
+        except OSError as exc:
+            return [f"ebusy: writeblocks raised {exc.errno} instead of returning {-errno.EBUSY}"]
+        if status != -errno.EBUSY:
+            return [f"ebusy: writeblocks returned {status}"]
+
+        # Removing a directory links a temporary entry into littlefs's
+        # open list. Its error path must unlink it before the VFS raises.
+        try:
+            os.rmdir(directory)
+        except OSError as exc:
+            error = exc.errno
+        else:
+            return ["ebusy: rmdir unexpectedly succeeded"]
+        if error != errno.EBUSY:
+            faults.append(f"ebusy: rmdir errno {error}")
+        before = (writer.count, data.count)
+        time.sleep_ms(1)
+        progress = (before[0] - writer.count, before[1] - data.count)
+        if min(progress) <= 0 or (writer.ctrl | data.ctrl) & AHB_ERROR:
+            faults.append("ebusy: DMA stopped or bus error after refusal")
+    finally:
+        writer.active(0)
+        writer.close()
+        sm.active(0)
+        rp2.PIO(1).remove_program(repeat_ctrl)
+        data.active(0)
+        data.close()
+        if directory[1:] in os.listdir("/"):
+            os.rmdir(directory)
+
+    write_and_verify_files(1, faults, "ebusy")
+    entries = os.listdir("/")
+    if PATH[1:] in entries or directory[1:] in entries:
+        faults.append("ebusy: test entry still present")
+    print("ebusy writeblocks", status, "rmdir", error, "writer_data_beats", progress, "files", "FAIL" if faults else "PASS")
+    return faults
+
+
 gc.collect()
 sink = bytearray(4)
 sink_addr = uctypes.addressof(sink)
@@ -530,6 +609,8 @@ all_faults.extend(run_nested_writers(ring_addr, True))
 
 for mode in ("ring", "self", "pair"):
     all_faults.extend(run_pio_tx(ring_addr, mode))
+
+all_faults.extend(run_busy(ring_addr, sink))
 
 for msg in all_faults:
     print(" ", msg)

@@ -363,7 +363,7 @@
    "sha256": "0fe85c6a6b146df765524e35014d98b6dd86521b7a10fda9dec7e523532ab821"
   },
   "0123-micropython-rp2-flash-erase-and-program-pause-dma.patch": {
-   "sha256": "8d62c534946d39551eba09d911b3a77820c03f80b0b0a6165d94f85786dbef76"
+   "sha256": "1646343ac1bed6b7f7755c2041972e1ce6ac003d053e2eb0a2f2c7ce324483ec"
   },
   "0124-micropython-py-gc-mem-info-releases-locks-on-exception.patch": {
    "sha256": "55b0ac0caaa210ed032f6a5307086710b9c83a6dac00ee34a03f5429064452e9"

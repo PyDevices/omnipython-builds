@@ -24,8 +24,10 @@ interrupts, but DMA channels continue issuing bus transfers independently.
    writers. Clear EN in chain order and drain each channel (pio-ring).
    Record lost self triggers (pio-self). For a closed loop, latch the
    return edge in INTR and preserve pending and error IRQs (pio-pair).
-5. Verify all enabled channels are held before leaving XIP. On failure
-   unwind without touching flash and report EBUSY after unlocking.
+5. Visit each channel at most once per loop. If the walk cannot close,
+   the final drain times out or any channel can still run, resume DMA
+   and return -EBUSY without touching flash. The ebusy case checks that
+   littlefs unwinds before the VFS raises and the mount still works.
 6. After XIP and flash timing return, enable idle peripherals, then busy
    ones in reverse order. Replay only the missed triggers.
 7. Restore unpaced data then writers with SET on the low TREQ bit.
@@ -41,11 +43,11 @@ so DMA keeps running through a flash operation as before.
 
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 ---
- ports/rp2/rp2_flash.c | 281 ++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 275 insertions(+), 6 deletions(-)
+ ports/rp2/rp2_flash.c | 320 +++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 305 insertions(+), 15 deletions(-)
 
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index 79998612..8df04a25 100644
+index 79998612..cf242215 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
 @@ -32,6 +32,7 @@
@@ -56,7 +58,7 @@ index 79998612..8df04a25 100644
  #include "pico/binary_info.h"
  #ifdef PICO_RP2350
  #include "hardware/structs/ioqspi.h"
-@@ -181,9 +182,265 @@ static void end_critical_flash_section(uint32_t state) {
+@@ -181,9 +182,278 @@ static void end_critical_flash_section(uint32_t state) {
      }
  }
  
@@ -132,7 +134,7 @@ index 79998612..8df04a25 100644
 +// and stop the channels in chain order. Only the edge back to the first
 +// can lose a trigger. Latch that completion in INTR, since even a scan
 +// that sees every channel idle can miss a running loop between handoffs.
-+static uint32_t __no_inline_not_in_flash_func(rp2_flash_stop_loop)(rp2_flash_dma_state_t *state, uint last) {
++static bool __no_inline_not_in_flash_func(rp2_flash_stop_loop)(rp2_flash_dma_state_t *state, uint last, uint32_t *mask) {
 +    dma_channel_hw_t *source = &dma_hw->ch[last];
 +    uint32_t bit = 1u << last;
 +    bool quiet = source->al1_ctrl & DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS;
@@ -143,17 +145,27 @@ index 79998612..8df04a25 100644
 +    hw_clear_bits(&source->al1_ctrl, DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS);
 +
 +    uint first = rp2_flash_dma_next(last);
-+    uint32_t loop = 0;
 +    bool busy = false;
-+    for (uint ch = first; ; ch = rp2_flash_dma_next(ch)) {
-+        loop |= 1u << ch;
++    bool closed = false;
++    for (uint i = 0, ch = first; i < NUM_DMA_CHANNELS; i++, ch = rp2_flash_dma_next(ch)) {
++        // A changing CHAIN_TO can leave the loop or revisit a channel.
++        // Never stop one twice or append it twice to the busy array.
++        if (!(*mask & (1u << ch))) {
++            break;
++        }
++        *mask &= ~(1u << ch);
 +        busy |= rp2_flash_stop_channel(state, ch);
 +        if (ch == last) {
++            closed = true;
 +            break;
 +        }
 +    }
++    if (!closed) {
++        // Quiesce the source before restoring its raw IRQ and quiet bit.
++        rp2_flash_stop_channel(state, last);
++    }
 +    bool completed = dma_hw->intr & bit;
-+    if (completed && !busy && !(source->al1_ctrl & DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
++    if (closed && completed && !busy && !(source->al1_ctrl & DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
 +        state->restart |= 1u << first;
 +    }
 +    if (quiet && completed && !pending && !(source->al1_ctrl & DMA_CH0_CTRL_TRIG_AHB_ERROR_BITS)) {
@@ -168,10 +180,10 @@ index 79998612..8df04a25 100644
 +        source->read_addr = addr;
 +    }
 +    hw_write_masked(&source->al1_ctrl, quiet ? DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS : 0, DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS);
-+    return loop;
++    return closed;
 +}
 +
-+static void __no_inline_not_in_flash_func(rp2_flash_stop_peripherals)(rp2_flash_dma_state_t *state, uint32_t mask) {
++static bool __no_inline_not_in_flash_func(rp2_flash_stop_peripherals)(rp2_flash_dma_state_t *state, uint32_t mask) {
 +    while (mask) {
 +        uint32_t roots = mask;
 +        uint last = 0;
@@ -191,10 +203,11 @@ index 79998612..8df04a25 100644
 +                }
 +            }
 +            mask &= ~roots;
-+        } else {
-+            mask &= ~rp2_flash_stop_loop(state, last);
++        } else if (!rp2_flash_stop_loop(state, last, &mask)) {
++            return false;
 +        }
 +    }
++    return true;
 +}
 +
 +// Permanent (63) and timer 3 (62) differ in just the low bit. Keep EN set
@@ -265,7 +278,9 @@ index 79998612..8df04a25 100644
 +    }
 +    if (peripherals) {
 +        rp2_flash_drain_dma();
-+        rp2_flash_stop_peripherals(state, peripherals);
++        if (!rp2_flash_stop_peripherals(state, peripherals)) {
++            return false;
++        }
 +    }
 +
 +    // A peripheral-paced writer could have re-enabled a channel during
@@ -323,7 +338,7 @@ index 79998612..8df04a25 100644
      #if MICROPY_HW_ENABLE_PSRAM
      // We're about to invalidate the XIP cache, clean it first to commit any dirty writes to PSRAM
      // Use the upper 16k of the maintenance space (0x1bffc000 through 0x1bffffff) to workaround
-@@ -204,7 +461,7 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
+@@ -204,7 +474,7 @@ static void __no_inline_not_in_flash_func(rp2_flash_range_op_internal)(uint32_t
      // The ROM function to program flash will have reset the flash timing to
      // defaults. (PSRAM timing is restored automatically by the SDK's flash
      // routines via the QMI CS1 setup callback registered by psram_reinitialize.)
@@ -332,7 +347,7 @@ index 79998612..8df04a25 100644
  }
  
  #if MICROPY_HW_ENABLE_PSRAM
-@@ -223,11 +480,18 @@ typedef struct _rp2_flash_range_op_t {
+@@ -223,11 +493,18 @@ typedef struct _rp2_flash_range_op_t {
      uint32_t offset;
      const uint8_t *data;
      size_t len;
@@ -353,8 +368,14 @@ index 79998612..8df04a25 100644
  }
  
  // Call fn(arg) with sp set to stack_top, and put the caller's sp back after.
-@@ -264,12 +528,17 @@ __attribute__((naked, noinline)) static void rp2_flash_call_on_stack(void *arg,
- static void rp2_flash_range_op(uint32_t offset, const uint8_t *data, size_t len) {
+@@ -261,15 +538,22 @@ __attribute__((naked, noinline)) static void rp2_flash_call_on_stack(void *arg,
+
+ #endif
+
+-static void rp2_flash_range_op(uint32_t offset, const uint8_t *data, size_t len) {
++// Return block-device errors so littlefs can unwind its open file and
++// directory lists before the VFS raises an exception.
++static int rp2_flash_range_op(uint32_t offset, const uint8_t *data, size_t len) {
      uint32_t state = begin_critical_flash_section();
      #if MICROPY_HW_ENABLE_PSRAM
 -    rp2_flash_range_op_t op = { offset, data, len };
@@ -366,10 +387,68 @@ index 79998612..8df04a25 100644
      #endif
      end_critical_flash_section(state);
 +    #if MICROPY_HW_ENABLE_PSRAM
-+    if (!op.ok) {
-+        mp_raise_OSError(MP_EBUSY);
-+    }
++    return op.ok ? 0 : -MP_EBUSY;
++    #else
++    return 0;
 +    #endif
  }
 
  static mp_obj_t rp2_flash_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
+@@ -350,9 +634,11 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
+     mp_buffer_info_t bufinfo;
+     mp_get_buffer_raise(args[2], &bufinfo, MP_BUFFER_READ);
+     if (n_args == 3) {
+-        rp2_flash_range_op(self->flash_base + offset, NULL, bufinfo.len);
++        int ret = rp2_flash_range_op(self->flash_base + offset, NULL, bufinfo.len);
++        if (ret < 0) {
++            return MP_OBJ_NEW_SMALL_INT(ret);
++        }
+         mp_event_handle_nowait();
+-        // TODO check return value
+     } else {
+         offset += mp_obj_get_int(args[3]);
+     }
+@@ -367,7 +653,10 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
+
+     if (write_direct) {
+         // If copying from SRAM, write direct
+-        rp2_flash_range_op(self->flash_base + offset, bufinfo.buf, bufinfo.len);
++        int ret = rp2_flash_range_op(self->flash_base + offset, bufinfo.buf, bufinfo.len);
++        if (ret < 0) {
++            return MP_OBJ_NEW_SMALL_INT(ret);
++        }
+         mp_event_handle_nowait();
+     }
+     #if MICROPY_HW_ENABLE_PSRAM
+@@ -378,7 +667,10 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
+
+         while (bytes_left) {
+             memcpy(copy_buffer, bufinfo.buf + bytes_offset, MIN(bytes_left, COPY_BUFFER_SIZE_BYTES));
+-            rp2_flash_range_op(self->flash_base + offset + bytes_offset, copy_buffer, MIN(bytes_left, COPY_BUFFER_SIZE_BYTES));
++            int ret = rp2_flash_range_op(self->flash_base + offset + bytes_offset, copy_buffer, MIN(bytes_left, COPY_BUFFER_SIZE_BYTES));
++            if (ret < 0) {
++                return MP_OBJ_NEW_SMALL_INT(ret);
++            }
+             bytes_offset += COPY_BUFFER_SIZE_BYTES;
+             if (bytes_left <= COPY_BUFFER_SIZE_BYTES) {
+                 break;
+@@ -389,7 +681,6 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
+     }
+     #endif
+
+-    // TODO check return value
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(rp2_flash_writeblocks_obj, 3, 4, rp2_flash_writeblocks);
+@@ -410,9 +701,8 @@ static mp_obj_t rp2_flash_ioctl(mp_obj_t self_in, mp_obj_t cmd_in, mp_obj_t arg_
+             return MP_OBJ_NEW_SMALL_INT(BLOCK_SIZE_BYTES);
+         case MP_BLOCKDEV_IOCTL_BLOCK_ERASE: {
+             uint32_t offset = mp_obj_get_int(arg_in) * BLOCK_SIZE_BYTES;
+-            rp2_flash_range_op(self->flash_base + offset, NULL, BLOCK_SIZE_BYTES);
+-            // TODO check return value
+-            return MP_OBJ_NEW_SMALL_INT(0);
++            int ret = rp2_flash_range_op(self->flash_base + offset, NULL, BLOCK_SIZE_BYTES);
++            return MP_OBJ_NEW_SMALL_INT(ret);
+         }
+         default:
+             return mp_const_none;
