@@ -219,10 +219,71 @@ def pins_reach(old, new):
     return {cell for name in moved for cell in PIN_CELLS[name]}
 
 
+# Modules whose build files compile only on specific chips even though CELLS
+# includes them via "all" or a shared module list.
+MODULE_CHIPS = {
+    "h264enc": ("esp32p4",),
+    "cameraio": ("esp32p4",),
+    "castio": ("esp32p4",),
+    "openthread": ("esp32s31",),
+    "tflite": ("esp32s3", "esp32p4", "esp32s31"),
+    "vision": ("esp32s3", "esp32p4"),
+    "btclassic": ("esp32", "esp32s31", "rp2350"),
+    "audioif": ("esp32", "esp32s3", "esp32p4", "esp32c5", "esp32s31", "stm32h747"),
+    "usbhost": ("esp32s3", "esp32p4", "esp32s31", "stm32h747"),
+}
+
+
+def one_per_chip(cell_ids, cells):
+    """Smallest subset covering each (interpreter, port, chip) in `cell_ids`,
+    preferring cells already in SMOKE_CELLS."""
+    first = {}
+    for i in sorted(cell_ids, key=lambda i: (i not in SMOKE_CELLS, i)):
+        c = cells[i]
+        first.setdefault((c.get("interpreter"), c.get("port"), c.get("chip")), i)
+    return set(first.values())
+
+
+def ensure_rp2_chips(selected, cells):
+    """Any change reaching MicroPython's rp2 port builds at least one rp2040
+    cell and one rp2350 cell."""
+    mp_rp2 = [i for i in selected if cells[i].get("interpreter") == "micropython" and cells[i].get("port") == "rp2"]
+    if not mp_rp2:
+        return selected
+    chips = {cells[i].get("chip") for i in mp_rp2}
+    out = set(selected)
+    for chip in ("rp2040", "rp2350"):
+        if chip not in chips:
+            cand = [i for i, c in cells.items()
+                    if not c.get("optional") and c.get("interpreter") == "micropython"
+                    and c.get("port") == "rp2" and c.get("chip") == chip]
+            if cand:
+                out.add(min(cand, key=lambda i: (i not in SMOKE_CELLS, i)))
+    return out
+
+
+def module_cells(mod, cells):
+    """Smallest set of cells whose module list includes `mod`, covering every
+    (interpreter, port, chip) it compiles on."""
+    active = {i: c for i, c in cells.items() if not c.get("optional")}
+    if mod == "all":
+        hits = {i for i, c in active.items() if "all" in c.get("modules", "").split(",")}
+    else:
+        opt_in = (REPO / "modules" / mod / "OPT_IN").is_file()
+        hits = {i for i, c in active.items()
+                if mod in c.get("modules", "").split(",")
+                or ("all" in c.get("modules", "").split(",") and not opt_in)}
+        if mod in MODULE_CHIPS:
+            hits = {i for i in hits if active[i].get("chip") in MODULE_CHIPS[mod]}
+    # Already one cell for each chip that compiles the module: a chip that
+    # doesn't compile it proves nothing for it.
+    return one_per_chip(hits, active) if hits else None
+
+
 def firmware_reach(path, cells, read):
     """What one changed file reaches: None when no cell is built from it, "all",
-    or the cells it needs besides the smoke set. `read` gives a changed patch's
-    text before and after."""
+    or the set of cells it needs. `read` gives a changed patch's text before
+    and after."""
     def pick(**want):
         return {i for i, c in cells.items()
                 if not c.get("optional") and all(c.get(k) == v for k, v in want.items())}
@@ -230,56 +291,63 @@ def firmware_reach(path, cells, read):
     if matches(path, FIRMWARE_INERT):
         return None
     if matches(path, FIRMWARE_SHARED):
-        return set()
+        return set(SMOKE_CELLS)
     parts = path.split("/")
-    in_module = parts[0] == "modules" and path.endswith(".patch")
-    if in_module or path.startswith(("patches/micropython/", "patches/circuitpython/")):
-        # A patch to a port reaches that port's cells; one to py/, extmod/ and
-        # the like is shared code.
-        interpreter = "micropython" if in_module else parts[1]
+    in_module_patch = parts[0] == "modules" and len(parts) >= 4 and parts[2] == "patches" and path.endswith(".patch")
+    if in_module_patch or path.startswith(("patches/micropython/", "patches/circuitpython/")):
+        # A patch touching ports/<p>/ reaches one cell per chip of that port;
+        # a patch touching shared code (py/, extmod/, ...) reaches every port of
+        # that interpreter.
+        interpreter = "micropython" if in_module_patch else parts[1]
         touched = patched_files(read())
         if not touched:
             return "all"
         ports = {f.split("/")[1] for f in touched if f.startswith("ports/")}
+        shared = any(not f.startswith(("ports/", "tests/", "docs/")) for f in touched)
         reach = set()
+        if shared:
+            reach |= {i for i in SMOKE_CELLS if i in cells and cells[i].get("interpreter") == interpreter}
         for port in ports:
-            hit = pick(interpreter=interpreter, port=port)
-            if port == "esp32":
-                # One cell per chip, a smoke cell where there is one: the
-                # port's code builds the same for every board of a chip, and
-                # the nightly whole set catches a board that no longer fits.
-                first = {}
-                for i in sorted(hit, key=lambda i: (i not in SMOKE_CELLS, i)):
-                    first.setdefault(cells[i].get("chip"), i)
-                hit = set(first.values())
-            reach |= hit
-        return reach
+            reach |= one_per_chip(pick(interpreter=interpreter, port=port), cells)
+        return ensure_rp2_chips(reach, cells) if reach else None
     if parts[0] == "modules":
-        # OpenThread compiles to nothing off the S31.
-        return pick(id="mp-s31-zero") if parts[1] == "openthread" else set()
+        if len(parts) == 2:
+            return set(SMOKE_CELLS)
+        return module_cells(parts[1], cells)
     if path.startswith(("patches/micropython-s31/", "patches/esp-idf6/")):
-        return pick(deps="idf6")
+        return pick(deps="idf6") | set(SMOKE_CELLS)
     if path.startswith("patches/esp-idf/"):
         return pick(interpreter="micropython", deps="idf")
+    if path.startswith("patches/esp_h264/"):
+        return one_per_chip(pick(interpreter="micropython", chip="esp32p4"), cells)
+    if path.startswith("patches/tinyusb/"):
+        return one_per_chip({i for i in pick(interpreter="micropython")
+                             if cells[i].get("chip") in ("esp32s2", "esp32s3", "esp32p4")}, cells)
+    if path.startswith("patches/usb/"):
+        return one_per_chip({i for i in pick(interpreter="micropython")
+                             if cells[i].get("chip") in ("esp32p4", "esp32s31")}, cells)
     if path.startswith("patches/lib-tinyusb/"):
-        return pick(interpreter="micropython", port="rp2") | pick(port="stm32")
+        return ensure_rp2_chips(one_per_chip(pick(interpreter="micropython", port="rp2") | pick(port="stm32"), cells), cells)
     if path.startswith("patches/lib-btstack/"):
-        return pick(interpreter="micropython", port="rp2")
+        return ensure_rp2_chips(one_per_chip(pick(interpreter="micropython", port="rp2"), cells), cells)
     if parts[0] == "boards" and len(parts) > 4:
         if parts[1] == "circuitpython":
-            return pick(interpreter="circuitpython", port=parts[2], board=parts[3]) or "all"
+            hit = pick(interpreter="circuitpython", port=parts[2], board=parts[3])
+            return (hit | set(SMOKE_CELLS)) if hit else "all"
         cell = FIRMWARE_BOARD_CELLS.get("/".join(parts[:4]) + "/")
-        return {cell} if cell else "all"
+        return ({cell} | set(SMOKE_CELLS)) if cell else "all"
     if parts[0] == "variants":
         if path == "variants/rp2/board.cmake":
-            return pick(interpreter="micropython", port="rp2")
+            return pick(interpreter="micropython", port="rp2") | set(SMOKE_CELLS)
         chip = re.fullmatch(r"variants/esp32/(?:sdkconfig|partitions)\.(esp32\w+?)(?:\.csv)?", path)
         if chip:
-            return pick(interpreter="micropython", chip=chip[1]) or "all"
+            hit = pick(interpreter="micropython", chip=chip[1])
+            return (hit | set(SMOKE_CELLS)) if hit else "all"
         if len(parts) > 4:
             # WIFI6_DEV_KIT_H2 includes WIFI6_DEV_KIT.
             variant = "WIFI6_DEV_KIT_H2" if parts[3] == "WIFI6_DEV_KIT" else parts[3]
-            return pick(interpreter="micropython", port=parts[1], board=parts[2], variant=variant) or "all"
+            hit = pick(interpreter="micropython", port=parts[1], board=parts[2], variant=variant)
+            return (hit | set(SMOKE_CELLS)) if hit else "all"
     return "all"
 
 
@@ -289,8 +357,9 @@ def firmware_scope(files, show_base, show_head):
     `show_base` and `show_head` give a path's text on each side ("" if absent).
     The workflow, scripts/pins.py, anything in release_firmware.py besides
     CELLS, a cell added or removed, and a file no rule names build the whole
-    set, and so does a DEPENDENCIES.lock change PIN_CELLS can't place. Anything
-    else builds the cells it reaches plus SMOKE_CELLS."""
+    set, and so does a DEPENDENCIES.lock change PIN_CELLS can't place. Modules
+    and patches build the smallest covering set for the ports and chips they
+    reach; shared files, pins, boards and variants also include SMOKE_CELLS."""
     if FIRMWARE_WORKFLOW in files or FIRMWARE_PINS_READER in files:
         return True, True, []
     cells, rest = cells_of(show_head(FIRMWARE))
@@ -300,9 +369,11 @@ def firmware_scope(files, show_base, show_head):
             old, old_rest = cells_of(show_base(FIRMWARE))
             if old_rest != rest or set(old) != set(cells):
                 return True, True, []
-            reach = {i for i in cells if old[i] != cells[i] and not cells[i].get("optional")} or None
+            hit = {i for i in cells if old[i] != cells[i] and not cells[i].get("optional")}
+            reach = (hit | set(SMOKE_CELLS)) if hit else None
         elif path == FIRMWARE_LOCK:
-            reach = pins_reach(show_base(path), show_head(path))
+            hit = pins_reach(show_base(path), show_head(path))
+            reach = "all" if hit == "all" else (hit | set(SMOKE_CELLS))
         else:
             reach = firmware_reach(path, cells, lambda: show_base(path) + show_head(path))
         if reach == "all":
@@ -311,7 +382,7 @@ def firmware_scope(files, show_base, show_head):
             reached, changed = True, changed | reach
     if not reached:
         return False, False, []
-    return True, False, sorted(changed | set(SMOKE_CELLS))
+    return True, False, sorted(changed)
 
 
 def built_already(artifacts, sha, filled=None):

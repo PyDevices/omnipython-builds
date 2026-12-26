@@ -10,9 +10,11 @@
 Each check is shown to fail by planting its fault in a set that passes.
 """
 import contextlib
+import datetime
 import hashlib
 import io
 import json
+import os
 import shutil
 import struct
 import sys
@@ -457,6 +459,7 @@ class Assemble(unittest.TestCase):
         doc = json.loads((self.out / "firmware.json").read_text()) if self.run_assemble() else None
         self.assertEqual(doc["run"], "https://run")
         lock = rf.pinfile.read(rf.REPO)
+        self.assertEqual(doc["omnipython"], lock["omnipython-lib"].tag.lstrip("v"))
         self.assertEqual(doc["pins"]["micropython"], {"commit": lock["micropython"].ref})
         self.assertEqual(doc["pins"]["esp-idf"], {"commit": lock["esp-idf"].ref, "tag": lock["esp-idf"].tag})
         self.assertEqual(doc["pins"]["SDL2"], {"version": lock["SDL2"].ref})
@@ -510,6 +513,24 @@ class Assemble(unittest.TestCase):
                 self.assertEqual(doc["preview_reasons"], [])
                 self.assertEqual(doc["version"], version)
                 self.assertEqual(doc["prerelease"], prerelease)
+
+    def test_date_tags_take_prerelease_from_preview_pins(self):
+        for version in ("2026.12.26", "2026.12.26.2"):
+            with self.subTest(version=version, preview=True):
+                self.out = self.root / ("pre-" + version)
+                doc = self.run_assemble(tag=f"firmware-{version}")
+                self.assertTrue(doc["preview"])
+                self.assertTrue(doc["prerelease"])
+                self.assertEqual(doc["version"], version)
+                s3 = next(b for b in doc["builds"] if b["id"] == "mp-s3-octal")
+                flash = next(f for f in s3["files"] if f["role"] == "flash")
+                self.assertEqual(flash["name"], f"omnipython-{version}-esp32_generic_s3-spiram_oct.bin")
+        shutil.rmtree(self.indir)
+        fake_set(self.indir, version="v1.30.0", cp_version="11.0.0")
+        self.out = self.root / "final-date"
+        doc = self.run_assemble(tag="firmware-2026.12.26")
+        self.assertFalse(doc["preview"])
+        self.assertFalse(doc["prerelease"])
 
     def test_a_final_release_refuses_each_kind_of_preview_pin(self):
         for mp, cp, reason in (
@@ -865,17 +886,38 @@ class DraftRelease(unittest.TestCase):
         with self.assertRaisesRegex(rf.Failed, "preview pins"):
             rf.check_draft_tag(dict(self.doc, tag="firmware-1.0.0"))
 
+    def test_date_tags_and_legacy_tags_parse_and_check_draft(self):
+        for tag, version in (("firmware-2026.01.05", "2026.01.05"), ("firmware-2026.12.26", "2026.12.26"),
+                             ("firmware-2026.12.26.2", "2026.12.26.2"), ("firmware-2026.12.26.10", "2026.12.26.10")):
+            with self.subTest(tag=tag):
+                self.assertIsNotNone(rf.FINAL_TAG.fullmatch(tag))
+                self.assertEqual(rf.parse_firmware_tag(tag), (version, False))
+                rf.check_draft_tag(dict(self.doc, tag=tag, prerelease=True))
+                with self.assertRaisesRegex(rf.Failed, "preview pins"):
+                    rf.check_draft_tag(dict(self.doc, tag=tag, prerelease=False))
+        self.assertIsNone(rf.FINAL_TAG.fullmatch("firmware-0.10.0rc19"))
+        self.assertEqual(rf.parse_firmware_tag("firmware-0.10.0rc19"), ("0.10.0rc19", True))
+        text = rf.notes(dict(self.doc, tag="firmware-2026.12.26", version="2026.12.26"),
+                        dict(self.doc, tag="firmware-0.10.0rc19"))
+        self.assertIn("OmniPython firmware firmware-2026.12.26", text)
+        self.assertIn("Built on preview interpreters", text)
+
     def test_bad_tags_are_refused_in_assemble_and_notes(self):
         self.doc.update(preview=False, preview_reasons=[])
         rf.check_draft_tag(dict(self.doc, tag="firmware-1.0.0"))
         for tag in ("", "staged-1", "v1.30.0-20261101", "1.0.0", "firmware-v1.0.0",
-                    "firmware-1.0", "firmware-1.0.0-20261101", "firmware-1.0.0rc", "firmware-1.0.0.dev"):
+                    "firmware-1.0", "firmware-1.0.0-20261101", "firmware-1.0.0rc", "firmware-1.0.0.dev",
+                    "firmware-2026.1.5", "firmware-2026.12.26.0", "firmware-2026.12.26.1",
+                    "firmware-2026.12.26.02", "firmware-2026.13.01", "firmware-2026.12.26rc1"):
             with self.subTest(tag=tag):
-                with self.assertRaisesRegex(rf.Failed, "must be firmware-X.Y.Z"):
+                self.assertIsNone(rf.FINAL_TAG.fullmatch(tag))
+                with self.assertRaisesRegex(rf.Failed, "must be firmware-YYYY.MM.DD"):
                     rf.check_draft_tag(dict(self.doc, tag=tag))
-                with self.assertRaisesRegex(rf.Failed, "must be firmware-X.Y.Z"):
+                with self.assertRaisesRegex(rf.Failed, "must be firmware-YYYY.MM.DD"):
                     rf.assemble(self.root / "in", self.root / "bad", False, tag, "")
                 self.assertFalse((self.root / "bad").exists())
+        with self.assertRaisesRegex(rf.Failed, "calendar date"):
+            rf.parse_firmware_tag("firmware-2026.02.30")
 
     def test_notes_map_each_staged_stem_to_the_new_one(self):
         text = rf.notes(self.doc, dict(self.doc, tag="staged-20261001"))
@@ -900,6 +942,18 @@ class DraftRelease(unittest.TestCase):
     def test_the_notes_warn_name_every_board_and_say_how_to_verify(self):
         text = rf.notes(self.doc)
         self.assertIn("Built on preview interpreters", text)
+        self.assertIn("### What's inside", text)
+        lock = rf.pinfile.read(rf.REPO)
+        for label, ver in (
+            ("OmniPython", lock["omnipython-lib"].tag.lstrip("v")),
+            ("MicroPython", "v1.30.0-preview"),
+            ("CircuitPython", "11.0.0-alpha.1"),
+            ("LVGL (omnipython-lvgl)", lock["omnipython-lvgl"].tag.lstrip("v")),
+            ("audiodsp", lock["audiodsp"].tag.lstrip("v")),
+            ("pygraphics", lock["pygraphics"].tag.lstrip("v")),
+        ):
+            self.assertIn(f"| {label} | {ver} |", text)
+        self.assertLess(text.index("### What's inside"), text.index("| Board | Interpreter |"))
         self.assertIn("settings.toml", text)
         self.assertIn("gh attestation verify", text)
         for b in self.doc["builds"]:
@@ -995,6 +1049,129 @@ class DraftRelease(unittest.TestCase):
         out.unlink()
         self.assertEqual(rf.main(["notes", str(j), "--out", str(out)]), 1)
         self.assertFalse(out.exists())
+
+
+class SetName(unittest.TestCase):
+    """UTC date naming: zero padding, .2/.3 collisions and taken-name sources."""
+
+    def test_pick_name_pads_and_increments(self):
+        self.assertEqual(rf.pick_name(datetime.date(2026, 1, 5), []), "2026.01.05")
+        self.assertEqual(rf.pick_name("2026-01-05", ["2026.01.05"]), "2026.01.05.2")
+        self.assertEqual(rf.pick_name("2026.12.26", ["firmware-2026.12.26", "2026.12.26.2"]), "2026.12.26.3")
+        self.assertEqual(rf.pick_name("2026-12-26", ["2026.12.25"]), "2026.12.26")
+        cst = datetime.timezone(datetime.timedelta(hours=-6))
+        self.assertEqual(rf.pick_name(datetime.datetime(2026, 12, 25, 23, 30, tzinfo=cst), []), "2026.12.26")
+        for bad in ("2026-1-5", "2026-02-30", "yesterday"):
+            with self.assertRaises(rf.Failed):
+                rf.pick_name(bad, [])
+
+    def test_taken_names_reads_tags_releases_drafts_and_nightly(self):
+        tags = [{"ref": "refs/tags/firmware-2026.12.26"}]
+        releases = [{"tag_name": "firmware-2026.12.26.2", "draft": True},
+                    {"tag_name": "nightly", "draft": False}, {"tag_name": "pngio-v1.0.0"}]
+        taken = rf.taken_names(tags, releases, nightly={"version": "2026.12.26.3"})
+        self.assertEqual(taken, {"2026.12.26", "2026.12.26.2", "2026.12.26.3"})
+        self.assertEqual(rf.pick_name("2026-12-26", taken), "2026.12.26.4")
+
+    def test_name_cli_offline_taken_env_and_github(self):
+        def run_name(*argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = rf.main(["name", *argv])
+            return rc, buf.getvalue().strip()
+
+        self.assertEqual(run_name("--date", "2026-01-05", "--offline"), (0, "2026.01.05"))
+        self.assertEqual(run_name("--date", "2026-12-26", "--taken", "2026.12.26,2026.12.26.2"), (0, "2026.12.26.3"))
+        with mock.patch.dict(os.environ, {"FIRMWARE_DATE": "2026-03-04"}):
+            self.assertEqual(run_name("--offline"), (0, "2026.03.04"))
+        responses = {
+            "repos/PyDevices/omnipython-builds/git/matching-refs/tags/firmware-2026.12.26": [
+                {"ref": "refs/tags/firmware-2026.12.26"}],
+            "repos/PyDevices/omnipython-builds/releases?per_page=100": [
+                {"tag_name": "firmware-2026.12.26.2", "draft": True},
+                {"tag_name": "nightly", "assets": [{"id": 99, "name": "nightly-firmware.json"}]}],
+            "repos/PyDevices/omnipython-builds/releases/assets/99": {"version": "2026.12.26.3"},
+        }
+        with mock.patch.object(rf, "_gh_json", side_effect=lambda path, **_: responses[path]):
+            self.assertEqual(run_name("--date", "2026-12-26"), (0, "2026.12.26.4"))
+
+
+class Rename(unittest.TestCase):
+    """Promoting an assembled set renames files and manifest without changing bytes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = Path(tempfile.mkdtemp())
+        (cls.base / "cells").mkdir()
+        fake_set(cls.base / "cells")
+        cls.src = cls.base / "src"
+        cls.doc = rf.assemble(cls.base / "cells", cls.src, False, "firmware-0.10.0rc20", "https://run")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base)
+
+    def copy_src(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(self.src, tmp / "in")
+        return tmp, tmp / "in"
+
+    def test_rename_preserves_hashes_updates_names_and_notes(self):
+        tmp, src = self.copy_src()
+        (src / "DEPENDENCIES.lock").write_text("# lock\n")
+        (src / "lib-lock.json").write_text("{}\n")
+        raw = json.loads((src / "firmware.json").read_text())
+        raw.pop("omnipython", None)  # older pre-omnipython-field manifest
+        (src / "firmware.json").write_text(json.dumps(raw))
+        dst = tmp / "out"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["rename", str(src), str(dst), "--tag", "firmware-2026.12.26"]), 0)
+        doc = json.loads((dst / "firmware.json").read_text())
+        self.assertEqual((doc["tag"], doc["version"], doc["renamed_from"], doc["prerelease"]),
+                         ("firmware-2026.12.26", "2026.12.26", "firmware-0.10.0rc20", True))
+        self.assertEqual(doc["omnipython"], rf.pinfile.read(rf.REPO)["omnipython-lib"].tag.lstrip("v"))
+        self.assertTrue((dst / "DEPENDENCIES.lock").is_file() and (dst / "lib-lock.json").is_file())
+        for old_b, new_b in zip(self.doc["builds"], doc["builds"]):
+            for old_f, new_f in zip(old_b["files"], new_b["files"]):
+                self.assertEqual(new_f["name"], "omnipython-2026.12.26-" + old_f["name"].removeprefix("omnipython-0.10.0rc20-"))
+                self.assertEqual((new_f["size"], new_f["sha256"]), (old_f["size"], old_f["sha256"]))
+                self.assertEqual(rf.sha256(dst / new_f["name"]), old_f["sha256"])
+        rf.check_draft_tag(doc)
+        text = rf.notes(doc)
+        for want in ("Renamed from `firmware-0.10.0rc20`", "sha256", "### What's inside"):
+            self.assertIn(want, text)
+
+    def test_rename_from_nightly_and_final_pins(self):
+        tmp, src = self.copy_src()
+        (src / "firmware.json").rename(src / "nightly-firmware.json")
+        dst = tmp / "out"
+        doc = rf.rename(src, dst, "firmware-2026.12.26.2")
+        self.assertTrue((dst / "firmware.json").is_file() and not (dst / "nightly-firmware.json").exists())
+        self.assertEqual((doc["tag"], doc["version"]), ("firmware-2026.12.26.2", "2026.12.26.2"))
+        raw = json.loads((src / "nightly-firmware.json").read_text())
+        raw.update(preview=False, preview_reasons=[], prerelease=True)
+        (src / "nightly-firmware.json").write_text(json.dumps(raw))
+        final_doc = rf.rename(src, tmp / "final", "firmware-2026.12.26")
+        self.assertEqual((final_doc["preview"], final_doc["prerelease"]), (False, False))
+
+    def test_rename_refuses_changed_byte_missing_file_and_non_date_tag(self):
+        tmp, src = self.copy_src()
+        first = src / self.doc["builds"][0]["files"][0]["name"]
+        data = bytearray(first.read_bytes())
+        data[0] ^= 0xFF
+        first.write_bytes(data)
+        for pattern in ("sha256", "is missing"):
+            dst = tmp / pattern.replace(" ", "_")
+            with self.assertRaisesRegex(rf.Failed, pattern):
+                rf.rename(src, dst, "firmware-2026.12.26")
+            self.assertFalse(dst.exists())
+            first.unlink(missing_ok=True)
+        for bad in ("firmware-0.10.0rc21", "firmware-1.0.0", "staged-20261226", "firmware-2026.02.30"):
+            with self.subTest(tag=bad):
+                with self.assertRaises(rf.Failed):
+                    rf.rename(self.src, tmp / ("bad-" + bad), bad)
+                self.assertFalse((tmp / ("bad-" + bad)).exists())
 
 
 if __name__ == "__main__":

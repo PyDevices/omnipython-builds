@@ -17,8 +17,14 @@ on Linux or WSL.
         a cell.json in <out-dir>/<cell>/. LVGL (omnipython-lvgl) comes in at
         the commit DEPENDENCIES.lock pins, for MicroPython and CircuitPython alike.
 
+    release_firmware.py name [--date YYYY-MM-DD] [--repo OWNER/REPO]
+                             [--taken NAME,...] [--offline]
+        Print the UTC date name for a set: YYYY.MM.DD, with .2, .3... if a
+        firmware-<name> tag, release/draft or the nightly manifest already
+        uses it.
+
     release_firmware.py tag <version>
-        Print the firmware tag for a version such as 1.0.0 or 1.0.1rc1.
+        Print the firmware tag for a set name such as 2026.12.26 or 2026.12.26.2.
 
     release_firmware.py assemble <in-dir> <out-dir> --tag TAG [--pico2]
                                  [--run-url URL]
@@ -27,10 +33,16 @@ on Linux or WSL.
         beside them in <out-dir>. Exits 1 if any check fails. It never
         uploads or publishes anything.
 
+    release_firmware.py rename <in-dir> <out-dir> --tag TAG
+        Check every file in an assembled set (<in-dir>, holding firmware.json
+        or nightly-firmware.json) against its recorded size and sha256, rename
+        its files to TAG's date name and write firmware.json beside them in
+        <out-dir>. Exits 1 if any check fails or TAG is not a date tag.
+
     release_firmware.py notes <firmware.json> [--previous FILE] [--out FILE]
         Check that the set's tag may go on a draft Release and write the
         Release's notes (to FILE, or stdout). A set built from preview pins
-        needs a pre-release version. With --previous, the firmware.json of the
+        is marked as a pre-release. With --previous, the firmware.json of the
         set to compare with, the notes name every board whose
         filesystem this set moves. This is what the workflow's draft step runs.
 
@@ -832,22 +844,95 @@ def check_cell(d, c):
     return problems, meta
 
 
-# Use canonical PEP 440 spellings for three-part releases.
-VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
-RELEASE_VERSION = rf"{VERSION_NUMBER}\.{VERSION_NUMBER}\.{VERSION_NUMBER}"
-FINAL_TAG = re.compile(rf"firmware-{RELEASE_VERSION}")
-FIRMWARE_TAG = re.compile(
-    rf"firmware-(?P<version>{RELEASE_VERSION}"
-    rf"(?P<prerelease>(?:a|b|rc){VERSION_NUMBER})?(?P<dev>\.dev{VERSION_NUMBER})?)"
+# Date names: zero-padded UTC date YYYY.MM.DD, with .2, .3... for later sets
+# on the same day. Legacy three-part PEP 440 tags (major < 1000 so unpadded
+# dates like 2026.1.5 never match) still parse for older sets and notes.
+DATE_VERSION = (
+    r"(?P<year>[0-9]{4})\.(?P<month>0[1-9]|1[0-2])\.(?P<day>0[1-9]|[12][0-9]|3[01])"
+    r"(?:\.(?:[2-9]|[1-9][0-9]+))?"
 )
+VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
+LEGACY_VERSION = (
+    rf"(?:0|[1-9][0-9]{{0,2}})\.{VERSION_NUMBER}\.{VERSION_NUMBER}"
+    rf"(?P<prerelease>(?:a|b|rc){VERSION_NUMBER})?(?P<dev>\.dev{VERSION_NUMBER})?"
+)
+FINAL_TAG = re.compile(rf"firmware-{DATE_VERSION}")
+FIRMWARE_TAG = re.compile(rf"firmware-(?P<version>{DATE_VERSION}|{LEGACY_VERSION})")
 
 
 def parse_firmware_tag(tag):
     match = FIRMWARE_TAG.fullmatch(tag)
     if not match:
-        raise Failed(f"{tag!r} must be firmware-X.Y.Z with an optional aN, bN, rcN or .devN suffix "
-                     "(for example, firmware-1.0.0 or firmware-1.0.1rc1)")
+        raise Failed(f"{tag!r} must be firmware-YYYY.MM.DD with an optional .N (N>=2) suffix "
+                     "(for example, firmware-2026.12.26 or firmware-2026.12.26.2)")
+    if match["year"]:
+        try:
+            datetime.date(int(match["year"]), int(match["month"]), int(match["day"]))
+        except ValueError:
+            raise Failed(f"{tag!r} is not a calendar date")
+        return match["version"], False
     return match["version"], bool(match["prerelease"] or match["dev"])
+
+
+def parse_date(value=None):
+    """A UTC date: today by default, or YYYY-MM-DD / YYYY.MM.DD."""
+    if not value:
+        return datetime.datetime.now(datetime.timezone.utc).date()
+    if isinstance(value, datetime.datetime):
+        return value.astimezone(datetime.timezone.utc).date() if value.tzinfo else value.date()
+    if isinstance(value, datetime.date):
+        return value
+    m = re.fullmatch(r"([0-9]{4})[-.]([0-9]{2})[-.]([0-9]{2})", str(value).strip())
+    if not m:
+        raise Failed(f"{value!r} must be a date in YYYY-MM-DD or YYYY.MM.DD form")
+    try:
+        return datetime.date(int(m[1]), int(m[2]), int(m[3]))
+    except ValueError:
+        raise Failed(f"{value!r} is not a calendar date")
+
+
+def taken_names(tags, releases, nightly=None):
+    """Set names already used by firmware-* tags, releases/drafts or the nightly manifest."""
+    raw = [r.get("ref", "").removeprefix("refs/tags/") if isinstance(r, dict) else str(r) for r in (tags or ())]
+    raw += [r.get("tag_name") or "" for r in (releases or ())]
+    taken = {t.removeprefix("firmware-") for t in raw if t.startswith("firmware-")}
+    if nightly:
+        version = nightly.get("version") or (nightly.get("tag") or "").removeprefix("firmware-")
+        if version:
+            taken.add(version)
+    return taken
+
+
+def pick_name(day, taken=()):
+    """The run's set name: YYYY.MM.DD, then .2, .3... if already in `taken`."""
+    base = parse_date(day).strftime("%Y.%m.%d")
+    used = {str(t).removeprefix("firmware-") for t in taken if t}
+    if base not in used:
+        return base
+    return next(f"{base}.{n}" for n in range(2, len(used) + 3) if f"{base}.{n}" not in used)
+
+
+def _gh_json(path, accept=None, allow_missing=False):
+    cmd = ["gh", "api", "--method", "GET", *(["-H", f"Accept: {accept}"] if accept else []), path]
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode:
+        if allow_missing and ("404" in out.stderr or "Not Found" in out.stderr):
+            return None
+        raise Failed(f"gh api {path}: {out.stderr.strip()}")
+    return json.loads(out.stdout) if out.stdout.strip() else None
+
+
+def fetch_taken(repo, base):
+    """Query GitHub for firmware-* tags on `base`, releases/drafts and the nightly manifest."""
+    tags = _gh_json(f"repos/{repo}/git/matching-refs/tags/firmware-{base}") or []
+    releases = _gh_json(f"repos/{repo}/releases?per_page=100") or []
+    nightly_rel = (next((r for r in releases if r.get("tag_name") == "nightly"), None)
+                   or _gh_json(f"repos/{repo}/releases/tags/nightly", allow_missing=True))
+    asset = next((a for a in (nightly_rel or {}).get("assets") or []
+                  if a.get("name") == "nightly-firmware.json"), None)
+    nightly = (_gh_json(f"repos/{repo}/releases/assets/{asset['id']}", accept="application/octet-stream")
+               if asset else None)
+    return taken_names(tags, releases, nightly)
 
 
 def preview_reasons(upstream_describe, cp_versions):
@@ -863,12 +948,20 @@ def preview_reasons(upstream_describe, cp_versions):
 
 def check_preview_pins(tag, prerelease, reasons):
     if reasons and not prerelease:
-        raise Failed(f"{tag} is a final release, but this set uses preview pins ({'; '.join(reasons)}). "
-                     "Use a pre-release version.")
+        raise Failed(f"{tag} is not marked as a pre-release, but this set uses preview pins ({'; '.join(reasons)}).")
+
+
+LOCK_FILES = ("DEPENDENCIES.lock", "lib-lock.json")
+
+
+def _pin_version(pins, key):
+    """The version a pin in firmware.json carries: its tag (without leading v), download version, or short commit."""
+    p = (pins or {}).get(key) or {}
+    return p["tag"].lstrip("v") if p.get("tag") else p.get("version") or (p["commit"][:12] if p.get("commit") else None)
 
 
 def assemble(indir, out, pico2, tag, run_url, now=None):
-    version, prerelease = parse_firmware_tag(tag)
+    version, suffix_pre = parse_firmware_tag(tag)
     check_cells()
     indir, out = Path(indir), Path(out)
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -896,7 +989,11 @@ def assemble(indir, out, pico2, tag, run_url, now=None):
     mp_version = mp_versions.pop() if mp_versions else None
     cp_version = next(iter(cp_versions)) if len(cp_versions) == 1 else None
     reasons = preview_reasons(mp_version, cp_versions)
-    check_preview_pins(tag, prerelease, reasons)
+    if FINAL_TAG.fullmatch(tag):
+        prerelease = bool(reasons)
+    else:
+        prerelease = suffix_pre
+        check_preview_pins(tag, prerelease, reasons)
 
     out.mkdir(parents=True, exist_ok=True)
     builds = []
@@ -932,9 +1029,72 @@ def assemble(indir, out, pico2, tag, run_url, now=None):
     pins = {p.name: {"version": p.ref} if p.download else dict({"commit": p.ref}, **({"tag": p.tag} if p.tag else {}))
             for p in pinfile.read(REPO).values()}
     doc = {"schema": 2, "tag": tag, "version": version, "built": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "run": run_url, "micropython": mp_version, "circuitpython": cp_version,
+           "run": run_url, "omnipython": _pin_version(pins, "omnipython-lib"),
+           "micropython": mp_version, "circuitpython": cp_version,
            "prerelease": prerelease, "preview": bool(reasons), "preview_reasons": reasons,
            "pins": pins, "builds": builds}
+    (out / "firmware.json").write_text(json.dumps(doc, indent=1) + "\n")
+    return doc
+
+
+def rename(indir, out, tag):
+    """Check every file of an assembled set against its manifest and write it under a date tag."""
+    if not FINAL_TAG.fullmatch(tag):
+        raise Failed(f"{tag!r} must be a firmware date tag in the form firmware-YYYY.MM.DD (or .N, N>=2)")
+    new_version, _ = parse_firmware_tag(tag)
+    indir, out = Path(indir), Path(out)
+    if not indir.is_dir() or indir.resolve() == out.resolve():
+        raise Failed(f"in-dir {indir} must be an existing directory different from out-dir")
+    manifests = [p for name in ("firmware.json", "nightly-firmware.json") if (p := indir / name).is_file()]
+    if len(manifests) != 1:
+        raise Failed(f"{indir} must hold exactly one of firmware.json or nightly-firmware.json")
+    try:
+        src = json.loads(manifests[0].read_text())
+    except (OSError, ValueError) as e:
+        raise Failed(f"{manifests[0]} is not readable JSON ({e})")
+    old_tag, old_version, builds = src.get("tag"), src.get("version"), src.get("builds")
+    if not old_tag or not old_version or not isinstance(builds, list) or not builds:
+        raise Failed(f"{manifests[0].name} must have tag, version and builds")
+
+    old_prefix, new_prefix = f"omnipython-{old_version}-", f"omnipython-{new_version}-"
+    problems, copies, seen = [], [], set()
+    new_builds = json.loads(json.dumps(builds))
+    for b in new_builds:
+        for f in b.get("files") or []:
+            old_name = f.get("name") or ""
+            if not old_name or Path(old_name).name != old_name:
+                problems.append(f"{b.get('id', '?')}: bad file name {old_name!r}")
+                continue
+            path = indir / old_name
+            if not path.is_file():
+                problems.append(f"{b['id']}: {old_name} is missing")
+                continue
+            if (size := path.stat().st_size) != f.get("size"):
+                problems.append(f"{b['id']}: {old_name} is {size} bytes, manifest says {f.get('size')}")
+            if (got := sha256(path)) != f.get("sha256"):
+                problems.append(f"{b['id']}: {old_name} sha256 {got[:12]} is not the manifest's {str(f.get('sha256'))[:12]}")
+            new_name = new_prefix + old_name[len(old_prefix):] if old_name.startswith(old_prefix) else old_name
+            if new_name in seen:
+                problems.append(f"{b['id']}: duplicate file name {new_name}")
+            seen.add(new_name)
+            f["name"] = new_name
+            copies.append((path, new_name))
+    if problems:
+        raise Failed("\n".join(problems))
+
+    doc = json.loads(json.dumps(src))
+    reasons = list(doc.get("preview_reasons") or [])
+    doc.update(tag=tag, version=new_version, renamed_from=old_tag,
+               preview=bool(reasons), prerelease=bool(reasons), builds=new_builds)
+    if not doc.get("omnipython") and (ov := _pin_version(doc.get("pins"), "omnipython-lib")):
+        doc["omnipython"] = ov
+
+    out.mkdir(parents=True, exist_ok=True)
+    for src_path, new_name in copies:
+        shutil.copyfile(src_path, out / new_name)
+    for lock_name in LOCK_FILES:
+        if (lock_path := indir / lock_name).is_file():
+            shutil.copyfile(lock_path, out / lock_name)
     (out / "firmware.json").write_text(json.dumps(doc, indent=1) + "\n")
     return doc
 
@@ -957,7 +1117,8 @@ REPO_SLUG = "PyDevices/omnipython-builds"
 def check_draft_tag(doc):
     """Check the firmware tag and the interpreter pins before drafting."""
     tag = doc["tag"]
-    _, prerelease = parse_firmware_tag(tag)
+    _, suffix_pre = parse_firmware_tag(tag)
+    prerelease = bool(doc.get("prerelease")) if FINAL_TAG.fullmatch(tag) else suffix_pre
     check_preview_pins(tag, prerelease, doc["preview_reasons"])
 
 
@@ -1012,6 +1173,20 @@ def notes(doc, previous=None):
     lines += [f"OmniPython firmware {tag}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
+    if doc.get("renamed_from"):
+        lines += [f"Renamed from `{doc['renamed_from']}` without rebuilding; every file's sha256 is unchanged.", ""]
+    inside = [(label, ver) for label, ver in (
+        ("OmniPython", doc.get("omnipython") or _pin_version(doc.get("pins"), "omnipython-lib")),
+        ("MicroPython", doc.get("micropython")),
+        ("CircuitPython", doc.get("circuitpython")),
+        ("LVGL (omnipython-lvgl)", _pin_version(doc.get("pins"), "omnipython-lvgl")),
+        ("audiodsp", _pin_version(doc.get("pins"), "audiodsp")),
+        ("pygraphics", _pin_version(doc.get("pins"), "pygraphics")),
+    ) if ver]
+    if inside:
+        lines += ["### What's inside", "", "| Component | Version |", "|---|---|"]
+        lines += [f"| {label} | {ver} |" for label, ver in inside]
+        lines += [""]
     shifted = moved(doc, previous)
     if shifted:
         lines += [f"**This release moves the filesystem** on the boards below. Updating one from {previous['tag']} "
@@ -1106,18 +1281,36 @@ def main(argv=None):
     a.add_argument("--pico2", action="store_true")
     a.add_argument("--tag", required=True)
     a.add_argument("--run-url", default="")
+    rn = sub.add_parser("rename")
+    rn.add_argument("indir")
+    rn.add_argument("out")
+    rn.add_argument("--tag", required=True)
     n = sub.add_parser("notes")
     n.add_argument("firmware_json")
     n.add_argument("--previous", help="the firmware.json of the last set people could download")
     n.add_argument("--out")
     pv = sub.add_parser("previous")
     pv.add_argument("releases_json", help="the GitHub API's release list for this repository")
+    nm = sub.add_parser("name", help="print the UTC date name for a firmware set")
+    nm.add_argument("--date", default=os.environ.get("FIRMWARE_DATE"), help="UTC date YYYY-MM-DD or YYYY.MM.DD")
+    nm.add_argument("--repo", default=REPO_SLUG, help="GitHub repo to check for taken names")
+    nm.add_argument("--taken", default=None, help="comma list of taken names (skips GitHub lookup)")
+    nm.add_argument("--offline", action="store_true", help="skip GitHub lookup and return the bare date")
     sub.add_parser("tag").add_argument("version")
     sub.add_parser("cells")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "matrix":
             print(json.dumps(matrix(args.pico2, [i for i in args.only.split(",") if i]), separators=(",", ":")))
+        elif args.cmd == "name":
+            day = parse_date(args.date)
+            if args.taken is not None:
+                taken = [t.strip() for t in args.taken.split(",") if t.strip()]
+            elif args.offline:
+                taken = ()
+            else:
+                taken = fetch_taken(args.repo, day.strftime("%Y.%m.%d"))
+            print(pick_name(day, taken))
         elif args.cmd == "tag":
             tag = f"firmware-{args.version}"
             parse_firmware_tag(tag)
@@ -1145,8 +1338,9 @@ def main(argv=None):
                 print(text)
         elif args.cmd == "build":
             build(args.cell, args.out)
-        elif args.cmd == "assemble":
-            doc = assemble(args.indir, args.out, args.pico2, args.tag, args.run_url)
+        elif args.cmd in ("assemble", "rename"):
+            doc = (assemble(args.indir, args.out, args.pico2, args.tag, args.run_url)
+                   if args.cmd == "assemble" else rename(args.indir, args.out, args.tag))
             text = summary(doc)
             print(text)
             if os.environ.get("GITHUB_STEP_SUMMARY"):

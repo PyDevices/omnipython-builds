@@ -20,7 +20,7 @@ import release_firmware as rf
 import stage_firmware_page as sp
 from test_release_firmware import fake_set
 
-URL = "https://github.com/PyDevices/omnipython-builds/releases/download/firmware-1.0.0/"
+URL = "https://github.com/PyDevices/omnipython-builds/releases/download/firmware-2026.12.26/"
 INTERP = {"tag": "v0.5.5", "files": {"micropython": {"sha256": "0" * 64, "size": 1, "platform": "linux-x86_64",
                                                      "version": "x"}}}
 INTERP_REL = {"tag_name": "v0.5.5", "html_url": "https://github.com/PyDevices/omnipython/releases/tag/v0.5.5",
@@ -36,11 +36,11 @@ class Stage(unittest.TestCase):
         indir.mkdir()
         fake_set(indir, version="v1.30.0", cp_version="11.0.0")
         self.fw = self.root / "fw"
-        self.doc = rf.assemble(indir, self.fw, False, "firmware-1.0.0", "https://run")
+        self.doc = rf.assemble(indir, self.fw, False, "firmware-2026.12.26", "https://run")
         self.page = self.root / "page"
         names = {f["name"]: f["size"] for b in self.doc["builds"] for f in b["files"]}
-        self.release = {"tag_name": "firmware-1.0.0", "name": "OmniPython firmware test", "draft": False,
-                        "html_url": "https://github.com/PyDevices/omnipython-builds/releases/tag/firmware-1.0.0",
+        self.release = {"tag_name": "firmware-2026.12.26", "name": "OmniPython firmware test", "draft": False,
+                        "html_url": "https://github.com/PyDevices/omnipython-builds/releases/tag/firmware-2026.12.26",
                         "assets": [{"name": n, "size": sz, "browser_download_url": URL + n}
                                    for n, sz in names.items()]}
 
@@ -91,22 +91,46 @@ class Stage(unittest.TestCase):
         with self.assertRaisesRegex(sp.Failed, "bytes on the release"):
             sp.stage(self.doc, self.release, self.page)
 
-    def test_a_prerelease_is_refused(self):
-        self.release.update(tag_name="firmware-1.0.1rc1", prerelease=True)
-        with self.assertRaisesRegex(sp.Failed, "is a pre-release"):
+    def test_a_prerelease_without_preview_interpreters_is_refused(self):
+        self.release["prerelease"] = True
+        with self.assertRaisesRegex(sp.Failed, "pre-release without preview"):
             sp.stage(self.doc, self.release, self.page)
         self.assertFalse(self.page.exists())
 
-    def test_a_release_without_a_final_firmware_tag_is_refused(self):
-        for tag in ("staged-other", "firmware-1.0.1.dev3", "pngio-v1.0.0"):
+    def test_a_preview_prerelease_and_numbered_date_tag_stage_with_banner(self):
+        indir = self.root / "in-pre"
+        indir.mkdir()
+        fake_set(indir)
+        tag = "firmware-2026.12.26.2"
+        doc = rf.assemble(indir, self.root / "fw-pre", False, tag, "https://run")
+        url = f"https://github.com/PyDevices/omnipython-builds/releases/download/{tag}/"
+        rel = {"tag_name": tag, "name": f"OmniPython firmware {tag}", "draft": False, "prerelease": True,
+               "html_url": f"https://github.com/PyDevices/omnipython-builds/releases/tag/{tag}",
+               "assets": [{"name": f["name"], "size": f["size"], "browser_download_url": url + f["name"]}
+                          for b in doc["builds"] for f in b["files"]]}
+        text = html.unescape(sp.stage(doc, rel, self.page))
+        self.assertIn("The interpreters underneath are previews", text)
+        self.assertIn("MicroPython is v1.30.0-preview", text)
+        self.assertIn("--preview", text)
+        self.assertIn("omnipython-2026.12.26.2-", text)
+        rel["draft"] = True
+        with self.assertRaisesRegex(sp.Failed, "draft"):
+            sp.stage(doc, rel, self.root / "page-draft")
+
+    def test_a_release_without_a_date_firmware_tag_is_refused(self):
+        for tag in ("staged-other", "firmware-1.0.0", "firmware-1.0.1rc1", "firmware-1.0.1.dev3",
+                    "firmware-2026.1.5", "firmware-2026.12.26.1", "pngio-v1.0.0"):
             with self.subTest(tag=tag):
                 self.release["tag_name"] = tag
-                with self.assertRaisesRegex(sp.Failed, "must be a final firmware tag"):
+                with self.assertRaisesRegex(sp.Failed, "must be a firmware date tag"):
                     sp.stage(self.doc, self.release, self.page)
+        self.release["tag_name"] = "firmware-2026.02.30"
+        with self.assertRaisesRegex(sp.Failed, "calendar date"):
+            sp.stage(self.doc, self.release, self.page)
         self.assertFalse(self.page.exists())
 
     def test_another_release_is_refused(self):
-        self.release["tag_name"] = "firmware-1.0.1"
+        self.release["tag_name"] = "firmware-2026.12.27"
         with self.assertRaisesRegex(sp.Failed, "firmware.json names"):
             sp.stage(self.doc, self.release, self.page)
 
