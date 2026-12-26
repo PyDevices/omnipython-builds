@@ -274,7 +274,9 @@ class Nightly(unittest.TestCase):
         self.assertIn("mv firmware/firmware.json firmware/nightly-firmware.json", job)
         self.assertIn("--prerelease --latest=false", job)
         self.assertNotIn("--cleanup-tag", job)
-        self.assertEqual(workflow.count("contents: write"), 2)    # this job and draft
+        self.assertEqual(workflow.count("contents: write"), 3)    # this job, draft and name
+        name = workflow.split("\n  name:\n")[1].split("\n  gate:\n")[0]
+        self.assertIn("if: ${{ github.event_name != 'pull_request' }}", name)
 
     def artifacts(self, branch, sha, run=1):
         return {"artifacts": [{"workflow_run": {"id": run, "head_branch": branch, "head_sha": sha}}]}
