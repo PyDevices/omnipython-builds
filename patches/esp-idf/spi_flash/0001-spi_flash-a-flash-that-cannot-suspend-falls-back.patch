@@ -9,9 +9,12 @@ asserts on it, and the board resets in a loop. The choice is made at build
 time, so one image can't turn suspend on for boards that carry different
 flash chips.
 
-This makes the failure a warning. esp_flash_init_default_chip() clears the
-host's auto-suspend and auto-resume flags, so each erase is waited out as
-in a build without suspend, and spi1_start() and spi1_end() turn the cache
+This makes the failure a warning, and prints one boot line for either case
+("suspends" or "can't suspend", with the chip id), straight to the console,
+because the images log at error level and hide ESP_EARLY_LOGW.
+esp_flash_init_default_chip() clears the host's auto-suspend and
+auto-resume flags, so each erase is waited out as in a build without
+suspend, and spi1_start() and spi1_end() turn the cache
 off and back on around every SPI1 operation, as that build does. A chip
 IDF lists is unchanged.
 
@@ -28,7 +31,7 @@ off and stops both cores, and I2S output went silent for 45 ms on a 4 KB
 file write and 1.5 s on a 128 KB one.
 
 diff --git a/components/spi_flash/esp_flash_spi_init.c b/components/spi_flash/esp_flash_spi_init.c
-index 1c72e17..928b8c9 100644
+index 1c72e17..f564e1b 100644
 --- a/components/spi_flash/esp_flash_spi_init.c
 +++ b/components/spi_flash/esp_flash_spi_init.c
 @@ -4,6 +4,7 @@
@@ -51,7 +54,7 @@ index 1c72e17..928b8c9 100644
  static DRAM_ATTR esp_flash_t default_chip = {
      .read_mode = DEFAULT_FLASH_MODE,
      .host = (spi_flash_host_inst_t*)&esp_flash_default_host,
-@@ -603,7 +609,13 @@ esp_err_t esp_flash_init_default_chip(void)
+@@ -603,7 +609,17 @@ esp_err_t esp_flash_init_default_chip(void)
  #ifdef CONFIG_SPI_FLASH_AUTO_SUSPEND
      err = esp_flash_suspend_cmd_init(&default_chip);
      if (err != ESP_OK) {
@@ -60,9 +63,13 @@ index 1c72e17..928b8c9 100644
 +        // Run without suspend, as a build without CONFIG_SPI_FLASH_AUTO_SUSPEND
 +        // does: the host stops suspending and waits out each erase, and
 +        // spi_flash_os_func_app.c turns the cache off around every operation.
-+        ESP_EARLY_LOGW(TAG, "Flash %06" PRIx32 " can't suspend an erase; the cache is off during flash writes", default_chip.chip_id);
++        // The firmware logs at error level, which hides ESP_EARLY_LOGW, so print
++        // the one line that says which case this board is in straight to the console.
++        esp_rom_printf(LOG_FORMAT(W, "Flash %06" PRIx32 " can't suspend an erase; the cache is off during flash writes"), esp_log_timestamp(), TAG, default_chip.chip_id);
 +        esp_flash_default_host.flags &= ~(SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_SUSPEND | SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_RESUME);
 +        esp_flash_auto_suspend_off = true;
++    } else {
++        esp_rom_printf(LOG_FORMAT(I, "Flash %06" PRIx32 " suspends an erase; the cache stays on during flash writes"), esp_log_timestamp(), TAG, default_chip.chip_id);
      }
  #endif
  
