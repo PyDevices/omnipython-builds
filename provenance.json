@@ -370,6 +370,9 @@
   },
   "0125-micropython-esp32-i2s-isr-context-in-internal-ram.patch": {
    "sha256": "a5cadf7a0166e9b98fcc564e2cc8509ac1e1afb9d3a40510e45f5efb751e1078"
+  },
+  "0126-micropython-esp32-s31-partition-reads-through-a-flash-mapping-when-auto-suspend-is-off.patch": {
+   "sha256": "f15fe0a4b4b381fd077bdc88c11500183fbc02ef5bdd4f88321d4bb5b34aa221"
   }
  },
  "tinyusb_patches": {

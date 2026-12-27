@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 20:00:00 -0600
+Subject: [PATCH] esp32/esp32_partition: the ESP32-S31 reads partitions through
+ a flash mapping when auto-suspend is off.
+
+With CONFIG_SPI_FLASH_AUTO_SUSPEND off, esp_flash_read turns the cache off
+and masks every interrupt whose handler isn't in IRAM for the length of the
+read. The S31 USB host arms each isochronous packet from an interrupt that
+runs from flash, so a Bluetooth-to-USB stream lost about one packet per
+millisecond of every read: about 0.13 ms of packets per 4 KB read from a
+program that reads files, and 16% of the stream in a loop of 16-block reads.
+
+Read data partitions through esp_partition_mmap() instead, in
+Partition.readblocks() and in the native littlefs read callback: the
+partition is mapped whole, the first time it's read, and the mapping stays.
+A read is then a cached memcpy from flash, with no cache-off window and
+nothing masked. Writes and erases still go through esp_flash, which
+invalidates the cache lines of the range it changed (memspi_host_flush_cache),
+so a later mapped read sees them.
+
+A mapping that fails raises an error, with a log line naming the partition and
+the reason; it never falls back to esp_flash_read, which would bring the loss
+back unseen. Encrypted partitions, app partitions and other flash chips keep
+esp_partition_read(). Only the S31 is built this way: other chips, and an
+S31 with auto-suspend on, read as before.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+---
+ ports/esp32/esp32_partition.c | 90 +++++++++++++++++++++-
+
+diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
+index 1111111..2222222 100644
+--- a/ports/esp32/esp32_partition.c
++++ b/ports/esp32/esp32_partition.c
+@@ -33,6 +33,10 @@
+ #include "extmod/vfs_lfs.h"
+ #include "modesp32.h"
+ #include "esp_ota_ops.h"
++#include "esp_flash.h"
++#include "esp_flash_encrypt.h"
++#include "esp_log.h"
++#include "sys/lock.h"
+ 
+ // esp_partition_read and esp_partition_write can operate on arbitrary bytes
+ // but esp_partition_erase_range operates on 4k blocks.  The default block size
+@@ -316,6 +320,92 @@
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(esp32_partition_info_obj, esp32_partition_info);
+ 
++// With flash auto-suspend off, every esp_flash_read turns the cache off and masks
++// each interrupt whose handler isn't in IRAM for as long as the read takes. On
++// the ESP32-S31 that starves the USB host's isochronous interrupt, which runs
++// from flash: a 4 KB read loses about 0.13 ms of packets (omnipython-builds#1170).
++// A read through
++// a memory-mapped view of the partition is an ordinary cached access, and does
++// neither. Writes and erases still go through esp_flash, which flushes the
++// cache lines of the range it changed, so later mapped reads see them.
++#if CONFIG_IDF_TARGET_ESP32S31 && !CONFIG_SPI_FLASH_AUTO_SUSPEND
++#define ESP32_PARTITION_MMAP_READS (1)
++
++#define ESP32_PARTITION_MAP_COUNT (16) // room for every data partition a table here has (the Box has 5), with headroom
++
++// Each data partition read from is mapped whole, the first time it's read,
++// and stays mapped. The table is filled once and read without a lock, from
++// any task: littlefs reads without the GIL.
++static struct {
++    const esp_partition_t *part;
++    const uint8_t *ptr;
++} esp32_partition_maps[ESP32_PARTITION_MAP_COUNT];
++static _lock_t esp32_partition_maps_lock;
++
++static esp_err_t esp32_partition_map(const esp_partition_t *part, const uint8_t **base) {
++    for (size_t i = 0; i < ESP32_PARTITION_MAP_COUNT; i++) {
++        const uint8_t *ptr = __atomic_load_n(&esp32_partition_maps[i].ptr, __ATOMIC_ACQUIRE);
++        if (ptr != NULL && esp32_partition_maps[i].part == part) {
++            *base = ptr;
++            return ESP_OK;
++        }
++    }
++    esp_err_t err = ESP_ERR_NO_MEM;
++    _lock_acquire(&esp32_partition_maps_lock);
++    for (size_t i = 0; i < ESP32_PARTITION_MAP_COUNT; i++) {
++        const uint8_t *ptr = esp32_partition_maps[i].ptr;
++        if (ptr != NULL && esp32_partition_maps[i].part == part) {
++            // Another task mapped it while this one waited.
++            *base = ptr;
++            err = ESP_OK;
++            break;
++        }
++        if (ptr == NULL) {
++            const void *mapped;
++            esp_partition_mmap_handle_t handle;
++            err = esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &mapped, &handle);
++            if (err == ESP_OK) {
++                esp32_partition_maps[i].part = part;
++                __atomic_store_n(&esp32_partition_maps[i].ptr, (const uint8_t *)mapped, __ATOMIC_RELEASE);
++                *base = mapped;
++            } else {
++                ESP_LOGE("partition", "can't map %s (%u bytes) to read it: %s", part->label, (unsigned)part->size, esp_err_to_name(err));
++            }
++            break;
++        }
++    }
++    _lock_release(&esp32_partition_maps_lock);
++    return err;
++}
++#endif
++
++// esp_partition_read, except that on a build that maps its reads (above) a
++// plain data partition is read through the mapping. A failed mapping is an
++// error, not a fall back to esp_flash_read, which would bring the loss back.
++// With flash encryption on, the cache decrypts every page it maps, so a plain
++// partition would read back scrambled: such a build keeps esp_partition_read.
++static esp_err_t esp32_partition_read(const esp_partition_t *part, size_t offset, void *dst, size_t len) {
++    #if ESP32_PARTITION_MMAP_READS
++    if (part->type == ESP_PARTITION_TYPE_DATA && !part->encrypted && part->flash_chip == esp_flash_default_chip
++        && !esp_flash_encryption_enabled()) {
++        if (offset > part->size) {
++            return ESP_ERR_INVALID_ARG;
++        }
++        if (len > part->size - offset) {
++            return ESP_ERR_INVALID_SIZE;
++        }
++        const uint8_t *base = NULL;
++        esp_err_t err = esp32_partition_map(part, &base);
++        if (err != ESP_OK) {
++            return err;
++        }
++        memcpy(dst, base + offset, len);
++        return ESP_OK;
++    }
++    #endif
++    return esp_partition_read(part, offset, dst, len);
++}
++
+ static mp_obj_t esp32_partition_readblocks(size_t n_args, const mp_obj_t *args) {
+     esp32_partition_obj_t *self = MP_OBJ_TO_PTR(args[0]);
+     uint32_t offset = mp_obj_get_int(args[1]) * self->block_size;
+@@ -324,7 +414,7 @@
+     if (n_args == 4) {
+         offset += mp_obj_get_int(args[3]);
+     }
+-    check_esp_err(esp_partition_read(self->part, offset, bufinfo.buf, bufinfo.len));
++    check_esp_err(esp32_partition_read(self->part, offset, bufinfo.buf, bufinfo.len));
+     return mp_const_none;
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(esp32_partition_readblocks_obj, 3, 4, esp32_partition_readblocks);
+@@ -407,7 +497,7 @@
+ // these, without the GIL; see vfs_lfsx.c.
+ static int esp32_partition_native_read(void *ctx, uint32_t block, uint32_t off, void *buf, size_t len) {
+     uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
+-    return esp_partition_read(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
++    return esp32_partition_read(ctx, addr, buf, len) == ESP_OK ? 0 : -MP_EIO;
+ }
+ 
+ static int esp32_partition_native_prog(void *ctx, uint32_t block, uint32_t off, const void *buf, size_t len) {
