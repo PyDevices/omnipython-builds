@@ -58,7 +58,7 @@ index 1111111..2222222 100644
 +#if CONFIG_IDF_TARGET_ESP32S31 && !CONFIG_SPI_FLASH_AUTO_SUSPEND
 +#define ESP32_PARTITION_MMAP_READS (1)
 +
-+#define ESP32_PARTITION_MAP_COUNT (4)
++#define ESP32_PARTITION_MAP_COUNT (16) // room for every data partition a table here has (the Box has 5), with headroom
 +
 +// Each data partition read from is mapped whole, the first time it's read,
 +// and stays mapped. The table is filled once and read without a lock, from
