@@ -8,8 +8,8 @@ With CONFIG_SPI_FLASH_AUTO_SUSPEND off, esp_flash_read turns the cache off
 and masks every interrupt whose handler isn't in IRAM for the length of the
 read. The S31 USB host arms each isochronous packet from an interrupt that
 runs from flash, so a Bluetooth-to-USB stream lost about one packet per
-millisecond of every read: 36 a minute from Home's littlefs directory reads
-at idle, and 0.13 per 4 KB read from a program that reads files.
+millisecond of every read: about 0.13 ms of packets per 4 KB read from a
+program that reads files, and 16% of the stream in a loop of 16-block reads.
 
 Read data partitions through esp_partition_mmap() instead, in
 Partition.readblocks() and in the native littlefs read callback: the
@@ -50,8 +50,8 @@ index 1111111..2222222 100644
 +// With flash auto-suspend off, every esp_flash_read turns the cache off and masks
 +// each interrupt whose handler isn't in IRAM for as long as the read takes. On
 +// the ESP32-S31 that starves the USB host's isochronous interrupt, which runs
-+// from flash: a 4 KB read loses about 0.13 ms of packets, and Home's littlefs
-+// lookups lose some every few seconds (omnipython-builds#1170). A read through
++// from flash: a 4 KB read loses about 0.13 ms of packets (omnipython-builds#1170).
++// A read through
 +// a memory-mapped view of the partition is an ordinary cached access, and does
 +// neither. Writes and erases still go through esp_flash, which flushes the
 +// cache lines of the range it changed, so later mapped reads see them.
