@@ -33,17 +33,18 @@ diff --git a/ports/esp32/esp32_partition.c b/ports/esp32/esp32_partition.c
 index 1111111..2222222 100644
 --- a/ports/esp32/esp32_partition.c
 +++ b/ports/esp32/esp32_partition.c
-@@ -33,6 +33,9 @@
+@@ -33,6 +33,10 @@
  #include "extmod/vfs_lfs.h"
  #include "modesp32.h"
  #include "esp_ota_ops.h"
 +#include "esp_flash.h"
++#include "esp_flash_encrypt.h"
 +#include "esp_log.h"
 +#include "sys/lock.h"
  
  // esp_partition_read and esp_partition_write can operate on arbitrary bytes
  // but esp_partition_erase_range operates on 4k blocks.  The default block size
-@@ -316,6 +319,89 @@
+@@ -316,6 +320,92 @@
  }
  static MP_DEFINE_CONST_FUN_OBJ_1(esp32_partition_info_obj, esp32_partition_info);
  
@@ -109,9 +110,12 @@ index 1111111..2222222 100644
 +// esp_partition_read, except that on a build that maps its reads (above) a
 +// plain data partition is read through the mapping. A failed mapping is an
 +// error, not a fall back to esp_flash_read, which would bring the loss back.
++// With flash encryption on, the cache decrypts every page it maps, so a plain
++// partition would read back scrambled: such a build keeps esp_partition_read.
 +static esp_err_t esp32_partition_read(const esp_partition_t *part, size_t offset, void *dst, size_t len) {
 +    #if ESP32_PARTITION_MMAP_READS
-+    if (part->type == ESP_PARTITION_TYPE_DATA && !part->encrypted && part->flash_chip == esp_flash_default_chip) {
++    if (part->type == ESP_PARTITION_TYPE_DATA && !part->encrypted && part->flash_chip == esp_flash_default_chip
++        && !esp_flash_encryption_enabled()) {
 +        if (offset > part->size) {
 +            return ESP_ERR_INVALID_ARG;
 +        }
@@ -133,7 +137,7 @@ index 1111111..2222222 100644
  static mp_obj_t esp32_partition_readblocks(size_t n_args, const mp_obj_t *args) {
      esp32_partition_obj_t *self = MP_OBJ_TO_PTR(args[0]);
      uint32_t offset = mp_obj_get_int(args[1]) * self->block_size;
-@@ -324,7 +410,7 @@
+@@ -324,7 +414,7 @@
      if (n_args == 4) {
          offset += mp_obj_get_int(args[3]);
      }
@@ -142,7 +146,7 @@ index 1111111..2222222 100644
      return mp_const_none;
  }
  static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(esp32_partition_readblocks_obj, 3, 4, esp32_partition_readblocks);
-@@ -407,7 +493,7 @@
+@@ -407,7 +497,7 @@
  // these, without the GIL; see vfs_lfsx.c.
  static int esp32_partition_native_read(void *ctx, uint32_t block, uint32_t off, void *buf, size_t len) {
      uint32_t addr = block * NATIVE_BLOCK_SIZE_BYTES + off;
