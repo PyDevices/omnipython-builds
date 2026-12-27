@@ -261,7 +261,7 @@ publishing. They become the release description.
 
 To draft a set that has already been built and tested without rebuilding it,
 open Actions > Release firmware > Run workflow, set either **from_draft** (the
-tag of an existing draft or release, such as `firmware-0.10.0rc20`) or
+tag of an existing draft or release, such as `firmware-2026.12.26.4`) or
 **from_run** (the run id of an earlier Release firmware run whose `firmware`
 artifact is still kept, nightly runs included), and tick **draft_release**. The
 run checks every file's sha256 against the source manifest, renames the files
