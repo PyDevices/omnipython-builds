@@ -70,7 +70,7 @@ on:
         default: ''
         type: string
       from_draft:
-        description: Promote an existing draft or release by tag (such as firmware-0.10.0rc20; builds nothing; requires draft_release)
+        description: Promote an existing draft or release by tag (such as firmware-2026.12.26.4; builds nothing; requires draft_release)
         required: false
         default: ''
         type: string
