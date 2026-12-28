@@ -2001,6 +2001,16 @@ class Esp32P4ProductBoards(unittest.TestCase):
                     self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
                                      build_mp.MODULES_DIR / "manifest.py")
 
+    def test_only_radio_free_p4_variants_disable_wifi_remote_and_hosted(self):
+        for variant in (None, "PRE_REV3", "C5_WIFI", "C6_WIFI",
+                        "PRE_REV3_C5_WIFI", "PRE_REV3_C6_WIFI", "WIFI6_DEV_KIT_H2", "P4X_EYE"):
+            with self.subTest(variant=variant):
+                fragment, _ = build_mp.esp32_fragment(
+                    "esp32p4", [], "ESP32_GENERIC_P4", variant, None, None)
+                no_radio = variant in (None, "PRE_REV3")
+                self.assertEqual("CONFIG_ESP_WIFI_REMOTE_ENABLED=n" in fragment, no_radio)
+                self.assertEqual("CONFIG_ESP_HOSTED_ENABLED=n" in fragment, no_radio)
+
     def test_devkit_full_speed_selectors_share_the_stock_board(self):
         board = "ESP32_GENERIC_P4"
         h2 = build_mp.esp32_product_board(board, "WIFI6_DEV_KIT_H2")

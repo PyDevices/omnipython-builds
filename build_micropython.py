@@ -60,6 +60,8 @@ def esp32_fragment(chip, module_dirs, board, variant, flash, table, coredump=Fal
     product = esp32_product_board(board, variant)
     if product:
         sources.append(product / "sdkconfig.board")
+    if board == "ESP32_GENERIC_P4" and (not variant or variant == "PRE_REV3"):
+        sources.append(VARIANTS_DIR / "esp32" / board / "sdkconfig.no-radio")
     if variant:
         sources += [VARIANTS_DIR / "esp32" / board / variant / "sdkconfig"]
     if coredump:
