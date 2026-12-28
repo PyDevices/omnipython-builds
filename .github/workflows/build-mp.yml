@@ -40,6 +40,7 @@ on:
       - 'patches/esp_hosted/**'
       - 'patches/micropython-lib/**'
       - 'tests/test_usb_device_port.py'
+      - 'tests/test_webrepl_address.py'
       - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
@@ -81,6 +82,7 @@ on:
       - 'patches/esp_hosted/**'
       - 'patches/micropython-lib/**'
       - 'tests/test_usb_device_port.py'
+      - 'tests/test_webrepl_address.py'
       - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
@@ -150,6 +152,10 @@ jobs:
         env:
           OMNIPYTHON_REQUIRE_MICROPYTHON: '1'
         run: PYTHONPATH=tests python3 -m unittest test_usb_device_port -v
+      - name: webrepl names Ethernet's address without asking WLAN
+        env:
+          OMNIPYTHON_REQUIRE_MICROPYTHON: '1'
+        run: PYTHONPATH=tests python3 -m unittest test_webrepl_address -v
 
   usb-iso-in:
     # Isochronous IN retries in MicroPython's streaming endpoints and TinyUSB's
