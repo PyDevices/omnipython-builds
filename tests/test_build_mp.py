@@ -1957,7 +1957,12 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 self.assertEqual((c["board"], c["variant"], c["flash"]), (board, variant, flash))
                 self.assertEqual(rf.asset_stem(c), f"esp32_generic_p4-{variant.lower()}")
                 product = build_mp.esp32_product_board(board, variant)
-                self.assertEqual(build_mp.esp32_chip(product), "esp32p4")
+                generic_panel = cell_id == "mp-p4-panel"
+                if generic_panel:
+                    self.assertIsNone(product)
+                    self.assertEqual(rf.product(c), "esp32_generic_p4-pre_rev3_c6_wifi")
+                base = product or build_mp.board_dir("esp32", board)
+                self.assertEqual(build_mp.esp32_chip(base), "esp32p4")
                 self.assertIsNone(build_mp.esp32_product_board(board, "C6_WIFI"))
 
                 root = Path(tmp)
@@ -1969,18 +1974,20 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
                 self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
                 if override:
-                    self.assertEqual(sources[-2:], [module_config, product / "sdkconfig.board"])
-                    self.assertIn(override, fragment[fragment.index(f"# from {product / 'sdkconfig.board'}"):])
+                    tuning = (build_mp.VARIANTS_DIR / "esp32" / board / variant / "sdkconfig"
+                              if generic_panel else product / "sdkconfig.board")
+                    self.assertEqual(sources[-2:], [module_config, tuning])
+                    self.assertIn(override, fragment[fragment.index(f"# from {tuning}"):])
                 else:
                     self.assertEqual(sources[-1], module_config)
 
                 frag = root / "sdkconfig.pydevices"
                 frag.write_text(fragment)
                 gen = root / board
-                build_mp.esp32_board_dir(gen, product, board, variant, frag, [], romfs=True)
-                self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
+                build_mp.esp32_board_dir(gen, base, board, variant, frag, [], romfs=True)
+                self.assertIn(f"include({base / 'mpconfigboard.cmake'})",
                               (gen / "mpconfigboard.cmake").read_text())
-                hook = product / f"mpconfigvariant_{variant}.cmake"
+                hook = base / f"mpconfigvariant_{variant}.cmake"
                 legacy = build_mp.board_variant_dir("esp32", board, variant)
                 if legacy:
                     hook = legacy / "mpconfigvariant.cmake"

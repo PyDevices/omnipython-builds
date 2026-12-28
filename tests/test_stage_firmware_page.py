@@ -54,6 +54,8 @@ class Stage(unittest.TestCase):
             self.assertIn(b["label"], text)
             for f in b["files"]:
                 self.assertIn(URL + f["name"], text)
+        self.assertIn('id="mp-p4-panel"', text)
+        self.assertIn("Board configuration packages <code>esp32-p4-wifi6-touch-lcd-4b</code>", text)
         self.assertIn("esptool --chip esp32p4 write-flash 0x2000 ", text)
         self.assertNotIn("--preview", text)
         self.assertIn("gh attestation verify", text)

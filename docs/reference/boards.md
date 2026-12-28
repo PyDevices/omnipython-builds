@@ -10,9 +10,8 @@ choose which modules to build:
 | Waveshare ESP32-P4-WIFI6-DEV-KIT, USB device on a USB-C wired to header P6 | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT --flash 16MB` |
 | Waveshare ESP32-P4-WIFI6-DEV-KIT, USB device on its USB-C marked "USB" | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB`; the released image is built with `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, so the wake-word and object-detection programs run on it, in a 9,920 KB area shared by the app and ROMFS that leaves a 6,400 KB filesystem at 0x9c0000. That's 576 KB smaller than the 6,976 KB at 0x930000 of earlier sets, so copy your files off before you update from one: the board comes up with an empty filesystem |
 | Waveshare ESP32-P4-WIFI6, the Pico-sized board, USB device on header pins 19 (D-) and 20 (D+) | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB`; the release's DEV-KIT image runs on it (it reads its PSRAM at boot). Write the whole image at 0x2000 as on the DEV-KIT: its filesystem takes the rest of the chip, 22,784 KB at 0x9c0000 on this board's 32 MB, not the 6,400 KB the release table gives for 16 MB. Updating from a set that kept it at 0x930000 moves it, so copy your files off first |
-| Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `--port esp32 --board ESP32_GENERIC_P4 --variant PRE_REV3_C6_WIFI --flash 32MB`; its released images carry `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, with 9,920 KB shared by the app and ROMFS. They keep a 22,784 KB filesystem at 0x9c0000. Earlier sets kept 23,360 KB at 0x930000, so copy your files off before you update from one: the board comes up with an empty filesystem |
+| Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `--port esp32 --board ESP32_GENERIC_P4 --variant PRE_REV3_C6_WIFI --flash 32MB`; use the `esp32-p4-wifi6-touch-lcd-4b` board config. Release builds carry `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, with 9,920 KB shared by the app and ROMFS. They keep a 22,784 KB filesystem at 0x9c0000. Earlier sets kept 23,360 KB at 0x930000, so copy your files off before you update from one: the board comes up with an empty filesystem |
 | Espressif ESP32-P4X-EYE | `--port esp32 --board ESP32_GENERIC_P4 --variant P4X_EYE --flash 16MB`; the camera, the H.264 encoder and the detectors come with `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, which is the image every release carries. Its filesystem is 6,400 KB at 0x9c0000; earlier sets kept 6,976 KB at 0x930000, so copy your files off before you update from one |
-| Another ESP32-P4 board, chip revision 3 or later, with an ESP32-C6 for Wi-Fi | `--port esp32 --board ESP32_GENERIC_P4 --variant C6_WIFI --flash 16MB` |
 | Waveshare ESP32-S31-Touch-LCD-4.3C | `--port esp32 --board ESP32_GENERIC_S31 --variant LCD_4_3C --flash 16MB`; [built on ESP-IDF 6.1](#the-esp32-s31), with no USB device yet |
 | Waveshare ESP32-S31-Zero | `--port esp32 --board ESP32_GENERIC_S31 --variant ZERO --flash 32MB`; [built on ESP-IDF 6.1](#the-esp32-s31), REPL on its USB-C through the chip's USB Serial/JTAG |
 | Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
@@ -62,6 +61,26 @@ quad-PSRAM image boots on a board with none, but the board can't join a WPA2
 network.
 
 For a board that isn't listed, see [Build for a board](../guides/build-for-a-board.md#a-board-that-isnt-in-the-table).
+
+## Generic ESP32-P4
+
+Use `--port esp32 --board ESP32_GENERIC_P4` and choose the companion
+radio and chip revision below. Use `--flash 16MB` for the generic release
+layout, or `--flash 32MB` for the Touch-LCD-4B layout in the board table.
+Install the board config for your display and peripherals. For the P4 ETH,
+use the base image and the `esp32-p4-eth` board config. This pair is unproven.
+
+| Companion radio | Revision 3 or later | Before revision 3 |
+|---|---|---|
+| None | Omit `--variant` | `PRE_REV3` |
+| ESP32-C5 | `C5_WIFI` | `PRE_REV3_C5_WIFI` |
+| ESP32-C6 | `C6_WIFI` | `PRE_REV3_C6_WIFI` |
+
+The ESP32-C5 variants and `PRE_REV3` have no matching bench hardware.
+Use the board-specific commands above for the DEV-KIT, Pico-sized board
+and P4X-EYE until their USB and radio configurations are verified on the
+generic build.
+
 
 ## The ESP32-S31
 

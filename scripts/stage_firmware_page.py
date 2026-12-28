@@ -164,8 +164,10 @@ def board_steps(b, assets):
     shown = {f["name"] for f in flash_files(b)}
     others = [f for f in b["files"] if f["name"] not in shown]
     extra = ", ".join(link(assets[f["name"]]) for f in others)
+    configs = ", ".join(f"<code>{e(name)}</code>" for name in b.get("board_configs", []))
     return (f"<details class=\"fw-board\"><summary>{e(b['label'])}, {e(kind_of(b))}</summary>"
             f"<pre><code>{e(how(b))}</code></pre>"
+            + (f'<p class="fw-muted">Board configuration packages {configs}.</p>' if configs else "")
             + (f"<p class=\"fw-muted\">Also on the release: {extra}.</p>" if extra else "")
             + "</details>")
 

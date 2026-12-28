@@ -125,23 +125,48 @@ MB = 1024 * 1024
 FULL = "all,btclassic,openthread,tflite,vision,picotts,pdwidgets"
 
 CELLS = [
+    # Generic images use the upstream silicon and companion-radio selectors.
+    # Keep the filesystem address shared by the 16 MB P4 release images.
+    dict(id="mp-p4", label="ESP32-P4 without a companion radio (P4 ETH, unproven)", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant=None, flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True, board_configs=("esp32-p4-eth",)),
+    dict(id="mp-p4-c5", label="ESP32-P4 with ESP32-C5 radio (unproven)", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-c6", label="ESP32-P4 with ESP32-C6 radio (unproven)", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant="C6_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-pre-rev3", label="ESP32-P4 before revision 3 (no companion radio, unproven)",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3",
+         flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-pre-rev3-c5", label="ESP32-P4 before revision 3 with ESP32-C5 radio (unproven)",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3_C5_WIFI",
+         flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # One image for the revision 3 P4 boards with a C6 on the DEV-KIT's pins: the DEV-KIT (16 MB) and
     # the Pico-sized ESP32-P4-WIFI6 (32 MB). The size of PSRAM is read at boot, and a 16 MB image is
     # the one a 16 MB board can start (an image written for 32 MB doesn't start on 16), so a 32 MB
     # board can run the same merged image. The filesystem starts at the same address.
-    dict(id="mp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT and ESP32-P4-WIFI6 (Pico-sized)", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT and ESP32-P4-WIFI6 (Pico-sized, P4 Devkit, P4 Pico)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="WIFI6_DEV_KIT_H2", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True,
+         board_configs=("esp32-p4-wifi6-dev-kit", "esp32-p4-wifi6-dev-kit_pi-7in-dsi",
+                        "esp32-p4-wifi6-dev-kit_kedei-5in-dsi", "esp32-p4-wifi6-dev-kit_lt8912b-hdmi",
+                        "esp32-p4-wifi6_pico-lcd-1.8_pico-audio", "esp32-p4-wifi6_pico-restouch-lcd-3.5")),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.
-    dict(id="mp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3, P4 Panel)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="PRE_REV3_C6_WIFI", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True,
+         board_configs=("esp32-p4-wifi6-touch-lcd-4b",),
+         asset_aliases=("waveshare_esp32_p4_wifi6_touch_lcd_4b_pre_rev3",)),
     # The P4X-EYE wires its C6 to other pins than the DEV-KIT's (compiled into the image) and puts the
     # REPL on the USB Serial/JTAG port the DEV-KIT's image moves, so it can't share one.
-    dict(id="mp-p4-eye", label="ESP32-P4X-EYE", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-eye", label="ESP32-P4X-EYE (P4 EYE)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="P4X_EYE", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True,
+         board_configs=("esp32-p4x-eye",)),
     # The ESP32-S31 builds on ESP-IDF 6.1, from a tree of its own (see build_mp.py).
     dict(id="mp-s31-box", label="ESP32-S31-Touch-LCD-4.3C", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S31", variant="LCD_4_3C", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -217,7 +242,7 @@ CELLS = [
          chip="esp32p4", offset=0, kind="espressif", deps="cp-esp"),
     # A P4 before chip revision 3, as for mp-p4-panel: the revision 3 image faults in its bootloader
     # there. The board's own definition uses the first 16 MB of its 32 MB flash.
-    dict(id="cp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)", interpreter="circuitpython",
+    dict(id="cp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3, P4 Panel)", interpreter="circuitpython",
          port="espressif", board="waveshare_esp32p4_wifi6_touch_lcd_4b", variant=None, flash="16MB",
          modules="audiodsp,audioinstruments,audioeffects,pygraphics,pngio,tsmux,pixelops,jpegio,cameraio,castio,h264enc,usbhost,omnipython,palettes,ttfio,icons,svgio,offheap,lvgl",
          chip="esp32p4", offset=0, kind="espressif", deps="cp-esp"),
@@ -1033,6 +1058,9 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
             entry["circuitpython_patches"] = m["circuitpython_patches"]
         if m.get("fs_offset"):
             entry["fs_offset"], entry["fs_bytes"] = m["fs_offset"], m["fs_bytes"]
+        for key in ("asset_aliases", "board_configs"):
+            if c.get(key):
+                entry[key] = list(c[key])
         entry["files"] = files
         builds.append(entry)
 
@@ -1257,6 +1285,13 @@ def notes(doc, previous=None):
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
                   "`staged-0.8.3.dev5-20261203` and `staged-final-20261204` put it at `0x3E0000`: coming from one of "
                   "those, or from your own build, copy your files off first, because the filesystem starts empty."]
+    aliases = [(alias, cell(b["id"])) for b in doc["builds"] for alias in b.get("asset_aliases", [])]
+    if aliases:
+        lines += ["", "### Renamed assets", "",
+                  "Existing release links remain available. The catalog still accepts the previous names.", "",
+                  "| Previous asset suffix | New stem |", "|---|---|"]
+        for alias, c in aliases:
+            lines.append(f"| `{alias}` | `{versioned_stem(doc['version'], c)}` |")
     if (previous or {}).get("tag", "").startswith("staged-"):
         lines += ["", "### Firmware file names", "",
                   "Find the stem of your old download below to see the new one.", "",
