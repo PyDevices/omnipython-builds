@@ -91,6 +91,23 @@ class Stage(unittest.TestCase):
         with self.assertRaisesRegex(sp.Failed, "bytes on the release"):
             sp.stage(self.doc, self.release, self.page)
 
+    def test_a_final_built_on_preview_interpreters_installs_without_the_flag(self):
+        indir = self.root / "in-final"
+        indir.mkdir()
+        fake_set(indir)
+        tag = "firmware-2026.12.28"
+        doc = rf.assemble(indir, self.root / "fw-final", False, tag, "https://run", final=True)
+        url = f"https://github.com/PyDevices/omnipython-builds/releases/download/{tag}/"
+        rel = {"tag_name": tag, "name": f"OmniPython firmware {tag}", "draft": False, "prerelease": False,
+               "html_url": f"https://github.com/PyDevices/omnipython-builds/releases/tag/{tag}",
+               "assets": [{"name": f["name"], "size": f["size"], "browser_download_url": url + f["name"]}
+                          for b in doc["builds"] for f in b["files"]]}
+        text = html.unescape(sp.stage(doc, rel, self.page))
+        self.assertIn("The interpreters underneath are previews", text)
+        self.assertIn("MicroPython is v1.30.0-preview", text)
+        self.assertNotIn("--preview", text)
+        self.assertNotIn("mcuctl counts", text)
+
     def test_a_prerelease_without_preview_interpreters_is_refused(self):
         self.release["prerelease"] = True
         with self.assertRaisesRegex(sp.Failed, "pre-release without preview"):

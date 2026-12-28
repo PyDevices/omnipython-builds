@@ -509,7 +509,7 @@ class Assemble(unittest.TestCase):
             with self.subTest(version=version):
                 self.out = self.root / version
                 doc = self.run_assemble(tag=f"firmware-{version}")
-                self.assertFalse(doc["preview"])
+                self.assertEqual(doc["preview"], prerelease)
                 self.assertEqual(doc["preview_reasons"], [])
                 self.assertEqual(doc["version"], version)
                 self.assertEqual(doc["prerelease"], prerelease)
@@ -531,6 +531,31 @@ class Assemble(unittest.TestCase):
         doc = self.run_assemble(tag="firmware-2026.12.26")
         self.assertFalse(doc["preview"])
         self.assertFalse(doc["prerelease"])
+
+    def test_a_date_set_marked_final_is_not_a_preview_for_mcuctl(self):
+        # Built on v1.30.0-preview, published as a final: mcuctl reads firmware.json's
+        # "preview" to decide it needs --preview, so it must be false.
+        doc = self.run_assemble(tag="firmware-2026.12.28", final=True)
+        self.assertEqual((doc["prerelease"], doc["preview"]), (False, False))
+        self.assertIn("MicroPython is v1.30.0-preview", doc["preview_reasons"][0])
+        rf.check_draft_tag(doc)
+        text = rf.notes(doc)
+        self.assertIn("**Built on preview interpreters.** MicroPython is v1.30.0-preview", text)
+        self.assertNotIn("--preview", text)
+        self.assertNotIn("mcuctl", text)
+
+    def test_preview_follows_prerelease(self):
+        for tag in ("firmware-2026.12.28", "firmware-0.9.1rc15"):
+            with self.subTest(tag=tag):
+                self.out = self.root / tag
+                doc = self.run_assemble(tag=tag)
+                self.assertEqual((doc["prerelease"], doc["preview"]), (True, True))
+                self.assertIn("takes it with `--preview`", rf.notes(doc))
+        shutil.rmtree(self.indir)
+        fake_set(self.indir, version="v1.30.0", cp_version="11.0.0")
+        self.out = self.root / "rc-final-pins"
+        doc = self.run_assemble(tag="firmware-1.0.1rc1")
+        self.assertEqual((doc["prerelease"], doc["preview"]), (True, True))
 
     def test_a_final_release_refuses_each_kind_of_preview_pin(self):
         for mp, cp, reason in (
@@ -893,8 +918,7 @@ class DraftRelease(unittest.TestCase):
                 self.assertIsNotNone(rf.FINAL_TAG.fullmatch(tag))
                 self.assertEqual(rf.parse_firmware_tag(tag), (version, False))
                 rf.check_draft_tag(dict(self.doc, tag=tag, prerelease=True))
-                with self.assertRaisesRegex(rf.Failed, "preview pins"):
-                    rf.check_draft_tag(dict(self.doc, tag=tag, prerelease=False))
+                rf.check_draft_tag(dict(self.doc, tag=tag, prerelease=False, preview=False))
         self.assertIsNone(rf.FINAL_TAG.fullmatch("firmware-0.10.0rc19"))
         self.assertEqual(rf.parse_firmware_tag("firmware-0.10.0rc19"), ("0.10.0rc19", True))
         text = rf.notes(dict(self.doc, tag="firmware-2026.12.26", version="2026.12.26"),
@@ -1156,6 +1180,15 @@ class Rename(unittest.TestCase):
         (src / "nightly-firmware.json").write_text(json.dumps(raw))
         final_doc = rf.rename(src, tmp / "final", "firmware-2026.12.26")
         self.assertEqual((final_doc["preview"], final_doc["prerelease"]), (False, False))
+
+    def test_rename_final_keeps_the_reasons_but_not_the_preview_flag(self):
+        tmp, src = self.copy_src()
+        doc = rf.rename(src, tmp / "final", "firmware-2026.12.28", final=True)
+        self.assertEqual((doc["preview"], doc["prerelease"]), (False, False))
+        self.assertTrue(doc["preview_reasons"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["rename", str(src), str(tmp / "cli"), "--tag", "firmware-2026.12.28", "--final"]), 0)
+        self.assertFalse(json.loads((tmp / "cli" / "firmware.json").read_text())["preview"])
 
     def test_rename_refuses_changed_byte_missing_file_and_non_date_tag(self):
         tmp, src = self.copy_src()

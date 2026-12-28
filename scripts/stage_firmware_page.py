@@ -212,11 +212,12 @@ def render(doc, release, assets, interp=None, interp_rel=None):
     finals = [f"{label} {doc['pins'][k]['tag'].lstrip('v')}" for k, label in OMNIPYTHON_PINS
               if doc["pins"].get(k, {}).get("tag")]
     preview_html = ""
-    if doc.get("preview"):
+    if doc.get("preview_reasons"):
         preview_html = ("\n      <p>The interpreters underneath are previews ("
                         + e("; ".join(doc["preview_reasons"]))
-                        + "), so mcuctl counts the set as a preview and takes it with "
-                        "<code>--preview</code>.</p>")
+                        + (")" if not doc.get("preview") else
+                           "), so mcuctl counts the set as a preview and takes it with <code>--preview</code>")
+                        + ".</p>")
     rows = "\n".join(board_row(b, assets) for b in doc["builds"])
     steps = "\n".join(board_steps(b, assets) for b in doc["builds"])
     notes = []
