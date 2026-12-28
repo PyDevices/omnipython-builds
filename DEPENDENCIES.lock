@@ -20,7 +20,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository.
 audiodsp          https://github.com/PyDevices/audiodsp.git           b6896ebad2443c94101f787de5f1cdbc90ebdbac  # tag v0.6.21rc14
-pygraphics        https://github.com/PyDevices/pygraphics.git         7b4d944a2cca9e9dab53d492c31a33f1eea017ee  # tag v0.3.1rc7
+pygraphics        https://github.com/PyDevices/pygraphics.git         0e8fc854251356c797c178449eacf316a519367b  # tag v0.4.0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
 # omnipython-lvgl is not a module directory: it is LVGL, its generated
@@ -29,7 +29,7 @@ ulab              https://github.com/v923z/micropython-ulab.git       15e9997470
 # sibling checkout is linked there instead) and compiles the port for its
 # interpreter. Move the commit here to move every LVGL build, MicroPython's and
 # CircuitPython's.
-omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    5f7b6e93cc6713b7eb80d673039c86b15504177d  # tag v9.6.4.dev6
+omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    4e54885ecf36e2f57c8dfd17ad0c477841842aff  # tag v9.6.4
 
 # omnipython-lib is not a module either: it is the repository of our
 # Python-only packages (omnipython, palettes, pdwidgets, audioinstruments,
