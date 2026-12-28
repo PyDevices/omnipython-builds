@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brad Barnett <127794626+bdbarnett@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 -0600
+Subject: [PATCH] webrepl: name the address on boards without Wi-Fi.
+
+setup_conn() printed the address of each active WLAN interface. On an
+ESP32 with no radio (an ESP32-P4 without its C6), network.WLAN() waits
+about 19 s and then raises RuntimeError, so starting WebREPL stalled and
+then failed on a board that serves it over Ethernet.
+
+The board's config is asked first: a board_peripherals that lists no
+wlan role skips WLAN. Either interface raising is caught, and an active
+network.LAN's address is printed too.
+---
+ micropython/net/webrepl/webrepl.py | 42 +++++++++++++++++++++++++++---
+ 1 file changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/micropython/net/webrepl/webrepl.py b/micropython/net/webrepl/webrepl.py
+index 7589be8..d63b6bb 100644
+--- a/micropython/net/webrepl/webrepl.py
++++ b/micropython/net/webrepl/webrepl.py
+@@ -125,13 +125,47 @@ def setup_conn(port, accept_handler):
+     listen_s.listen(1)
+     if accept_handler:
+         listen_s.setsockopt(socket.SOL_SOCKET, 20, accept_handler)
+-    for i in (network.WLAN.IF_AP, network.WLAN.IF_STA):
+-        iface = network.WLAN(i)
+-        if iface.active():
+-            print("WebREPL server started on http://%s:%d/" % (iface.ifconfig()[0], port))
++    for ip in _addresses():
++        print("WebREPL server started on http://%s:%d/" % (ip, port))
+     return listen_s
+ 
+ 
++def _has_wlan():
++    # On an ESP32 with no radio (an ESP32-P4 without its C6), network.WLAN()
++    # waits about 19 s and then raises, so ask the board's config first.
++    if not hasattr(network, "WLAN"):
++        return False
++    try:
++        from board_peripherals import PERIPHERALS
++    except ImportError:
++        return True
++    return "wlan" in PERIPHERALS
++
++
++def _addresses():
++    """The addresses of the active network interfaces."""
++    found = []
++    if _has_wlan():
++        for i in (network.WLAN.IF_AP, network.WLAN.IF_STA):
++            try:
++                iface = network.WLAN(i)
++                if iface.active():
++                    found.append(iface.ifconfig()[0])
++            except (OSError, RuntimeError):
++                pass
++    lan = getattr(network, "LAN", None)
++    if lan is not None:
++        try:
++            # An ESP32's network.LAN() can't be made without its PHY
++            # settings unless the board has already made one.
++            iface = lan()
++            if iface.active():
++                found.append(iface.ifconfig()[0])
++        except (OSError, RuntimeError, TypeError, ValueError):
++            pass
++    return found
++
++
+ def accept_conn(listen_sock):
+     # Runs as a scheduled callback, with the scheduler locked, so nothing here
+     # may wait for the client: collect the request as it arrives.
+-- 
+2.43.0
+
