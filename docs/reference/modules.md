@@ -39,6 +39,10 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | `audiovorbis` | [Ogg Vorbis files](https://github.com/PyDevices/audiodsp/blob/main/docs/guides/decode-vorbis.md), part of audiodsp. Opt-in on ESP32 boards, which can [install it](../guides/choose-modules.md) instead; every other port builds it in. |
 | `tflite`, `vision` | [esp-vision's modules](../guides/use-esp-vision-modules.md), opt-in: `all` leaves them out, except `tflite` on the unix and windows ports. |
 
+On dual-core ESP32 builds with `audiovorbis` built in, `audioif` supplies the
+background Ogg Vorbis worker for `audiopump.Decode`. Add `audiovorbis` to
+`--modules` to enable it.
+
 [`modules/all`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/all) is not a module but the rule behind `all`: every module beside it
 except those with an `OPT_IN` file: `audiovorbis`, `btclassic`, `openthread`, `pdwidgets`, `picotts`, `tflite` and `vision`. On the unix and windows ports, `all` takes `tflite` as well.
 

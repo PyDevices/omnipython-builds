@@ -19,7 +19,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository.
-audiodsp          https://github.com/PyDevices/audiodsp.git           7de05b5b909a7c49262592324b31f11a91414c5d  # tag v0.7.0
+audiodsp          https://github.com/PyDevices/audiodsp.git           b644174e6669426ad47d37c909b6fa2dea2a8e20  # 0.7.1.dev1
 pygraphics        https://github.com/PyDevices/pygraphics.git         0e8fc854251356c797c178449eacf316a519367b  # tag v0.4.0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 
