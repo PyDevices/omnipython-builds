@@ -8,18 +8,18 @@ ESP32 with no radio (an ESP32-P4 without its C6), network.WLAN() waits
 about 19 s and then raises RuntimeError, so starting WebREPL stalled and
 then failed on a board that serves it over Ethernet.
 
-The board's config is asked first: a board_peripherals that lists no
-wlan role skips WLAN. Either interface raising is caught, and an active
-network.LAN's address is printed too.
+An active network.LAN with an address is now asked first, and printed
+alone: WLAN isn't touched. Otherwise each WLAN interface is asked as
+before, with an error from either caught.
 ---
- micropython/net/webrepl/webrepl.py | 42 +++++++++++++++++++++++++++---
- 1 file changed, 38 insertions(+), 4 deletions(-)
+ micropython/net/webrepl/webrepl.py | 33 ++++++++++++++++++++++++++----
+ 1 file changed, 29 insertions(+), 4 deletions(-)
 
 diff --git a/micropython/net/webrepl/webrepl.py b/micropython/net/webrepl/webrepl.py
-index 7589be8..d63b6bb 100644
+index 7589be8..92b3fa3 100644
 --- a/micropython/net/webrepl/webrepl.py
 +++ b/micropython/net/webrepl/webrepl.py
-@@ -125,13 +125,47 @@ def setup_conn(port, accept_handler):
+@@ -125,13 +125,38 @@ def setup_conn(port, accept_handler):
      listen_s.listen(1)
      if accept_handler:
          listen_s.setsockopt(socket.SOL_SOCKET, 20, accept_handler)
@@ -32,22 +32,23 @@ index 7589be8..d63b6bb 100644
      return listen_s
  
  
-+def _has_wlan():
-+    # On an ESP32 with no radio (an ESP32-P4 without its C6), network.WLAN()
-+    # waits about 19 s and then raises, so ask the board's config first.
-+    if not hasattr(network, "WLAN"):
-+        return False
-+    try:
-+        from board_peripherals import PERIPHERALS
-+    except ImportError:
-+        return True
-+    return "wlan" in PERIPHERALS
-+
-+
 +def _addresses():
-+    """The addresses of the active network interfaces."""
++    """The addresses to print: Ethernet's when it has one, else Wi-Fi's."""
++    lan = getattr(network, "LAN", None)
++    if lan is not None:
++        try:
++            # An ESP32's network.LAN() gives the port the board has already
++            # made, and raises TypeError when it has made none.
++            iface = lan()
++            ip = iface.ifconfig()[0]
++            if iface.active() and ip != "0.0.0.0":
++                # Don't ask WLAN as well: on an ESP32 with no radio (an
++                # ESP32-P4 without its C6) it waits about 19 s and raises.
++                return [ip]
++        except (OSError, RuntimeError, TypeError, ValueError):
++            pass
 +    found = []
-+    if _has_wlan():
++    if hasattr(network, "WLAN"):
 +        for i in (network.WLAN.IF_AP, network.WLAN.IF_STA):
 +            try:
 +                iface = network.WLAN(i)
@@ -55,16 +56,6 @@ index 7589be8..d63b6bb 100644
 +                    found.append(iface.ifconfig()[0])
 +            except (OSError, RuntimeError):
 +                pass
-+    lan = getattr(network, "LAN", None)
-+    if lan is not None:
-+        try:
-+            # An ESP32's network.LAN() can't be made without its PHY
-+            # settings unless the board has already made one.
-+            iface = lan()
-+            if iface.active():
-+                found.append(iface.ifconfig()[0])
-+        except (OSError, RuntimeError, TypeError, ValueError):
-+            pass
 +    return found
 +
 +
