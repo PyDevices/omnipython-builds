@@ -108,6 +108,14 @@ class Stage(unittest.TestCase):
         self.assertNotIn("--preview", text)
         self.assertNotIn("mcuctl counts", text)
 
+    def test_a_final_whose_firmware_json_says_preview_is_refused(self):
+        for key in ("preview", "prerelease"):
+            with self.subTest(key=key):
+                self.release["prerelease"] = False
+                with self.assertRaisesRegex(sp.Failed, "final_release"):
+                    sp.stage(dict(self.doc, **{key: True}), self.release, self.page)
+                self.assertFalse(self.page.exists())
+
     def test_a_prerelease_without_preview_interpreters_is_refused(self):
         self.release["prerelease"] = True
         with self.assertRaisesRegex(sp.Failed, "pre-release without preview"):

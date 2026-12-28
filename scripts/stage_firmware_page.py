@@ -98,6 +98,10 @@ def check(doc, release):
         raise Failed(f"firmware.json names {doc.get('tag')}, but the release is {release['tag_name']}")
     if release.get("prerelease") and not doc.get("preview"):
         raise Failed(f"{release['tag_name']} is a pre-release without preview interpreters.")
+    if not release.get("prerelease") and (doc.get("preview") or doc.get("prerelease")):
+        raise Failed(f"{release['tag_name']} is published as a final, but its firmware.json says it is a "
+                     "pre-release (preview true), so mcuctl would ask for --preview. Draft the set again "
+                     "with final_release, or replace firmware.json with one that says preview false.")
     assets = {a["name"]: a for a in release.get("assets", [])}
     for b in doc["builds"]:
         for f in b["files"]:

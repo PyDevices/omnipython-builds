@@ -33,6 +33,10 @@ on Linux or WSL.
         beside them in <out-dir>. Exits 1 if any check fails. It never
         uploads or publishes anything.
 
+    A final is chosen at draft time with --final (the workflow's final_release),
+    not by unticking pre-release on the Release page: firmware.json would still
+    say preview.
+
     release_firmware.py rename <in-dir> <out-dir> --tag TAG [--final]
         Check every file in an assembled set (<in-dir>, holding firmware.json
         or nightly-firmware.json) against its recorded size and sha256, rename
