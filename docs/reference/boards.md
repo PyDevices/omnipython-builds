@@ -71,7 +71,15 @@ Install the board config for your display and peripherals. For the P4 ETH,
 use the base image with `esp32-p4-eth` for a headless board or
 `esp32-p4-eth_lcdwiki-5in-dsi` for the LCDWiki 5-DSI-A display. The LCDWiki
 configuration passed Home, Ethernet and display placement on a revision 3.2
-board. The full-speed native USB connection is still unproven.
+board.
+
+With no saved USB setting, the generic image starts on the high-speed USB
+device controller. The ETH board configs leave the saved route alone. The
+bench test of full-speed route persistence used the base image with a local
+runtime overlay containing the NVS writer and an ETH board config that
+explicitly selected `full-phy0`. Loading that config saved mode 2, which
+persisted across a hardware reset. The stock image and board packages do
+not apply that selection. Full-speed USB enumeration remains unverified.
 
 | Companion radio | Revision 3 or later | Before revision 3 |
 |---|---|---|
@@ -84,6 +92,11 @@ Use the board-specific commands above for the DEV-KIT, Pico-sized board
 and P4X-EYE until their USB and radio configurations are verified on the
 generic build.
 
+For the P4 Panel, use `PRE_REV3_C6_WIFI`. The Panel entry and its page link
+are unchanged, and previously published assets keep their filenames. Using
+an older Panel filename as a board selector against a catalog that contains
+only the renamed images requires an mcuctl release that understands manifest
+asset aliases.
 
 ## The ESP32-S31
 
