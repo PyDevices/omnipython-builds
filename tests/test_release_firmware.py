@@ -901,6 +901,8 @@ class DraftRelease(unittest.TestCase):
                         dict(self.doc, tag="firmware-0.10.0rc19"))
         self.assertIn("OmniPython firmware 2026.12.26", text)
         self.assertIn("Built on preview interpreters", text)
+        self.assertIn("mcuctl counts this set as a preview", text)
+        self.assertNotIn("is a pre-release", text)
 
     def test_bad_tags_are_refused_in_assemble_and_notes(self):
         self.doc.update(preview=False, preview_reasons=[])
