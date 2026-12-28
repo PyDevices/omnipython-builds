@@ -42,7 +42,7 @@ on Linux or WSL.
     release_firmware.py notes <firmware.json> [--previous FILE] [--out FILE]
         Check that the set's tag may go on a draft Release and write the
         Release's notes (to FILE, or stdout). A set built from preview pins
-        is marked as a pre-release. With --previous, the firmware.json of the
+        is drafted as a pre-release. With --previous, the firmware.json of the
         set to compare with, the notes name every board whose
         filesystem this set moves. This is what the workflow's draft step runs.
 
@@ -1169,8 +1169,8 @@ def notes(doc, previous=None):
     lines = []
     if doc["preview"]:
         lines += ["> **Built on preview interpreters.** " + "; ".join(doc["preview_reasons"]) +
-                  ". This set is a pre-release.", ""]
-    lines += [f"OmniPython firmware {tag}: MicroPython {doc['micropython']}"
+                  ", so mcuctl counts this set as a preview and takes it with `--preview`.", ""]
+    lines += [f"OmniPython firmware {tag.removeprefix('firmware-')}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
     if doc.get("renamed_from"):

@@ -215,7 +215,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
     if doc.get("preview"):
         preview_html = ("\n      <p>The interpreters underneath are previews ("
                         + e("; ".join(doc["preview_reasons"]))
-                        + "), so the release is marked as a pre-release, and mcuctl takes it with "
+                        + "), so mcuctl counts the set as a preview and takes it with "
                         "<code>--preview</code>.</p>")
     rows = "\n".join(board_row(b, assets) for b in doc["builds"])
     steps = "\n".join(board_steps(b, assets) for b in doc["builds"])
@@ -261,7 +261,7 @@ def render(doc, release, assets, interp=None, interp_rel=None):
       <a href="{e(release['html_url'])}">the GitHub release</a>, built there by public CI and attested.</p>
 
     <div class="fw-set">
-      <p><strong>{e(release.get('name') or tag)}</strong> carries {e(', '.join(finals))}. Built {e(doc['built'][:10])}
+      <p><strong>OmniPython firmware {e(tag.removeprefix('firmware-'))}</strong> carries {e(', '.join(finals))}. Built {e(doc['built'][:10])}
         by <a href="{e(doc['run'])}">this run</a>.</p>{preview_html}
     </div>
 
