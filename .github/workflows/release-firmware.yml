@@ -26,12 +26,12 @@
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
-# A set built from preview pins is drafted as a pre-release unless final_release is set. A final is chosen
-# here, at draft time; unticking pre-release on the Release page leaves firmware.json saying preview.
-# Only four jobs
-# hold a write token: name and promote, which only read, because GitHub lists
-# and serves drafts only to tokens that can push; draft, on a manual run; and
-# nightly, on the nightly run on main.
+# A set built from preview pins is drafted as a pre-release unless
+# "final_release" is set. A final is chosen here, at draft time: unticking
+# pre-release on the Release page leaves firmware.json saying preview. Only four
+# jobs hold a write token: name and promote, which only read, because GitHub
+# lists and serves drafts only to tokens that can push; draft, on a manual run;
+# and nightly, on the nightly run on main.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
