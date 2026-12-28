@@ -71,7 +71,12 @@ Install the board config for your display and peripherals. For the P4 ETH,
 use the base image with `esp32-p4-eth` for a headless board or
 `esp32-p4-eth_lcdwiki-5in-dsi` for the LCDWiki 5-DSI-A display. The LCDWiki
 configuration passed Home, Ethernet and display placement on a revision 3.2
-board.
+board. Install the headless package from the untested index:
+
+```python
+import omip
+omip.install("esp32-p4-eth", index="https://lib.omnipython.org/untested")
+```
 
 With no saved USB setting, the generic image starts on the high-speed USB
 device controller. The ETH board configs leave the saved route alone. The
