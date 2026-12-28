@@ -1101,7 +1101,7 @@ def build_micropython(args, make_extra, ws, msys2):
                 except OSError:
                     pass
     upstream = pin(pins.MICROPYTHON).ref
-    apply_patches.prepare(mp, upstream, apply_patches.series() + (apply_patches.s31_series() if s31 else []),
+    apply_patches.prepare(mp, upstream, apply_patches.series(s31=s31) + (apply_patches.s31_series() if s31 else []),
                           refresh=True)
     version = micropython_version(mp, upstream)
 

@@ -127,9 +127,9 @@ FULL = "all,btclassic,openthread,tflite,vision,picotts,pdwidgets"
 CELLS = [
     # Generic images use the upstream silicon and companion-radio selectors.
     # Keep the filesystem address shared by the 16 MB P4 release images.
-    dict(id="mp-p4", label="ESP32-P4 without a companion radio (P4 ETH, unproven)", interpreter="micropython", port="esp32",
+    dict(id="mp-p4", label="ESP32-P4 without a companion radio (P4 ETH)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant=None, flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True, board_configs=("esp32-p4-eth",)),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True, board_configs=("esp32-p4-eth", "esp32-p4-eth_lcdwiki-5in-dsi")),
     dict(id="mp-p4-c5", label="ESP32-P4 with ESP32-C5 radio (unproven)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
@@ -242,7 +242,7 @@ CELLS = [
          chip="esp32p4", offset=0, kind="espressif", deps="cp-esp"),
     # A P4 before chip revision 3, as for mp-p4-panel: the revision 3 image faults in its bootloader
     # there. The board's own definition uses the first 16 MB of its 32 MB flash.
-    dict(id="cp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3, P4 Panel)", interpreter="circuitpython",
+    dict(id="cp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)", interpreter="circuitpython",
          port="espressif", board="waveshare_esp32p4_wifi6_touch_lcd_4b", variant=None, flash="16MB",
          modules="audiodsp,audioinstruments,audioeffects,pygraphics,pngio,tsmux,pixelops,jpegio,cameraio,castio,h264enc,usbhost,omnipython,palettes,ttfio,icons,svgio,offheap,lvgl",
          chip="esp32p4", offset=0, kind="espressif", deps="cp-esp"),

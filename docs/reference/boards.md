@@ -68,7 +68,10 @@ Use `--port esp32 --board ESP32_GENERIC_P4` and choose the companion
 radio and chip revision below. Use `--flash 16MB` for the generic release
 layout, or `--flash 32MB` for the Touch-LCD-4B layout in the board table.
 Install the board config for your display and peripherals. For the P4 ETH,
-use the base image and the `esp32-p4-eth` board config. This pair is unproven.
+use the base image with `esp32-p4-eth` for a headless board or
+`esp32-p4-eth_lcdwiki-5in-dsi` for the LCDWiki 5-DSI-A display. The LCDWiki
+configuration passed Home, Ethernet and display placement on a revision 3.2
+board. The full-speed native USB connection is still unproven.
 
 | Companion radio | Revision 3 or later | Before revision 3 |
 |---|---|---|

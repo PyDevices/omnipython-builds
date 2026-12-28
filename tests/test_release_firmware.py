@@ -501,6 +501,8 @@ class Assemble(unittest.TestCase):
             with self.subTest(cell=cell_id):
                 flash = next(f for f in by_id[cell_id]["files"] if f["role"] == "flash")
                 self.assertEqual(flash["name"], name)
+        self.assertEqual(by_id["mp-p4"]["board_configs"],
+                         ["esp32-p4-eth", "esp32-p4-eth_lcdwiki-5in-dsi"])
         self.assertEqual(by_id["mp-p4-panel"]["asset_aliases"],
                          ["waveshare_esp32_p4_wifi6_touch_lcd_4b_pre_rev3"])
         self.assertEqual(doc["circuitpython"], "11.0.0-alpha.1")
