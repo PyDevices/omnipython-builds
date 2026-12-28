@@ -98,6 +98,10 @@ def check(doc, release):
         raise Failed(f"firmware.json names {doc.get('tag')}, but the release is {release['tag_name']}")
     if release.get("prerelease") and not doc.get("preview"):
         raise Failed(f"{release['tag_name']} is a pre-release without preview interpreters.")
+    if not release.get("prerelease") and (doc.get("preview") or doc.get("prerelease")):
+        raise Failed(f"{release['tag_name']} is published as a final, but its firmware.json says it is a "
+                     "pre-release (preview true), so mcuctl would ask for --preview. Draft the set again "
+                     "with final_release, or replace firmware.json with one that says preview false.")
     assets = {a["name"]: a for a in release.get("assets", [])}
     for b in doc["builds"]:
         for f in b["files"]:
@@ -212,11 +216,12 @@ def render(doc, release, assets, interp=None, interp_rel=None):
     finals = [f"{label} {doc['pins'][k]['tag'].lstrip('v')}" for k, label in OMNIPYTHON_PINS
               if doc["pins"].get(k, {}).get("tag")]
     preview_html = ""
-    if doc.get("preview"):
+    if doc.get("preview_reasons"):
         preview_html = ("\n      <p>The interpreters underneath are previews ("
                         + e("; ".join(doc["preview_reasons"]))
-                        + "), so mcuctl counts the set as a preview and takes it with "
-                        "<code>--preview</code>.</p>")
+                        + (")" if not doc.get("preview") else
+                           "), so mcuctl counts the set as a preview and takes it with <code>--preview</code>")
+                        + ".</p>")
     rows = "\n".join(board_row(b, assets) for b in doc["builds"])
     steps = "\n".join(board_steps(b, assets) for b in doc["builds"])
     notes = []

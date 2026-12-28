@@ -26,10 +26,12 @@
 # DRAFT GitHub Release, which only people who can push to the repository can
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
-# A set built from preview pins is drafted as a pre-release. Only four jobs
-# hold a write token: name and promote, which only read, because GitHub lists
-# and serves drafts only to tokens that can push; draft, on a manual run; and
-# nightly, on the nightly run on main.
+# A set built from preview pins is drafted as a pre-release unless
+# "final_release" is set. A final is chosen here, at draft time: unticking
+# pre-release on the Release page leaves firmware.json saying preview. Only four
+# jobs hold a write token: name and promote, which only read, because GitHub
+# lists and serves drafts only to tokens that can push; draft, on a manual run;
+# and nightly, on the nightly run on main.
 #
 # Toolchains and compiler output are cached, but a release is rare, so a cold
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
@@ -46,6 +48,10 @@ on:
         type: string
       draft_release:
         description: Attest the files and put them on a draft GitHub Release (manual runs only; publishing it is a separate step on the Release page)
+        default: false
+        type: boolean
+      final_release:
+        description: Draft a date set built on preview interpreters as a final, not a pre-release (needs draft_release; the notes still name the interpreters)
         default: false
         type: boolean
       pico2:
@@ -361,9 +367,13 @@ jobs:
       - name: Check the files and write firmware.json
         env:
           PICO2: ${{ inputs.pico2 }}
+          FINAL: ${{ inputs.final_release }}
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           args=()
+          if [[ "$FINAL" == true ]]; then
+            args+=(--final)
+          fi
           if [[ "$PICO2" == true ]]; then
             args+=(--pico2)
           fi
@@ -457,8 +467,13 @@ jobs:
       - name: Verify and rename the set
         env:
           VERSION: ${{ needs.name.outputs.name }}
+          FINAL: ${{ inputs.final_release }}
         run: |
-          python3 scripts/release_firmware.py rename in firmware --tag "firmware-$VERSION"
+          args=()
+          if [[ "$FINAL" == true ]]; then
+            args+=(--final)
+          fi
+          python3 scripts/release_firmware.py rename in firmware --tag "firmware-$VERSION" "${args[@]}"
           ls -l firmware
           cat firmware/firmware.json
       - uses: actions/upload-artifact@v7
