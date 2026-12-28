@@ -899,7 +899,7 @@ class DraftRelease(unittest.TestCase):
         self.assertEqual(rf.parse_firmware_tag("firmware-0.10.0rc19"), ("0.10.0rc19", True))
         text = rf.notes(dict(self.doc, tag="firmware-2026.12.26", version="2026.12.26"),
                         dict(self.doc, tag="firmware-0.10.0rc19"))
-        self.assertIn("OmniPython firmware firmware-2026.12.26", text)
+        self.assertIn("OmniPython firmware 2026.12.26", text)
         self.assertIn("Built on preview interpreters", text)
 
     def test_bad_tags_are_refused_in_assemble_and_notes(self):
@@ -1042,7 +1042,7 @@ class DraftRelease(unittest.TestCase):
         j = self.root / "out" / "firmware.json"
         out = self.root / "notes.md"
         self.assertEqual(rf.main(["notes", str(j), "--out", str(out)]), 0)
-        self.assertIn("OmniPython firmware firmware-0.9.1rc15", out.read_text())
+        self.assertIn("OmniPython firmware 0.9.1rc15", out.read_text())
         bad = json.loads(j.read_text())
         bad["tag"] = "v1.30.0-20261020"
         j.write_text(json.dumps(bad))

@@ -546,7 +546,7 @@ jobs:
             locks=(resolved-locks/DEPENDENCIES.lock resolved-locks/lib-lock.json)
           fi
           if ! gh release create "$TAG" firmware/* "${locks[@]}" --draft "${flags[@]}" --target "$GITHUB_SHA" \
-            --title "OmniPython firmware $TAG" --notes-file "$RUNNER_TEMP/notes.md" 2> "$RUNNER_TEMP/create.err"; then
+            --title "OmniPython firmware ${TAG#firmware-}" --notes-file "$RUNNER_TEMP/notes.md" 2> "$RUNNER_TEMP/create.err"; then
             cat "$RUNNER_TEMP/create.err" >&2
             refused "$RUNNER_TEMP/create.err"
             exit 1

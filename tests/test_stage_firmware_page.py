@@ -113,6 +113,9 @@ class Stage(unittest.TestCase):
         self.assertIn("MicroPython is v1.30.0-preview", text)
         self.assertIn("--preview", text)
         self.assertIn("omnipython-2026.12.26.2-", text)
+        self.assertIn("OmniPython firmware 2026.12.26.2</strong>", text)
+        self.assertNotIn("firmware firmware-", text)
+        self.assertNotIn("marked as a pre-release", text)
         rel["draft"] = True
         with self.assertRaisesRegex(sp.Failed, "draft"):
             sp.stage(doc, rel, self.root / "page-draft")

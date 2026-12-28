@@ -1170,7 +1170,7 @@ def notes(doc, previous=None):
     if doc["preview"]:
         lines += ["> **Built on preview interpreters.** " + "; ".join(doc["preview_reasons"]) +
                   ". This set is a pre-release.", ""]
-    lines += [f"OmniPython firmware {tag}: MicroPython {doc['micropython']}"
+    lines += [f"OmniPython firmware {tag.removeprefix('firmware-')}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
     if doc.get("renamed_from"):
