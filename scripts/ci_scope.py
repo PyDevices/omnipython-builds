@@ -130,7 +130,7 @@ PIN_CELLS = {
     "audiodsp": ["mp-s3", "mp-pico-plus2-w", "mp-giga-shield", "cp-s3-lcd7"],
     "ulab": ["mp-s3", "mp-giga-shield"],
     "espressif__tinyusb": ["mp-s3", "mp-p4-devkit"],
-    "espressif__esp_hosted": ["mp-p4-devkit", "mp-p4-panel"],
+    "espressif__esp_hosted": ["mp-p4-devkit", "mp-p4-panel", "mp-p4-c5", "mp-p4-c6", "mp-p4-pre-rev3-c5"],
     "esp_h264": ["mp-p4-devkit"],
     "usb": ["mp-p4-devkit"],
     "esp_cam_sensor": [],

@@ -76,9 +76,13 @@ def git(mp, *args, check=True, capture=False):
     return result.stdout.strip() if capture else result.returncode
 
 
-def series():
+def series(*, s31=False):
     """The overlay's patches in order, then each module's, modules by name."""
     patches = sorted(OVERLAY.glob("*.patch"))
+    if s31:
+        # The S31 overlay configures its own PHY and uses the ESP-IDF 6 SD driver.
+        patches.remove(OVERLAY / "0127-micropython-esp32-select-p4-usb-device-controller-at-boot.patch")
+        patches.remove(OVERLAY / "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch")
     if MODULES.is_dir():
         for module in sorted(MODULES.iterdir()):
             patches += sorted((module / "patches").glob("*.patch"))
@@ -278,7 +282,7 @@ def main(argv):
     if not (mp / ".git").exists():
         sys.exit(f"not a git checkout: {mp}")
     upstream = pins.get(pins.MICROPYTHON, REPO).ref
-    patches = series() + (s31_series() if s31 else [])
+    patches = series(s31=s31) + (s31_series() if s31 else [])
     if "--check" in argv:
         check(mp, upstream, patches)
     else:

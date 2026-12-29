@@ -115,6 +115,7 @@ jobs:
           # The freeze list tests read real board definitions for CAN pins.
           sparse-checkout: |
             /tools/manifestfile.py
+            /ports/esp32/boards/ESP32_GENERIC_P4/
             /ports/stm32/boards/
             /ports/mimxrt/boards/
           sparse-checkout-cone-mode: false

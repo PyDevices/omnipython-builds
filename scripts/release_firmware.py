@@ -125,21 +125,38 @@ MB = 1024 * 1024
 FULL = "all,btclassic,openthread,tflite,vision,picotts,pdwidgets"
 
 CELLS = [
-    # One image for the revision 3 P4 boards with a C6 on the DEV-KIT's pins: the DEV-KIT (16 MB) and
-    # the Pico-sized ESP32-P4-WIFI6 (32 MB). The size of PSRAM is read at boot, and a 16 MB image is
-    # the one a 16 MB board can start (an image written for 32 MB doesn't start on 16), so a 32 MB
-    # board can run the same merged image. The filesystem starts at the same address.
-    dict(id="mp-p4-devkit", label="ESP32-P4-WIFI6-DEV-KIT and ESP32-P4-WIFI6 (Pico-sized)", interpreter="micropython", port="esp32",
+    # Generic images use the upstream silicon and companion-radio selectors.
+    # Keep the filesystem address shared by the 16 MB P4 release images.
+    dict(id="mp-p4", label="ESP32_GENERIC_P4", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant=None, flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-c5", label="ESP32_GENERIC_P4-C5_WIFI", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-c6", label="ESP32_GENERIC_P4-C6_WIFI", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant="C6_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-pre-rev3", label="ESP32_GENERIC_P4-PRE_REV3",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3",
+         flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    dict(id="mp-p4-pre-rev3-c5", label="ESP32_GENERIC_P4-PRE_REV3_C5_WIFI",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3_C5_WIFI",
+         flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
+    # The H2 compatibility image uses the 16 MB layout.
+    # Its 32 MB chip can boot the 16 MB image, with the files starting at the same offset.
+    dict(id="mp-p4-devkit", label="ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="WIFI6_DEV_KIT_H2", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.
-    dict(id="mp-p4-panel", label="ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3)", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-panel", label="ESP32_GENERIC_P4-PRE_REV3_C6_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="PRE_REV3_C6_WIFI", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True),
     # The P4X-EYE wires its C6 to other pins than the DEV-KIT's (compiled into the image) and puts the
     # REPL on the USB Serial/JTAG port the DEV-KIT's image moves, so it can't share one.
-    dict(id="mp-p4-eye", label="ESP32-P4X-EYE", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-eye", label="ESP32_GENERIC_P4-P4X_EYE", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="P4X_EYE", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # The ESP32-S31 builds on ESP-IDF 6.1, from a tree of its own (see build_mp.py).
@@ -389,6 +406,8 @@ def product(c):
     board, variant = c["board"], c["variant"]
     if c["interpreter"] == "circuitpython":
         return f"cp-{board}"
+    if board == "ESP32_GENERIC_P4":
+        return asset_stem(c)
     folder = None
     if c["port"] == "esp32":
         folder = esp32_product_board(board, variant)

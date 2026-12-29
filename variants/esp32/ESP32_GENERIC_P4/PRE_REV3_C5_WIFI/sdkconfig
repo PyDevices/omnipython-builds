@@ -1,0 +1,2 @@
+# Reserve internal RAM for ESP-IDF startup tasks on pre-revision-3 chips.
+CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y

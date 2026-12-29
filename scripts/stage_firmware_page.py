@@ -279,17 +279,22 @@ def render(doc, release, assets, interp=None, interp_rel=None):
 
     <div class="spec-block">
       <h2>Flash with mcuctl</h2>
-      <p class="prose"><a href="https://pypi.org/project/mcuctl/">mcuctl</a> fetches a board's image from the release,
-        checks its sha256 and writes it to an ESP32 over serial. The build id is the board's id in the table.</p>
+      <p class="prose"><a href="https://pypi.org/project/mcuctl/">mcuctl</a> fetches the firmware you select,
+        checks its sha256 and writes it to an ESP32 over serial. Use the firmware name or build ID from the table.</p>
       <pre><code>pip install mcuctl
 mcuctl firmware download --source omnipython --board {e(example['id'])}{pre}
 mcuctl firmware flash --port esp32 --artifact &lt;the file it printed&gt; --device &lt;serial port&gt;</code></pre>
     </div>
 
     <div class="spec-block">
-      <h2>Boards</h2>
+      <h2>Firmware builds</h2>
+      <p class="prose">For MicroPython on ESP32-P4, check the README beside your
+        <a href="https://github.com/PyDevices/omnipython/tree/main/board_configs">board config</a>
+        for the variant and flash layout. See the
+        <a href="https://github.com/{REPO_SLUG}/blob/main/docs/reference/boards.md#download-with-mcuctl">ESP32-P4 download commands</a>
+        for both firmware sources.</p>
       <div class="fw-scroll"><table class="fw-table">
-        <thead><tr><th>Board</th><th>Interpreter</th><th>Download</th><th>Build id</th><th>Filesystem</th></tr></thead>
+        <thead><tr><th>Firmware name</th><th>Interpreter</th><th>Download</th><th>Build id</th><th>Filesystem</th></tr></thead>
         <tbody>
 {rows}
         </tbody>
