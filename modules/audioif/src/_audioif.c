@@ -545,6 +545,22 @@ static void (*audiopump_worker_entry)(void *);
 static void *audiopump_worker_arg;
 static bool audiopump_worker_psram;
 static int audiopump_worker_core;
+static UBaseType_t audiopump_worker_priority;
+static UBaseType_t audiopump_task_priority;
+
+static UBaseType_t audiopump_worker_priority_for(UBaseType_t pump_priority) {
+    if (pump_priority > 0 && audiopump_worker_priority >= pump_priority) {
+        return pump_priority - 1;
+    }
+    return audiopump_worker_priority;
+}
+
+static void audiopump_worker_set_pump_priority(UBaseType_t pump_priority) {
+    TaskHandle_t handle = __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE);
+    if (handle != NULL) {
+        vTaskPrioritySet(handle, audiopump_worker_priority_for(pump_priority));
+    }
+}
 
 static void audiopump_worker_task(void *arg) {
     (void)arg;
@@ -563,13 +579,9 @@ static bool audiopump_worker_start(void (*entry)(void *), void *arg,
     if (core < 0) {
         core = audiopump_task_handle != NULL ? audiopump_task_core : audiopump_default_core();
     }
-    UBaseType_t prio = cfg->prio < 0 ? 10 : (UBaseType_t)cfg->prio;
-    if (audiopump_task_handle != NULL) {
-        UBaseType_t pump_prio = uxTaskPriorityGet(audiopump_task_handle);
-        if (pump_prio > 0 && prio >= pump_prio) {
-            prio = pump_prio - 1;
-        }
-    }
+    audiopump_worker_priority = cfg->prio < 0 ? 10 : (UBaseType_t)cfg->prio;
+    UBaseType_t prio = audiopump_worker_priority_for(
+        audiopump_task_handle != NULL ? audiopump_task_priority : 0);
     audiopump_worker_entry = entry;
     audiopump_worker_arg = arg;
     TaskHandle_t handle = NULL;
@@ -908,6 +920,13 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     if (core < 0) {
         core = audiopump_default_core();
     }
+    #if defined(AUDIOIF_DECODE_WORKER)
+    UBaseType_t priority = (UBaseType_t)cfg->prio;
+    audiopump_task_priority = priority < configMAX_PRIORITIES ? priority : configMAX_PRIORITIES - 1;
+    // Decode can already be running when the sink starts its pump. Set the
+    // ceiling before creating the pump so it can run from its first tick.
+    audiopump_worker_set_pump_priority(audiopump_task_priority);
+    #endif
     BaseType_t ok;
     #if (CONFIG_IDF_TARGET_ESP32S31 || CONFIG_IDF_TARGET_ESP32S3) && CONFIG_SPIRAM
     // On the ESP32-S31 and the ESP32-S3 the stack always goes to PSRAM. On the
@@ -933,6 +952,9 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     }
     if (ok != pdPASS) {
         audiopump_task_handle = NULL;
+        #if defined(AUDIOIF_DECODE_WORKER)
+        audiopump_worker_set_pump_priority(0);
+        #endif
         return false;
     }
     audiopump_task_core = core;
@@ -1007,6 +1029,9 @@ static void audiopump_thread_release(void) {
             vTaskDelete(handle);
         }
     }
+    #if defined(AUDIOIF_DECODE_WORKER)
+    audiopump_worker_set_pump_priority(0);
+    #endif
     #elif AUDIOIF_DRV_WIN
     if (audiopump_thread != NULL) {
         WaitForSingleObject(audiopump_thread, INFINITE);
