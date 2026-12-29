@@ -290,7 +290,9 @@ mcuctl firmware flash --port esp32 --artifact &lt;the file it printed&gt; --devi
       <h2>Firmware builds</h2>
       <p class="prose">For MicroPython on ESP32-P4, check the README beside your
         <a href="https://github.com/PyDevices/omnipython/tree/main/board_configs">board config</a>
-        for the variant and flash layout.</p>
+        for the variant and flash layout. See the
+        <a href="https://github.com/{REPO_SLUG}/blob/main/docs/reference/boards.md#download-with-mcuctl">ESP32-P4 download commands</a>
+        for both firmware sources.</p>
       <div class="fw-scroll"><table class="fw-table">
         <thead><tr><th>Firmware name</th><th>Interpreter</th><th>Download</th><th>Build id</th><th>Filesystem</th></tr></thead>
         <tbody>

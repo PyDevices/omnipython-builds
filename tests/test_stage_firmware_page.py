@@ -57,6 +57,7 @@ class Stage(unittest.TestCase):
         self.assertIn('id="mp-p4-panel"', text)
         self.assertIn("<td>ESP32_GENERIC_P4-PRE_REV3_C6_WIFI</td>", text)
         self.assertIn("https://github.com/PyDevices/omnipython/tree/main/board_configs", text)
+        self.assertIn("docs/reference/boards.md#download-with-mcuctl", text)
         self.assertNotIn("esp32-p4-wifi6-touch-lcd-4b", text)
         self.assertIn("esptool --chip esp32p4 write-flash 0x2000 ", text)
         self.assertNotIn("--preview", text)

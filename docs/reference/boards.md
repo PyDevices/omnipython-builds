@@ -60,8 +60,8 @@ For a board that isn't listed, see [Build for a board](../guides/build-for-a-boa
 ## Generic ESP32-P4
 
 Use `--port esp32 --board ESP32_GENERIC_P4` and choose the variant
-for your chip revision and companion radio. Select the same firmware name
-on the download page or give it to `mcuctl`.
+for your chip revision and companion radio. The download page lists the
+full firmware names.
 
 | Companion radio | Revision 3 or later | Before revision 3 |
 |---|---|---|
@@ -78,6 +78,21 @@ compatibility images remain available.
 Check the README alongside your
 [board config](https://github.com/PyDevices/omnipython/tree/main/board_configs)
 for the appropriate flash layout, USB routing, and package version.
+
+### Download with mcuctl
+
+Use separate `--board` and `--variant` arguments for either source.
+For a revision 3 or later P4 with an ESP32-C6 companion, the commands
+differ only in `--source`.
+
+```sh
+mcuctl firmware download --source omnipython --board ESP32_GENERIC_P4 --variant C6_WIFI
+mcuctl firmware download --source micropython --board ESP32_GENERIC_P4 --variant C6_WIFI
+```
+
+The default source is `micropython`, which downloads upstream firmware
+from micropython.org. Specify `--source omnipython` for an OmniPython
+release. For the base `ESP32_GENERIC_P4` build, omit `--variant`.
 
 ## The ESP32-S31
 
