@@ -19,8 +19,8 @@ or missing for you, open an
 - **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
   an LVGL image has no use for it; code that imports it installs it first.
 - **Generic ESP32-P4 firmware.** Pick the upstream variant for your chip
-  revision and companion radio. Install a board config for your display,
-  pins and USB mode.
+  revision and companion radio. Install a board config for your display and
+  peripherals, and check its README for firmware compatibility.
 - **One octal-PSRAM ESP32-S3 image per flash size.** The S3 Touch-LCD-4.3,
   Touch-LCD-7 and T-Embed builds give way to generic octal S3 images, with
   each board's parts in its board config.
