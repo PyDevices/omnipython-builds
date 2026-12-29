@@ -90,9 +90,9 @@ mcuctl firmware download --source omnipython --board ESP32_GENERIC_P4 --variant 
 mcuctl firmware download --source micropython --board ESP32_GENERIC_P4 --variant C6_WIFI
 ```
 
-The default source is `micropython`, which downloads upstream firmware
-from micropython.org. Specify `--source omnipython` for an OmniPython
-release. For the base `ESP32_GENERIC_P4` build, omit `--variant`.
+mcuctl 0.4.0 defaults to `micropython`. The 0.4.1.dev2 prerelease defaults
+to `omnipython`. Pass `--source` to select the same catalog across versions.
+For the base `ESP32_GENERIC_P4` build, omit `--variant`.
 
 ## The ESP32-S31
 
