@@ -545,16 +545,17 @@ static void *audiopump_worker_arg;
 static bool audiopump_worker_psram;
 static int audiopump_worker_core;
 static UBaseType_t audiopump_worker_priority;
-static UBaseType_t audiopump_task_priority;
+static int audiopump_task_priority;
 
-static UBaseType_t audiopump_worker_priority_for(UBaseType_t pump_priority) {
-    if (pump_priority > 0 && audiopump_worker_priority >= pump_priority) {
-        return pump_priority - 1;
+static UBaseType_t audiopump_worker_priority_for(int pump_priority) {
+    // A negative value means there is no pump. FreeRTOS also allows priority 0.
+    if (pump_priority >= 0 && audiopump_worker_priority >= (UBaseType_t)pump_priority) {
+        return pump_priority > 0 ? pump_priority - 1 : 0;
     }
     return audiopump_worker_priority;
 }
 
-static void audiopump_worker_set_pump_priority(UBaseType_t pump_priority) {
+static void audiopump_worker_set_pump_priority(int pump_priority) {
     TaskHandle_t handle = __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE);
     if (handle != NULL) {
         vTaskPrioritySet(handle, audiopump_worker_priority_for(pump_priority));
@@ -579,7 +580,7 @@ static bool audiopump_worker_start(void (*entry)(void *), void *arg,
     int core = cfg->core < 0 ? audiopump_default_core() : cfg->core;
     audiopump_worker_priority = cfg->prio < 0 ? 10 : (UBaseType_t)cfg->prio;
     UBaseType_t prio = audiopump_worker_priority_for(
-        audiopump_task_handle != NULL ? audiopump_task_priority : 0);
+        audiopump_task_handle != NULL ? audiopump_task_priority : -1);
     audiopump_worker_entry = entry;
     audiopump_worker_arg = arg;
     TaskHandle_t handle = NULL;
@@ -951,7 +952,7 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     if (ok != pdPASS) {
         audiopump_task_handle = NULL;
         #if defined(AUDIOIF_DECODE_WORKER)
-        audiopump_worker_set_pump_priority(0);
+        audiopump_worker_set_pump_priority(-1);
         #endif
         return false;
     }
@@ -1027,7 +1028,7 @@ static void audiopump_thread_release(void) {
         }
     }
     #if defined(AUDIOIF_DECODE_WORKER)
-    audiopump_worker_set_pump_priority(0);
+    audiopump_worker_set_pump_priority(-1);
     #endif
     #elif AUDIOIF_DRV_WIN
     if (audiopump_thread != NULL) {
