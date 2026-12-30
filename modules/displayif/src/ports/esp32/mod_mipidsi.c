@@ -22,6 +22,7 @@
 #include "py/mperrno.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
+#include "displayif/fb_view.h"
 
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
@@ -231,6 +232,10 @@ static void mipidsi_display_deinit_internal(mipidsi_display_obj_t *self) {
         return;
     }
     self->deinited = true;
+    /* Detach borrowed framebuffer views before freeing panel memory so direct
+     * painters (e.g. LVGL DIRECT) see empty views instead of dangling pointers. */
+    displayif_invalidate_fb_views(self->views, 2);
+    self->orders[0] = self->orders[1] = MP_OBJ_NULL;
     if (self->panel != NULL) {
         /* No interrupt calls back into us once the panel is going. */
         esp_lcd_dpi_panel_event_callbacks_t no_cbs = {0};
@@ -727,8 +732,10 @@ static mp_obj_t mipidsi_display_framebuffers(mp_obj_t self_in) {
     mipidsi_finish_present(self);
     if (self->num_fbs < 2) {
         if (self->orders[0] == MP_OBJ_NULL) {
-            mp_obj_t one = mp_obj_new_bytearray_by_ref(self->buf_len, self->buf);
-            self->orders[0] = mp_obj_new_tuple(1, &one);
+            if (self->views[0] == MP_OBJ_NULL) {
+                self->views[0] = mp_obj_new_bytearray_by_ref(self->buf_len, self->buf);
+            }
+            self->orders[0] = mp_obj_new_tuple(1, &self->views[0]);
         }
         return self->orders[0];
     }

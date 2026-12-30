@@ -19,6 +19,7 @@
 #include "py/mphal.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
+#include "displayif/fb_view.h"
 #include "displayif_mimxrt.h"
 #include "pin.h"
 
@@ -48,6 +49,8 @@ typedef struct _dotclockframebuffer_obj_t {
     uint32_t polarity_flags;
     bool elcdif_ready;
     bool deinited;
+    mp_obj_t view;
+    mp_obj_t order;
 } dotclockframebuffer_obj_t;
 
 // The one framebuffer the eLCDIF scans out. It stays reachable until deinit(), a
@@ -64,6 +67,8 @@ static void dotclockframebuffer_deinit_internal(dotclockframebuffer_obj_t *self)
         return;
     }
     self->deinited = true;
+    displayif_invalidate_fb_views(&self->view, 1);
+    self->order = MP_OBJ_NULL;
     if (self->elcdif_ready) {
         ELCDIF_RgbModeStop(LCDIF);
         ELCDIF_Deinit(LCDIF);
@@ -398,10 +403,13 @@ static mp_obj_t dotclockframebuffer_framebuffers(mp_obj_t self_in) {
     if (self->buf == NULL) {
         return mp_const_empty_tuple;
     }
-    mp_obj_t items[1] = {
-        mp_obj_new_bytearray_by_ref(self->buf_len, self->buf),
-    };
-    return mp_obj_new_tuple(1, items);
+    if (self->order == MP_OBJ_NULL) {
+        if (self->view == MP_OBJ_NULL) {
+            self->view = mp_obj_new_bytearray_by_ref(self->buf_len, self->buf);
+        }
+        self->order = mp_obj_new_tuple(1, &self->view);
+    }
+    return self->order;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(dotclockframebuffer_framebuffers_obj, dotclockframebuffer_framebuffers);
 
