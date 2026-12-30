@@ -136,8 +136,8 @@ def read_lock():
     return pins.read(REPO)
 
 
-def read_omnipython_pins(tag):
-    url = OMNIPYTHON_RAW % (tag, "lib-lock.json")
+def read_omnipython_pins(ref):
+    url = OMNIPYTHON_RAW % (ref, "lib-lock.json")
     try:
         pinned = json.loads(fetch_text(url))["pinned"]
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -179,7 +179,7 @@ def fetch_pyodide(out, work, lock):
     return version, meta["info"], sorted(wanted)
 
 
-def wanted_versions(lock, apps, tag, pinned):
+def wanted_versions(lock, apps, tag, pinned, source_ref=None):
     """[(PyPI project, version)]: everything the page installs, in the order
     its progress screen lists them."""
     omnipython = tag.removeprefix("v")
@@ -208,7 +208,7 @@ def wanted_versions(lock, apps, tag, pinned):
             continue
         got.append(("omnipython-" + name, version_of(entry["ref"], repository)))
     for name in OMNIPYTHON_PACKAGES:
-        version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
+        version = fetch_text(OMNIPYTHON_RAW % (source_ref or tag, "packages/%s/VERSION" % name)).strip()
         got.append(("omnipython-" + name, version))
     got += [("omnipython-applibs", apps), ("omnipython-apps", apps)]
     return got
@@ -301,6 +301,8 @@ def main():
                     help="check that the Apps release matches the pin in omnipython's lib-lock.json")
     ap.add_argument("--omnipython-version", required=True,
                     help="the omnipython release: omnipython, omnipython-desktop and its lib-lock.json pins")
+    ap.add_argument("--omnipython-source-ref",
+                    help="read a candidate commit's lock and use local OmniPython and Apps wheels")
     ap.add_argument("--out", type=Path, required=True, help="the folder to write the page into (emptied first)")
     ap.add_argument("--files", type=Path, action="append", default=[], metavar="FILE",
                     help="a file to serve beside the page, as the MicroPython page does (repeatable)")
@@ -312,19 +314,31 @@ def main():
 
     omnipython = version_of(args.omnipython_version, "omnipython")
     tag = "v" + omnipython
-    pinned = read_omnipython_pins(tag)
-    lock_name = f"omnipython {tag}'s lib-lock.json"
+    source_ref = args.omnipython_source_ref
+    if source_ref and not re.fullmatch(r"[0-9a-f]{40}", source_ref):
+        die("--omnipython-source-ref needs a full commit SHA")
+    pinned = read_omnipython_pins(source_ref or tag)
+    lock_name = f"omnipython {source_ref or tag}'s lib-lock.json"
     applibs = pinned.get("applibs")
     if not isinstance(applibs, dict) or applibs.get("repository") != "PyDevices/apps":
         die(f"{lock_name} must set pinned.applibs.repository to PyDevices/apps")
     apps_ref = applibs.get("ref")
     if not isinstance(apps_ref, str) or not apps_ref.strip():
         die(f"{lock_name} must set pinned.applibs.ref to an Apps release tag")
-    apps = version_of(apps_ref, f"Apps in {lock_name}")
-    if args.apps_version is not None and args.apps_version.removeprefix("v") != apps:
-        die(f"--apps-version {args.apps_version!r} disagrees with {lock_name}, which pins {apps_ref!r}")
-    say(f"{lock_name} pins Apps {apps_ref} (PyPI {apps})")
     wheels = {normal(local_wheel(path)[0]): path.resolve() for path in args.wheel}
+    if source_ref:
+        if args.apps_version is None:
+            die("--omnipython-source-ref needs --apps-version")
+        apps = version_of(args.apps_version, "candidate Apps")
+        for project, version in (("omnipython", omnipython), ("omnipython-desktop", omnipython),
+                                 ("omnipython-apps", apps), ("omnipython-applibs", apps)):
+            if project not in wheels or local_wheel(wheels[project])[1] != version:
+                die(f"the candidate needs a local {project} {version} wheel")
+    else:
+        apps = version_of(apps_ref, f"Apps in {lock_name}")
+        if args.apps_version is not None and args.apps_version.removeprefix("v") != apps:
+            die(f"--apps-version {args.apps_version!r} disagrees with {lock_name}, which pins {apps_ref!r}")
+        say(f"{lock_name} pins Apps {apps_ref} (PyPI {apps})")
     work = args.work.resolve()
     lock = read_lock()
     out = args.out.resolve()
@@ -332,7 +346,7 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     version, info, dist = fetch_pyodide(out, work, lock)
-    install = resolve(wanted_versions(lock, apps, tag, pinned), info, dist, wheels, out)
+    install = resolve(wanted_versions(lock, apps, tag, pinned, source_ref), info, dist, wheels, out)
     for f in args.files:
         shutil.copyfile(f, out / f.name)
     for name in PAGE_FILES:
