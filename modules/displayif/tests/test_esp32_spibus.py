@@ -48,12 +48,14 @@ class ESP32SPIBusTest(unittest.TestCase):
             native = build / "mod_spibus.c"
             native.write_text(code, encoding="utf-8")
             binary = build / "spibus"
+            # The earlier source can still run the contention regression.
+            finaliser = ["-DSPIBUS_PRIVATE_FINALISER"] if "spibus_finaliser_type" in code else []
             subprocess.run(
                 [
                     os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                     "-Werror", "-Wno-unused-function", "-Wno-unused-const-variable",
                     "-Wno-unused-parameter", "-I", str(build),
-                    f'-DSPIBUS_SOURCE="{native}"', str(TESTS / "test_esp32_spibus.c"),
+                    *finaliser, f'-DSPIBUS_SOURCE="{native}"', str(TESTS / "test_esp32_spibus.c"),
                     "-o", str(binary),
                 ],
                 check=True, timeout=15,

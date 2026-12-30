@@ -88,6 +88,7 @@ typedef struct _spibus_dma_t {
     spi_host_device_t host;
     esp_lcd_panel_io_handle_t io;
     spi_device_handle_t device;
+    bool device_pending;
     int sck, mosi, miso, cs, dc, reset;
     uint8_t *param_buf;
     uint8_t *ring;
@@ -101,11 +102,17 @@ typedef struct _spibus_obj_t {
     mp_obj_t fallback;  // common machine.SPI SPIBus, or MP_OBJ_NULL on the DMA path
     mp_obj_t reset;     // machine.Pin or None
     mp_obj_t callback;  // register_callback(), or None
+    mp_obj_t finaliser; // roots the private soft-reset finaliser
     bool has_reset;
     bool deinited;
     bool waiting;
     bool swap_bytes;    // send_color() swaps each 16-bit word (DMA path only)
 } spibus_obj_t;
+
+typedef struct _spibus_finaliser_obj_t {
+    mp_obj_base_t base;
+    spibus_obj_t *bus;
+} spibus_finaliser_obj_t;
 
 typedef struct _spibus_device_obj_t {
     mp_obj_base_t base;
@@ -114,6 +121,7 @@ typedef struct _spibus_device_obj_t {
 
 static const mp_obj_type_t spibus_type;
 static const mp_obj_type_t spibus_device_type;
+static const mp_obj_type_t spibus_finaliser_type;
 
 // The common bus, compiled on ESP32 without its module registration.
 extern const mp_obj_type_t *const displayif_spibus_machine_type_ptr;
@@ -124,6 +132,11 @@ static spibus_dma_t s_dma;
 // Python thread before sweeping the bus's finaliser.
 static StaticSemaphore_t s_done_storage;
 static SemaphoreHandle_t s_done_sem;
+static StaticSemaphore_t s_device_done_storage;
+static SemaphoreHandle_t s_device_done_sem;
+// A soft reset can delete the waiting task before the SDK returns this
+// descriptor. Keep it and its inline buffers in internal DMA-capable RAM.
+static DMA_ATTR spi_transaction_t s_device_trans;
 
 // The bus in use, of either kind. It stays reachable until deinit(), a new
 // SPIBus or the sweep at soft reset, so it is never collected while a display
@@ -150,6 +163,25 @@ static bool IRAM_ATTR spibus_on_color_done(esp_lcd_panel_io_handle_t io,
     return woken == pdTRUE;
 }
 
+static void IRAM_ATTR spibus_on_device_done(spi_transaction_t *trans) {
+    (void)trans;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_device_done_sem, &woken);
+    if (woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+static esp_err_t spibus_device_collect(void) {
+    spi_transaction_t *result = NULL;
+    esp_err_t err = spi_device_get_trans_result(s_dma.device, &result, portMAX_DELAY);
+    // The SDK reports a DMA error with the completed descriptor, too.
+    if (result == &s_device_trans) {
+        s_dma.device_pending = false;
+    }
+    return err;
+}
+
 static inline uint32_t spibus_inflight(void) {
     // The difference stays small when the running counters wrap.
     int32_t n = (int32_t)(s_dma.queued - s_dma.done);
@@ -157,6 +189,14 @@ static inline uint32_t spibus_inflight(void) {
 }
 
 static esp_err_t spibus_dma_release(void) {
+    if (s_dma.device_pending) {
+        // The waiting Python task may have been deleted at soft reset.
+        // Reap its result before removing the device or freeing DMA RAM.
+        esp_err_t err = spibus_device_collect();
+        if (s_dma.device_pending) {
+            return err;
+        }
+    }
     if (s_dma.io != NULL) {
         // IDF drains the LCD result queue before removing the device. This
         // also covers a partially queued send with no completion callback.
@@ -296,7 +336,7 @@ static void spibus_check(spibus_obj_t *self) {
         || (self->fallback == MP_OBJ_NULL && !s_dma.active)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("spibus is deinited"));
     }
-    if (self->waiting) {
+    if (self->waiting || (self->fallback == MP_OBJ_NULL && s_dma.device_pending)) {
         mp_raise_OSError(MP_EBUSY);
     }
     if (self->fallback == MP_OBJ_NULL && s_dma.faulted) {
@@ -444,7 +484,8 @@ static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_
     }
     displayif_spibus_machine_teardown();
 
-    spibus_obj_t *self = mp_obj_malloc_with_finaliser(spibus_obj_t, type);
+    spibus_obj_t *self = mp_obj_malloc(spibus_obj_t, type);
+    self->finaliser = MP_OBJ_NULL;
     self->fallback = MP_OBJ_NULL;
     self->reset = mp_const_none;
     self->callback = mp_const_none;
@@ -452,6 +493,9 @@ static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_
     self->deinited = false;
     self->waiting = false;
     self->swap_bytes = swap_bytes;
+    spibus_finaliser_obj_t *finaliser = mp_obj_malloc_with_finaliser(spibus_finaliser_obj_t, &spibus_finaliser_type);
+    finaliser->bus = self;
+    self->finaliser = MP_OBJ_FROM_PTR(finaliser);
     *opening = MP_OBJ_FROM_PTR(self);
     MP_STATE_VM(displayif_spibus_esp32_live) = *opening;
 
@@ -576,9 +620,13 @@ static mp_obj_t spibus_device(size_t n_args, const mp_obj_t *pos_args, mp_map_t 
         .clock_speed_hz = hz,
         .spics_io_num = cs,
         .queue_size = 1,
+        .post_cb = spibus_on_device_done,
         // Full-duplex transfers clock exactly the bytes the caller supplies.
         .flags = SPI_DEVICE_NO_DUMMY,
     };
+    if (s_device_done_sem == NULL) {
+        s_device_done_sem = xSemaphoreCreateBinaryStatic(&s_device_done_storage);
+    }
     esp_err_t err = spi_bus_add_device(s_dma.host, &config, &s_dma.device);
     if (err != ESP_OK) {
         spibus_raise_esp_err(err);
@@ -613,31 +661,52 @@ static mp_obj_t spibus_device_transfer(mp_obj_t self_in, mp_obj_t tx_in, mp_obj_
         return mp_const_none;
     }
 
-    spi_transaction_t trans = { .length = tx.len * 8 };
-    if (tx.len <= sizeof(trans.tx_data)) {
-        trans.flags = SPI_TRANS_USE_TXDATA;
-        memcpy(trans.tx_data, tx.buf, tx.len);
+    spi_transaction_t *trans = &s_device_trans;
+    *trans = (spi_transaction_t){ .length = tx.len * 8 };
+    if (tx.len <= sizeof(trans->tx_data)) {
+        trans->flags = SPI_TRANS_USE_TXDATA;
+        memcpy(trans->tx_data, tx.buf, tx.len);
         if (rx_in != MP_OBJ_NULL) {
-            trans.flags |= SPI_TRANS_USE_RXDATA;
+            trans->flags |= SPI_TRANS_USE_RXDATA;
         }
     } else {
         // After the drain, both aligned halves of the DMA block are available.
         // Copy first so identical/overlapping buffers work too.
         memcpy(s_dma.ring, tx.buf, tx.len);
-        trans.tx_buffer = s_dma.ring;
+        trans->tx_buffer = s_dma.ring;
         if (rx_in != MP_OBJ_NULL) {
-            trans.rx_buffer = s_dma.ring + SPIBUS_CHUNK;
+            trans->rx_buffer = s_dma.ring + SPIBUS_CHUNK;
         }
     }
     if (rx_in != MP_OBJ_NULL) {
-        trans.rxlength = trans.length;
+        trans->rxlength = trans->length;
     }
-    esp_err_t err = spi_device_polling_transmit(s_dma.device, &trans);
+
+    // Clear a completion that a soft-reset finaliser collected on behalf of
+    // a deleted task. The SDK sends this as one interrupt-driven transaction.
+    xSemaphoreTake(s_device_done_sem, 0);
+    esp_err_t err = spi_device_queue_trans(s_dma.device, trans, 0);
+    if (err != ESP_OK) {
+        spibus_raise_esp_err(err);
+    }
+    s_dma.device_pending = true;
+    bus->waiting = true;
+    MP_THREAD_GIL_EXIT();
+    xSemaphoreTake(s_device_done_sem, portMAX_DELAY);
+    MP_THREAD_GIL_ENTER();
+    // IDF calls post_cb just before posting the result. Reap with the GIL
+    // held so soft reset cannot delete this task halfway through SDK cleanup.
+    err = spibus_device_collect();
+    bus->waiting = false;
     if (err != ESP_OK) {
         spibus_raise_esp_err(err);
     }
     if (rx_in != MP_OBJ_NULL) {
-        memcpy(rx.buf, (trans.flags & SPI_TRANS_USE_RXDATA) ? trans.rx_data : trans.rx_buffer, rx.len);
+        mp_get_buffer_raise(rx_in, &rx, MP_BUFFER_WRITE);
+        if (rx.len != tx.len) {
+            mp_raise_ValueError(MP_ERROR_TEXT("SPI device receive buffer changed size while waiting"));
+        }
+        memcpy(rx.buf, (trans->flags & SPI_TRANS_USE_RXDATA) ? trans->rx_data : trans->rx_buffer, rx.len);
     }
     return mp_const_none;
 }
@@ -826,7 +895,7 @@ static mp_obj_t spibus_busy(mp_obj_t self_in) {
     if (self->fallback != MP_OBJ_NULL || self->deinited) {
         return mp_const_false;
     }
-    return mp_obj_new_bool(s_dma.faulted || spibus_inflight() > 0);
+    return mp_obj_new_bool(s_dma.faulted || s_dma.device_pending || spibus_inflight() > 0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_busy_obj, spibus_busy);
 
@@ -843,6 +912,10 @@ static MP_DEFINE_CONST_FUN_OBJ_1(spibus_wait_obj, spibus_wait);
 
 static mp_obj_t spibus_register_callback(mp_obj_t self_in, mp_obj_t callback) {
     spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->waiting && s_dma.device_pending
+        && MP_STATE_VM(displayif_spibus_esp32_live) == self_in) {
+        mp_raise_OSError(MP_EBUSY);
+    }
     if (callback != mp_const_none && !mp_obj_is_callable(callback)) {
         mp_raise_TypeError(MP_ERROR_TEXT("callback must be callable or None"));
     }
@@ -864,10 +937,10 @@ static mp_obj_t spibus_deinit(mp_obj_t self_in) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_deinit_obj, spibus_deinit);
 
-static mp_obj_t spibus_del(mp_obj_t self_in) {
-    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->waiting && MP_STATE_VM(displayif_spibus_esp32_live) == self_in) {
-        // Also wake a waiter if __del__ was called directly.
+static mp_obj_t spibus_finalize_bus(spibus_obj_t *self) {
+    if (self->waiting && !s_dma.device_pending
+        && MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_FROM_PTR(self)) {
+        // Also wake an LCD waiter if __del__ was called directly.
         xSemaphoreGive(s_done_sem);
     }
     if (spibus_deinit_internal(self) != ESP_OK) {
@@ -877,7 +950,35 @@ static mp_obj_t spibus_del(mp_obj_t self_in) {
     }
     return mp_const_none;
 }
+static mp_obj_t spibus_del(mp_obj_t self_in) {
+    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->waiting && s_dma.device_pending
+        && MP_STATE_VM(displayif_spibus_esp32_live) == self_in) {
+        mp_raise_OSError(MP_EBUSY);
+    }
+    return spibus_finalize_bus(self);
+}
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_del_obj, spibus_del);
+
+// The public __del__ can be called by another Python thread. Only the
+// private finaliser can drain a peripheral transfer whose waiter is gone.
+static mp_obj_t spibus_finalize(mp_obj_t self_in) {
+    spibus_finaliser_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    return spibus_finalize_bus(self->bus);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(spibus_finalize_obj, spibus_finalize);
+
+static const mp_rom_map_elem_t spibus_finaliser_locals_dict_table[] = {
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&spibus_finalize_obj) },
+};
+static MP_DEFINE_CONST_DICT(spibus_finaliser_locals_dict, spibus_finaliser_locals_dict_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    spibus_finaliser_type,
+    MP_QSTR_SPIBus,
+    MP_TYPE_FLAG_NONE,
+    locals_dict, &spibus_finaliser_locals_dict
+);
 
 static const mp_rom_map_elem_t spibus_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_device), MP_ROM_PTR(&spibus_device_obj) },

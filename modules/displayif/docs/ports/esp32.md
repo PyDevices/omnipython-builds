@@ -60,7 +60,7 @@ next frame into it straight away. Three methods report on the transfer:
 
 | Method | Returns |
 |--------|---------|
-| `busy()` | True while a queued transfer is still going |
+| `busy()` | True while a queued display transfer or a peripheral exchange is pending |
 | `wait()` | None, once every queued transfer is done. Raises `OSError(ETIMEDOUT)` after a second without progress |
 | `register_callback(fn)` | Calls `fn()` after every `send()` that carried data, when your buffer is free. `None` removes it |
 
@@ -73,8 +73,9 @@ at the same moment. A callback scheduled from the transfer-done interrupt was
 the other choice, and it would hang LVGL: LVGL waits for a flush in a C loop
 that never lets a scheduled Python callback run.
 
-The bus uses the blocking `machine.SPI` bus instead, with the same methods
-(`busy()` is always False and `wait()` returns at once), when:
+With the default `dma=None`, the bus uses the blocking `machine.SPI` bus in
+the cases below. On that bus, `busy()` is always False and `wait()` returns at
+once.
 
 - `soft=True`, there's no `command` pin (9-bit mode), or `bits` isn't 8;
 - `sck` or `mosi` isn't given;
@@ -114,8 +115,16 @@ any command and dummy bytes in the transmit buffer. The corresponding
 received bytes start at index zero. Choose a baudrate that suits your
 peripheral and wiring, since this full-duplex transfer has no automatic
 dummy clocks for receive timing. Transfers can be up to 16,384 bytes.
-Empty transfers clock no bytes. The device always sends raw bytes, even with
-`swap_bytes=True` on the display bus.
+Empty transfers clock no bytes. The calling thread waits for the exchange
+while other Python threads can run. During that wait, other operations on the
+same bus or device raise `OSError(EBUSY)`, including deinitializing or replacing
+the bus. You can use `busy()` to check whether an exchange is pending.
+
+The bus copies the outgoing bytes before starting the exchange and writes the
+incoming bytes when it completes. Keep the receive buffer and any backing
+storage the same size until the call returns. If the receive buffer changes
+size during the exchange, `write_readinto()` raises `ValueError`. The device
+sends raw bytes even with `swap_bytes=True` on the display bus.
 
 The bus owns the device until it is deinitialized, replaced or soft-reset.
 A second `device()` call on the same bus raises `OSError(EBUSY)`. Keep the
@@ -141,9 +150,10 @@ and their parameters aren't colours, so a driver sends its pixel writes with
 already prefers `send_color()` when the bus has one, so pass it
 `reverse_bytes_in_word=False` (or the driver swaps a second time). The data must
 be a whole number of 16-bit words. Without `swap_bytes`, `send_color()` is
-`send()`. The bus refuses `swap_bytes=True` where it would use the blocking bus
-(`soft=True`, `dma=False`, a `miso` pin and the other cases above), which has no
-`send_color()`.
+`send()`. You can use `swap_bytes=True` with a `miso` pin by explicitly
+requesting DMA with `dma=True` or `dma=<bytes>`. With the default `dma=None`,
+a `miso` pin selects the blocking bus. Construction raises `ValueError` if
+you request `swap_bytes=True` and the bus would use the blocking path.
 
 On an ST7789 at 40 MHz on an ESP32-S3 with the frame in PSRAM, `blit_rect()`
 returned after, with `ulab`'s in-place swap in the driver and with `swap_bytes`:

@@ -198,15 +198,17 @@ typedef struct {
     int lcd_cmd_bits, lcd_param_bits;
     struct { bool lsb_first; } flags;
 } esp_lcd_panel_io_spi_config_t;
+typedef struct spi_transaction_t spi_transaction_t;
 typedef struct {
+    void (*post_cb)(spi_transaction_t *);
     int command_bits, mode, clock_speed_hz, spics_io_num, queue_size, flags;
 } spi_device_interface_config_t;
-typedef struct {
+struct spi_transaction_t {
     unsigned cmd, flags;
     size_t length, rxlength;
     union { const void *tx_buffer; uint8_t tx_data[4]; };
     union { void *rx_buffer; uint8_t rx_data[4]; };
-} spi_transaction_t;
+};
 
 #define ESP_OK 0
 #define ESP_ERR_NO_MEM 1
@@ -220,6 +222,8 @@ typedef struct {
 #define SOC_SPI_PERIPH_NUM 3
 #define MALLOC_CAP_DMA 1
 #define MALLOC_CAP_INTERNAL 2
+#define DMA_ATTR
+#define portMAX_DELAY UINT32_MAX
 #define IRAM_ATTR
 #define pdTRUE 1
 #define pdFALSE 0
@@ -229,7 +233,11 @@ typedef struct {
 #define heap_caps_free free
 
 static int host_live, lcd_live, touch_live, pending, removes, touch_calls;
-static bool stall, fail_add, fail_touch, fail_panel, fail_color, fail_remove;
+static bool stall, fail_add, fail_touch, fail_result, fail_panel, fail_color, fail_remove;
+static bool device_done;
+static spi_transaction_t *queued_device_trans;
+static unsigned wire_time_us, expected_baudrate = 1000000;
+static void (*during_device_wait)(void);
 static unsigned color_callbacks;
 static uint8_t wire[8];
 static int wire_command, expected_mode;
@@ -274,7 +282,7 @@ static esp_err_t esp_lcd_panel_io_del(esp_lcd_panel_io_handle_t lcd) {
 static esp_err_t spi_bus_add_device(int host, const spi_device_interface_config_t *config,
     spi_device_handle_t *touch) {
     assert(host == 1 && host_live && lcd_live && !touch_live && !pending);
-    assert(gil_held && config->mode == expected_mode && config->clock_speed_hz == 1000000
+    assert(gil_held && config->mode == expected_mode && (unsigned)config->clock_speed_hz == expected_baudrate
         && config->spics_io_num == 38 && config->queue_size == 1);
     assert(config->command_bits == 0 && config->flags == SPI_DEVICE_NO_DUMMY);
     if (fail_add) {
@@ -286,7 +294,7 @@ static esp_err_t spi_bus_add_device(int host, const spi_device_interface_config_
     return ESP_OK;
 }
 static esp_err_t spi_bus_remove_device(spi_device_handle_t touch) {
-    assert(touch == &touch_live && touch_live && !lcd_live && host_live && !pending);
+    assert(touch == &touch_live && touch_live && !lcd_live && host_live && !pending && !queued_device_trans);
     if (fail_remove) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -321,13 +329,8 @@ static esp_err_t esp_lcd_panel_io_tx_param(void *lcd, int cmd, const void *buf, 
     }
     return ESP_OK;
 }
-static esp_err_t spi_device_polling_transmit(spi_device_handle_t touch, spi_transaction_t *tx) {
-    assert(gil_held && touch == &touch_live && touch_live && !pending && lcd_live);
+static void clock_device(spi_transaction_t *tx) {
     assert(tx->cmd == 0 && tx->length > 0 && tx->length % 8 == 0);
-    ++touch_calls;
-    if (fail_touch) {
-        return ESP_ERR_NO_MEM;
-    }
     size_t len = tx->length / 8;
     const uint8_t *out = (tx->flags & SPI_TRANS_USE_TXDATA) ? tx->tx_data : tx->tx_buffer;
     assert((len <= 4) == ((tx->flags & SPI_TRANS_USE_TXDATA) != 0));
@@ -346,11 +349,73 @@ static esp_err_t spi_device_polling_transmit(spi_device_handle_t touch, spi_tran
             in[i] = out[i] ^ 0xff;
         }
     }
+}
+
+// The polling stub lets the fixture run against the preceding source.
+static esp_err_t spi_device_polling_transmit(spi_device_handle_t touch, spi_transaction_t *tx) {
+    assert(gil_held && touch == &touch_live && touch_live && !pending && lcd_live);
+    ++touch_calls;
+    if (fail_touch) {
+        return ESP_ERR_NO_MEM;
+    }
+    clock_device(tx);
     return ESP_OK;
 }
+
+static esp_err_t spi_device_queue_trans(spi_device_handle_t touch, spi_transaction_t *tx, unsigned ticks) {
+    assert(gil_held && ticks == 0 && touch == &touch_live && touch_live && !pending && lcd_live);
+    assert(!queued_device_trans && device_config.post_cb);
+    ++touch_calls;
+    if (fail_touch) {
+        return ESP_ERR_NO_MEM;
+    }
+    queued_device_trans = tx;
+    device_done = false;
+    wire_time_us = (uint64_t)tx->length * 1000000 / device_config.clock_speed_hz;
+    return ESP_OK;
+}
+
+static void complete_device(void) {
+    assert(queued_device_trans && !device_done);
+    clock_device(queued_device_trans);
+    device_done = true;
+    device_config.post_cb(queued_device_trans);
+}
+
+static esp_err_t spi_device_get_trans_result(spi_device_handle_t touch, spi_transaction_t **tx, unsigned ticks) {
+    assert(gil_held && ticks == portMAX_DELAY && touch == &touch_live && touch_live && queued_device_trans);
+    if (!device_done) {
+        // A reset can reap the result after deleting the waiting task.
+        complete_device();
+    }
+    *tx = queued_device_trans;
+    queued_device_trans = NULL;
+    return fail_result ? ESP_ERR_INVALID_STATE : ESP_OK;
+}
+
 static SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *storage) { return storage; }
 static int xSemaphoreTake(SemaphoreHandle_t sem, unsigned ticks) {
-    assert(sem != NULL && !gil_held && ticks == 1000);
+    assert(sem != NULL);
+    if (ticks == 0) {
+        assert(gil_held && !queued_device_trans);
+        bool ready = *(StaticSemaphore_t *)sem != 0;
+        *(StaticSemaphore_t *)sem = 0;
+        return ready ? pdTRUE : pdFALSE;
+    }
+    assert(!gil_held);
+    if (ticks == portMAX_DELAY) {
+        assert(queued_device_trans && !device_done && *(StaticSemaphore_t *)sem == 0);
+        if (during_device_wait) {
+            gil_held = true;
+            during_device_wait();
+            gil_held = false;
+        }
+        complete_device();
+        assert(*(StaticSemaphore_t *)sem == 1);
+        *(StaticSemaphore_t *)sem = 0;
+        return pdTRUE;
+    }
+    assert(ticks == 1000);
     if (during_wait) {
         // Model a second Python thread running while the first is blocked.
         gil_held = true;
@@ -403,6 +468,19 @@ static mp_obj_t create_device(mp_obj_t bus, int cs, mp_int_t hz, int polarity, i
 }
 
 static mp_obj_t wait_bus, wait_device, replacement;
+static mp_buffer_info_t *mutable_tx, *mutable_rx;
+static uint8_t relocated_rx[SPIBUS_CHUNK];
+static unsigned device_waits;
+#ifdef SPIBUS_PRIVATE_FINALISER
+static jmp_buf reset_jump;
+#endif
+
+static void free_bus(mp_obj_t bus) {
+    #ifdef SPIBUS_PRIVATE_FINALISER
+    free((void *)((spibus_obj_t *)bus)->finaliser);
+    #endif
+    free((void *)bus);
+}
 static mp_buffer_info_t *redirect_buffer;
 static uint8_t alternate_pixels[] = {9, 10, 11, 12};
 
@@ -411,7 +489,7 @@ static void move_display_buffer(void) {
     redirect_buffer->buf = alternate_pixels;
 }
 static void check_contention(void) {
-    assert(pending && spibus_busy(wait_bus));
+    assert((pending || queued_device_trans) && spibus_busy(wait_bus));
     EXPECT_ERROR(make_bus(true, true, 1), MP_EBUSY);
     EXPECT_ERROR(spibus_deinit(wait_bus), MP_EBUSY);
     EXPECT_ERROR(spibus_reset(wait_bus), MP_EBUSY);
@@ -419,11 +497,73 @@ static void check_contention(void) {
     EXPECT_ERROR(create_device(wait_bus, 38, 1000000, 0, 0), MP_EBUSY);
     const mp_obj_t args[] = {wait_bus, OBJ(0x2c)};
     EXPECT_ERROR(spibus_send(2, args), MP_EBUSY);
+    EXPECT_ERROR(spibus_send_color(2, args), MP_EBUSY);
     mp_buffer_info_t empty = {0};
     if (wait_device != MP_OBJ_NULL) {
         EXPECT_ERROR(spibus_device_write(wait_device, MP_OBJ_FROM_PTR(&empty)), MP_EBUSY);
+        EXPECT_ERROR(spibus_device_write_readinto(wait_device, MP_OBJ_FROM_PTR(&empty),
+            MP_OBJ_FROM_PTR(&empty)), MP_EBUSY);
     }
 }
+
+static void move_device_buffers(void) {
+    assert(gil_held && wire_time_us == 1310720 && queued_device_trans && !device_done);
+    check_contention();
+    EXPECT_ERROR(spibus_del(wait_bus), MP_EBUSY);
+    EXPECT_ERROR(spibus_register_callback(wait_bus, mp_const_none), MP_EBUSY);
+    // The SDK must only see the snapshot even if the caller reuses TX.
+    ((uint8_t *)mutable_tx->buf)[0] = 0x11;
+    mutable_tx->buf = NULL;
+    mutable_tx->len = 0;
+    mutable_rx->buf = relocated_rx;
+    ++device_waits;
+}
+
+static void shrink_receive_buffer(void) {
+    mutable_rx->len--;
+    ++device_waits;
+}
+
+static void freeze_receive_buffer(void) {
+    mutable_rx->readonly = true;
+    ++device_waits;
+}
+
+#ifdef SPIBUS_PRIVATE_FINALISER
+static void delete_waiting_thread(void) {
+    assert(gil_held && queued_device_trans && !device_done && wire_time_us == 1310720);
+    longjmp(reset_jump, 1);
+}
+
+static void check_soft_reset(void) {
+    wait_bus = make_bus(true, true, 1);
+    wait_device = create_device(wait_bus, 38, 100000, 0, 0);
+    mp_buffer_info_t data = { .buf = relocated_rx, .len = sizeof(relocated_rx) };
+    during_device_wait = delete_waiting_thread;
+    if (setjmp(reset_jump) == 0) {
+        spibus_device_write(wait_device, MP_OBJ_FROM_PTR(&data));
+        assert(!"the waiting task should have been deleted");
+    }
+    during_device_wait = NULL;
+    // The SDK still holds the descriptor even though the transfer frame is gone.
+    assert(gil_held && queued_device_trans && !device_done);
+    spibus_finalize(((spibus_obj_t *)wait_bus)->finaliser);
+    assert(!host_live && !touch_live && !queued_device_trans && spibus_busy(wait_bus) == mp_const_false);
+    EXPECT_ERROR(spibus_device_write(wait_device, MP_OBJ_FROM_PTR(&data)), 1003);
+    free((void *)wait_device);
+    free_bus(wait_bus);
+
+    // A subsequent bus needs a fresh completion, even if the abandoned
+    // transfer signalled the semaphore during finalization.
+    wait_bus = make_bus(true, true, 1);
+    wait_device = create_device(wait_bus, 38, 100000, 0, 0);
+    spibus_device_write(wait_device, MP_OBJ_FROM_PTR(&data));
+    spibus_deinit(wait_bus);
+    free((void *)wait_device);
+    free_bus(wait_bus);
+    puts("Soft-reset fixture collected an abandoned DMA transaction and reused the host");
+}
+#endif
 
 static void replace_after_finalizer(void) {
     spibus_del(wait_bus);
@@ -435,12 +575,12 @@ int main(void) {
     assert(!host_live && ((spibus_obj_t *)blocking)->fallback != MP_OBJ_NULL);
     EXPECT_ERROR(create_device(blocking, 38, 1000000, 0, 0), 1002);
     spibus_deinit(blocking);
-    free((void *)blocking);
+    free_bus(blocking);
 
     mp_obj_t no_cs = make_bus(true, true, -1);
     EXPECT_ERROR(create_device(no_cs, 38, 1000000, 0, 0), 1002);
     spibus_deinit(no_cs);
-    free((void *)no_cs);
+    free_bus(no_cs);
 
     mp_obj_t bus = make_bus(true, true, 1);
     assert(host_config.miso_io_num == 37 && host_config.sclk_io_num == 36 && host_config.mosi_io_num == 35);
@@ -500,7 +640,8 @@ int main(void) {
     fail_add = false;
 
     expected_mode = 1;
-    mp_obj_t device = create_device(bus, 38, 1000000, 0, 1);
+    expected_baudrate = 100000;
+    mp_obj_t device = create_device(bus, 38, 100000, 0, 1);
     EXPECT_ERROR(create_device(bus, 38, 1000000, 0, 1), MP_EBUSY);
     EXPECT_ERROR(create_device(bus, 39, 1000000, 0, 1), MP_EBUSY);
 
@@ -542,11 +683,43 @@ int main(void) {
     readback = (mp_buffer_info_t){ .buf = shared + 1, .len = SPIBUS_CHUNK };
     spibus_device_write_readinto(device, tx, rx);
     assert(shared[0] == 0x71 && shared[1] == 0x8e && shared[SPIBUS_CHUNK] == 0xff);
+    // At 100 kHz a full DMA chunk occupies the wire for 1.31072 s. The
+    // model schedules the contender before the interrupt, without sleeping.
+    memset(shared, 0, sizeof(shared));
+    shared[0] = 0x71;
+    readback.buf = shared;
+    mutable_tx = &request;
+    mutable_rx = &readback;
+    during_device_wait = move_device_buffers;
+    spibus_device_write_readinto(device, tx, rx);
+    assert(device_waits == 1 && "peripheral transfer did not let another Python thread run");
+    assert(shared[0] == 0x11 && relocated_rx[0] == 0x8e && relocated_rx[SPIBUS_CHUNK - 1] == 0xff);
+
+    request = (mp_buffer_info_t){ .buf = command, .len = 4 };
+    readback = (mp_buffer_info_t){ .buf = bytes, .len = 4 };
+    memset(bytes, 0, sizeof(bytes));
+    during_device_wait = shrink_receive_buffer;
+    EXPECT_ERROR(spibus_device_write_readinto(device, tx, rx), 1002);
+    assert(readback.len == 3 && !spibus_busy(bus) && memcmp(bytes, "\x00\x00\x00\x00", 4) == 0);
+    readback.len = 4;
+    during_device_wait = freeze_receive_buffer;
+    EXPECT_ERROR(spibus_device_write_readinto(device, tx, rx), 1001);
+    assert(readback.readonly && !spibus_busy(bus) && memcmp(bytes, "\x00\x00\x00\x00", 4) == 0);
+    readback.readonly = false;
+    during_device_wait = NULL;
+    fail_result = true;
+    EXPECT_ERROR(spibus_device_write_readinto(device, tx, rx), ESP_ERR_INVALID_STATE);
+    assert(!spibus_busy(bus) && memcmp(bytes, "\x00\x00\x00\x00", 4) == 0);
+    fail_result = false;
+    spibus_device_write_readinto(device, tx, rx);
+    assert(memcmp(bytes, "\x28\xff\xff\xff", 4) == 0 && device_waits == 3);
+    puts("16 KiB at 100 kHz modeled 1310720 us on wire; GIL released, contention and RX changes checked");
+
     request = (mp_buffer_info_t){ .buf = command, .len = 2 };
     command[0] = 3;
     command[1] = 2;
     spibus_device_write(device, tx);
-    assert(memcmp(wire, "\x03\x02", 2) == 0 && touch_calls == 4);
+    assert(memcmp(wire, "\x03\x02", 2) == 0 && touch_calls == 9);
 
     pixels.len = 4;
     spibus_send(3, args);
@@ -566,7 +739,7 @@ int main(void) {
     EXPECT_ERROR(spibus_send_color(3, args), ESP_ERR_NO_MEM);
     fail_color = false;
     EXPECT_ERROR(spibus_device_write(device, tx), 1003);
-    assert(touch_calls == 4 && pending == 1);
+    assert(touch_calls == 9 && pending == 1);
     fail_remove = true;
     EXPECT_ERROR(spibus_deinit(bus), ESP_ERR_INVALID_STATE);
     assert(host_live && !lcd_live && touch_live);
@@ -576,7 +749,7 @@ int main(void) {
     spibus_deinit(bus);
     assert(removes == 1 && !host_live);
     free((void *)device);
-    free((void *)bus);
+    free_bus(bus);
 
     fail_panel = true;
     EXPECT_ERROR(make_bus(true, true, 1), ESP_ERR_NO_MEM);
@@ -587,6 +760,7 @@ int main(void) {
     assert(!host_live && !lcd_live && MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_NULL);
     fail_reset = false;
 
+    expected_baudrate = 1000000;
     mp_obj_t first = make_bus(true, true, 1);
     device = create_device(first, 38, 1000000, 0, 1);
     args[0] = first;
@@ -608,9 +782,9 @@ int main(void) {
     spibus_del(next);
     assert(!host_live && removes == 3 && MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_NULL);
     free((void *)device);
-    free((void *)first);
+    free_bus(first);
     free((void *)next_device);
-    free((void *)next);
+    free_bus(next);
 
     next = make_bus(true, true, 1);
     expected_mode = 3;
@@ -619,7 +793,7 @@ int main(void) {
     spibus_del(next);
     assert(host_live && touch_live && MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_NULL);
     free((void *)device);
-    free((void *)next);
+    free_bus(next);
     fail_remove = false;
     next = make_bus(true, true, 1);
     assert(host_live && lcd_live && !touch_live && removes == 4);
@@ -632,7 +806,12 @@ int main(void) {
     during_wait = NULL;
     assert(host_live && lcd_live && !pending);
     spibus_deinit(replacement);
-    free((void *)replacement);
-    free((void *)next);
+    free_bus(replacement);
+    free_bus(next);
+    #ifdef SPIBUS_PRIVATE_FINALISER
+    expected_baudrate = 100000;
+    expected_mode = 0;
+    check_soft_reset();
+    #endif
     puts("SPIBus host checks passed");
 }
