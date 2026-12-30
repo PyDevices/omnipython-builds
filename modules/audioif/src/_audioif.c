@@ -520,7 +520,6 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
-static int audiopump_task_core;
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -575,10 +574,9 @@ static void audiopump_worker_task(void *arg) {
 
 static bool audiopump_worker_start(void (*entry)(void *), void *arg,
     const audiodsp_port_thread_cfg_t *cfg, int *where) {
-    int core = cfg->core;
-    if (core < 0) {
-        core = audiopump_task_handle != NULL ? audiopump_task_core : audiopump_default_core();
-    }
+    // Keep Decode off the interpreter's core regardless of when or where
+    // the pump starts. The worker keeps its task and streams for its lifetime.
+    int core = cfg->core < 0 ? audiopump_default_core() : cfg->core;
     audiopump_worker_priority = cfg->prio < 0 ? 10 : (UBaseType_t)cfg->prio;
     UBaseType_t prio = audiopump_worker_priority_for(
         audiopump_task_handle != NULL ? audiopump_task_priority : 0);
@@ -957,7 +955,6 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
         #endif
         return false;
     }
-    audiopump_task_core = core;
     *where = core;
     #elif AUDIOIF_DRV_WIN
     (void)cfg;

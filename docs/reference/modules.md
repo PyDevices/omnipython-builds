@@ -41,7 +41,8 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 
 On dual-core ESP32 builds with `audiovorbis` built in, `audioif` supplies the
 background Ogg Vorbis worker for `audiopump.Decode`. Add `audiovorbis` to
-`--modules` to enable it.
+`--modules` to enable it. The worker runs on the core opposite the interpreter.
+The `core` argument to `audiopump.spawn()` selects the pump's core.
 
 [`modules/all`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/all) is not a module but the rule behind `all`: every module beside it
 except those with an `OPT_IN` file: `audiovorbis`, `btclassic`, `openthread`, `pdwidgets`, `picotts`, `tflite` and `vision`. On the unix and windows ports, `all` takes `tflite` as well.
