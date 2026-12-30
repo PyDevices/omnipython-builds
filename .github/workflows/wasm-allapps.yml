@@ -112,19 +112,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ inputs.apps_ref }}
           OMNIPYTHON_REF: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           library_ref="$OMNIPYTHON_REF"
+          candidate=false
           if [ -z "$OMNIPYTHON_REF" ]; then
-            read -r pin OMNIPYTHON_REF < <(awk '$1 == "omnipython-lib" && $5 == "tag" {print $3, $6}' DEPENDENCIES.lock) || true
+            read -r pin OMNIPYTHON_REF < <(awk '$1 == "omnipython-lib" {print $3, ($5 == "tag" ? $6 : "")}' DEPENDENCIES.lock)
             if [ -z "$OMNIPYTHON_REF" ]; then
-              echo "::error::DEPENDENCIES.lock's omnipython-lib line names no tag"
-              exit 1
-            fi
-            tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
-            if [ "$tagged" != "$pin" ]; then
-              echo "::error::omnipython $OMNIPYTHON_REF is ${tagged:-missing}, but DEPENDENCIES.lock pins $pin"
-              exit 1
+              if [ "$EVENT" != pull_request ]; then
+                echo "::error::DEPENDENCIES.lock's omnipython-lib line names no tag"
+                exit 1
+              fi
+              candidate=true
+              OMNIPYTHON_REF="$pin"
+              # Apps 0.11.0 migration. The published OmniPython tag supplies an Apps pin at cutover.
+              APPS_REF=0b0a5172b6ee7bfcb71d90d9e074214a26c26604
+            else
+              tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
+              if [ "$tagged" != "$pin" ]; then
+                echo "::error::omnipython $OMNIPYTHON_REF is ${tagged:-missing}, but DEPENDENCIES.lock pins $pin"
+                exit 1
+              fi
             fi
             library_ref="$pin"
           fi
@@ -149,6 +158,7 @@ jobs:
           echo "apps at $APPS_REF, omnipython at $OMNIPYTHON_REF"
           echo "apps=$APPS_REF" >> "$GITHUB_OUTPUT"
           echo "omnipython=$OMNIPYTHON_REF" >> "$GITHUB_OUTPUT"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
 
       # The webassembly port's dev container, as the WebAssembly runtime
       # workflow builds in: install.sh's packages, and emsdk fetched at its pin.
@@ -173,6 +183,7 @@ jobs:
       # packages only, so a run that names a branch or commit gets the
       # released ones on this side.
       - name: Build the Pyodide page
+        if: steps.refs.outputs.candidate != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ steps.refs.outputs.apps }}
@@ -192,6 +203,36 @@ jobs:
           fi
           python3 scripts/build_pyodide_allapps.py --apps-version "$APPS_REF" --omnipython-version "$OMNIPYTHON_REF" \
             --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide
+
+      - uses: actions/checkout@v7
+        if: steps.refs.outputs.candidate == 'true'
+        with:
+          repository: PyDevices/.github
+          ref: publishing-v37
+          path: publishing-tools
+          persist-credentials: false
+
+      - name: Build the candidate Pyodide page from source wheels
+        if: steps.refs.outputs.candidate == 'true'
+        env:
+          OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" builds deps/allapps
+          omnipython_version=$(tr -d '[:space:]' < deps/allapps/omnipython/VERSION)
+          apps_version=$(tr -d '[:space:]' < deps/allapps/apps/VERSION)
+          wheel_dir="$RUNNER_TEMP/allapps-wheels"
+          python3 -m pip install build twine
+          python3 publishing-tools/scripts/build_omnipython_python_distributions.py \
+            --source-repository deps/allapps/omnipython --output "$wheel_dir/omnipython" --version "$omnipython_version"
+          python3 -m pip wheel --no-deps --wheel-dir "$wheel_dir/apps" ./deps/allapps/apps ./deps/allapps/apps/apps
+          wheels=()
+          for wheel in "$wheel_dir"/omnipython/dist/*.whl "$wheel_dir"/apps/*.whl; do
+            wheels+=(--wheel "$wheel")
+          done
+          python3 scripts/build_pyodide_allapps.py --apps-version "$apps_version" \
+            --omnipython-version "$omnipython_version" --omnipython-source-ref "$OMNIPYTHON_REF" \
+            --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide "${wheels[@]}"
 
       - name: It starts and imports what Home needs
         run: |
