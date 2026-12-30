@@ -325,7 +325,8 @@ static void spibus_drain_to(uint32_t limit) {
 //   SPIBus(*, id=2, baudrate=24_000_000, polarity=0, phase=0, bits=8,
 //           lsb_first=False, soft=False, sck=-1, mosi=-1, miso=-1,
 //           command=-1, chip_select=-1, reset=-1, dma=None, swap_bytes=False)
-static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
+static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_t n_kw,
+    const mp_obj_t *args, volatile mp_obj_t *opening) {
     if (n_args != 0) {
         mp_raise_TypeError(MP_ERROR_TEXT("extra positional arguments given"));
     }
@@ -436,16 +437,8 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
     self->has_reset = false;
     self->deinited = false;
     self->swap_bytes = swap_bytes;
-    MP_STATE_VM(displayif_spibus_esp32_live) = MP_OBJ_FROM_PTR(self);
-
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) != 0) {
-        if (MP_STATE_VM(displayif_spibus_esp32_live) == MP_OBJ_FROM_PTR(self)) {
-            spibus_deinit_internal(self);
-            displayif_spibus_machine_teardown();
-        }
-        nlr_jump(nlr.ret_val);
-    }
+    *opening = MP_OBJ_FROM_PTR(self);
+    MP_STATE_VM(displayif_spibus_esp32_live) = *opening;
 
     if (want_dma) {
         int cs = displayif_pin_spec_unset(chip_select) ? -1 : displayif_esp32_pin_gpio(chip_select);
@@ -484,7 +477,6 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
             }
         }
         self->fallback = mp_call_function_n_kw(MP_OBJ_FROM_PTR(displayif_spibus_machine_type_ptr), 0, m, kw);
-        nlr_pop();
         return MP_OBJ_FROM_PTR(self);
     }
 
@@ -500,9 +492,25 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
         mp_hal_delay_us_fast(1000);
     }
 
-    nlr_pop();
     mp_printf(&mp_plat_print, "SPIBus loaded (C, DMA, %u bytes queued)\n", (unsigned)s_dma.ring_size);
     return MP_OBJ_FROM_PTR(self);
+}
+
+static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
+    // A failed constructor unwinds into this frame. Only the new owner's
+    // identity is needed for rollback, and it must survive a non-local jump.
+    volatile mp_obj_t opening = MP_OBJ_NULL;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) != 0) {
+        if (opening != MP_OBJ_NULL && MP_STATE_VM(displayif_spibus_esp32_live) == opening) {
+            spibus_deinit_internal(MP_OBJ_TO_PTR(opening));
+            displayif_spibus_machine_teardown();
+        }
+        nlr_jump(nlr.ret_val);
+    }
+    mp_obj_t result = spibus_make_impl(type, n_args, n_kw, args, &opening);
+    nlr_pop();
+    return result;
 }
 
 // ---------------------------------------------------------------------------
