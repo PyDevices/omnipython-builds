@@ -93,7 +93,7 @@ jobs:
           cat > smoke.py <<'PY'
           import synthio, audiocore, audiomixer, audiodelays, audiofilters, ulab, jpegio, zlib, uctypes
           import pygraphics, audiograph, lvgl, _sdl2, displaydev, svgio, pngio, ttfio, mdns
-          import avmp4mux, backends, boardssdp, boardweb, inputevents, keycodes, netsockets, orientation
+          import avmp4mux, backends, boardssdp, httpserver, inputevents, keycodes, netsockets, orientation
           import palettes, audioinstruments
           from audiopump import Ring
           import ffi
