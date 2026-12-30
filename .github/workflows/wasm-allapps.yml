@@ -169,15 +169,23 @@ jobs:
         env:
           APPS_REF: ${{ steps.refs.outputs.apps }}
           OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
+          CANDIDATE: ${{ steps.refs.outputs.candidate }}
         with:
           configFile: .devcontainer/webassembly/devcontainer.json
           push: never
           env: |
             APPS_REF
             OMNIPYTHON_REF
+            CANDIDATE
           runCmd: |
             set -e
-            ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" --out builds/allapps-page
+            set --
+            if [ "$CANDIDATE" = true ]; then
+              # The host wheel build needs these checkouts. The container's deps volume is private.
+              set -- --work builds/allapps-sources
+            fi
+            ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
+              --out builds/allapps-page "$@"
 
       # The same apps on CPython, in the page's pyodide/ folder: Pyodide, and
       # a list of the PyPI releases the page installs when it opens, with the
@@ -225,13 +233,13 @@ jobs:
           OMNIPYTHON_VERSION: '0.11.0'
         run: |
           set -euo pipefail
-          sudo chown -R "$(id -u):$(id -g)" builds deps/allapps
-          apps_version=$(tr -d '[:space:]' < deps/allapps/apps/VERSION)
+          sudo chown -R "$(id -u):$(id -g)" builds
+          apps_version=$(tr -d '[:space:]' < builds/allapps-sources/apps/VERSION)
           wheel_dir="$RUNNER_TEMP/allapps-wheels"
           python3 -m pip install build twine
           python3 publishing-tools/scripts/build_omnipython_python_distributions.py \
-            --source-repository deps/allapps/omnipython --output "$wheel_dir/omnipython" --version "$OMNIPYTHON_VERSION"
-          python3 -m pip wheel --no-deps --wheel-dir "$wheel_dir/apps" ./deps/allapps/apps ./deps/allapps/apps/apps
+            --source-repository builds/allapps-sources/omnipython --output "$wheel_dir/omnipython" --version "$OMNIPYTHON_VERSION"
+          python3 -m pip wheel --no-deps --wheel-dir "$wheel_dir/apps" ./builds/allapps-sources/apps ./builds/allapps-sources/apps/apps
           wheels=()
           for wheel in "$wheel_dir"/omnipython/dist/*.whl "$wheel_dir"/apps/*.whl; do
             wheels+=(--wheel "$wheel")
