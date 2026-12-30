@@ -62,6 +62,11 @@ on:
         description: omnipython-lvgl branch, tag or full 40-character commit for every LVGL build (left empty, it takes the commit DEPENDENCIES.lock pins)
         default: ''
         type: string
+      release_channel:
+        description: Channel for automatic lock selection and newer-release advisories
+        type: choice
+        default: all
+        options: [all, final, prerelease]
       use_recorded_lock:
         description: Build from DEPENDENCIES.lock as committed on the ref this run starts from, not filled from the newest releases (pins that trail go in the job summary)
         default: false
@@ -115,7 +120,7 @@ jobs:
     uses: ./.github/workflows/lock-drift.yml
     with:
       fill_locks: ${{ github.event.schedule == '17 5 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
-      allow_stale_pins: ${{ inputs.use_recorded_lock == true || (github.event_name == 'schedule' && github.event.schedule != '17 5 * * 1') }}
+      release_channel: ${{ inputs.release_channel || 'all' }}
       library_from_lock: true
 
   # The set's name is the UTC date, with .2, .3 for a later set that day. A

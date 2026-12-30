@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brad Barnett
 #
 # SPDX-License-Identifier: MIT
-"""Check managed pre-release pins and the audiodsp pins shared by both locks."""
+"""Check managed release pins and the audiodsp pins shared by both locks."""
 
 import argparse
 import json
@@ -43,10 +43,15 @@ PYPI_PROJECTS = {
     "pydevices/audioeffects": ("omnipython-audioeffects",),
     "pydevices/apps": ("omnipython-applibs", "omnipython-apps"),
 }
+CHANNELS = ("all", "final", "prerelease")
 GITHUB_REPO = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 
 
 class AuditError(ValueError):
+    pass
+
+
+class InvalidTag(AuditError):
     pass
 
 
@@ -58,6 +63,8 @@ def github(path, *, paginate=False, raw=False):
         command += ["-H", "Accept: application/vnd.github.raw+json"]
     result = subprocess.run(command, capture_output=True, text=True, timeout=90)
     if result.returncode:
+        if "/git/ref/tags/" in path and "(HTTP 404)" in result.stderr:
+            raise InvalidTag(f"Missing GitHub tag at {path}")
         raise AuditError(f"GitHub {path}: {result.stderr.strip()}")
     data = json.loads(result.stdout)
     return [item for page in data for item in page] if paginate else data
@@ -75,25 +82,31 @@ def version(tag):
 
 
 @cache
-def published_prereleases(repo):
+def published_releases(repo):
     releases = github(f"repos/{repo}/releases?per_page=100", paginate=True)
     eligible = []
     for release in releases:
         tag = release["tag_name"]
         parsed = version(tag)
-        if release["prerelease"] and not release["draft"] and release["published_at"] and parsed and parsed.is_prerelease:
+        if parsed is None or release["draft"] or not release["published_at"]:
+            continue
+        if release["prerelease"] == parsed.is_prerelease:
             eligible.append((parsed, release["published_at"], tag, release["id"]))
-    if not eligible:
-        raise AuditError(f"{repo} has no published pre-release with a version tag")
     return {tag: release_id for _, _, tag, release_id in sorted(eligible, reverse=True)}
 
 
 @cache
-def newest_release(repo, pyodide):
+def newest_release(repo, pyodide, channel="all", *, newer_than=None):
     incomplete = {}
-    for tag, release_id in published_prereleases(repo).items():
+    for tag, release_id in published_releases(repo).items():
+        parsed = version(tag)
+        if newer_than is not None and parsed <= newer_than:
+            break
+        if channel != "all" and parsed.is_prerelease != (channel == "prerelease"):
+            continue
         missing = missing_assets(repo, tag, release_id, pyodide)
         if not missing:
+            tag_commit(repo, tag)
             return tag, incomplete
         incomplete[tag] = missing
     return None, incomplete
@@ -101,11 +114,13 @@ def newest_release(repo, pyodide):
 
 @cache
 def tag_commit(repo, tag):
+    if not tag:
+        raise InvalidTag(f"Missing release tag for {repo}")
     obj = github(f"repos/{repo}/git/ref/tags/{quote(tag, safe='')}")["object"]
     while obj["type"] == "tag":
         obj = github(f"repos/{repo}/git/tags/{obj['sha']}")["object"]
     if obj["type"] != "commit":
-        raise AuditError(f"{repo}@{tag} resolves to a {obj['type']}, expected a commit")
+        raise InvalidTag(f"{repo}@{tag} resolves to a {obj['type']}, expected a commit")
     return obj["sha"]
 
 
@@ -213,34 +228,31 @@ def build_repo(pin):
     return repo
 
 
-def check_pin(where, repo, pinned, findings, notices, *, pyodide, commit=None, behind=None):
-    # A pin that trails the newest release goes to `behind` when given, so a
-    # build can be allowed to go on with it. Everything else is a finding.
-    behind = findings if behind is None else behind
-    latest, incomplete = newest_release(repo, pyodide)
-    for tag, missing in incomplete.items():
-        if tag != pinned:
-            notices.add(f"{repo}@{tag} is waiting for required uploads ({', '.join(missing)}).")
-    pinned_release = published_prereleases(repo).get(pinned)
-    missing = missing_assets(repo, pinned, pinned_release, pyodide) if pinned_release is not None else ()
+def check_pin(where, repo, pinned, findings, behind, notices, *, pyodide, channel, commit=None):
+    actual = tag_commit(repo, pinned)
+    if commit is not None and commit != actual:
+        findings.append(f"{where}: {repo}@{pinned} resolves to {actual}, lock pins {commit}. "
+                        "Use the commit that the release tag names.")
+
+    old = version(pinned)
+    if old is None:
+        # A package-specific tag cannot be compared with the managed version stream.
+        return
+    pinned_release = published_releases(repo).get(pinned)
+    if pinned_release is None:
+        findings.append(f"{where}: pinned {repo}@{pinned} has no published release with matching version metadata.")
+        return
+    missing = missing_assets(repo, pinned, pinned_release, pyodide)
     if missing:
         findings.append(f"{where}: pinned {repo}@{pinned} has unpublished required assets "
                         f"({', '.join(missing)}). Wait for the release uploads or use an eligible release.")
-    elif latest is None:
-        findings.append(f"{where}: {repo} has no eligible published pre-release.")
-    elif pinned != latest:
-        old = version(pinned)
-        if old is None or old < version(latest):
-            status = "stale pin"
-        else:
-            status = "pin differs from the latest eligible pre-release"
-        behind.append(f"{where}: {status}. Pinned {repo}@{pinned}, latest eligible is {latest}. "
-                        "Review the pin in the next coordinated update.")
-    if commit is not None:
-        actual = tag_commit(repo, pinned)
-        if commit != actual:
-            findings.append(f"{where}: {repo}@{pinned} resolves to {actual}, lock pins {commit}. "
-                            "Use the commit that the release tag names.")
+        return
+
+    latest, incomplete = newest_release(repo, pyodide, channel, newer_than=old)
+    for tag, missing in incomplete.items():
+        notices.add(f"{repo}@{tag} is waiting for required uploads ({', '.join(missing)}).")
+    if latest is not None:
+        behind.append(f"{where}: newer eligible release {repo}@{latest} (pinned to {pinned}).")
 
 
 def check_audio(build, library, where, findings):
@@ -255,7 +267,7 @@ def check_audio(build, library, where, findings):
                             f"audiodsp pins {repo}@{build.tag} at {build.ref}. Align the tag and commit.")
 
 
-def audit(builds, library, library_where, *, agreement_only=False, library_leads=False):
+def audit(builds, library, library_where, *, agreement_only=False, library_leads=False, channel="all"):
     """Return (findings, behind, notices): what fails, what trails the newest release, what waits.
 
     `library_leads` is for OmniPython's default-branch lock: it carries the newest audiodsp for the next
@@ -268,12 +280,12 @@ def audit(builds, library, library_where, *, agreement_only=False, library_leads
     if not agreement_only:
         for name in BUILDS_ROWS:
             pin = builds[name]
-            check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, notices,
-                      pyodide=pyodide, commit=pin.ref, behind=behind)
+            check_pin(f"{pins.LOCK} {name}", build_repo(pin), pin.tag, findings, behind, notices,
+                      pyodide=pyodide, channel=channel, commit=pin.ref)
         for name in LIBRARY_ROWS:
             row = library[name]
-            check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, notices,
-                      pyodide=pyodide, behind=behind)
+            check_pin(f"{library_where} pinned.{name}", row["repository"], row["ref"], findings, behind, notices,
+                      pyodide=pyodide, channel=channel)
     if not library_leads:
         check_audio(builds["audiodsp"], library, library_where, findings)
 
@@ -287,7 +299,7 @@ def write_summary(behind):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if path:
         with open(path, "a", encoding="utf-8") as summary:
-            summary.write("### Stale pins in this build\n\n" + "".join(f"- {line}\n" for line in behind))
+            summary.write("### Newer eligible releases\n\n" + "".join(f"- {line}\n" for line in behind))
     if os.environ.get("GITHUB_ACTIONS"):
         for line in behind:
             print(f"::warning::{line}")
@@ -298,11 +310,10 @@ def main():
     parser.add_argument("--builds-lock", type=Path, default=pins.REPO / pins.LOCK)
     parser.add_argument("--library-lock", type=Path, help="Use a local copy of the default-branch library lock")
     parser.add_argument("--library-ref", help="Read the library lock at this OmniPython branch, tag or commit")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--agreement-only", action="store_true",
-                      help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
-    mode.add_argument("--allow-stale", action="store_true",
-                      help="Report pins that trail a newer release in the job summary and go on")
+    parser.add_argument("--channel", choices=CHANNELS, default="all", help="Release channel for newer versions")
+    parser.add_argument("--agreement-only", action="store_true",
+                        help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
+    parser.add_argument("--allow-stale", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         builds = pins.parse(args.builds_lock.read_text(encoding="utf-8"), args.builds_lock)
@@ -313,18 +324,20 @@ def main():
                          else f"{LIBRARY} default branch {LIB_LOCK}")
         findings, behind, notices = audit(builds, library["pinned"], library_where,
                                           agreement_only=args.agreement_only,
-                                          library_leads=not (args.library_lock or args.library_ref))
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+                                          library_leads=not (args.library_lock or args.library_ref),
+                                          channel=args.channel)
+    except InvalidTag as error:
+        print(f"Lock inconsistency: {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"Lock audit could not complete: {error}", file=sys.stderr)
         return 1
     for notice in sorted(notices):
         print(notice)
-    if behind and args.allow_stale:
+    if behind:
         for line in behind:
-            print(f"Allowed: {line}")
+            print(f"Advisory: {line}")
         write_summary(behind)
-    else:
-        findings += behind
     for finding in findings:
         print(finding, file=sys.stderr)
     if findings:

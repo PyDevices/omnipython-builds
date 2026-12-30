@@ -46,6 +46,11 @@ on:
         description: Publish the page to apps.omnipython.org (from main only)
         type: boolean
         default: true
+      release_channel:
+        description: Channel for automatic lock selection and newer-release advisories
+        type: choice
+        default: all
+        options: [all, final, prerelease]
       use_recorded_lock:
         description: Build from DEPENDENCIES.lock as committed on the ref this run starts from, not filled from the newest releases (pins that trail go in the job summary)
         type: boolean
@@ -75,7 +80,7 @@ jobs:
     uses: ./.github/workflows/lock-drift.yml
     with:
       fill_locks: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' && inputs.use_recorded_lock != true }}
-      allow_stale_pins: true
+      release_channel: ${{ inputs.release_channel || 'all' }}
       library_from_lock: ${{ github.event_name == 'workflow_dispatch' && inputs.omnipython_ref == '' }}
       library_ref: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
 

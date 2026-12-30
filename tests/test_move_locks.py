@@ -53,7 +53,7 @@ LATEST = {"PyDevices/audiodsp": "v0.6.21rc14", "PyDevices/audioinstruments": "v0
           "PyDevices/omnipython": "v0.10.0rc49"}
 
 
-def fake_newest(repo, pyodide):
+def fake_newest(repo, pyodide, channel):
     return LATEST[repo], {}
 
 

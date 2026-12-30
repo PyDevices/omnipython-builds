@@ -94,10 +94,17 @@ class FillLocksTests(unittest.TestCase):
         self.assertEqual({(lock, name) for lock, name, *_ in moves},
                          {("lib-lock.json", "audiocomponent"), ("lib-lock.json", "audiovorbis")})
         self.assertEqual((self.root / "again" / "builds-lock.patch").read_text(), "")
-        self.assertIn("already at the newest", fill_locks.summary([]))
+        self.assertIn("No managed lock rows need updating", fill_locks.summary([]))
 
-    def test_a_release_with_no_eligible_pre_release_fails_loudly(self):
-        def none(repo, pyodide):
+    def test_channel_reaches_both_automatic_selections(self):
+        with patch.object(drift, "newest_release", side_effect=fake_newest) as newest:
+            fill_locks.fill(self.builds, self.root / "out", self.fetch, channel="final")
+        self.assertTrue(all(call.args[2] == "final" for call in newest.call_args_list))
+        self.assertIn("PyDevices/omnipython", {call.args[0] for call in newest.call_args_list})
+        self.assertIn("PyDevices/apps", {call.args[0] for call in newest.call_args_list})
+
+    def test_a_channel_with_no_eligible_release_fails_loudly(self):
+        def none(repo, pyodide, channel):
             return None, {}
 
         with patch.object(drift, "newest_release", none), self.assertRaises(drift.AuditError):
