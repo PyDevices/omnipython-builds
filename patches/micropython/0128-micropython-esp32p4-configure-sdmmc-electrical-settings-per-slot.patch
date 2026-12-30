@@ -1,0 +1,286 @@
+diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
+index c1af99c..f452f16 100644
+--- a/ports/esp32/machine_sdcard.c
++++ b/ports/esp32/machine_sdcard.c
+@@ -78,6 +78,8 @@ typedef struct _sdcard_obj_t {
+     #if SOC_SDMMC_HOST_SUPPORTED
+     // Kept to set the slot up again after a failed transfer.
+     sdmmc_slot_config_t slot_config;
++    int drive_strength;
++    gpio_num_t power_pin;
+     #endif
+ } sdcard_card_obj_t;
+
+@@ -173,7 +175,13 @@ static const sdspi_device_config_t spi_dev_defaults[NUM_SD_SPI_BUS] = {
+     if (arg_vals[arg_id].u_obj != mp_const_none) \
+     config.pin_var = machine_pin_get_id(arg_vals[arg_id].u_obj)
+
+-#if SOC_SDMMC_HOST_SUPPORTED && (defined(MICROPY_HW_SDMMC_DRIVE_STRENGTH) || defined(MICROPY_HW_SDMMC_POWER_PIN))
++#if SOC_SDMMC_HOST_SUPPORTED
++#ifndef MICROPY_HW_SDMMC_DRIVE_STRENGTH
++#define MICROPY_HW_SDMMC_DRIVE_STRENGTH (-1)
++#endif
++#ifndef MICROPY_HW_SDMMC_POWER_PIN
++#define MICROPY_HW_SDMMC_POWER_PIN GPIO_NUM_NC
++#endif
+ // The pins an SDMMC slot uses, CLK, CMD and then the data lines, into pins[10].
+ // Returns how many there are.
+ static size_t sdcard_slot_pins(int slot, const sdmmc_slot_config_t *config, gpio_num_t *pins) {
+@@ -206,24 +214,20 @@ static size_t sdcard_slot_pins(int slot, const sdmmc_slot_config_t *config, gpio
+     }
+     return count;
+ }
+-#endif
+
+-#if SOC_SDMMC_HOST_SUPPORTED && defined(MICROPY_HW_SDMMC_DRIVE_STRENGTH)
+ // ESP-IDF drives the pins it routes through the IO MUX at full strength. On
+ // some boards that makes the bus ring enough to corrupt a write now and then,
+ // so a board can choose a weaker drive (0 to 3) for its SDMMC slot.
+-static void sdcard_set_drive_strength(int slot, const sdmmc_slot_config_t *config) {
++static void sdcard_set_drive_strength(int slot, const sdmmc_slot_config_t *config, gpio_drive_cap_t strength) {
+     gpio_num_t pins[10];
+     size_t count = sdcard_slot_pins(slot, config, pins);
+     for (size_t i = 0; i < count; ++i) {
+         if (GPIO_IS_VALID_OUTPUT_GPIO(pins[i])) {
+-            gpio_set_drive_capability(pins[i], MICROPY_HW_SDMMC_DRIVE_STRENGTH);
++            gpio_set_drive_capability(pins[i], strength);
+         }
+     }
+ }
+-#endif
+
+-#if SOC_SDMMC_HOST_SUPPORTED && defined(MICROPY_HW_SDMMC_POWER_PIN)
+ // A board can switch the card's power with a pin (MICROPY_HW_SDMMC_POWER_PIN,
+ // at MICROPY_HW_SDMMC_POWER_OFF_LEVEL for off) on the slot
+ // MICROPY_HW_SDMMC_POWER_SLOT. A card that has stopped answering, even a reset
+@@ -241,11 +245,41 @@ static void sdcard_set_drive_strength(int slot, const sdmmc_slot_config_t *confi
+ // How long the card has to start up once its power is back.
+ #define SDCARD_POWER_ON_MS (20)
+
++// Release each acquired resource exactly once. Reinitializing an absent slot
++// would otherwise decrement ESP-IDF's shared slot count a second time.
++static esp_err_t sdcard_close_slot(sdcard_card_obj_t *self) {
++    if (!(self->flags & SDCARD_CARD_FLAGS_SLOT_INIT_DONE)) {
++        return ESP_ERR_INVALID_STATE;
++    }
++    esp_err_t err = self->host.deinit_p(self->host.slot);
++    if (err == ESP_OK) {
++        self->flags &= ~(SDCARD_CARD_FLAGS_SLOT_INIT_DONE | SDCARD_CARD_FLAGS_HOST_INIT_DONE
++            | SDCARD_CARD_FLAGS_CARD_INIT_DONE);
++    }
++    return err;
++}
++
++static esp_err_t sdcard_restore_slot(sdcard_card_obj_t *self) {
++    sdmmc_host_state_t state;
++    bool owns_host = sdmmc_host_get_state(&state) == ESP_OK && !state.host_initialized;
++    esp_err_t err = self->host.init();
++    if (err == ESP_OK) {
++        if (owns_host) {
++            self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
++        }
++        err = sdmmc_host_init_slot(self->host.slot, &self->slot_config);
++        if (err == ESP_OK) {
++            self->flags |= SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
++        }
++    }
++    return err;
++}
++
+ // Switch the card off and on, then set its slot up again. The slot's lines
+ // are held low while the card is off, since through their pull-ups they would
+ // keep it powered.
+ static esp_err_t sdcard_power_cycle(sdcard_card_obj_t *self) {
+-    if ((self->host.flags & SDMMC_HOST_FLAG_SPI) || self->host.slot != MICROPY_HW_SDMMC_POWER_SLOT) {
++    if ((self->host.flags & SDMMC_HOST_FLAG_SPI) || self->power_pin == GPIO_NUM_NC) {
+         return ESP_ERR_NOT_SUPPORTED;
+     }
+     #if SOC_SDMMC_IO_POWER_EXTERNAL
+@@ -258,7 +292,7 @@ static esp_err_t sdcard_power_cycle(sdcard_card_obj_t *self) {
+         }
+     }
+     #endif
+-    esp_err_t err = self->host.deinit_p(self->host.slot);
++    esp_err_t err = sdcard_close_slot(self);
+     if (err != ESP_OK) {
+         return err;
+     }
+@@ -272,28 +306,28 @@ static esp_err_t sdcard_power_cycle(sdcard_card_obj_t *self) {
+         }
+     }
+     gpio_config(&lines);
+-    gpio_set_level(MICROPY_HW_SDMMC_POWER_PIN, MICROPY_HW_SDMMC_POWER_OFF_LEVEL);
+-    gpio_config_t power = { .pin_bit_mask = BIT64(MICROPY_HW_SDMMC_POWER_PIN), .mode = GPIO_MODE_OUTPUT };
++    gpio_set_level(self->power_pin, MICROPY_HW_SDMMC_POWER_OFF_LEVEL);
++    gpio_config_t power = { .pin_bit_mask = BIT64(self->power_pin), .mode = GPIO_MODE_OUTPUT };
+     gpio_config(&power);
+     vTaskDelay(pdMS_TO_TICKS(SDCARD_POWER_OFF_MS));
+-    gpio_set_level(MICROPY_HW_SDMMC_POWER_PIN, !MICROPY_HW_SDMMC_POWER_OFF_LEVEL);
++    gpio_set_level(self->power_pin, !MICROPY_HW_SDMMC_POWER_OFF_LEVEL);
+     vTaskDelay(pdMS_TO_TICKS(SDCARD_POWER_ON_MS));
+-    // Sets the host up again if that slot was its last one.
+-    err = self->host.init();
+-    if (err == ESP_OK) {
+-        // Takes the lines back from the GPIOs.
+-        err = sdmmc_host_init_slot(self->host.slot, &self->slot_config);
+-    }
+-    return err;
++    // Restoring the slot also takes the bus lines back from the GPIOs.
++    return sdcard_restore_slot(self);
+ }
+ #endif
+
+ static esp_err_t sdcard_ensure_card_init(sdcard_card_obj_t *self, bool force) {
++    int resource = self->host.flags & SDMMC_HOST_FLAG_SPI
++        ? SDCARD_CARD_FLAGS_HOST_INIT_DONE : SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
++    if (!(self->flags & resource)) {
++        return ESP_ERR_INVALID_STATE;
++    }
+     if (force || !(self->flags & SDCARD_CARD_FLAGS_CARD_INIT_DONE)) {
+         DEBUG_printf("  Calling card init");
+
+         esp_err_t err = sdmmc_card_init(&(self->host), &(self->card));
+-        #if SOC_SDMMC_HOST_SUPPORTED && defined(MICROPY_HW_SDMMC_POWER_PIN)
++        #if SOC_SDMMC_HOST_SUPPORTED
+         // A card left powered while its slot was idle can stop answering
+         // altogether. Switching it off and on brings it back.
+         if (err != ESP_OK && sdcard_power_cycle(self) == ESP_OK) {
+@@ -304,11 +338,11 @@ static esp_err_t sdcard_ensure_card_init(sdcard_card_obj_t *self, bool force) {
+             // Ensure card's host structure has the correct slot after init
+             self->card.host.slot = self->host.slot;
+             self->flags |= SDCARD_CARD_FLAGS_CARD_INIT_DONE;
+-            #if SOC_SDMMC_HOST_SUPPORTED && defined(MICROPY_HW_SDMMC_DRIVE_STRENGTH)
++            #if SOC_SDMMC_HOST_SUPPORTED
+             // After card init, which sets the D3 pin up again when it
+             // widens the bus.
+-            if (!(self->host.flags & SDMMC_HOST_FLAG_SPI)) {
+-                sdcard_set_drive_strength(self->host.slot, &self->slot_config);
++            if (!(self->host.flags & SDMMC_HOST_FLAG_SPI) && self->drive_strength >= 0) {
++                sdcard_set_drive_strength(self->host.slot, &self->slot_config, self->drive_strength);
+             }
+             #endif
+         } else {
+@@ -346,7 +380,9 @@ static void sdcard_release(sdcard_card_obj_t *self) {
+     if (self->flags & SDCARD_CARD_FLAGS_SLOT_INIT_DONE) {
+         // An SDMMC slot this object set up. Taking it down also takes down the
+         // controller when it was the last slot.
+-        self->host.deinit_p(self->host.slot);
++        #if SOC_SDMMC_HOST_SUPPORTED
++        sdcard_close_slot(self);
++        #endif
+     } else if (self->flags & SDCARD_CARD_FLAGS_HOST_INIT_DONE) {
+         if (self->host.flags & SDMMC_HOST_FLAG_SPI) {
+             if (self->host.flags & SDMMC_HOST_FLAG_DEINIT_ARG) {
+@@ -362,8 +398,17 @@ static void sdcard_release(sdcard_card_obj_t *self) {
+             // on it, so there is no slot to take down, only the controller.
+             // Not host.deinit(): on an SDMMC host that is the same union as
+             // deinit_p, which takes a slot.
++            #if SOC_SDMMC_NUM_SLOTS >= 2
++            sdmmc_host_state_t state;
++            if (sdmmc_host_get_state(&state) == ESP_OK && state.num_of_init_slots == 0) {
++                sdmmc_host_deinit();
++            }
++            #else
++            // On a single-slot host, ESP-IDF reports one slot as soon as
++            // the controller exists, even before the slot is configured.
+             sdmmc_host_deinit();
+             #endif
++            #endif
+         }
+     }
+     self->flags &= ~(SDCARD_CARD_FLAGS_HOST_INIT_DONE | SDCARD_CARD_FLAGS_SLOT_INIT_DONE);
+@@ -394,6 +439,10 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         ARG_ldo,
+         #endif
+         ARG_freq,
++        #if CONFIG_IDF_TARGET_ESP32P4 && SOC_SDMMC_HOST_SUPPORTED
++        ARG_drive_strength,
++        ARG_power_pin,
++        #endif
+     };
+     static const mp_arg_t allowed_args[] = {
+         #if SOC_SDMMC_HOST_SUPPORTED
+@@ -424,6 +473,10 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         #endif
+         // freq is valid for both SPI and SDMMC interfaces
+         { MP_QSTR_freq,     MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 20000000} },
++        #if CONFIG_IDF_TARGET_ESP32P4 && SOC_SDMMC_HOST_SUPPORTED
++        { MP_QSTR_drive_strength, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = mp_const_none} },
++        { MP_QSTR_power_pin, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = mp_const_none} },
++        #endif
+     };
+     mp_arg_val_t arg_vals[MP_ARRAY_SIZE(allowed_args)];
+     mp_map_t kw_args;
+@@ -465,6 +518,32 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         assert(slot_num < NUM_SD_SPI_BUS);
+     }
+
++    #if SOC_SDMMC_HOST_SUPPORTED
++    int drive_strength = MICROPY_HW_SDMMC_DRIVE_STRENGTH;
++    gpio_num_t power_pin = !is_spi && slot_num == MICROPY_HW_SDMMC_POWER_SLOT
++        ? MICROPY_HW_SDMMC_POWER_PIN : GPIO_NUM_NC;
++    #if CONFIG_IDF_TARGET_ESP32P4
++    mp_obj_t drive_arg = arg_vals[ARG_drive_strength].u_obj;
++    mp_obj_t power_arg = arg_vals[ARG_power_pin].u_obj;
++    if (is_spi && (drive_arg != mp_const_none || power_arg != mp_const_none)) {
++        mp_raise_ValueError(MP_ERROR_TEXT("SPI slot with SDMMC electrical settings"));
++    }
++    if (drive_arg != mp_const_none) {
++        mp_int_t value = mp_obj_get_int(drive_arg);
++        if (value < 0 || value >= GPIO_DRIVE_CAP_MAX) {
++            mp_raise_ValueError(MP_ERROR_TEXT("invalid SDMMC drive strength"));
++        }
++        drive_strength = value;
++    }
++    if (power_arg != mp_const_none) {
++        power_pin = machine_pin_get_id(power_arg);
++        if (!GPIO_IS_VALID_OUTPUT_GPIO(power_pin)) {
++            mp_raise_ValueError(MP_ERROR_TEXT("invalid SDMMC power pin"));
++        }
++    }
++    #endif
++    #endif
++
+     // Verify valid argument combinations
+     #if SOC_SDMMC_USE_GPIO_MATRIX
+     if (is_spi && (arg_vals[ARG_cmd].u_obj != mp_const_none
+@@ -664,6 +743,22 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         }
+         #endif
+
++        #if CONFIG_IDF_TARGET_ESP32P4
++        if (arg_vals[ARG_power_pin].u_obj != mp_const_none) {
++            if (power_pin == slot_config.gpio_cd || power_pin == slot_config.gpio_wp) {
++                mp_raise_ValueError(MP_ERROR_TEXT("SDMMC power pin is a slot control pin"));
++            }
++            gpio_num_t pins[10];
++            size_t count = sdcard_slot_pins(self->host.slot, &slot_config, pins);
++            for (size_t i = 0; i < count; ++i) {
++                if (power_pin == pins[i]) {
++                    mp_raise_ValueError(MP_ERROR_TEXT("SDMMC power pin is a bus pin"));
++                }
++            }
++        }
++        #endif
++        self->drive_strength = drive_strength;
++        self->power_pin = power_pin;
+         DEBUG_printf("  Calling init_slot()");
+         check_esp_err(sdmmc_host_init_slot(self->host.slot, &slot_config));
+         self->flags |= SDCARD_CARD_FLAGS_SLOT_INIT_DONE;
+@@ -812,14 +907,10 @@ static esp_err_t sdcard_recover(sdcard_card_obj_t *self) {
+         err = sdmmc_host_reset();
+     }
+     if (err == ESP_OK) {
+-        err = self->host.deinit_p(self->host.slot);
++        err = sdcard_close_slot(self);
+     }
+     if (err == ESP_OK) {
+-        // Sets the host up again if that slot was its last one.
+-        err = self->host.init();
+-    }
+-    if (err == ESP_OK) {
+-        err = sdmmc_host_init_slot(self->host.slot, &self->slot_config);
++        err = sdcard_restore_slot(self);
+     }
+     if (err == ESP_OK) {
+         err = sdcard_ensure_card_init(self, true);

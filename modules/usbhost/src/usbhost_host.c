@@ -99,6 +99,9 @@
 
 #if defined(MICROPY_HW_ENABLE_USBDEV) && MICROPY_HW_ENABLE_USBDEV
 #include "tusb.h"
+#if MICROPY_HW_USB_RUNTIME_PORT
+#include "shared/tinyusb/mp_usbd.h"
+#endif
 // From ports/esp32/usb.c via usbhost patch 0004: release the device-mode PHY
 // around host duty, and restore it afterwards.
 extern void usb_phy_otg_release(void);
@@ -1182,21 +1185,20 @@ int usbhost_host_start_c(void) {
     }
 
     #if USBHOST_HOST_TAKES_DEVICE
-    // Quiesce the device stack before touching the controller: disconnect so
-    // an attached host sees a clean detach, deinit so the DWC interrupt is
-    // freed, then release the device-mode PHY. The host library creates its
-    // own PHY in host mode when installed -- from inside the task, on core 1.
-    // TUD_OPT_RHPORT, not 0: on the ESP32-P4 TinyUSB numbers the FS
-    // controller port 0 and the HS controller -- the one on the connector,
-    // the one the device stack actually runs on -- port 1. tud_deinit(0)
-    // "succeeds" by early-returning on the uninitialized FS port, leaving
-    // the HS device ISR and controller fully alive, which then presents as
-    // "selected PHY is in use" and a phantom "No free interrupt inputs"
-    // (a claimed interrupt source reports as exhaustion). Cost of learning
-    // this: five builds.
+    // Quiesce the device stack and release its PHY before IDF installs the
+    // host on the shared controller. A P4 device on port 0 stays connected.
+    #if MICROPY_HW_USB_RUNTIME_PORT
+    bool takes_device = mp_usbd_rhport() == 1;
+    if (takes_device) {
+        tud_disconnect();
+        tusb_deinit(1);
+        usb_phy_otg_release();
+    }
+    #else
     tud_disconnect();
     tud_deinit(TUD_OPT_RHPORT);
     usb_phy_otg_release();
+    #endif
     #endif
 
     // Created once and never deleted: it outlives any single host session,
@@ -1238,8 +1240,15 @@ int usbhost_host_start_c(void) {
 
 restore_device:
     #if USBHOST_HOST_TAKES_DEVICE
+    #if MICROPY_HW_USB_RUNTIME_PORT
+    if (takes_device) {
+        usb_phy_otg_device_mode();
+        mp_usbd_init_tud();
+    }
+    #else
     usb_phy_otg_device_mode();
     tusb_init();
+    #endif
     #endif
     return usbhost_host_install_result == USBHOST_HOST_INSTALL_PENDING
         ? -1 : usbhost_host_install_result;
@@ -1292,11 +1301,18 @@ void usbhost_host_stop_c(void) {
     #if USBHOST_HOST_TAKES_DEVICE
     // Hand the controller back: device-mode PHY, then the TinyUSB device
     // stack. The board is a CDC device again on its next connection.
+    #if MICROPY_HW_USB_RUNTIME_PORT
+    if (mp_usbd_rhport() == 1) {
+        usb_phy_otg_device_mode();
+        mp_usbd_init_tud();
+    }
+    #else
     printf("usbhost_host_stop: calling usb_phy_otg_device_mode()\n");
     usb_phy_otg_device_mode();
     printf("usbhost_host_stop: calling tusb_init()\n");
     tusb_init();
     printf("usbhost_host_stop: tusb_init() returned\n");
+    #endif
     #endif
 }
 

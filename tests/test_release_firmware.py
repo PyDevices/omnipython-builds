@@ -238,18 +238,18 @@ class Esp32Romfs(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
-    def test_thirty_one_cells_by_default_and_the_pico2_only_when_asked(self):
-        self.assertEqual(len(rf.matrix(False)["include"]), 31)
+    def test_thirty_six_cells_by_default_and_the_pico2_only_when_asked(self):
+        self.assertEqual(len(rf.matrix(False)["include"]), 36)
         ids = [c["id"] for c in rf.matrix(True)["include"]]
-        self.assertEqual(len(ids), 32)
+        self.assertEqual(len(ids), 37)
         self.assertIn("mp-pico2", ids)
         self.assertNotIn("mp-pico2", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertIn("mp-pico-plus2-w", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertEqual(len(set(ids)), len(ids))
 
-    def test_twenty_two_micropython_and_nine_circuitpython(self):
+    def test_twenty_seven_micropython_and_nine_circuitpython(self):
         rows = rf.wanted(False)
-        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 22)
+        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 27)
         self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 9)
 
     def test_no_two_cells_name_their_files_alike(self):
@@ -331,7 +331,7 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 20)
+        self.assertEqual(len(kept), 25)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")], ["mp-s3-8mb", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
@@ -446,7 +446,7 @@ class Assemble(unittest.TestCase):
 
     def test_a_good_set_assembles(self):
         doc = self.run_assemble()
-        self.assertEqual(len(doc["builds"]), 31)
+        self.assertEqual(len(doc["builds"]), 36)
         self.assertTrue((self.out / "firmware.json").is_file())
         names = {f["name"] for b in doc["builds"] for f in b["files"]}
         for name in names:
@@ -474,6 +474,28 @@ class Assemble(unittest.TestCase):
         self.assertEqual(cp4["flash_offset"], "0x0")
         self.assertEqual(cp4["app_offset"], "0x10000")
 
+    def test_p4_catalog_names_variants_without_board_config_selectors(self):
+        builds = {build["id"]: build for build in self.run_assemble()["builds"]}
+        for cell_id, variant in (
+            ("mp-p4", None),
+            ("mp-p4-c5", "C5_WIFI"),
+            ("mp-p4-c6", "C6_WIFI"),
+            ("mp-p4-pre-rev3", "PRE_REV3"),
+            ("mp-p4-pre-rev3-c5", "PRE_REV3_C5_WIFI"),
+            ("mp-p4-panel", "PRE_REV3_C6_WIFI"),
+            ("mp-p4-devkit", "WIFI6_DEV_KIT_H2"),
+            ("mp-p4-eye", "P4X_EYE"),
+        ):
+            with self.subTest(cell=cell_id):
+                build = builds[cell_id]
+                self.assertEqual(build["variant"], variant)
+                label = f"ESP32_GENERIC_P4-{variant}" if variant else "ESP32_GENERIC_P4"
+                self.assertEqual(build["label"], label)
+                self.assertNotIn("board_configs", build)
+                self.assertNotIn("asset_aliases", build)
+                flash = next(file["name"] for file in build["files"] if file["role"] == "flash")
+                self.assertEqual(flash, f"omnipython-0.9.1rc15-{label.lower()}.bin")
+
     def test_the_giga_ships_three_images_named_for_where_they_go(self):
         doc = self.run_assemble()
         giga = next(b for b in doc["builds"] if b["id"] == "mp-giga-shield")
@@ -493,6 +515,7 @@ class Assemble(unittest.TestCase):
         doc = self.run_assemble()
         by_id = {b["id"]: b for b in doc["builds"]}
         for cell_id, name in (
+            ("mp-p4-panel", "omnipython-0.9.1rc15-esp32_generic_p4-pre_rev3_c6_wifi.bin"),
             ("mp-s3-octal", "omnipython-0.9.1rc15-esp32_generic_s3-spiram_oct.bin"),
             ("mp-s3-lcd7", "omnipython-0.9.1rc15-waveshare_esp32_s3_touch_lcd_7.bin"),
             ("cp-s3-lcd7", "omnipython-0.9.1rc15-cp-waveshare_esp32s3_touch_lcd_7.bin"),
@@ -984,7 +1007,7 @@ class DraftRelease(unittest.TestCase):
         self.assertIn("gh attestation verify", text)
         for b in self.doc["builds"]:
             self.assertIn(b["label"], text)
-        self.assertIn("esptool --chip esp32p4 write-flash 0x2000 omnipython-0.9.1rc15-waveshare_esp32_p4_wifi6_dev_kit.bin", text)
+        self.assertIn("esptool --chip esp32p4 write-flash 0x2000 omnipython-0.9.1rc15-esp32_generic_p4-wifi6_dev_kit_h2.bin", text)
         self.assertIn("--chip esp32s3 write-flash 0x0 ", text)
         self.assertIn("BOOTSEL drive", text)
 
@@ -1057,7 +1080,7 @@ class DraftRelease(unittest.TestCase):
         self.assertEqual(rf.main(["notes", str(j), "--previous", str(p), "--out", str(out)]), 0)
         text = out.read_text()
         self.assertIn("### Firmware file names", text)
-        self.assertIn("- ESP32-P4-WIFI6-Touch-LCD-4B (P4 before revision 3), MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
+        self.assertIn("- ESP32_GENERIC_P4-PRE_REV3_C6_WIFI, MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
                       text)
 
     def test_a_set_on_final_pins_has_no_preview_banner(self):

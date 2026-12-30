@@ -1,0 +1,4 @@
+# The ESP32-P4 has no on-chip radio. Only the Wi-Fi variants have a
+# companion chip for ESP-Hosted to initialize at startup.
+CONFIG_ESP_WIFI_REMOTE_ENABLED=n
+CONFIG_ESP_HOSTED_ENABLED=n

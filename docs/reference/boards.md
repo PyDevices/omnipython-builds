@@ -7,12 +7,6 @@ choose which modules to build:
 
 | Board | Command |
 |---|---|
-| Waveshare ESP32-P4-WIFI6-DEV-KIT, USB device on a USB-C wired to header P6 | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT --flash 16MB` |
-| Waveshare ESP32-P4-WIFI6-DEV-KIT, USB device on its USB-C marked "USB" | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB`; the released image is built with `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, so the wake-word and object-detection programs run on it, in a 9,920 KB area shared by the app and ROMFS that leaves a 6,400 KB filesystem at 0x9c0000. That's 576 KB smaller than the 6,976 KB at 0x930000 of earlier sets, so copy your files off before you update from one: the board comes up with an empty filesystem |
-| Waveshare ESP32-P4-WIFI6, the Pico-sized board, USB device on header pins 19 (D-) and 20 (D+) | `--port esp32 --board ESP32_GENERIC_P4 --variant WIFI6_DEV_KIT_H2 --flash 16MB`; the release's DEV-KIT image runs on it (it reads its PSRAM at boot). Write the whole image at 0x2000 as on the DEV-KIT: its filesystem takes the rest of the chip, 22,784 KB at 0x9c0000 on this board's 32 MB, not the 6,400 KB the release table gives for 16 MB. Updating from a set that kept it at 0x930000 moves it, so copy your files off first |
-| Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | `--port esp32 --board ESP32_GENERIC_P4 --variant PRE_REV3_C6_WIFI --flash 32MB`; its released images carry `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, with 9,920 KB shared by the app and ROMFS. They keep a 22,784 KB filesystem at 0x9c0000. Earlier sets kept 23,360 KB at 0x930000, so copy your files off before you update from one: the board comes up with an empty filesystem |
-| Espressif ESP32-P4X-EYE | `--port esp32 --board ESP32_GENERIC_P4 --variant P4X_EYE --flash 16MB`; the camera, the H.264 encoder and the detectors come with `--modules all,btclassic,openthread,tflite,vision,picotts,pdwidgets`, which is the image every release carries. Its filesystem is 6,400 KB at 0x9c0000; earlier sets kept 6,976 KB at 0x930000, so copy your files off before you update from one |
-| Another ESP32-P4 board, chip revision 3 or later, with an ESP32-C6 for Wi-Fi | `--port esp32 --board ESP32_GENERIC_P4 --variant C6_WIFI --flash 16MB` |
 | Waveshare ESP32-S31-Touch-LCD-4.3C | `--port esp32 --board ESP32_GENERIC_S31 --variant LCD_4_3C --flash 16MB`; [built on ESP-IDF 6.1](#the-esp32-s31), with no USB device yet |
 | Waveshare ESP32-S31-Zero | `--port esp32 --board ESP32_GENERIC_S31 --variant ZERO --flash 32MB`; [built on ESP-IDF 6.1](#the-esp32-s31), REPL on its USB-C through the chip's USB Serial/JTAG |
 | Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
@@ -62,6 +56,43 @@ quad-PSRAM image boots on a board with none, but the board can't join a WPA2
 network.
 
 For a board that isn't listed, see [Build for a board](../guides/build-for-a-board.md#a-board-that-isnt-in-the-table).
+
+## Generic ESP32-P4
+
+Use `--port esp32 --board ESP32_GENERIC_P4` and choose the variant
+for your chip revision and companion radio. The download page lists the
+full firmware names.
+
+| Companion radio | Revision 3 or later | Before revision 3 |
+|---|---|---|
+| None | `ESP32_GENERIC_P4` (omit `--variant`) | `ESP32_GENERIC_P4-PRE_REV3` |
+| ESP32-C5 | `ESP32_GENERIC_P4-C5_WIFI` | `ESP32_GENERIC_P4-PRE_REV3_C5_WIFI` |
+| ESP32-C6 | `ESP32_GENERIC_P4-C6_WIFI` | `ESP32_GENERIC_P4-PRE_REV3_C6_WIFI` |
+
+The two C5 variants and `PRE_REV3` have no matching bench hardware.
+The pre-revision-3 C6 release image uses a 32 MB flash layout. The
+other generic release images use 16 MB. The existing
+`ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` and `ESP32_GENERIC_P4-P4X_EYE`
+compatibility images remain available.
+
+Check the README alongside your
+[board config](https://github.com/PyDevices/omnipython/tree/main/board_configs)
+for the appropriate flash layout, USB routing, and package version.
+
+### Download with mcuctl
+
+Use separate `--board` and `--variant` arguments for either source.
+For a revision 3 or later P4 with an ESP32-C6 companion, the commands
+differ only in `--source`.
+
+```sh
+mcuctl firmware download --source omnipython --board ESP32_GENERIC_P4 --variant C6_WIFI
+mcuctl firmware download --source micropython --board ESP32_GENERIC_P4 --variant C6_WIFI
+```
+
+mcuctl 0.4.0 defaults to `micropython`. The 0.4.1.dev2 prerelease defaults
+to `omnipython`. Pass `--source` to select the same catalog across versions.
+For the base `ESP32_GENERIC_P4` build, omit `--variant`.
 
 ## The ESP32-S31
 

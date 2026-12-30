@@ -373,6 +373,12 @@
   },
   "0126-micropython-esp32-s31-partition-reads-through-a-flash-mapping-when-auto-suspend-is-off.patch": {
    "sha256": "f15fe0a4b4b381fd077bdc88c11500183fbc02ef5bdd4f88321d4bb5b34aa221"
+  },
+  "0127-micropython-esp32-select-p4-usb-device-controller-at-boot.patch": {
+   "sha256": "d022ff78526e92d24b49f47b6df4adcc11bdec4ba35b68f5a0afcd85bd245fbc"
+  },
+  "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch": {
+   "sha256": "4715e30e9307bc9e1fd5e830fb38177531e213cb53aadbbcb46d65a33b5f0f70"
   }
  },
  "tinyusb_patches": {

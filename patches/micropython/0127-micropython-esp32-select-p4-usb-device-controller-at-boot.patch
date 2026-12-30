@@ -1,0 +1,249 @@
+diff --git a/extmod/machine_usb_device.c b/extmod/machine_usb_device.c
+--- a/extmod/machine_usb_device.c
++++ b/extmod/machine_usb_device.c
+@@ -212,11 +212,17 @@
+ static void usb_device_check_in_endpoints(mp_obj_t desc_cfg) {
+     mp_buffer_info_t bi;
+     mp_get_buffer_raise(desc_cfg, &bi, MP_BUFFER_READ);
++    unsigned int max_in_endpoint = MICROPY_HW_USB_EP_IN_MAX;
++    #if MICROPY_HW_USB_RUNTIME_PORT
++    if (mp_usbd_rhport() == 0) {
++        max_in_endpoint = 4;
++    }
++    #endif
+     USBD_FOR_EACH_EP((uint8_t *)bi.buf, bi.len, p) {
+-        if ((p[2] & TUSB_DIR_IN_MASK) && (p[2] & 0x7f) > MICROPY_HW_USB_EP_IN_MAX) {
++        if ((p[2] & TUSB_DIR_IN_MASK) && (p[2] & 0x7f) > max_in_endpoint) {
+             mp_raise_msg_varg(&mp_type_ValueError,
+                 MP_ERROR_TEXT("IN endpoint %d: this controller has IN endpoints up to %d"),
+-                p[2] & 0x7f, MICROPY_HW_USB_EP_IN_MAX);
++                p[2] & 0x7f, max_in_endpoint);
+         }
+     }
+ }
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -354,6 +354,9 @@
+     // Hook for a board to run code at start up.
+     // This defaults to initialising NVS and detecting the flash size.
+     MICROPY_BOARD_STARTUP();
++    #if MICROPY_HW_ENABLE_USBDEV && MICROPY_HW_USB_RUNTIME_PORT
++    usb_load_mode();
++    #endif
+
+     // Create and transfer control to the MicroPython task.
+     xTaskCreatePinnedToCore(mp_task, "mp_task", MICROPY_TASK_STACK_SIZE / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
+diff --git a/ports/esp32/usb.c b/ports/esp32/usb.c
+--- a/ports/esp32/usb.c
++++ b/ports/esp32/usb.c
+@@ -35,6 +35,39 @@
+ #include "esp_timer.h"
+ #include "esp_private/usb_phy.h"
+
++#if MICROPY_HW_USB_RUNTIME_PORT
++#include "hal/usb_wrap_ll.h"
++#include "nvs.h"
++
++enum {
++    USB_MODE_HIGH_SPEED = 0,
++    USB_MODE_FULL_SPEED = 1,
++    USB_MODE_FULL_SPEED_PHY0 = 2,
++};
++
++static uint8_t usb_mode = USB_MODE_HIGH_SPEED;
++
++uint8_t mp_usbd_rhport(void) {
++    return usb_mode == USB_MODE_HIGH_SPEED ? 1 : 0;
++}
++
++void usb_load_mode(void) {
++    // Read after board startup initialises NVS, before creating either PHY.
++    nvs_handle_t nvs;
++    if (nvs_open("omnipython", NVS_READONLY, &nvs) == ESP_OK) {
++        int32_t mode;
++        if (nvs_get_i32(nvs, "usb_mode", &mode) == ESP_OK
++            && mode >= USB_MODE_HIGH_SPEED && mode <= USB_MODE_FULL_SPEED_PHY0) {
++            usb_mode = mode;
++        }
++        nvs_close(nvs);
++    }
++    if (usb_mode == USB_MODE_FULL_SPEED_PHY0) {
++        usb_wrap_ll_phy_select(&USB_WRAP, 0);
++    }
++}
++#endif
++
+ #include "shared/tinyusb/mp_usbd_cdc.h"
+
+ #if MICROPY_HW_USB_CDC && !MICROPY_EXCLUDE_SHARED_TINYUSB_USBD_CDC
+@@ -69,11 +102,13 @@
+     // ref: https://github.com/espressif/esp-usb/blob/4b6a798d0bed444fff48147c8dcdbbd038e92892/device/esp_tinyusb/tinyusb.c
+
+     // Configure USB PHY
+-    static const usb_phy_config_t phy_conf = {
++    const usb_phy_config_t phy_conf = {
+         .controller = USB_PHY_CTRL_OTG,
+         .otg_mode = USB_OTG_MODE_DEVICE,
+         .target = USB_PHY_TARGET_INT,
+-        #if CONFIG_IDF_TARGET_ESP32P4 && !MICROPY_HW_USB_HS
++        #if MICROPY_HW_USB_RUNTIME_PORT
++        .otg_speed = mp_usbd_rhport() ? USB_PHY_SPEED_HIGH : USB_PHY_SPEED_FULL,
++        #elif CONFIG_IDF_TARGET_ESP32P4 && !MICROPY_HW_USB_HS
+         // The device runs on the full-speed controller. Without a speed, IDF
+         // hands a P4 device the high-speed (UTMI) PHY instead of this one.
+         .otg_speed = USB_PHY_SPEED_FULL,
+diff --git a/ports/esp32/usb.h b/ports/esp32/usb.h
+--- a/ports/esp32/usb.h
++++ b/ports/esp32/usb.h
+@@ -29,6 +29,9 @@
+ #define MICROPY_HW_USB_CDC_TX_TIMEOUT_MS (500)
+
+ void usb_phy_init(void);
++#if MICROPY_HW_USB_RUNTIME_PORT
++void usb_load_mode(void);
++#endif
+ void usb_usj_mode(void);
+ void usb_phy_otg_release(void);
+ void usb_phy_otg_device_mode(void);
+diff --git a/shared/tinyusb/mp_usbd.h b/shared/tinyusb/mp_usbd.h
+--- a/shared/tinyusb/mp_usbd.h
++++ b/shared/tinyusb/mp_usbd.h
+@@ -61,9 +61,24 @@
+ #include "class/cdc/cdc_device.h"
+ #endif
+
++#if MICROPY_HW_USB_RUNTIME_PORT
++uint8_t mp_usbd_rhport(void);
++#else
++#define mp_usbd_rhport() (TUD_OPT_RHPORT)
++#endif
++
+ // Initialise TinyUSB device.
+ static inline void mp_usbd_init_tud(void) {
++    #if MICROPY_HW_USB_RUNTIME_PORT
++    uint8_t port = mp_usbd_rhport();
++    const tusb_rhport_init_t init = {
++        .role = TUSB_ROLE_DEVICE,
++        .speed = port ? TUSB_SPEED_HIGH : TUSB_SPEED_FULL,
++    };
++    tusb_rhport_init(port, &init);
++    #else
+     tusb_init();
++    #endif
+     #if TUSB_VERSION_NUMBER < 2100 && MICROPY_HW_USB_CDC
+     // TinyUSB prior to 0.21.0 had TX persistence configurable at runtime.
+     tud_cdc_configure_t cfg = {
+@@ -100,6 +115,11 @@
+ // Built-in USB device and configuration descriptor values
+ extern const tusb_desc_device_t mp_usbd_builtin_desc_dev;
+ extern const uint8_t mp_usbd_builtin_desc_cfg[MP_USBD_BUILTIN_DESC_CFG_LEN];
++#if MICROPY_HW_USB_RUNTIME_PORT
++const uint8_t *mp_usbd_builtin_desc_config(void);
++#else
++#define mp_usbd_builtin_desc_config() (mp_usbd_builtin_desc_cfg)
++#endif
+ #if (CFG_TUD_MAX_SPEED == OPT_MODE_HIGH_SPEED)
+ extern const tusb_desc_device_qualifier_t mp_usbd_builtin_desc_qual;
+ #endif
+diff --git a/shared/tinyusb/mp_usbd_cdc.c b/shared/tinyusb/mp_usbd_cdc.c
+--- a/shared/tinyusb/mp_usbd_cdc.c
++++ b/shared/tinyusb/mp_usbd_cdc.c
+@@ -230,8 +230,8 @@
+     if (dtr) {
+         // A host application has started to open the cdc serial port.
+         // USBD_CDC_EP_IN is the IN endpoint for itf 0; only clear stall for itf 0.
+-        if (itf == 0 && usbd_edpt_stalled(TUD_OPT_RHPORT, USBD_CDC_EP_IN)) {
+-            usbd_edpt_clear_stall(TUD_OPT_RHPORT, USBD_CDC_EP_IN);
++        if (itf == 0 && usbd_edpt_stalled(mp_usbd_rhport(), USBD_CDC_EP_IN)) {
++            usbd_edpt_clear_stall(mp_usbd_rhport(), USBD_CDC_EP_IN);
+         }
+         if (itf == 0) {
+             // Give the host time to receive the buffered output.
+@@ -256,7 +256,7 @@
+         // handler re-enters until the interrupt watchdog resets the chip.
+         // With DTR low the FIFO is overwritable, so what stays in it can't
+         // block a later write either.
+-        if (itf != 0 || !usbd_edpt_busy(TUD_OPT_RHPORT, USBD_CDC_EP_IN)) {
++        if (itf != 0 || !usbd_edpt_busy(mp_usbd_rhport(), USBD_CDC_EP_IN)) {
+             tud_cdc_n_write_clear(itf);
+         }
+     }
+diff --git a/shared/tinyusb/mp_usbd_descriptor.c b/shared/tinyusb/mp_usbd_descriptor.c
+--- a/shared/tinyusb/mp_usbd_descriptor.c
++++ b/shared/tinyusb/mp_usbd_descriptor.c
+@@ -86,6 +86,26 @@
+     #endif
+ };
+
++#if MICROPY_HW_USB_RUNTIME_PORT
++const uint8_t *mp_usbd_builtin_desc_config(void) {
++    if (tud_speed_get() == TUSB_SPEED_HIGH) {
++        return mp_usbd_builtin_desc_cfg;
++    }
++
++    // At full speed, the built-in CDC, MSC and NCM bulk endpoints use 64-byte
++    // packets. The interrupt descriptors already fit at either speed.
++    static uint8_t fs_config[MP_USBD_BUILTIN_DESC_CFG_LEN];
++    memcpy(fs_config, mp_usbd_builtin_desc_cfg, sizeof(fs_config));
++    for (size_t i = 0; i < sizeof(fs_config); i += fs_config[i]) {
++        if (fs_config[i + 1] == TUSB_DESC_ENDPOINT && (fs_config[i + 3] & 3) == TUSB_XFER_BULK) {
++            fs_config[i + 4] = 64;
++            fs_config[i + 5] = 0;
++        }
++    }
++    return fs_config;
++}
++#endif
++
+ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
+     char serial_buf[MICROPY_HW_USB_DESC_STR_MAX + 1]; // Includes terminating NUL byte
+     static uint16_t desc_wstr[MICROPY_HW_USB_DESC_STR_MAX + 1]; // Includes prefix uint16_t
+@@ -182,11 +202,16 @@
+
+ const uint8_t *tud_descriptor_configuration_cb(uint8_t index) {
+     (void)index;
+-    return mp_usbd_builtin_desc_cfg;
++    return mp_usbd_builtin_desc_config();
+ }
+
+ #if (CFG_TUD_MAX_SPEED == OPT_MODE_HIGH_SPEED)
+ uint8_t const *tud_descriptor_device_qualifier_cb(void) {
++    #if MICROPY_HW_USB_RUNTIME_PORT
++    if (mp_usbd_rhport() == 0) {
++        return NULL;
++    }
++    #endif
+     return (uint8_t const *)&mp_usbd_builtin_desc_qual;
+ }
+ #endif
+diff --git a/shared/tinyusb/mp_usbd_runtime.c b/shared/tinyusb/mp_usbd_runtime.c
+--- a/shared/tinyusb/mp_usbd_runtime.c
++++ b/shared/tinyusb/mp_usbd_runtime.c
+@@ -46,7 +46,7 @@
+ #include "device/usbd_pvt.h"
+ #endif
+
+-#define RHPORT TUD_OPT_RHPORT
++#define RHPORT mp_usbd_rhport()
+
+ static bool in_usbd_task; // Flags if mp_usbd_task() is currently running
+
+@@ -130,11 +130,16 @@
+         #endif
+         result = usbd_get_buffer_in_cb(usbd->desc_cfg, MP_BUFFER_READ);
+     }
+-    return result ? result : &mp_usbd_builtin_desc_cfg;
++    return result ? result : mp_usbd_builtin_desc_config();
+ }
+
+ #if (CFG_TUD_MAX_SPEED == OPT_MODE_HIGH_SPEED)
+ uint8_t const *tud_descriptor_device_qualifier_cb(void) {
++    #if MICROPY_HW_USB_RUNTIME_PORT
++    if (mp_usbd_rhport() == 0) {
++        return NULL;
++    }
++    #endif
+     return (const uint8_t *)&mp_usbd_builtin_desc_qual;
+ }
+ #endif
