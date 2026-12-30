@@ -30,6 +30,7 @@
 #include "py/mpprint.h"
 #include "displayif/mp_helpers.h"
 #include "displayif/fb_fill.h"
+#include "displayif/fb_view.h"
 
 #include "soc/soc_caps.h"
 
@@ -642,6 +643,9 @@ static void dotclockframebuffer_deinit_internal(dotclockframebuffer_obj_t *self)
         return;
     }
     self->deinited = true;
+    // Detach borrowed framebuffer views before freeing panel memory so direct
+    // painters (e.g. LVGL DIRECT) see empty views instead of dangling pointers.
+    displayif_invalidate_fb_views(self->views, DCFB_NUM_FBS);
     if (self->panel != NULL) {
         // Frees the frame buffers it allocated.
         esp_lcd_panel_del(self->panel);
@@ -653,7 +657,7 @@ static void dotclockframebuffer_deinit_internal(dotclockframebuffer_obj_t *self)
         // After the panel: its interrupts read these until it is deleted.
         heap_caps_free(self->own_fbs[i]);
         self->own_fbs[i] = NULL;
-        self->views[i] = MP_OBJ_NULL;
+        self->fbs[i] = NULL;
         self->view_ptrs[i] = NULL;
         self->orders[i] = MP_OBJ_NULL;
     }

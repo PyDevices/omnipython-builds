@@ -65,6 +65,9 @@ jobs:
       - name: The packed framebuffer fill, every depth
         working-directory: modules/displayif
         run: cc -I src/include -o /tmp/t tests/test_fb_fill_packed.c && /tmp/t
+      - name: Borrowed framebuffer views detach before deinit frees buffers
+        working-directory: modules/displayif/tests
+        run: python3 -m unittest test_fb_view_lifecycle -v
       - name: Restore Ubuntu's package sources if the runner left them empty
         # Some ubuntu-26.04 runners start with an empty ubuntu.sources, so apt finds
         # no Ubuntu packages: https://github.com/actions/runner-images/issues/15501
