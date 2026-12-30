@@ -70,7 +70,7 @@ jobs:
           import sys
           print(sys.implementation)
           for name in ("displaydev", "lvgl",
-                       "avmp4mux", "backends", "boardssdp", "boardweb",
+                       "avmp4mux", "backends", "boardssdp", "httpserver",
                        "inputevents", "keycodes", "netsockets", "orientation",
                        "audiocomponent", "audioinstruments", "audioeffects",
                        "pdwidgets", "palettes", "icons", "ulab", "svgio",

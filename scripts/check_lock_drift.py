@@ -278,8 +278,9 @@ def audit(builds, library, library_where, *, agreement_only=False, library_leads
         check_audio(builds["audiodsp"], library, library_where, findings)
 
     lib_pin = builds["omnipython-lib"]
-    released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
-    check_audio(builds["audiodsp"], released, f"{LIBRARY}@{lib_pin.tag} {LIB_LOCK}", findings)
+    library_commit = tag_commit(LIBRARY, lib_pin.tag) if lib_pin.tag else lib_pin.ref
+    pinned_library = contents(LIBRARY, LIB_LOCK, library_commit)["pinned"]
+    check_audio(builds["audiodsp"], pinned_library, f"{LIBRARY}@{lib_pin.tag or library_commit} {LIB_LOCK}", findings)
     return findings, behind, notices
 
 
