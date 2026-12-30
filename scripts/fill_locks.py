@@ -71,11 +71,11 @@ def fill(builds_path, out, fetch=library_text, *, channel="all"):
     release builds its library from the tags its own lib-lock names, and the
     drift check insists the Builds lock names the same audiodsp, so for this
     build audiodsp takes the tag that release carries and the build reads that
-    lib-lock unmoved. The default branch's lib-lock moves every row, audiodsp
-    included (as a patch to record), so the next OmniPython release carries
-    the newer tags and the Builds lock's audiodsp follows it then.
+    lib-lock unmoved. A downgrade or a change between incomparable tags stops
+    the fill before it writes output. The default branch's lib-lock moves
+    every row, audiodsp included (as a patch to record), so the next OmniPython
+    release carries the newer tags and the Builds lock's audiodsp follows it then.
     """
-    out.mkdir(parents=True, exist_ok=True)
     old_builds = builds_path.read_text(encoding="utf-8")
     builds = pins.parse(old_builds, builds_path)
     names = [name for name in drift.BUILDS_ROWS if name != "audiodsp"]
@@ -83,10 +83,18 @@ def fill(builds_path, out, fetch=library_text, *, channel="all"):
     moves = [(pins.LOCK, *move) for move in moves]
     resolved = pins.parse(new_builds, builds_path)
     pyodide = resolved[drift.PYODIDE].ref
-    released = fetch(resolved["omnipython-lib"].tag)
+    release_tag = resolved["omnipython-lib"].tag
+    released = fetch(release_tag)
     carried = carried_audiodsp(released)
     audiodsp = resolved["audiodsp"]
     if audiodsp.tag != carried:
+        recorded_version = drift.version(audiodsp.tag or "")
+        carried_version = drift.version(carried)
+        context = f"OmniPython {release_tag} carries audiodsp {carried}"
+        if recorded_version is None or carried_version is None:
+            raise drift.AuditError(f"{context}; cannot compare it with the Builds pin {audiodsp.tag}")
+        if carried_version < recorded_version:
+            raise drift.AuditError(f"{context}, older than the Builds pin {audiodsp.tag}")
         new_builds = set_audiodsp(new_builds, audiodsp, carried)
         moves.append((pins.LOCK, "audiodsp", drift.build_repo(audiodsp), audiodsp.tag, carried))
     # The library lock to build from is the release's own, unmoved: its libbuild refuses an apps or audiodsp
@@ -97,6 +105,7 @@ def fill(builds_path, out, fetch=library_text, *, channel="all"):
     moves += [(drift.LIB_LOCK, *move) for move in library_moves]
     for text in (released, new_main):
         json.loads(text)
+    out.mkdir(parents=True, exist_ok=True)
     (out / pins.LOCK).write_text(new_builds, encoding="utf-8")
     (out / drift.LIB_LOCK).write_text(released, encoding="utf-8")
     (out / "builds-lock.patch").write_text(patch(pins.LOCK, old_builds, new_builds), encoding="utf-8")

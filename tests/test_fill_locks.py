@@ -27,6 +27,7 @@ class FillLocksTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name)
+        self.pick_release = drift.newest_release
         for name, value in (("newest_release", fake_newest), ("tag_commit", lambda repo, tag: NEW_COMMIT)):
             patcher = patch.object(drift, name, value)
             patcher.start()
@@ -71,7 +72,41 @@ class FillLocksTests(unittest.TestCase):
         self.builds.write_text(behind)
         moves = self.fill()
         self.assertIn(("DEPENDENCIES.lock", "audiodsp", "PyDevices/audiodsp", "v0.6.21rc12", "v0.6.21rc13"), moves)
-        self.assertEqual(pins.parse((out / "DEPENDENCIES.lock").read_text())["audiodsp"].ref, NEW_COMMIT)
+        advanced = pins.parse((out / "DEPENDENCIES.lock").read_text())["audiodsp"]
+        self.assertEqual((advanced.tag, advanced.ref), ("v0.6.21rc13", NEW_COMMIT))
+        self.assertEqual(fill_locks.carried_audiodsp((out / "lib-lock.json").read_text()), advanced.tag)
+
+    def test_an_eligible_final_cannot_downgrade_carried_audiodsp(self):
+        original = BUILDS.replace("v0.6.21rc13", "v0.6.21rc14")
+        self.builds.write_text(original, encoding="utf-8")
+        releases = {repo: {tag: 1} for repo, tag in LATEST.items()}
+        releases[drift.LIBRARY] = {"v0.10.0": 2, "v0.10.0rc48": 1}
+        self.pick_release.cache_clear()
+        self.addCleanup(self.pick_release.cache_clear)
+
+        def fetch(ref):
+            self.asked.append(ref)
+            return LIBRARY.replace("v0.6.21rc13", "v0.6.21rc12") if ref == "v0.10.0" else LIBRARY
+
+        out = self.root / "out"
+        with (patch.object(drift, "newest_release", self.pick_release),
+              patch.object(drift, "published_releases", side_effect=releases.__getitem__),
+              patch.object(drift, "missing_assets", return_value=())):
+            with self.assertRaisesRegex(drift.AuditError, r"v0\.10\.0 carries audiodsp v0\.6\.21rc12.*v0\.6\.21rc14"):
+                fill_locks.fill(self.builds, out, fetch, channel="all")
+        self.assertEqual(self.asked, ["v0.10.0"])
+        self.assertEqual(self.builds.read_text(encoding="utf-8"), original)
+        self.assertFalse(out.exists())
+
+    def test_differing_audiodsp_tags_must_be_comparable(self):
+        for recorded, carried in (("audio-custom", "v0.6.21rc14"), ("v0.6.21rc13", "audio-custom")):
+            with self.subTest(recorded=recorded, carried=carried):
+                self.builds.write_text(BUILDS.replace("v0.6.21rc13", recorded), encoding="utf-8")
+                library = LIBRARY.replace("v0.6.21rc13", carried)
+                out = self.root / recorded
+                with self.assertRaisesRegex(drift.AuditError, "cannot compare"):
+                    fill_locks.fill(self.builds, out, lambda ref: library)
+                self.assertFalse(out.exists())
 
     def test_the_patches_apply_to_the_old_files_and_give_the_resolved_ones(self):
         self.fill()
