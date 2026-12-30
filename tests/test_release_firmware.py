@@ -143,6 +143,11 @@ def fake_set(root, pico2=False, **versions):
         fake_cell(root, c, **versions)
 
 
+def library_label(lock):
+    pin = lock["omnipython-lib"]
+    return pin.tag.lstrip("v") or pin.ref[:12]
+
+
 class Rp2Romfs(unittest.TestCase):
     def test_merge_keeps_the_absolute_block_and_extends_the_flash_family(self):
         from rp2_uf2 import merge, check_romfs
@@ -472,7 +477,7 @@ class Assemble(unittest.TestCase):
         doc = json.loads((self.out / "firmware.json").read_text()) if self.run_assemble() else None
         self.assertEqual(doc["run"], "https://run")
         lock = rf.pinfile.read(rf.REPO)
-        self.assertEqual(doc["omnipython"], lock["omnipython-lib"].tag.lstrip("v"))
+        self.assertEqual(doc["omnipython"], library_label(lock))
         self.assertEqual(doc["pins"]["micropython"], {"commit": lock["micropython"].ref})
         self.assertEqual(doc["pins"]["esp-idf"], {"commit": lock["esp-idf"].ref, "tag": lock["esp-idf"].tag})
         self.assertEqual(doc["pins"]["SDL2"], {"version": lock["SDL2"].ref})
@@ -1007,7 +1012,7 @@ class DraftRelease(unittest.TestCase):
         self.assertIn("### What's inside", text)
         lock = rf.pinfile.read(rf.REPO)
         for label, ver in (
-            ("OmniPython", lock["omnipython-lib"].tag.lstrip("v")),
+            ("OmniPython", library_label(lock)),
             ("MicroPython", "v1.30.0-preview"),
             ("CircuitPython", "11.0.0-alpha.1"),
             ("LVGL (omnipython-lvgl)", lock["omnipython-lvgl"].tag.lstrip("v")),
@@ -1192,7 +1197,7 @@ class Rename(unittest.TestCase):
         doc = json.loads((dst / "firmware.json").read_text())
         self.assertEqual((doc["tag"], doc["version"], doc["renamed_from"], doc["prerelease"]),
                          ("firmware-2026.12.26", "2026.12.26", "firmware-0.10.0rc20", True))
-        self.assertEqual(doc["omnipython"], rf.pinfile.read(rf.REPO)["omnipython-lib"].tag.lstrip("v"))
+        self.assertEqual(doc["omnipython"], library_label(rf.pinfile.read(rf.REPO)))
         self.assertTrue((dst / "DEPENDENCIES.lock").is_file() and (dst / "lib-lock.json").is_file())
         for old_b, new_b in zip(self.doc["builds"], doc["builds"]):
             for old_f, new_f in zip(old_b["files"], new_b["files"]):
