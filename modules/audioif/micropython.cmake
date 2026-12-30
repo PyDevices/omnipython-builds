@@ -96,6 +96,11 @@ target_compile_definitions(usermod_audiopump INTERFACE
     AUDIODSP_I2SIN_TYPE=audioif_i2sin_type
 )
 
+# Decode is exposed by audiodsp only when the driver has a second core.
+if(CONFIG_FREERTOS_NUMBER_OF_CORES GREATER 1)
+    target_compile_definitions(usermod_audiopump INTERFACE AUDIOPUMP_DECODE_WORKER=1)
+endif()
+
 target_link_libraries(usermod INTERFACE usermod_audiopump)
 
 # --- which audioif this firmware was built from ----------------------

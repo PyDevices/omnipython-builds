@@ -154,6 +154,11 @@ MP_REGISTER_MODULE(MP_QSTR__audioif, _audioif_module);
 
 #if !AUDIOIF_DRV_NONE
 
+#if AUDIOIF_DRV_ESP && defined(AUDIOPUMP_DECODE_WORKER) && defined(AUDIODSP_PORT_WORKER_HOOKS)
+#define AUDIOIF_DECODE_WORKER (1)
+static TaskHandle_t audiopump_worker_handle;
+#endif
+
 // --- the clock ------------------------------------------------------------
 
 #if AUDIOIF_DRV_WIN
@@ -446,11 +451,19 @@ static bool audiopump_pace_coarse;
 
 static void audiopump_sleep_us(uint64_t wait_us) {
     #if AUDIOIF_DRV_ESP
+    const uint32_t tick_us = (uint32_t)portTICK_PERIOD_MS * 1000u;
+    #if defined(AUDIOIF_DECODE_WORKER)
+    if (wait_us && xTaskGetCurrentTaskHandle()
+        == __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE)) {
+        // The worker can poll a full or idle ring on the next tick. A wake
+        // for a new stream or a stop can cut that wait short.
+        (void)ulTaskNotifyTake(pdTRUE, (TickType_t)((wait_us + tick_us - 1) / tick_us));
+        return;
+    }
+    #endif
     // One of this hook's callers is a finaliser, so it must not raise: no
     // mp_hal_delay_ms, which ends in mp_handle_pending. A whole tick or more
-    // goes to the scheduler; anything shorter is a ROM busy-wait, because the
-    // shortest delay this port can schedule is 10 ms.
-    const uint32_t tick_us = (uint32_t)portTICK_PERIOD_MS * 1000u;
+    // goes to the scheduler. Anything shorter uses the ROM busy-wait.
     if (wait_us >= tick_us) {
         vTaskDelay(pdMS_TO_TICKS(wait_us / 1000ULL));
     } else if (wait_us) {
@@ -507,7 +520,12 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
-static int audiopump_task_core;
+
+static int audiopump_default_core(void) {
+    // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
+    // dual-core esp32 this workspace builds for.
+    return xPortGetCoreID() == 0 ? 1 : 0;
+}
 
 static void audiopump_task(void *arg) {
     (void)arg;
@@ -520,6 +538,93 @@ static void audiopump_task(void *arg) {
         vTaskSuspend(NULL);
     }
 }
+
+#if defined(AUDIOIF_DECODE_WORKER)
+static void (*audiopump_worker_entry)(void *);
+static void *audiopump_worker_arg;
+static bool audiopump_worker_psram;
+static int audiopump_worker_core;
+static UBaseType_t audiopump_worker_priority;
+static int audiopump_task_priority;
+
+static UBaseType_t audiopump_worker_priority_for(int pump_priority) {
+    // A negative value means there is no pump. FreeRTOS also allows priority 0.
+    if (pump_priority >= 0 && audiopump_worker_priority >= (UBaseType_t)pump_priority) {
+        return pump_priority > 0 ? pump_priority - 1 : 0;
+    }
+    return audiopump_worker_priority;
+}
+
+static void audiopump_worker_set_pump_priority(int pump_priority) {
+    TaskHandle_t handle = __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE);
+    if (handle != NULL) {
+        vTaskPrioritySet(handle, audiopump_worker_priority_for(pump_priority));
+    }
+}
+
+static void audiopump_worker_task(void *arg) {
+    (void)arg;
+    // The first wake comes after the driver has published the handle and
+    // audiodsp has published a stream for this worker.
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    audiopump_worker_entry(audiopump_worker_arg);
+    for (;;) {
+        vTaskSuspend(NULL);
+    }
+}
+
+static bool audiopump_worker_start(void (*entry)(void *), void *arg,
+    const audiodsp_port_thread_cfg_t *cfg, int *where) {
+    // Keep Decode off the interpreter's core regardless of when or where
+    // the pump starts. The worker keeps its task and streams for its lifetime.
+    int core = cfg->core < 0 ? audiopump_default_core() : cfg->core;
+    audiopump_worker_priority = cfg->prio < 0 ? 10 : (UBaseType_t)cfg->prio;
+    UBaseType_t prio = audiopump_worker_priority_for(
+        audiopump_task_handle != NULL ? audiopump_task_priority : -1);
+    audiopump_worker_entry = entry;
+    audiopump_worker_arg = arg;
+    TaskHandle_t handle = NULL;
+    audiopump_worker_psram = cfg->psram
+        && xTaskCreatePinnedToCoreWithCaps(audiopump_worker_task, "audiodecode",
+            (configSTACK_DEPTH_TYPE)cfg->stack, NULL, prio, &handle, core,
+            MALLOC_CAP_SPIRAM) == pdPASS;
+    if (!audiopump_worker_psram
+        && xTaskCreatePinnedToCore(audiopump_worker_task, "audiodecode",
+            (uint32_t)cfg->stack, NULL, prio, &handle, core) != pdPASS) {
+        return false;
+    }
+    audiopump_worker_core = core;
+    __atomic_store_n(&audiopump_worker_handle, handle, __ATOMIC_RELEASE);
+    *where = core;
+    return true;
+}
+
+static void audiopump_worker_wake(void) {
+    TaskHandle_t handle = __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE);
+    if (handle != NULL) {
+        xTaskNotifyGive(handle);
+    }
+}
+
+static void audiopump_worker_release(void) {
+    TaskHandle_t handle = __atomic_load_n(&audiopump_worker_handle, __ATOMIC_ACQUIRE);
+    if (handle == NULL) {
+        return;
+    }
+    if (audiopump_worker_psram) {
+        vTaskDeleteWithCaps(handle);
+    } else {
+        // If the engine timed out, the worker can still be on the other
+        // core. Stop it there before returning ownership of its rings.
+        vTaskSuspend(handle);
+        while (xTaskGetCurrentTaskHandleForCore(audiopump_worker_core) == handle) {
+            vTaskDelay(1);
+        }
+        vTaskDelete(handle);
+    }
+    __atomic_store_n(&audiopump_worker_handle, NULL, __ATOMIC_RELEASE);
+}
+#endif
 #elif AUDIOIF_DRV_WIN
 // _beginthreadex, not CreateThread. The loop's sink write is a CRT call and a
 // CRT thread wants the per-thread state _beginthreadex installs; and the
@@ -812,10 +917,15 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     #if AUDIOIF_DRV_ESP
     int core = cfg->core;
     if (core < 0) {
-        // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
-        // dual-core esp32 this workspace builds for.
-        core = (xPortGetCoreID() == 0) ? 1 : 0;
+        core = audiopump_default_core();
     }
+    #if defined(AUDIOIF_DECODE_WORKER)
+    UBaseType_t priority = (UBaseType_t)cfg->prio;
+    audiopump_task_priority = priority < configMAX_PRIORITIES ? priority : configMAX_PRIORITIES - 1;
+    // Decode can already be running when the sink starts its pump. Set the
+    // ceiling before creating the pump so it can run from its first tick.
+    audiopump_worker_set_pump_priority(audiopump_task_priority);
+    #endif
     BaseType_t ok;
     #if (CONFIG_IDF_TARGET_ESP32S31 || CONFIG_IDF_TARGET_ESP32S3) && CONFIG_SPIRAM
     // On the ESP32-S31 and the ESP32-S3 the stack always goes to PSRAM. On the
@@ -841,9 +951,11 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     }
     if (ok != pdPASS) {
         audiopump_task_handle = NULL;
+        #if defined(AUDIOIF_DECODE_WORKER)
+        audiopump_worker_set_pump_priority(-1);
+        #endif
         return false;
     }
-    audiopump_task_core = core;
     *where = core;
     #elif AUDIOIF_DRV_WIN
     (void)cfg;
@@ -915,6 +1027,9 @@ static void audiopump_thread_release(void) {
             vTaskDelete(handle);
         }
     }
+    #if defined(AUDIOIF_DECODE_WORKER)
+    audiopump_worker_set_pump_priority(-1);
+    #endif
     #elif AUDIOIF_DRV_WIN
     if (audiopump_thread != NULL) {
         WaitForSingleObject(audiopump_thread, INFINITE);
@@ -1722,6 +1837,11 @@ static const audiodsp_port_ops_t audiopump_driver_ops = {
     .stack_free = audiopump_stack_free,
     .park_spin = audiopump_park_spin,
     .sleep_us = audiopump_sleep_us,
+    #if defined(AUDIOIF_DECODE_WORKER)
+    .worker_start = audiopump_worker_start,
+    .worker_wake = audiopump_worker_wake,
+    .worker_release = audiopump_worker_release,
+    #endif
     #if AUDIOIF_DRV_ESP && defined(AUDIODSP_PORT_CEDE)
     .cede = audiopump_cede,
     #endif
