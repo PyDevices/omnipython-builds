@@ -237,8 +237,14 @@ jobs:
           apps_version=$(tr -d '[:space:]' < builds/allapps-sources/apps/VERSION)
           wheel_dir="$RUNNER_TEMP/allapps-wheels"
           python3 -m pip install build twine
-          python3 publishing-tools/scripts/build_omnipython_python_distributions.py \
-            --source-repository builds/allapps-sources/omnipython --output "$wheel_dir/omnipython" --version "$OMNIPYTHON_VERSION"
+          # The wheel builder runs python -m build. Keep the firmware build.py out of its import path.
+          workspace="$PWD"
+          (
+            cd "$RUNNER_TEMP"
+            python3 "$workspace/publishing-tools/scripts/build_omnipython_python_distributions.py" \
+              --source-repository "$workspace/builds/allapps-sources/omnipython" \
+              --output "$wheel_dir/omnipython" --version "$OMNIPYTHON_VERSION"
+          )
           python3 -m pip wheel --no-deps --wheel-dir "$wheel_dir/apps" ./builds/allapps-sources/apps ./builds/allapps-sources/apps/apps
           wheels=()
           for wheel in "$wheel_dir"/omnipython/dist/*.whl "$wheel_dir"/apps/*.whl; do
@@ -270,9 +276,15 @@ jobs:
       - name: It runs Wake word's model
         run: node variants/webassembly/tests/wakeword.mjs builds/allapps-page
       - name: Home starts on the Pyodide page
+        env:
+          CANDIDATE: ${{ steps.refs.outputs.candidate }}
         run: |
           python3 -m pip install --quiet playwright==1.62.0
-          python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page
+          set --
+          if [ "$CANDIDATE" = true ]; then
+            set -- --allow-wheels
+          fi
+          python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page "$@"
 
       - uses: actions/upload-artifact@v7
         with:
