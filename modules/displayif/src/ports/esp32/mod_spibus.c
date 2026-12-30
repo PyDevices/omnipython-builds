@@ -19,13 +19,14 @@
 // command (D/C) pin (9-bit mode), bits other than 8, no sck/mosi given,
 // dma=False, or no internal RAM for automatically selected DMA. A MISO pin
 // defaults to the blocking bus for machine.SPI sharing. Explicit DMA with MISO
-// lets the STMPE610 driver attach a second device to the IDF-owned host.
+// lets a second device receive on the IDF-owned host.
 //
 // The bus in use is held by a root pointer and torn down by its finaliser
 // (docs/idempotent-lifecycle.md).
 // Everything the transfer-done interrupt touches is file-static, never in the
 // GC heap, so a bus object that is collected can't be written by an interrupt.
 
+#include <limits.h>
 #include <string.h>
 
 #include "py/runtime.h"
@@ -41,6 +42,7 @@
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
 #include "esp_attr.h"
+#include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
@@ -85,11 +87,8 @@ typedef struct _spibus_dma_t {
     bool faulted;
     spi_host_device_t host;
     esp_lcd_panel_io_handle_t io;
-    spi_device_handle_t touch;
-    int sck, mosi, miso, cs, dc;
-    int touch_cs;
-    int touch_hz;
-    SemaphoreHandle_t done_sem;
+    spi_device_handle_t device;
+    int sck, mosi, miso, cs, dc, reset;
     uint8_t *param_buf;
     uint8_t *ring;
     size_t ring_size;
@@ -104,16 +103,27 @@ typedef struct _spibus_obj_t {
     mp_obj_t callback;  // register_callback(), or None
     bool has_reset;
     bool deinited;
+    bool waiting;
     bool swap_bytes;    // send_color() swaps each 16-bit word (DMA path only)
 } spibus_obj_t;
 
+typedef struct _spibus_device_obj_t {
+    mp_obj_base_t base;
+    spibus_obj_t *bus;
+} spibus_device_obj_t;
+
 static const mp_obj_type_t spibus_type;
+static const mp_obj_type_t spibus_device_type;
 
 // The common bus, compiled on ESP32 without its module registration.
 extern const mp_obj_type_t *const displayif_spibus_machine_type_ptr;
 void displayif_spibus_machine_teardown(void);
 
 static spibus_dma_t s_dma;
+// The semaphore survives teardown, including when soft reset stops a waiting
+// Python thread before sweeping the bus's finaliser.
+static StaticSemaphore_t s_done_storage;
+static SemaphoreHandle_t s_done_sem;
 
 // The bus in use, of either kind. It stays reachable until deinit(), a new
 // SPIBus or the sweep at soft reset, so it is never collected while a display
@@ -130,11 +140,9 @@ static bool IRAM_ATTR spibus_on_color_done(esp_lcd_panel_io_handle_t io,
     (void)user_ctx;
     s_dma.done++;
     BaseType_t woken = pdFALSE;
-    if (s_dma.done_sem != NULL) {
-        xSemaphoreGiveFromISR(s_dma.done_sem, &woken);
-    }
+    xSemaphoreGiveFromISR(s_done_sem, &woken);
     // esp_lcd's SPI path ignores what this callback returns, so a task that
-    // waits in spibus_wait_inflight would otherwise run again only at the
+    // waits in spibus_drain_to would otherwise run again only at the
     // next tick. Ask for the switch here.
     if (woken == pdTRUE) {
         portYIELD_FROM_ISR();
@@ -148,19 +156,6 @@ static inline uint32_t spibus_inflight(void) {
     return n > 0 ? (uint32_t)n : 0;
 }
 
-// Keep the GIL through DMA waits and SDK calls. The ISR can still finish
-// queued transfers, and another Python thread cannot replace the host, delete
-// the semaphore or reuse the DMA copy buffer while a method is waiting.
-static bool spibus_wait_inflight(uint32_t limit) {
-    while (spibus_inflight() > limit) {
-        if (xSemaphoreTake(s_dma.done_sem, pdMS_TO_TICKS(SPIBUS_WAIT_TIMEOUT_MS)) != pdTRUE
-            && spibus_inflight() > limit) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static esp_err_t spibus_dma_release(void) {
     if (s_dma.io != NULL) {
         // IDF drains the LCD result queue before removing the device. This
@@ -171,12 +166,12 @@ static esp_err_t spibus_dma_release(void) {
         }
         s_dma.io = NULL;
     }
-    if (s_dma.touch != NULL) {
-        esp_err_t err = spi_bus_remove_device(s_dma.touch);
+    if (s_dma.device != NULL) {
+        esp_err_t err = spi_bus_remove_device(s_dma.device);
         if (err != ESP_OK) {
             return err;
         }
-        s_dma.touch = NULL;
+        s_dma.device = NULL;
     }
     if (s_dma.active) {
         esp_err_t err = spi_bus_free(s_dma.host);
@@ -188,10 +183,6 @@ static esp_err_t spibus_dma_release(void) {
     s_dma.ring = NULL;
     heap_caps_free(s_dma.param_buf);
     s_dma.param_buf = NULL;
-    if (s_dma.done_sem != NULL) {
-        vSemaphoreDelete(s_dma.done_sem);
-        s_dma.done_sem = NULL;
-    }
     s_dma.active = false;
     s_dma.ring_size = 0;
     s_dma.queued = 0;
@@ -230,8 +221,11 @@ static esp_err_t spibus_dma_open(spi_host_device_t host, int sck, int mosi, int 
     s_dma.miso = miso;
     s_dma.cs = cs;
     s_dma.dc = dc;
-    s_dma.done_sem = xSemaphoreCreateBinary();
-    if (s_dma.done_sem == NULL || !spibus_dma_alloc_buffers(ring_max)) {
+    s_dma.reset = -1;
+    if (s_done_sem == NULL) {
+        s_done_sem = xSemaphoreCreateBinaryStatic(&s_done_storage);
+    }
+    if (!spibus_dma_alloc_buffers(ring_max)) {
         spibus_dma_release();
         return ESP_ERR_NO_MEM;
     }
@@ -302,6 +296,9 @@ static void spibus_check(spibus_obj_t *self) {
         || (self->fallback == MP_OBJ_NULL && !s_dma.active)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("spibus is deinited"));
     }
+    if (self->waiting) {
+        mp_raise_OSError(MP_EBUSY);
+    }
     if (self->fallback == MP_OBJ_NULL && s_dma.faulted) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("spibus DMA failed; recreate the bus"));
     }
@@ -311,11 +308,25 @@ static void spibus_raise_esp_err(esp_err_t err) {
     mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("ESP-IDF error %d (%s)"), err, esp_err_to_name(err));
 }
 
-static void spibus_drain_to(uint32_t limit) {
-    // An expired wait does not make the DMA buffer available for reuse.
-    if (!spibus_wait_inflight(limit)) {
-        mp_raise_OSError(MP_ETIMEDOUT);
+// Only the semaphore is used without the GIL. Competing operations on this
+// bus fail while it waits. A finaliser can tear it down, so check ownership
+// again before touching any host state after waking.
+static bool spibus_drain_to(spibus_obj_t *self, uint32_t limit) {
+    if (spibus_inflight() <= limit) {
+        return false;
     }
+    do {
+        self->waiting = true;
+        MP_THREAD_GIL_EXIT();
+        BaseType_t ready = xSemaphoreTake(s_done_sem, pdMS_TO_TICKS(SPIBUS_WAIT_TIMEOUT_MS));
+        MP_THREAD_GIL_ENTER();
+        self->waiting = false;
+        spibus_check(self);
+        if (ready != pdTRUE && spibus_inflight() > limit) {
+            mp_raise_OSError(MP_ETIMEDOUT);
+        }
+    } while (spibus_inflight() > limit);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -423,6 +434,9 @@ static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_
     // One bus at a time: a new one releases the pins and SPI host of the last.
     // The machine.SPI bus can be live on its own, when building one raised.
     mp_obj_t live = MP_STATE_VM(displayif_spibus_esp32_live);
+    if (live != MP_OBJ_NULL && ((spibus_obj_t *)MP_OBJ_TO_PTR(live))->waiting) {
+        mp_raise_OSError(MP_EBUSY);
+    }
     esp_err_t cleanup = live == MP_OBJ_NULL
         ? spibus_dma_release() : spibus_deinit_internal(MP_OBJ_TO_PTR(live));
     if (cleanup != ESP_OK) {
@@ -436,6 +450,7 @@ static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_
     self->callback = mp_const_none;
     self->has_reset = false;
     self->deinited = false;
+    self->waiting = false;
     self->swap_bytes = swap_bytes;
     *opening = MP_OBJ_FROM_PTR(self);
     MP_STATE_VM(displayif_spibus_esp32_live) = *opening;
@@ -485,6 +500,7 @@ static mp_obj_t spibus_make_impl(const mp_obj_type_t *type, size_t n_args, size_
         mp_int_t pin_out = mp_obj_get_int(mp_load_attr(pin_cls, MP_QSTR_OUT));
         self->reset = displayif_machine_pin_cfg(reset, pin_out, 1);
         self->has_reset = true;
+        s_dma.reset = displayif_esp32_pin_gpio(self->reset);
         // Match CircuitPython FourWire: pulse reset on construct.
         displayif_pin_set(self->reset, 0);
         mp_hal_delay_us_fast(1000);
@@ -516,81 +532,138 @@ static mp_obj_t spibus_make(const mp_obj_type_t *type, size_t n_args, size_t n_k
 // ---------------------------------------------------------------------------
 // Methods
 
-// Private transport used by the STMPE610 driver on a DMA bus with MISO.
-static mp_obj_t spibus_attach_stmpe610(mp_obj_t self_in, mp_obj_t cs_in, mp_obj_t hz_in) {
-    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    int cs = displayif_esp32_pin_gpio(cs_in);
-    int hz = mp_obj_get_int(hz_in);
-    spibus_check(self);
-    if (self->fallback != MP_OBJ_NULL || s_dma.miso < 0) {
-        mp_raise_ValueError(MP_ERROR_TEXT("shared touch needs DMA with MISO"));
-    }
-    if (cs < 0 || cs == s_dma.sck || cs == s_dma.mosi || cs == s_dma.miso
-        || cs == s_dma.cs || cs == s_dma.dc) {
-        mp_raise_ValueError(MP_ERROR_TEXT("touch needs a separate CS pin"));
-    }
-    if (s_dma.touch != NULL) {
-        if (cs != s_dma.touch_cs || hz != s_dma.touch_hz) {
-            mp_raise_OSError(MP_EBUSY);
-        }
-        return mp_const_none;
+static mp_obj_t spibus_device(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_chip_select, ARG_baudrate, ARG_polarity, ARG_phase };
+    static const mp_arg_t allowed_args[] = {
+        { MP_QSTR_chip_select, MP_ARG_REQUIRED | MP_ARG_OBJ, { .u_obj = MP_OBJ_NULL } },
+        { MP_QSTR_baudrate, MP_ARG_REQUIRED | MP_ARG_KW_ONLY | MP_ARG_INT, { .u_int = 0 } },
+        { MP_QSTR_polarity, MP_ARG_KW_ONLY | MP_ARG_INT, { .u_int = 0 } },
+        { MP_QSTR_phase, MP_ARG_KW_ONLY | MP_ARG_INT, { .u_int = 0 } },
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
+    mp_arg_parse_all(n_args - 1, pos_args + 1, kw_args,
+        MP_ARRAY_SIZE(allowed_args), allowed_args, args);
+    mp_obj_t cs_arg = args[ARG_chip_select].u_obj;
+    int cs = displayif_pin_spec_unset(cs_arg) ? -1 : displayif_esp32_pin_gpio(cs_arg);
+    mp_int_t hz = args[ARG_baudrate].u_int;
+    mp_int_t polarity = args[ARG_polarity].u_int;
+    mp_int_t phase = args[ARG_phase].u_int;
+    if (hz <= 0 || (mp_uint_t)hz > INT_MAX || (polarity != 0 && polarity != 1)
+        || (phase != 0 && phase != 1)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid SPI device baudrate, polarity or phase"));
     }
 
-    spibus_drain_to(0);
+    spibus_obj_t *self = MP_OBJ_TO_PTR(pos_args[0]);
+    spibus_check(self);
+    if (self->fallback != MP_OBJ_NULL || s_dma.cs < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("SPI device needs a DMA bus with display chip select"));
+    }
+    if (cs >= GPIO_PIN_COUNT || !GPIO_IS_VALID_OUTPUT_GPIO(cs) || cs == s_dma.sck || cs == s_dma.mosi
+        || cs == s_dma.miso || cs == s_dma.cs || cs == s_dma.dc || cs == s_dma.reset) {
+        mp_raise_ValueError(MP_ERROR_TEXT("SPI device needs a separate output chip select"));
+    }
+    if (s_dma.device != NULL) {
+        mp_raise_OSError(MP_EBUSY);
+    }
+
+    spibus_drain_to(self, 0);
+    // Allocate before claiming the SDK device so GC failure leaves the slot free.
+    spibus_device_obj_t *device = mp_obj_malloc(spibus_device_obj_t, &spibus_device_type);
+    spibus_check(self);
+    device->bus = self;
     const spi_device_interface_config_t config = {
-        .command_bits = 8,
-        .mode = 1,
+        .mode = (polarity << 1) | phase,
         .clock_speed_hz = hz,
         .spics_io_num = cs,
         .queue_size = 1,
-        .flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY,
+        // Full-duplex transfers clock exactly the bytes the caller supplies.
+        .flags = SPI_DEVICE_NO_DUMMY,
     };
-    spi_device_handle_t touch;
-    esp_err_t err = spi_bus_add_device(s_dma.host, &config, &touch);
+    esp_err_t err = spi_bus_add_device(s_dma.host, &config, &s_dma.device);
     if (err != ESP_OK) {
         spibus_raise_esp_err(err);
     }
-    s_dma.touch = touch;
-    s_dma.touch_cs = cs;
-    s_dma.touch_hz = hz;
-    return mp_const_none;
+    return MP_OBJ_FROM_PTR(device);
 }
-static MP_DEFINE_CONST_FUN_OBJ_3(spibus_attach_stmpe610_obj, spibus_attach_stmpe610);
+static MP_DEFINE_CONST_FUN_OBJ_KW(spibus_device_obj, 1, spibus_device);
 
-static mp_obj_t spibus_stmpe610_transfer(mp_obj_t self_in, mp_obj_t reg_in, mp_obj_t data) {
-    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    uint8_t reg = (uint8_t)mp_obj_get_int(reg_in) & 0x7f;
-    spi_transaction_t trans = { .cmd = reg };
-    if (mp_obj_is_int(data)) {
-        trans.flags = SPI_TRANS_USE_TXDATA;
-        trans.length = 8;
-        trans.tx_data[0] = (uint8_t)mp_obj_get_int(data);
-    } else {
-        mp_buffer_info_t buf;
-        mp_get_buffer_raise(data, &buf, MP_BUFFER_WRITE);
-        if (buf.len == 0 || buf.len > SPIBUS_CHUNK) {
-            mp_raise_ValueError(MP_ERROR_TEXT("invalid touch read size"));
+static mp_obj_t spibus_device_transfer(mp_obj_t self_in, mp_obj_t tx_in, mp_obj_t rx_in) {
+    spibus_device_obj_t *device = MP_OBJ_TO_PTR(self_in);
+    spibus_obj_t *bus = device->bus;
+    spibus_check(bus);
+    if (rx_in != MP_OBJ_NULL && s_dma.miso < 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("write_readinto needs a MISO pin"));
+    }
+
+    // LCD CS can stay asserted across queued chunks. Drain them before
+    // borrowing the buffers or submitting the device's single transaction.
+    spibus_drain_to(bus, 0);
+    mp_buffer_info_t tx, rx = {0};
+    mp_get_buffer_raise(tx_in, &tx, MP_BUFFER_READ);
+    if (rx_in != MP_OBJ_NULL) {
+        mp_get_buffer_raise(rx_in, &rx, MP_BUFFER_WRITE);
+        if (tx.len != rx.len) {
+            mp_raise_ValueError(MP_ERROR_TEXT("SPI device buffers must have the same length"));
         }
-        trans.cmd |= 0x80;
-        trans.rxlength = buf.len * 8;
-        trans.rx_buffer = buf.buf;
+    }
+    if (tx.len > SPIBUS_CHUNK) {
+        mp_raise_ValueError(MP_ERROR_TEXT("SPI device transfer exceeds 16384 bytes"));
+    }
+    if (tx.len == 0) {
+        return mp_const_none;
     }
 
-    spibus_check(self);
-    if (self->fallback != MP_OBJ_NULL || s_dma.touch == NULL) {
-        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("touch is not attached"));
+    spi_transaction_t trans = { .length = tx.len * 8 };
+    if (tx.len <= sizeof(trans.tx_data)) {
+        trans.flags = SPI_TRANS_USE_TXDATA;
+        memcpy(trans.tx_data, tx.buf, tx.len);
+        if (rx_in != MP_OBJ_NULL) {
+            trans.flags |= SPI_TRANS_USE_RXDATA;
+        }
+    } else {
+        // After the drain, both aligned halves of the DMA block are available.
+        // Copy first so identical/overlapping buffers work too.
+        memcpy(s_dma.ring, tx.buf, tx.len);
+        trans.tx_buffer = s_dma.ring;
+        if (rx_in != MP_OBJ_NULL) {
+            trans.rx_buffer = s_dma.ring + SPIBUS_CHUNK;
+        }
     }
-    // IDF's bus lock serializes transactions. Wait for the LCD's final chunk
-    // first because CS may still be asserted between its individual chunks.
-    spibus_drain_to(0);
-    // The command and data phases use one hardware CS assertion.
-    esp_err_t err = spi_device_polling_transmit(s_dma.touch, &trans);
+    if (rx_in != MP_OBJ_NULL) {
+        trans.rxlength = trans.length;
+    }
+    esp_err_t err = spi_device_polling_transmit(s_dma.device, &trans);
     if (err != ESP_OK) {
         spibus_raise_esp_err(err);
     }
+    if (rx_in != MP_OBJ_NULL) {
+        memcpy(rx.buf, (trans.flags & SPI_TRANS_USE_RXDATA) ? trans.rx_data : trans.rx_buffer, rx.len);
+    }
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_3(spibus_stmpe610_transfer_obj, spibus_stmpe610_transfer);
+
+static mp_obj_t spibus_device_write(mp_obj_t self_in, mp_obj_t buf) {
+    return spibus_device_transfer(self_in, buf, MP_OBJ_NULL);
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(spibus_device_write_obj, spibus_device_write);
+
+static mp_obj_t spibus_device_write_readinto(mp_obj_t self_in, mp_obj_t tx, mp_obj_t rx) {
+    return spibus_device_transfer(self_in, tx, rx);
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(spibus_device_write_readinto_obj, spibus_device_write_readinto);
+
+static const mp_rom_map_elem_t spibus_device_locals_dict_table[] = {
+    { MP_ROM_QSTR(MP_QSTR_write), MP_ROM_PTR(&spibus_device_write_obj) },
+    { MP_ROM_QSTR(MP_QSTR_write_readinto), MP_ROM_PTR(&spibus_device_write_readinto_obj) },
+};
+static MP_DEFINE_CONST_DICT(spibus_device_locals_dict, spibus_device_locals_dict_table);
+
+static MP_DEFINE_CONST_OBJ_TYPE(
+    spibus_device_type,
+    MP_QSTR_device,
+    MP_TYPE_FLAG_NONE,
+    locals_dict, &spibus_device_locals_dict
+);
 
 static mp_obj_t spibus_reset(mp_obj_t self_in) {
     spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
@@ -647,14 +720,24 @@ static void spibus_copy(uint8_t *dst, const uint8_t *src, size_t len, bool swap)
     }
 }
 
-// Copy `len` bytes into the DMA block and queue them, after `cmd` unless it
+// Python can move a resizable buffer during a wait, so borrow it again.
+static void spibus_refresh_buffer(mp_obj_t data, mp_buffer_info_t *buf) {
+    size_t len = buf->len;
+    mp_get_buffer_raise(data, buf, MP_BUFFER_READ);
+    if (buf->len != len) {
+        mp_raise_ValueError(MP_ERROR_TEXT("SPIBus data changed size while waiting"));
+    }
+}
+
+// Copy the data into the DMA block and queue it, after `cmd` unless it
 // is -1. Waits first for the transfers ahead, which also keeps the order of
 // commands and data on the wire.
-static void spibus_queue_data(int cmd, const uint8_t *data, size_t len, bool swap) {
-    spibus_drain_to(0);
+static void spibus_queue_data(spibus_obj_t *self, int cmd, mp_obj_t data,
+    mp_buffer_info_t *source, bool swap) {
+    size_t len = source->len;
     if (len <= s_dma.ring_size) {
         // One send: esp_lcd splits it into chunks and holds chip select.
-        spibus_copy(s_dma.ring, data, len, swap);
+        spibus_copy(s_dma.ring, source->buf, len, swap);
         spibus_tx_color(cmd, s_dma.ring, len);
         return;
     }
@@ -663,14 +746,16 @@ static void spibus_queue_data(int cmd, const uint8_t *data, size_t len, bool swa
     const uint32_t slots = s_dma.ring_size / SPIBUS_CHUNK;
     uint32_t slot = 0;
     while (len > 0) {
-        spibus_drain_to(slots - 1);
+        if (spibus_drain_to(self, slots - 1)) {
+            spibus_refresh_buffer(data, source);
+        }
+        const uint8_t *bytes = source->buf;
         size_t n = len > SPIBUS_CHUNK ? SPIBUS_CHUNK : len;
         uint8_t *buf = s_dma.ring + slot * SPIBUS_CHUNK;
-        spibus_copy(buf, data, n, swap);
+        spibus_copy(buf, bytes + (source->len - len), n, swap);
         spibus_tx_color(cmd, buf, n);
         slot = (slot + 1) % slots;
         cmd = -1;
-        data += n;
         len -= n;
     }
 }
@@ -702,10 +787,12 @@ static mp_obj_t spibus_send_impl(size_t n_args, const mp_obj_t *args, bool colou
         if (swap && (bufinfo.len & 1)) {
             mp_raise_ValueError(MP_ERROR_TEXT("swap_bytes needs whole 16-bit words"));
         }
+        if ((cmd >= 0 || bufinfo.len > 0) && spibus_drain_to(self, 0) && bufinfo.len > 0) {
+            spibus_refresh_buffer(data, &bufinfo);
+        }
         if (bufinfo.len > SPIBUS_PARAM_MAX) {
-            spibus_queue_data(cmd, bufinfo.buf, bufinfo.len, swap);
+            spibus_queue_data(self, cmd, data, &bufinfo, swap);
         } else if (cmd >= 0 || bufinfo.len > 0) {
-            spibus_drain_to(0);
             spibus_copy(s_dma.param_buf, bufinfo.buf, bufinfo.len, swap);
             esp_err_t err = esp_lcd_panel_io_tx_param(s_dma.io, cmd,
                 bufinfo.len ? s_dma.param_buf : NULL, bufinfo.len);
@@ -749,7 +836,7 @@ static mp_obj_t spibus_wait(mp_obj_t self_in) {
         return mp_const_none;
     }
     spibus_check(self);
-    spibus_drain_to(0);
+    spibus_drain_to(self, 0);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_wait_obj, spibus_wait);
@@ -765,7 +852,11 @@ static mp_obj_t spibus_register_callback(mp_obj_t self_in, mp_obj_t callback) {
 static MP_DEFINE_CONST_FUN_OBJ_2(spibus_register_callback_obj, spibus_register_callback);
 
 static mp_obj_t spibus_deinit(mp_obj_t self_in) {
-    esp_err_t err = spibus_deinit_internal(MP_OBJ_TO_PTR(self_in));
+    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->waiting) {
+        mp_raise_OSError(MP_EBUSY);
+    }
+    esp_err_t err = spibus_deinit_internal(self);
     if (err != ESP_OK) {
         spibus_raise_esp_err(err);
     }
@@ -774,7 +865,12 @@ static mp_obj_t spibus_deinit(mp_obj_t self_in) {
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_deinit_obj, spibus_deinit);
 
 static mp_obj_t spibus_del(mp_obj_t self_in) {
-    if (spibus_deinit_internal(MP_OBJ_TO_PTR(self_in)) != ESP_OK) {
+    spibus_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    if (self->waiting && MP_STATE_VM(displayif_spibus_esp32_live) == self_in) {
+        // Also wake a waiter if __del__ was called directly.
+        xSemaphoreGive(s_done_sem);
+    }
+    if (spibus_deinit_internal(self) != ESP_OK) {
         // A soft reset invalidates heap pointers. The next constructor can
         // still retry cleanup of the file-static SDK handles.
         MP_STATE_VM(displayif_spibus_esp32_live) = MP_OBJ_NULL;
@@ -784,8 +880,7 @@ static mp_obj_t spibus_del(mp_obj_t self_in) {
 static MP_DEFINE_CONST_FUN_OBJ_1(spibus_del_obj, spibus_del);
 
 static const mp_rom_map_elem_t spibus_locals_dict_table[] = {
-    { MP_ROM_QSTR(MP_QSTR__attach_stmpe610), MP_ROM_PTR(&spibus_attach_stmpe610_obj) },
-    { MP_ROM_QSTR(MP_QSTR__stmpe610_transfer), MP_ROM_PTR(&spibus_stmpe610_transfer_obj) },
+    { MP_ROM_QSTR(MP_QSTR_device), MP_ROM_PTR(&spibus_device_obj) },
     { MP_ROM_QSTR(MP_QSTR_reset), MP_ROM_PTR(&spibus_reset_obj) },
     { MP_ROM_QSTR(MP_QSTR_send), MP_ROM_PTR(&spibus_send_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_color), MP_ROM_PTR(&spibus_send_color_obj) },

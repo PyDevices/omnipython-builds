@@ -88,10 +88,39 @@ The bus uses the blocking `machine.SPI` bus instead, with the same methods
 bigger than that (16 KB chunks, a power of two, at least 32 KB): a board that
 needs its internal RAM for something else, such as a 1080p H.264 encoder's
 155 KB on the ESP32-P4, asks for `dma=32768` and gives up nothing but how much
-of a frame is queued at once. While waiting for a transfer the bus
-releases the GIL, so other threads run. `deinit()`, `__del__` and a soft reset
-wait for queued transfers (up to a second), then free the panel IO, the SPI
-host and the buffers.
+of a frame is queued at once. While waiting for queued LCD transfers, the bus
+releases the GIL so other threads can run. A concurrent send, reset, device
+operation, wait, deinit or replacement of the same bus raises `OSError(EBUSY)`
+during that wait. Keep transfer buffers and any backing storage the same size
+until the call returns. `deinit()`, the finaliser and a soft reset let the SDK
+drain the LCD transfers, then release the panel IO, attached device, SPI host
+and buffers.
+
+#### Sharing the DMA host with one SPI device
+
+Call `bus.device(chip_select, *, baudrate, polarity=0, phase=0)` to attach an
+8-bit, MSB-first peripheral to the display's ESP32 DMA host. Give the display
+and peripheral separate chip-select pins. The peripheral's chip select must
+be an output-capable GPIO distinct from the bus signal, D/C and reset pins.
+Set `polarity` and `phase` to 0 or 1 and pass a positive `baudrate` in Hz.
+The SPI host uses the closest clock it can make for the requested rate.
+
+`device.write(buffer)` and `device.write_readinto(outgoing, incoming)` wait
+for the queued display traffic and then transfer synchronously, with
+active-low hardware chip select held for the entire exchange.
+`write_readinto` needs a MISO pin configured on the DMA bus and a writable
+receive buffer with the same byte length as the transmit buffer. Include
+any command and dummy bytes in the transmit buffer. The corresponding
+received bytes start at index zero. Choose a baudrate that suits your
+peripheral and wiring, since this full-duplex transfer has no automatic
+dummy clocks for receive timing. Transfers can be up to 16,384 bytes.
+Empty transfers clock no bytes. The device always sends raw bytes, even with
+`swap_bytes=True` on the display bus.
+
+The bus owns the device until it is deinitialized, replaced or soft-reset.
+A second `device()` call on the same bus raises `OSError(EBUSY)`. Keep the
+returned object for later transfers. Its methods raise `RuntimeError` once
+the bus is closed.
 
 #### Swapping colour bytes in the bus's copy
 

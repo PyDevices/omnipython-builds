@@ -22,6 +22,18 @@ class ESP32SPIBusTest(unittest.TestCase):
         # an earlier revision without switching the checkout.
         source = Path(os.environ.get("DISPLAYIF_SPIBUS_SOURCE", SOURCE)).resolve()
         code = source.read_text(encoding="utf-8")
+        print(f"Testing ESP32 SPIBus source: {source}", flush=True)
+        for name, implementation in (
+            ("device", "spibus_device_obj"),
+            ("write", "spibus_device_write_obj"),
+            ("write_readinto", "spibus_device_write_readinto_obj"),
+        ):
+            binding = f"MP_ROM_QSTR(MP_QSTR_{name}), MP_ROM_PTR(&{implementation})"
+            self.assertTrue(binding in code, f"missing public SPI binding for {name}")
+        self.assertIsNone(
+            re.search(r"_attach_stmpe610|_stmpe610_transfer", code),
+            "the former private STMPE610 transport is still present",
+        )
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp)
             for header in re.findall(r'^#include "([^"]+)"', code, re.M):
