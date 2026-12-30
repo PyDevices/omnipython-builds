@@ -68,6 +68,25 @@ class AppsPin(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, r"could not read .*lib-lock\.json"):
             self.build({}, lock_text="{")
 
+    def test_release_with_filled_lock_uses_the_same_apps_as_micropython(self):
+        tag = "v0.11.0"
+        palettes = allapps.OMNIPYTHON_RAW % (tag, "packages/palettes/VERSION")
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "lib-lock.json"
+            lock.write_text(json.dumps({"pinned": {"applibs": {"repository": "PyDevices/apps", "ref": "v0.3.1"}}}))
+            args = [str(BUILDER), "--omnipython-version", tag, "--apps-version", "v0.3.1",
+                    "--resolved-library-lock", str(lock), "--out", str(Path(tmp) / "page")]
+            with patch.object(sys, "argv", args), \
+                 patch.object(allapps, "fetch_text", side_effect={palettes: "1.0\n"}.__getitem__), \
+                 patch.object(allapps, "fetch_pyodide", return_value=(
+                     "1.0", {"python": "3.12.9", "abi_version": "2026_0"}, [])), \
+                 patch.object(allapps, "resolve", return_value=[]) as resolve:
+                allapps.main()
+            wanted = dict(resolve.call_args.args[0])
+            self.assertEqual(wanted["omnipython-apps"], "0.3.1")
+            self.assertEqual(wanted["omnipython-applibs"], "0.3.1")
+            self.assertEqual(resolve.call_args.args[3], {})
+
     def test_candidate_uses_its_source_lock_and_local_wheel_versions(self):
         ref = "a" * 40
         lock_url = allapps.OMNIPYTHON_RAW % (ref, "lib-lock.json")

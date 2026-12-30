@@ -136,14 +136,16 @@ def read_lock():
     return pins.read(REPO)
 
 
-def read_omnipython_pins(ref):
+def read_omnipython_pins(ref, resolved_lock=None):
     url = OMNIPYTHON_RAW % (ref, "lib-lock.json")
+    source = resolved_lock or url
     try:
-        pinned = json.loads(fetch_text(url))["pinned"]
+        text = resolved_lock.read_text() if resolved_lock else fetch_text(url)
+        pinned = json.loads(text)["pinned"]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        die(f"could not read {url}: {e}")
+        die(f"could not read {source}: {e}")
     if not isinstance(pinned, dict):
-        die(f"{url} must contain a pinned object")
+        die(f"{source} must contain a pinned object")
     return pinned
 
 
@@ -301,8 +303,11 @@ def main():
                     help="check that the Apps release matches the pin in omnipython's lib-lock.json")
     ap.add_argument("--omnipython-version", required=True,
                     help="the omnipython release: omnipython, omnipython-desktop and its lib-lock.json pins")
-    ap.add_argument("--omnipython-source-ref",
-                    help="read a candidate commit's lock and use local OmniPython and Apps wheels")
+    lock_input = ap.add_mutually_exclusive_group()
+    lock_input.add_argument("--omnipython-source-ref",
+                            help="read a candidate commit's lock and use local OmniPython and Apps wheels")
+    lock_input.add_argument("--resolved-library-lock", type=Path,
+                            help="the filled lib-lock.json shared with the MicroPython page")
     ap.add_argument("--out", type=Path, required=True, help="the folder to write the page into (emptied first)")
     ap.add_argument("--files", type=Path, action="append", default=[], metavar="FILE",
                     help="a file to serve beside the page, as the MicroPython page does (repeatable)")
@@ -317,8 +322,8 @@ def main():
     source_ref = args.omnipython_source_ref
     if source_ref and not re.fullmatch(r"[0-9a-f]{40}", source_ref):
         die("--omnipython-source-ref needs a full commit SHA")
-    pinned = read_omnipython_pins(source_ref or tag)
-    lock_name = f"omnipython {source_ref or tag}'s lib-lock.json"
+    pinned = read_omnipython_pins(source_ref or tag, args.resolved_library_lock)
+    lock_name = str(args.resolved_library_lock) if args.resolved_library_lock else f"omnipython {source_ref or tag}'s lib-lock.json"
     applibs = pinned.get("applibs")
     if not isinstance(applibs, dict) or applibs.get("repository") != "PyDevices/apps":
         die(f"{lock_name} must set pinned.applibs.repository to PyDevices/apps")
