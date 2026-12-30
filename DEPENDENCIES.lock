@@ -39,7 +39,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    4e54885ecf
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          cae30859f9b3a550259f17a86b808fe1dd5cdb8a  # 0.11.0 candidate
+omnipython-lib    https://github.com/PyDevices/omnipython.git          30792f7ca308ff5609781f3b3551e52b381ae0e0  # 0.11.0 candidate
 
 # esp-vision (espressif/esp-vision, Apache-2.0): the source of the tflite
 # module and, later, its image stack. modules/.esp-vision/fetch.sh puts it at

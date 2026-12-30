@@ -127,7 +127,7 @@ jobs:
               candidate=true
               OMNIPYTHON_REF="$pin"
               # Apps 0.11.0 migration. The published OmniPython tag supplies an Apps pin at cutover.
-              APPS_REF=e9f50ceb9c1487e9b52a80a14422a26b53a1eac3
+              APPS_REF=a30e2ae79294d187246490669719abb812ec4df7
             else
               tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
               if [ "$tagged" != "$pin" ]; then
@@ -138,7 +138,7 @@ jobs:
             library_ref="$pin"
           fi
           if [ -z "$APPS_REF" ]; then
-            # A filled build reads its own moved lock; any other reads the release's.
+            # A filled build carries the library lock from its selected release.
             if [ -f resolved-locks/lib-lock.json ]; then
               lock=$(cat resolved-locks/lib-lock.json)
             elif ! lock=$(gh api --method GET repos/PyDevices/omnipython/contents/lib-lock.json \
@@ -156,9 +156,11 @@ jobs:
             fi
           fi
           echo "apps at $APPS_REF, omnipython at $OMNIPYTHON_REF"
-          echo "apps=$APPS_REF" >> "$GITHUB_OUTPUT"
-          echo "omnipython=$OMNIPYTHON_REF" >> "$GITHUB_OUTPUT"
-          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          {
+            echo "apps=$APPS_REF"
+            echo "omnipython=$OMNIPYTHON_REF"
+            echo "candidate=$candidate"
+          } >> "$GITHUB_OUTPUT"
 
       # The webassembly port's dev container, as the WebAssembly runtime
       # workflow builds in: install.sh's packages, and emsdk fetched at its pin.
