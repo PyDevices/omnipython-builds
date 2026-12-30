@@ -112,9 +112,9 @@ the page's `/models`: Wake word's "Hey Jarvis" (`hey_jarvis.json` and
 for `micro-wake-word-models`. The page asks for the microphone at the first
 click or key press after an app opens it.
 
-If the selected OmniPython source has a `GAMEKIT_REF` pin, the builder
-fetches that Gamekit release from the public library index and freezes it
-into All Apps. Use `--gamekit-index` to build against a staging index.
+If the selected OmniPython source has a `GAMELIBS_REF` pin, the builder
+fetches the Gamekit engine from that gamelibs release from the public library index and freezes it
+into All Apps. Use `--gamelibs-index` to build against a staging index.
 
 Then the apps repository's own `apps/manifest.py` freezes every app as the
 package `frozen_apps`, which Home lists, and its `lib/` folders under their

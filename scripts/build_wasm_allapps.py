@@ -153,9 +153,9 @@ def fetch_checked(url, sha256, cache):
     return data
 
 
-def fetch_gamekit(index, version, destination):
+def fetch_gamelibs(index, version, destination):
     """Stage the exact public Gamekit package for the All Apps freezer."""
-    url = f"{index}/package/py/gamekit/{version}.json"
+    url = f"{index}/package/py/gamelibs/{version}.json"
     with urllib.request.urlopen(url, timeout=60) as response:
         package = json.load(response)
     if package["version"] != version:
@@ -245,7 +245,7 @@ def main():
     ap.add_argument("--work", type=Path, default=REPO / "deps" / "allapps",
                     help="where fetched checkouts go (default: deps/allapps)")
     ap.add_argument("--clean", action="store_true", help="build from scratch, not on the last build's objects")
-    ap.add_argument("--gamekit-index", default="https://lib.omnipython.org",
+    ap.add_argument("--gamelibs-index", default="https://lib.omnipython.org",
                     help="index that serves the pinned Gamekit source package")
     args = ap.parse_args()
 
@@ -276,16 +276,16 @@ def main():
     model, licence, model_pin = fetch_model(work)
     (models / DETECT_MODEL).write_text(detect_note(len(model)))
     env = dict(os.environ, OMNIPYTHON_APPS=str(apps_dir), OMNIPYTHON_MODELS=str(models))
-    gamekit_pin = omni_dir / "GAMEKIT_REF"
+    gamekit_pin = omni_dir / "GAMELIBS_REF"
     gamekit_version = None
     if gamekit_pin.is_file():
         gamekit_version = gamekit_pin.read_text().strip().removeprefix("v")
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+|\.dev[0-9]+)?", gamekit_version):
             die(f"{gamekit_pin} must name a Gamekit release")
         source = work / "gamekit"
-        fetch_gamekit(args.gamekit_index.rstrip("/"), gamekit_version, source)
+        fetch_gamelibs(args.gamelibs_index.rstrip("/"), gamekit_version, source)
         env["OMNIPYTHON_GAMEKIT"] = str(source)
-        say(f"bundling Gamekit {gamekit_version} from {args.gamekit_index}")
+        say(f"bundling Gamekit {gamekit_version} from {args.gamelibs_index}")
     say("building: " + " ".join(cmd))
     if subprocess.run(cmd, cwd=REPO, env=env).returncode != 0:
         die("build_mp.py failed")
@@ -322,7 +322,7 @@ def main():
               "detect_model": {"url": model_pin.url, "release": model_pin.ref, "sha256": DETECT_SHA256},
               "bytes": {name: (out / name).stat().st_size for name in RUNTIME}}
     if gamekit_version is not None:
-        record["gamekit"] = {"version": gamekit_version, "index": args.gamekit_index}
+        record["gamelibs"] = {"version": gamekit_version, "index": args.gamelibs_index}
     (out / "allapps.json").write_text(json.dumps(record, indent=1) + "\n")
     wasm_mb = record["bytes"]["micropython.wasm"] / 1e6
     say("wrote %s (micropython.wasm %.1f MB)" % (out, wasm_mb))
