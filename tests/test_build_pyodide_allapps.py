@@ -20,8 +20,7 @@ from test_move_locks import BUILDS, LATEST, LIBRARY, NEW_COMMIT, fake_newest
 
 
 class AppsPin(unittest.TestCase):
-    def build(self, applibs, apps_flag=None, lock_text=None):
-        tag = "v0.10.0rc35"
+    def build(self, applibs, apps_flag=None, lock_text=None, tag="v0.10.0rc35"):
         lock_url = allapps.OMNIPYTHON_RAW % (tag, "lib-lock.json")
         if lock_text is None:
             lock_text = json.dumps({"pinned": {"applibs": applibs}})
@@ -46,6 +45,13 @@ class AppsPin(unittest.TestCase):
         wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.2.1rc29"})
         self.assertEqual(wanted["omnipython-apps"], "0.2.1rc29")
         self.assertEqual(wanted["omnipython-applibs"], "0.2.1rc29")
+
+    def test_explicit_final_release_reads_apps_from_its_tag(self):
+        wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.3.1"}, "v0.3.1", tag="v0.11.1")
+        self.assertEqual(wanted["omnipython"], "0.11.1")
+        self.assertEqual(wanted["omnipython-desktop"], "0.11.1")
+        self.assertEqual(wanted["omnipython-apps"], "0.3.1")
+        self.assertEqual(wanted["omnipython-applibs"], "0.3.1")
 
     def test_agreeing_flag_accepts_tag_and_package_version(self):
         for flag in ("v0.2.1rc29", "0.2.1rc29"):
@@ -72,8 +78,8 @@ class AppsPin(unittest.TestCase):
             self.build({}, lock_text="{")
 
     def test_release_with_filled_lock_uses_the_same_apps_as_micropython(self):
-        release_tag = "v0.11.1"
-        apps_tag = "v0.3.1"
+        release_tag = "v0.11.1rc1"
+        apps_tag = "v0.3.1rc1"
         releases = {**LATEST, "PyDevices/omnipython": release_tag, "PyDevices/apps": apps_tag}
         initial_library = LIBRARY.replace(LATEST["PyDevices/apps"], "v0.3.0")
         release_library = initial_library.replace("v0.3.0", apps_tag)
@@ -109,8 +115,8 @@ class AppsPin(unittest.TestCase):
                  patch.object(allapps, "resolve", return_value=[]) as resolve:
                 allapps.main()
             wanted = dict(resolve.call_args.args[0])
-            self.assertEqual(wanted["omnipython-apps"], "0.3.1")
-            self.assertEqual(wanted["omnipython-applibs"], "0.3.1")
+            self.assertEqual(wanted["omnipython-apps"], "0.3.1rc1")
+            self.assertEqual(wanted["omnipython-applibs"], "0.3.1rc1")
             self.assertEqual(resolve.call_args.args[3], {})
 
     def test_candidate_uses_its_source_lock_and_local_wheel_versions(self):

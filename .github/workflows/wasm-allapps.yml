@@ -127,7 +127,7 @@ jobs:
               candidate=true
               OMNIPYTHON_REF="$pin"
               # Apps 0.11.0 migration. The published OmniPython tag supplies an Apps pin at cutover.
-              APPS_REF=a30e2ae79294d187246490669719abb812ec4df7
+              APPS_REF=2fd51684b155b49f9234ad048cf6548bdf4f6dc6
             else
               tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
               if [ "$tagged" != "$pin" ]; then
