@@ -81,7 +81,7 @@ def series(*, s31=False):
     patches = sorted(OVERLAY.glob("*.patch"))
     if s31:
         # The S31 overlay configures its own PHY, uses the ESP-IDF 6 SD driver,
-        # and does not use ESP-Hosted (0129 sits beside 0127's hook in main.c).
+        # and does not use ESP-Hosted.
         patches.remove(OVERLAY / "0127-micropython-esp32-select-p4-usb-device-controller-at-boot.patch")
         patches.remove(OVERLAY / "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch")
         patches.remove(OVERLAY / "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch")

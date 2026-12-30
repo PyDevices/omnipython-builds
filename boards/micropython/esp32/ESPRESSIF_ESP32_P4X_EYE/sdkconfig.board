@@ -1,0 +1,24 @@
+# The C6 is wired to SDMMC slot 1 on GPIO 27 (CMD), 28 (CLK), 29..32 (D0..D3),
+# with its reset on GPIO 9. Upstream's p4_wifi_common picks the Function EV
+# board's pins (14..19), which on this board are the LCD and I2C SDA.
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=n
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=27
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=28
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=29
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=30
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=31
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=32
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=9
+
+# No flash auto-suspend here, though this board's XMC chip supports it: with
+# a write suspended, the Wi-Fi traffic, camera preview and microphone running
+# at once made a task fetch code from flash and fault, on the 30th 264,600-byte
+# write (omnipython-builds#1171, as on the ESP32-S31 in #1167). So a flash
+# write turns the cache off and stops both cores while it runs: up to 29 ms at
+# a time during a big write, which a USB sound card hears as a gap (#451).
+#
+# The program still runs from flash, not from PSRAM as on the other P4 boards
+# (sdkconfig.esp32p4): that copy takes about 3.5 MB of PSRAM, and the 1080P and
+# 720P video encoders then can't find the one large block they need.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=n

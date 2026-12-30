@@ -6,9 +6,6 @@ allocations succeed via MAX(grow, needed). Enable a 512 KB cap on ESP32-P4
 builds with CONFIG_SPIRAM_XIP_FROM_PSRAM so 720p/1080p H.264 encoders and
 other ESP-IDF PSRAM users keep contiguous headroom.
 
-Also raise the default MICROPY_TASK_STACK_SIZE on ESP32-P4 from 16 KB to
-32 KB so generic builds have headroom for LVGL callbacks.
-
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
@@ -32,21 +29,6 @@ index fb3a102..196d5b8 100644
  // extended modules
  #ifndef MICROPY_PY_ESPNOW
  #define MICROPY_PY_ESPNOW                   (1)
-@@ -296,8 +306,14 @@
- 
- // task size
- #ifndef MICROPY_TASK_STACK_SIZE
-+#if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
-+// Leave headroom for LVGL callbacks on generic ESP32-P4 builds.
-+// A board can still set a different task stack size.
-+#define MICROPY_TASK_STACK_SIZE             (32 * 1024)
-+#else
- #define MICROPY_TASK_STACK_SIZE             (16 * 1024)
- #endif
-+#endif
- 
- #define MP_STATE_PORT MP_STATE_VM
- 
 diff --git a/py/gc.c b/py/gc.c
 index df4cb09..2e6b20d 100644
 --- a/py/gc.c

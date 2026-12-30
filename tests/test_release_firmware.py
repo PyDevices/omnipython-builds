@@ -52,7 +52,7 @@ def kept_table(c, rom_at=None):
         rows.append(("romfs", 1, 0x8F, rom_at, app_end - rom_at))
     if c["chip"] == "esp32s3":
         rows.append(("coredump", 1, 3, app_end, 0x10000))
-    if c["id"] == "mp-esp32-audiokit":
+    if c["id"] in ("mp-p4-eye", "mp-esp32-audiokit"):
         rows.append(("vfs", 1, 0x81, fs_at, fs))
     return table_bin(rows)
 
@@ -238,23 +238,19 @@ class Esp32Romfs(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
-    def test_thirty_five_cells_by_default_and_the_pico2_only_when_asked(self):
-        self.assertEqual(len(rf.matrix(False)["include"]), 35)
+    def test_thirty_six_cells_by_default_and_the_pico2_only_when_asked(self):
+        self.assertEqual(len(rf.matrix(False)["include"]), 36)
         ids = [c["id"] for c in rf.matrix(True)["include"]]
-        self.assertEqual(len(ids), 36)
+        self.assertEqual(len(ids), 37)
         self.assertIn("mp-pico2", ids)
         self.assertNotIn("mp-pico2", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertIn("mp-pico-plus2-w", [c["id"] for c in rf.matrix(False)["include"]])
         self.assertEqual(len(set(ids)), len(ids))
 
-    def test_twenty_six_micropython_and_nine_circuitpython(self):
+    def test_twenty_seven_micropython_and_nine_circuitpython(self):
         rows = rf.wanted(False)
-        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 26)
+        self.assertEqual(sum(c["interpreter"] == "micropython" for c in rows), 27)
         self.assertEqual(sum(c["interpreter"] == "circuitpython" for c in rows), 9)
-
-    def test_the_eye_cell_is_retired(self):
-        with self.assertRaisesRegex(rf.Failed, "no cell 'mp-p4-eye'"):
-            rf.cell("mp-p4-eye")
 
     def test_no_two_cells_name_their_files_alike(self):
         products = [rf.product(c) for c in rf.CELLS]
@@ -312,10 +308,23 @@ class Table(unittest.TestCase):
         self.assertEqual(args[args.index("--modules") + 1], "all")
 
     def test_the_p4_and_s31_cells_carry_the_opt_in_modules(self):
-        for cell_id in ("mp-p4-devkit", "mp-p4-panel", "mp-p4-c6", "mp-s31-box", "mp-s31-zero"):
+        for cell_id in ("mp-p4-devkit", "mp-p4-panel", "mp-p4-eye", "mp-s31-box", "mp-s31-zero"):
             args = rf.build_args(rf.cell(cell_id))
             self.assertEqual(args[args.index("--modules") + 1].split(","),
                              ["all", "btclassic", "openthread", "tflite", "vision", "picotts", "pdwidgets"], cell_id)
+
+    def test_p4_eye_and_p4_c6_remain_distinct_selectable_cells(self):
+        c6 = rf.cell("mp-p4-c6")
+        eye = rf.cell("mp-p4-eye")
+        self.assertEqual((c6["board"], c6["variant"], c6["label"]),
+                         ("ESP32_GENERIC_P4", "C6_WIFI", "ESP32_GENERIC_P4-C6_WIFI"))
+        self.assertEqual((eye["board"], eye["variant"], eye["label"]),
+                         ("ESP32_GENERIC_P4", "P4X_EYE", "ESP32_GENERIC_P4-P4X_EYE"))
+        self.assertNotEqual(rf.product(c6), rf.product(eye))
+        self.assertNotIn("asset_aliases", c6)
+        self.assertNotIn("asset_aliases", eye)
+        self.assertEqual(rf.build_args(c6)[rf.build_args(c6).index("--variant") + 1], "C6_WIFI")
+        self.assertEqual(rf.build_args(eye)[rf.build_args(eye).index("--variant") + 1], "P4X_EYE")
 
     def test_the_audio_kit_sizes_romfs_with_a_pinned_filesystem(self):
         args = rf.build_args(rf.cell("mp-esp32-audiokit"))
@@ -335,7 +344,7 @@ class Table(unittest.TestCase):
     def test_every_micropython_esp32_and_rp2_cell_keeps_its_filesystem(self):
         rf.check_cells()
         kept = [c["id"] for c in rf.CELLS if c.get("fs")]
-        self.assertEqual(len(kept), 24)
+        self.assertEqual(len(kept), 25)
         self.assertEqual([c["id"] for c in rf.CELLS if c.get("autosize")], ["mp-s3-8mb", "mp-pico2"])
         for c in rf.CELLS:
             args = rf.build_args(c)
@@ -450,7 +459,7 @@ class Assemble(unittest.TestCase):
 
     def test_a_good_set_assembles(self):
         doc = self.run_assemble()
-        self.assertEqual(len(doc["builds"]), 35)
+        self.assertEqual(len(doc["builds"]), 36)
         self.assertTrue((self.out / "firmware.json").is_file())
         names = {f["name"] for b in doc["builds"] for f in b["files"]}
         for name in names:
@@ -480,7 +489,6 @@ class Assemble(unittest.TestCase):
 
     def test_p4_catalog_names_variants_without_board_config_selectors(self):
         builds = {build["id"]: build for build in self.run_assemble()["builds"]}
-        self.assertNotIn("mp-p4-eye", builds)
         for cell_id, variant in (
             ("mp-p4", None),
             ("mp-p4-c5", "C5_WIFI"),
@@ -489,6 +497,7 @@ class Assemble(unittest.TestCase):
             ("mp-p4-pre-rev3-c5", "PRE_REV3_C5_WIFI"),
             ("mp-p4-panel", "PRE_REV3_C6_WIFI"),
             ("mp-p4-devkit", "WIFI6_DEV_KIT_H2"),
+            ("mp-p4-eye", "P4X_EYE"),
         ):
             with self.subTest(cell=cell_id):
                 build = builds[cell_id]
@@ -496,10 +505,7 @@ class Assemble(unittest.TestCase):
                 label = f"ESP32_GENERIC_P4-{variant}" if variant else "ESP32_GENERIC_P4"
                 self.assertEqual(build["label"], label)
                 self.assertNotIn("board_configs", build)
-                if variant == "C6_WIFI":
-                    self.assertEqual(build["asset_aliases"], ["espressif_esp32_p4x_eye"])
-                else:
-                    self.assertNotIn("asset_aliases", build)
+                self.assertNotIn("asset_aliases", build)
                 flash = next(file["name"] for file in build["files"] if file["role"] == "flash")
                 self.assertEqual(flash, f"omnipython-0.9.1rc15-{label.lower()}.bin")
 
@@ -768,7 +774,7 @@ class Assemble(unittest.TestCase):
         self.assertEqual(fs["mp-s3-lcd7"], ("0x5c0000", 2304 * 1024))
         self.assertEqual(fs["mp-s3-lcd43"], ("0x5c0000", 2304 * 1024))
         self.assertEqual(fs["mp-p4-panel"], ("0x9c0000", 22784 * 1024))
-        self.assertEqual(fs["mp-p4-c6"], ("0x9c0000", 6400 * 1024))
+        self.assertEqual(fs["mp-p4-eye"], ("0x9c0000", 6400 * 1024))
         self.assertEqual(fs["mp-esp32-audiokit"], ("0x3da000", 152 * 1024))
         self.assertEqual(fs["mp-pico"], (hex(2048 * 1024 - 256 * 1024), 256 * 1024))
         self.assertEqual(fs["cp-s3-lcd7"], (None, None))

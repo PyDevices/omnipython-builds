@@ -1,17 +1,28 @@
 Subject: [PATCH] esp32: configure ESP-Hosted SDIO pins at runtime from NVS
 
-With ESP-Hosted's C constructor disabled (patches/esp_hosted/0001), load an
-optional 8-byte SDIO pin map {slot, clk, cmd, d0, d1, d2, d3, reset} from
-NVS namespace "omnipython", key "hosted_sdio", right after
-MICROPY_BOARD_STARTUP() and again on demand inside esp_hosted_ensure_init().
-If the key is absent or invalid, ESP-Hosted stays unconfigured until the
-first WLAN()/BLE() call so Python can write it on the very first boot
-without a reset.
+With ESP-Hosted's C constructor disabled (patches/esp_hosted/0001), do not
+apply transport config during boot. Instead, read and validate an optional
+8-byte SDIO pin map {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS
+namespace "omnipython", key "hosted_sdio", on demand:
 
-Update esp_hosted_release_reset_hold() to use the configured reset pin and
-only drive/release it when the pad hold register is actually active (using
-P4's LP/HP hold registers directly so GPIO 0-15 do not abort in
-gpio_ll_is_digital_io_hold()).
+- At the start of mp_task(), esp_hosted_release_reset_hold() reads the
+  saved override (if any) without calling esp_hosted_sdio_set_config(), so
+  a same-boot Python write or clear before first radio use still takes
+  effect. If reading or validating NVS fails with an unexpected error, no
+  pin is touched. When no override is stored (ESP_ERR_NVS_NOT_FOUND), it
+  falls back to CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE and only drives
+  and releases the pin when its pad hold register is active (reading P4's
+  LP/HP hold registers directly so GPIO 0-15 do not abort in
+  gpio_ll_is_digital_io_hold()).
+
+- On the first WLAN() or BLE() use, esp_hosted_ensure_init() reads and
+  validates NVS under a mutex. If a valid override is found, it applies
+  esp_hosted_sdio_set_config() before esp_hosted_init(). If NVS returns
+  ESP_ERR_NVS_NOT_FOUND, it lets esp_hosted_init() use firmware defaults.
+  Any unexpected NVS error, corrupt blob, or transport-config failure is
+  logged and returned immediately without calling esp_hosted_init() or
+  marking hosted init done, so default pins are never driven after a read
+  or configuration failure.
 
 Guard all code with CONFIG_ESP_HOSTED_ENABLED (and
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE for SDIO config) so non-hosted and
@@ -20,26 +31,27 @@ radio-free targets are unchanged.
 Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
 
 diff --git a/ports/esp32/main.c b/ports/esp32/main.c
-index 16e1def..5ec7d93 100644
+index 16e1def..f1f60ca 100644
 --- a/ports/esp32/main.c
 +++ b/ports/esp32/main.c
-@@ -48,6 +48,15 @@
+@@ -48,6 +48,16 @@
  #include "esp_memory_utils.h"
  #include "esp_psram.h"
  #include "driver/gpio.h"
 +#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++#include "freertos/semphr.h"
 +#include "esp_hosted.h"
 +#include "hal/gpio_ll.h"
-+#include "nvs.h"
 +#include "soc/soc_caps.h"
 +#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++#include "nvs.h"
 +#include "esp_hosted_transport_config.h"
 +#endif
 +#endif
  
  #include "py/cstack.h"
  #include "py/nlr.h"
-@@ -112,27 +121,161 @@ static time_t platform_mbedtls_time(time_t *timer) {
+@@ -112,27 +122,176 @@ static time_t platform_mbedtls_time(time_t *timer) {
  }
  #endif
  
@@ -51,43 +63,48 @@ index 16e1def..5ec7d93 100644
 +static bool hosted_init_done;
 +
 +#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
-+static bool hosted_sdio_configured;
-+static int hosted_reset_pin = -1;
-+
-+// Load an 8-byte runtime SDIO pin map {slot, clk, cmd, d0, d1, d2, d3, reset}
-+// from NVS ("omnipython"/"hosted_sdio"). If the key is absent or invalid,
-+// leave ESP-Hosted unconfigured so a later Python write before the first
-+// WLAN()/BLE() call still takes effect on the very first boot.
-+static void esp_hosted_load_sdio_config(void) {
-+    if (hosted_sdio_configured) {
-+        return;
-+    }
++// Read and validate an 8-byte runtime SDIO pin map
++// {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS ("omnipython"/"hosted_sdio").
++// Returns ESP_OK when a valid override is loaded into *out_cfg,
++// ESP_ERR_NVS_NOT_FOUND when no override is stored, or another esp_err_t on
++// NVS or validation failure.
++static esp_err_t esp_hosted_read_sdio_config(struct esp_hosted_sdio_config *out_cfg) {
 +    uint8_t blob[8];
 +    size_t len = sizeof(blob);
 +    nvs_handle_t nvs;
 +    esp_err_t err = nvs_open("omnipython", NVS_READONLY, &nvs);
 +    if (err != ESP_OK) {
-+        return;
++        if (err != ESP_ERR_NVS_NOT_FOUND) {
++            ESP_LOGE("esp_hosted", "nvs_open(\"omnipython\") failed: %s", esp_err_to_name(err));
++        }
++        return err;
 +    }
 +    err = nvs_get_blob(nvs, "hosted_sdio", blob, &len);
 +    nvs_close(nvs);
-+    if (err != ESP_OK || len != sizeof(blob)) {
-+        return;
++    if (err != ESP_OK) {
++        if (err != ESP_ERR_NVS_NOT_FOUND) {
++            ESP_LOGE("esp_hosted", "nvs_get_blob(\"hosted_sdio\") failed: %s", esp_err_to_name(err));
++        }
++        return err;
++    }
++    if (len != sizeof(blob)) {
++        ESP_LOGE("esp_hosted", "Invalid hosted_sdio length %u (expected %u)", (unsigned)len, (unsigned)sizeof(blob));
++        return ESP_ERR_INVALID_ARG;
 +    }
 +    uint8_t slot = blob[0];
 +    if (slot >= SOC_SDMMC_NUM_SLOTS) {
-+        ESP_LOGW("esp_hosted", "Ignoring hosted_sdio: invalid slot %u", (unsigned)slot);
-+        return;
++        ESP_LOGE("esp_hosted", "Invalid hosted_sdio slot %u", (unsigned)slot);
++        return ESP_ERR_INVALID_ARG;
 +    }
 +    for (int i = 1; i < 8; i++) {
 +        if (blob[i] >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)blob[i])) {
-+            ESP_LOGW("esp_hosted", "Ignoring hosted_sdio: invalid GPIO %u", (unsigned)blob[i]);
-+            return;
++            ESP_LOGE("esp_hosted", "Invalid hosted_sdio GPIO %u", (unsigned)blob[i]);
++            return ESP_ERR_INVALID_ARG;
 +        }
 +        for (int j = i + 1; j < 8; j++) {
 +            if (blob[i] == blob[j]) {
-+                ESP_LOGW("esp_hosted", "Ignoring hosted_sdio: duplicate GPIO %u", (unsigned)blob[i]);
-+                return;
++                ESP_LOGE("esp_hosted", "Duplicate hosted_sdio GPIO %u", (unsigned)blob[i]);
++                return ESP_ERR_INVALID_ARG;
 +            }
 +        }
 +    }
@@ -101,18 +118,13 @@ index 16e1def..5ec7d93 100644
 +    cfg.pin_d3 = (gpio_pin_t) { .port = NULL, .pin = blob[6] };
 +    cfg.pin_reset = (gpio_pin_t) { .port = NULL, .pin = blob[7] };
 +    cfg.iomux_enable = false;
-+    err = esp_hosted_sdio_set_config(&cfg);
-+    if (err == ESP_OK) {
-+        hosted_sdio_configured = true;
-+        hosted_reset_pin = blob[7];
-+    } else {
-+        ESP_LOGW("esp_hosted", "esp_hosted_sdio_set_config failed: %s", esp_err_to_name(err));
-+    }
++    *out_cfg = cfg;
++    return ESP_OK;
 +}
 +#endif
 +
 +static bool esp_hosted_pin_is_held(gpio_num_t pin) {
-+    #if CONFIG_IDF_TARGET_ESP32P4
++    #if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
 +    #if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
 +    if (pin < 32) {
 +        return !!(LP_SYS.pad_rtc_hold_ctrl0.pad_rtc_hold_ctrl0 & (1UL << pin));
@@ -153,8 +165,12 @@ index 16e1def..5ec7d93 100644
 -    const gpio_num_t pin = (gpio_num_t)CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE;
 +    int reset_pin = -1;
 +    #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
-+    if (hosted_sdio_configured) {
-+        reset_pin = hosted_reset_pin;
++    struct esp_hosted_sdio_config cfg;
++    esp_err_t err = esp_hosted_read_sdio_config(&cfg);
++    if (err == ESP_OK) {
++        reset_pin = cfg.pin_reset.pin;
++    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
++        return;
 +    }
 +    #endif
 +    #ifdef CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE
@@ -185,13 +201,24 @@ index 16e1def..5ec7d93 100644
 +    esp_err_t err = ESP_OK;
 +    if (!hosted_init_done) {
 +        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
-+        if (!hosted_sdio_configured) {
-+            esp_hosted_load_sdio_config();
++        struct esp_hosted_sdio_config cfg;
++        err = esp_hosted_read_sdio_config(&cfg);
++        if (err == ESP_OK) {
++            err = esp_hosted_sdio_set_config(&cfg);
++            if (err != ESP_OK) {
++                ESP_LOGE("esp_hosted", "esp_hosted_sdio_set_config failed: %s", esp_err_to_name(err));
++            }
++        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
++            err = ESP_OK;
++        } else {
++            ESP_LOGE("esp_hosted", "Failed to load hosted_sdio config: %s", esp_err_to_name(err));
 +        }
 +        #endif
-+        err = esp_hosted_init();
 +        if (err == ESP_OK) {
-+            hosted_init_done = true;
++            err = esp_hosted_init();
++            if (err == ESP_OK) {
++                hosted_init_done = true;
++            }
 +        }
 +    }
 +    xSemaphoreGive(hosted_init_mutex);
@@ -206,16 +233,6 @@ index 16e1def..5ec7d93 100644
      esp_hosted_release_reset_hold();
      #endif
      #if MICROPY_PY_THREAD
-@@ -357,6 +500,9 @@ void MICROPY_ESP_IDF_ENTRY(void) {
-     #if MICROPY_HW_ENABLE_USBDEV && MICROPY_HW_USB_RUNTIME_PORT
-     usb_load_mode();
-     #endif
-+    #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED && defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
-+    esp_hosted_load_sdio_config();
-+    #endif
- 
-     // Create and transfer control to the MicroPython task.
-     xTaskCreatePinnedToCore(mp_task, "mp_task", MICROPY_TASK_STACK_SIZE / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
 diff --git a/ports/esp32/modesp32.h b/ports/esp32/modesp32.h
 index a128f01..d27404c 100644
 --- a/ports/esp32/modesp32.h

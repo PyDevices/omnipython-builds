@@ -71,13 +71,9 @@ full firmware names.
 
 The two C5 variants and `PRE_REV3` have no matching bench hardware.
 The pre-revision-3 C6 release image uses a 32 MB flash layout. The
-other generic release images use 16 MB. The
-`ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` compatibility image remains available.
-
-For the ESP32-P4X-EYE, use `ESP32_GENERIC_P4-C6_WIFI` with a version of the
-[ESP32-P4X-EYE board config](https://github.com/PyDevices/omnipython/tree/main/board_configs/busdisplay/spi/esp32-p4x-eye)
-that sets the C6 wiring at runtime. Open the REPL on the USB port marked
-`Debug`.
+other generic release images use 16 MB. The existing
+`ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` and `ESP32_GENERIC_P4-P4X_EYE`
+compatibility images remain available.
 
 Check the README alongside your
 [board config](https://github.com/PyDevices/omnipython/tree/main/board_configs)
@@ -136,6 +132,7 @@ Our variants, in [`variants/`](https://github.com/PyDevices/omnipython-builds/tr
 | esp32 | `ESP32_GENERIC_S3` `LCD_4_3`, `LCD_7`, `T_EMBED` | The S3 boards in the table above. |
 | esp32 | `ESP32_GENERIC_S31` `LCD_4_3C`, `ZERO` | The S31 boards in the table above. `ZERO` puts the REPL on the chip's USB Serial/JTAG and reads 32 MB of flash. |
 | esp32 | `ESP32_GENERIC_P4` `WIFI6_DEV_KIT`, `WIFI6_DEV_KIT_H2` | The P4 DEV-KIT, with the USB device on the two different connectors in the table above. The Pico-sized ESP32-P4-WIFI6 has the same C6 wiring, and `WIFI6_DEV_KIT_H2` puts its USB device on header pins 19 and 20. |
+| esp32 | `ESP32_GENERIC_P4` `P4X_EYE` | The ESP32-P4X-EYE: `C6_WIFI` with ESP-Hosted on the pins its C6 uses, the USB device on the port marked "USB 2.0" and the REPL on "Debug", and space for the camera and vision modules. |
 | esp32 | `ESP32_GENERIC` `QTPY_PICO` | The QT Py ESP32 Pico: upstream's PSRAM variant with flash and PSRAM at 80 MHz, which keeps Bluetooth audio from falling behind, and the CPU at 240 MHz. |
 | rp2 | `RPI_PICO2_W` `PIMORONI_PICO_PLUS2_W` | The Pimoroni Pico Plus 2 W. |
 | stm32 | `ARDUINO_GIGA` `DISPLAY_SHIELD` | The GIGA R1 WiFi with room for LVGL and the shield's MIPI DSI panel: the Wi-Fi and Bluetooth firmware moved to QSPI flash as a second image, its Python modules in a ROMFS image instead of frozen, Bluetooth LE through NimBLE, a one-dimensional ulab with numpy's array core and elementwise maths only ([what's out](https://github.com/PyDevices/omnipython-builds/blob/main/variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/ulab_config.h)), LVGL's 40 px font left out, and USB through TinyUSB: `machine.USBDevice` on the USB-C port and a USB host on the USB-A port, where bus-powered devices that draw more than about 500 mA may not run; use a powered hub. |

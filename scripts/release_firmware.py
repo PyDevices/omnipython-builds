@@ -133,11 +133,9 @@ CELLS = [
     dict(id="mp-p4-c5", label="ESP32_GENERIC_P4-C5_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
-    # Accept the EYE's older asset name when only the generic image is listed.
     dict(id="mp-p4-c6", label="ESP32_GENERIC_P4-C6_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C6_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True,
-         asset_aliases=["espressif_esp32_p4x_eye"]),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     dict(id="mp-p4-pre-rev3", label="ESP32_GENERIC_P4-PRE_REV3",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3",
          flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -156,6 +154,11 @@ CELLS = [
     dict(id="mp-p4-panel", label="ESP32_GENERIC_P4-PRE_REV3_C6_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="PRE_REV3_C6_WIFI", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True),
+    # The P4X-EYE wires its C6 to other pins than the DEV-KIT's (compiled into the image) and puts the
+    # REPL on the USB Serial/JTAG port the DEV-KIT's image moves, so it can't share one.
+    dict(id="mp-p4-eye", label="ESP32_GENERIC_P4-P4X_EYE", interpreter="micropython", port="esp32",
+         board="ESP32_GENERIC_P4", variant="P4X_EYE", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # The ESP32-S31 builds on ESP-IDF 6.1, from a tree of its own (see build_mp.py).
     dict(id="mp-s31-box", label="ESP32-S31-Touch-LCD-4.3C", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S31", variant="LCD_4_3C", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -1049,8 +1052,6 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
             entry["circuitpython_patches"] = m["circuitpython_patches"]
         if m.get("fs_offset"):
             entry["fs_offset"], entry["fs_bytes"] = m["fs_offset"], m["fs_bytes"]
-        if c.get("asset_aliases"):
-            entry["asset_aliases"] = c["asset_aliases"]
         entry["files"] = files
         builds.append(entry)
 
