@@ -379,6 +379,12 @@
   },
   "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch": {
    "sha256": "4715e30e9307bc9e1fd5e830fb38177531e213cb53aadbbcb46d65a33b5f0f70"
+  },
+  "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch": {
+   "sha256": "fcd3347f45fdd006d73499b4de2d70fb0c21cadc77c72d901fe20ca453b2de2e"
+  },
+  "0130-micropython-esp32-cap-psram-split-heap-growth-under-xip.patch": {
+   "sha256": "d03e6339812b82b4132450bcd8a156ef3a57c8808e7d0fff23a90511ad0ad910"
   }
  },
  "tinyusb_patches": {
@@ -401,5 +407,9 @@
    "sha256": "d4de74d130332744c146f1a06ea7cf2bd3dc4a11cf7a37330656d6793313679d"
   }
  },
- "esp_hosted_patches": {}
+ "esp_hosted_patches": {
+  "0001-esp-hosted-defer-host-init-for-runtime-sdio-config.patch": {
+   "sha256": "e6528c4d254dbc8ecdc2cbd15492d118d6a405340a0d1bd816cc78209d331cf8"
+  }
+ }
 }

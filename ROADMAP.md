@@ -14,8 +14,8 @@ or missing for you, open an
 - **About 9 MB more PSRAM on the ESP32-P4.** P4 firmware runs from PSRAM so a
   flash write can't stop the sound; letting the flash suspend its erase instead,
   as the ESP32-S3 builds do, would keep the sound going and free that PSRAM,
-  if it holds up with the radio and display busy (on the ESP32-S31 and the
-  P4X-EYE it didn't, #1167, #1171).
+  if it holds up with the radio and display busy. Tests of flash auto-suspend
+  on the ESP32-S31 and ESP32-P4X-EYE failed under load (#1167, #1171).
 - **pdwidgets installs with mip.** 16 and 32 MB images stop freezing it, since
   an LVGL image has no use for it; code that imports it installs it first.
 - **Generic ESP32-P4 firmware.** Pick the upstream variant for your chip
@@ -28,8 +28,6 @@ or missing for you, open an
   QT Py ESP32 Pico and Audio Kit builds.
 - **Dev Kit and Pico on the generic C6 image.** Move the 32 KB task stack,
   SD power pin and drive strength into settings the image takes at run time.
-- **P4 EYE on the generic C6 image.** Keep the EYE image available until
-  the generic build can start its radio and record H.264 at 1080p and 720p.
 - **Builds that stay.** The Pico Plus 2 W and Giga keep builds of their own.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.

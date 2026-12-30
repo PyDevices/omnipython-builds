@@ -80,9 +80,11 @@ def series(*, s31=False):
     """The overlay's patches in order, then each module's, modules by name."""
     patches = sorted(OVERLAY.glob("*.patch"))
     if s31:
-        # The S31 overlay configures its own PHY and uses the ESP-IDF 6 SD driver.
+        # The S31 overlay configures its own PHY, uses the ESP-IDF 6 SD driver,
+        # and does not use ESP-Hosted (0129 sits beside 0127's hook in main.c).
         patches.remove(OVERLAY / "0127-micropython-esp32-select-p4-usb-device-controller-at-boot.patch")
         patches.remove(OVERLAY / "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch")
+        patches.remove(OVERLAY / "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch")
     if MODULES.is_dir():
         for module in sorted(MODULES.iterdir()):
             patches += sorted((module / "patches").glob("*.patch"))

@@ -1,0 +1,31 @@
+Subject: [PATCH] esp_hosted: defer host init for runtime SDIO configuration
+
+Disable the C constructor and destructor hooks in port_esp_hosted_host_init.c
+so esp_hosted_init() does not run before app_main(), NVS, or Python. The
+public esp_hosted_init() and esp_hosted_deinit() APIs remain exported and
+callable once runtime transport configuration has been applied.
+
+Based-on: espressif/esp-hosted-mcu 0e8d0e3f0 (v2.13.1)
+
+diff --git a/host/port/esp/freertos/src/port_esp_hosted_host_init.c b/host/port/esp/freertos/src/port_esp_hosted_host_init.c
+index c0d3921..1acd64c 100644
+--- a/host/port/esp/freertos/src/port_esp_hosted_host_init.c
++++ b/host/port/esp/freertos/src/port_esp_hosted_host_init.c
+@@ -11,6 +11,12 @@
+ 
+ #include "esp_private/startup_internal.h"
+ 
++/*
++ * Constructor/destructor hooks intentionally disabled so the application can
++ * configure transport pins at runtime (e.g. from NVS or Python) before
++ * calling esp_hosted_init() explicitly.
++ */
++#if 0
+ DEFINE_LOG_TAG(host_init);
+ 
+ //ESP_SYSTEM_INIT_FN(esp_hosted_host_init, BIT(0), 120)
+@@ -25,3 +31,4 @@ static void __attribute__((destructor)) esp_hosted_host_deinit(void)
+ 	ESP_LOGI(TAG, "ESP Hosted deinit");
+ 	esp_hosted_deinit();
+ }
++#endif

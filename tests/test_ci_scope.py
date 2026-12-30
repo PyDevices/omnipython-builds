@@ -106,7 +106,7 @@ class FirmwareCells(unittest.TestCase):
 
     def test_the_cells_parse(self):
         cells, rest = ci_scope.cells_of(SOURCE)
-        self.assertEqual(len(cells), 37)
+        self.assertEqual(len(cells), 36)
         self.assertIn("cp-twatch", cells)
         self.assertTrue(rest)
         self.assertEqual(set(ci_scope.SMOKE_CELLS) - set(cells), set())
@@ -223,6 +223,7 @@ class FirmwareCells(unittest.TestCase):
     def test_component_patches_build_their_cells(self):
         for path, cells in (
             ("patches/esp_h264/0001-x.patch", ("mp-p4-devkit",)),
+            ("patches/esp_hosted/0001-x.patch", ("mp-p4-devkit",)),
             ("patches/tinyusb/0001-x.patch", ("mp-p4-devkit", "mp-s3")),
             ("patches/usb/0001-x.patch", ("mp-p4-devkit", "mp-s31-box")),
             ("patches/lib-btstack/0001-x.patch", ("mp-pico", "mp-pico-plus2-w")),
@@ -255,6 +256,7 @@ class FirmwareCells(unittest.TestCase):
             ("boards/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43/sdkconfig", "cp-s3-lcd43"),
             ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
             ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
+            ("variants/esp32/ESP32_GENERIC_P4/C6_WIFI/sdkconfig", "mp-p4-c6"),
             ("variants/esp32/ESP32_GENERIC_S3/T_EMBED/mpconfigvariant.cmake", "mp-s3-tembed"),
             ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),
         ):
@@ -262,6 +264,10 @@ class FirmwareCells(unittest.TestCase):
                 self.assert_cells([path], cell)
         for directory, cell in ci_scope.FIRMWARE_BOARD_CELLS.items():
             self.assert_cells([directory + "mpconfigboard.cmake"], cell)
+
+    def test_the_retired_eye_board_does_not_select_a_release_cell(self):
+        self.assertNotIn("mp-p4-eye", ci_scope.FIRMWARE_BOARD_CELLS.values())
+        self.assertNotIn("mp-p4-eye", ci_scope.cells_of(SOURCE)[0])
 
     def test_one_cells_row_builds_that_cell(self):
         head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')

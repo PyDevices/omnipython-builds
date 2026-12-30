@@ -174,7 +174,6 @@ FIRMWARE_SHARED = BUILD_ENTRY_POINTS + (
 FIRMWARE_BOARD_CELLS = {
     "boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/": "mp-esp32-pico",
     "boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/": "mp-esp32-audiokit",
-    "boards/micropython/esp32/ESPRESSIF_ESP32_P4X_EYE/": "mp-p4-eye",
     "boards/micropython/esp32/LILYGO_T_EMBED_S3/": "mp-s3-tembed",
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT/": "mp-p4-devkit",
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/": "mp-p4-panel",
@@ -319,6 +318,8 @@ def firmware_reach(path, cells, read):
     if path.startswith("patches/esp-idf/"):
         return pick(interpreter="micropython", deps="idf")
     if path.startswith("patches/esp_h264/"):
+        return one_per_chip(pick(interpreter="micropython", chip="esp32p4"), cells)
+    if path.startswith("patches/esp_hosted/"):
         return one_per_chip(pick(interpreter="micropython", chip="esp32p4"), cells)
     if path.startswith("patches/tinyusb/"):
         return one_per_chip({i for i in pick(interpreter="micropython")
