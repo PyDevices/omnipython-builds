@@ -29,6 +29,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -152,6 +153,31 @@ def fetch_checked(url, sha256, cache):
     return data
 
 
+def fetch_gamekit(index, version, destination):
+    """Stage the exact public Gamekit package for the All Apps freezer."""
+    url = f"{index}/package/py/gamekit/{version}.json"
+    with urllib.request.urlopen(url, timeout=60) as response:
+        package = json.load(response)
+    if package["version"] != version:
+        die(f"{url} does not describe Gamekit {version}")
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
+    for path, digest in package["hashes"]:
+        if not re.fullmatch(r"gamekit/[a-zA-Z_][a-zA-Z_0-9]*\.py", path):
+            die(f"{url} lists an unexpected Gamekit file: {path}")
+        if not re.fullmatch(r"[0-9a-f]{8,64}", digest):
+            die(f"{url} lists an invalid hash for {path}")
+        file_url = f"{index}/file/{digest[:2]}/{digest}"
+        with urllib.request.urlopen(file_url, timeout=60) as response:
+            data = response.read()
+        if not hashlib.sha256(data).hexdigest().startswith(digest):
+            die(f"{file_url} does not match the index for {path}")
+        (destination / Path(path).name).write_bytes(data)
+    if not (destination / "__init__.py").is_file():
+        die(f"{url} omits the Gamekit package initializer")
+
+
 def fetch_model(work):
     """YOLOX-nano's ONNX file and YOLOX's licence, from the pinned release,
     checked. Returns (model bytes, licence bytes, the pin)."""
@@ -219,6 +245,8 @@ def main():
     ap.add_argument("--work", type=Path, default=REPO / "deps" / "allapps",
                     help="where fetched checkouts go (default: deps/allapps)")
     ap.add_argument("--clean", action="store_true", help="build from scratch, not on the last build's objects")
+    ap.add_argument("--gamekit-index", default="https://lib.omnipython.org",
+                    help="index that serves the pinned Gamekit source package")
     args = ap.parse_args()
 
     work = args.work.resolve()
@@ -248,6 +276,16 @@ def main():
     model, licence, model_pin = fetch_model(work)
     (models / DETECT_MODEL).write_text(detect_note(len(model)))
     env = dict(os.environ, OMNIPYTHON_APPS=str(apps_dir), OMNIPYTHON_MODELS=str(models))
+    gamekit_pin = omni_dir / "GAMEKIT_REF"
+    gamekit_version = None
+    if gamekit_pin.is_file():
+        gamekit_version = gamekit_pin.read_text().strip().removeprefix("v")
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+|\.dev[0-9]+)?", gamekit_version):
+            die(f"{gamekit_pin} must name a Gamekit release")
+        source = work / "gamekit"
+        fetch_gamekit(args.gamekit_index.rstrip("/"), gamekit_version, source)
+        env["OMNIPYTHON_GAMEKIT"] = str(source)
+        say(f"bundling Gamekit {gamekit_version} from {args.gamekit_index}")
     say("building: " + " ".join(cmd))
     if subprocess.run(cmd, cwd=REPO, env=env).returncode != 0:
         die("build_mp.py failed")
@@ -283,6 +321,8 @@ def main():
               "onnxruntime-web": ort_version,
               "detect_model": {"url": model_pin.url, "release": model_pin.ref, "sha256": DETECT_SHA256},
               "bytes": {name: (out / name).stat().st_size for name in RUNTIME}}
+    if gamekit_version is not None:
+        record["gamekit"] = {"version": gamekit_version, "index": args.gamekit_index}
     (out / "allapps.json").write_text(json.dumps(record, indent=1) + "\n")
     wasm_mb = record["bytes"]["micropython.wasm"] / 1e6
     say("wrote %s (micropython.wasm %.1f MB)" % (out, wasm_mb))
