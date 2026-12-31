@@ -231,7 +231,7 @@ where making the caller size 1.28 MB first is a poor introduction.
 
 Scale the frame into a rectangle of a destination picture, using the P4's
 Pixel Processing Accelerator through
-[pixelops](../pixelops),
+[pixelops](https://github.com/PyDevices/pixelops),
 so the firmware needs pixelops too (`--modules cameraio,pixelops`, or `all`). No pixel
 passes through the CPU: the PPA reads the camera buffer and writes the
 destination by DMA.
@@ -285,7 +285,7 @@ one the PPA makes and the scale runs in software.
 **`capture_jpeg(quality=80, timeout=1000)` → `bytes` | `None`**
 
 JPEG, encoded by the P4's hardware encoder through
-[jpegio](../jpegio),
+[jpegio](https://github.com/PyDevices/jpegio),
 so the firmware needs jpegio too (`--modules cameraio,jpegio`, or `all`);
 without it this raises `OSError` and says so. The sensor's RGB565 goes to the
 encoder untouched, so there is no software colour conversion in the path at
@@ -572,9 +572,9 @@ own frame with no copy at all. None of it costs frames: on the OV5647 at
 800x800, `take()` keeps the sensor's 35.7 fps natively, scaled to `QVGA`,
 `HVGA`, `VGA` and `SVGA`, in `GRAYSCALE` at `QQVGA`, and as a JPEG natively
 and at `SVGA`. `GRAYSCALE` and any `FrameSize` need
-[pixelops](../pixelops)
+[pixelops](https://github.com/PyDevices/pixelops)
 in the firmware, and `JPEG` needs
-[jpegio](../jpegio).
+[jpegio](https://github.com/PyDevices/jpegio).
 
 **The controls are properties**, with espcamera's names, mapped onto the
 `esp_cam_sensor` parameters that `controls()` reports:

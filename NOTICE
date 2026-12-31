@@ -6,12 +6,12 @@ Modules that vendor code keep it under their own third_party/ folder and
 list it in a NOTICE of their own:
 
   modules/displayif/NOTICE  Adafruit_Protomatter (BSD)
-  modules/jpegio/NOTICE   TJpgDec (ChaN) and stb_image_write's JPEG writer
 
 These modules are fetched at build time, at the commit pinned in
 DEPENDENCIES.lock, and each repository's NOTICE lists what it vendors:
 
   https://github.com/PyDevices/gifio    AnimatedGIF (Apache-2.0)
+  https://github.com/PyDevices/jpegio   TJpgDec (ChaN) and stb_image_write's JPEG writer
   https://github.com/PyDevices/picotts  the SVOX Pico text-to-speech engine (Apache-2.0)
   https://github.com/PyDevices/pymunk   Chipmunk2D (MIT)
   https://github.com/PyDevices/qrio     quirc (ISC) and CircuitPython's qrio bindings (MIT)

@@ -11,8 +11,6 @@ on:
       - 'modules/castio/**'
       - '!modules/castio/*.md'
       - '!modules/castio/examples/**'
-      - 'modules/tsmux/src/**'
-      - 'modules/tsmux/tests/canned_160x96.h264'
       - 'DEPENDENCIES.lock'
       - '.github/workflows/castio.yml'
   pull_request:
@@ -20,8 +18,6 @@ on:
       - 'modules/castio/**'
       - '!modules/castio/*.md'
       - '!modules/castio/examples/**'
-      - 'modules/tsmux/src/**'
-      - 'modules/tsmux/tests/canned_160x96.h264'
       - 'DEPENDENCIES.lock'
       - '.github/workflows/castio.yml'
   # Everything, weekly: the path filters skip what a change can't reach.
@@ -50,8 +46,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: The native-module kit, at its pin
+      - name: tsmux and the native-module kit, at their pins
         run: |
+          git clone "$(python3 scripts/pins.py tsmux url)" modules/tsmux
+          git -C modules/tsmux checkout --detach "$(python3 scripts/pins.py tsmux commit)"
           git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
           git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
 

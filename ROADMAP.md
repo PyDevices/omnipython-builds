@@ -34,12 +34,6 @@ or missing for you, open an
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
 
-## Native modules
-
-- **More modules as native `.mpy` files.** tsmux, jpegio and pixelops install
-  with mip, by architecture, on stock MicroPython, each from its own
-  repository like pngio, gifio, ttfio, qrio, svgio, pymunk and picotts.
-
 ## Watching a board
 
 - **A live camera through Miracast.** Send the CSI camera's picture to a TV or

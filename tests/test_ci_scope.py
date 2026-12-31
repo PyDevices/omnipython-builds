@@ -30,12 +30,12 @@ class CircuitPythonJobs(unittest.TestCase):
         return set().union(*(ci_scope.cp_reach(f) for f in files))
 
     def test_c_sources_and_headers_reach_the_p4_release_build(self):
-        for path in ("modules/tsmux/src/tsmux_core.c", "modules/tsmux/src/tsmux_core.h",
-                     "modules/castio/src/mod_castio.c", "modules/audioif/src/audiopump_api.h", "modules/tsmux/micropython.mk"):
+        for path in ("modules/castio/src/castio_hls.c", "modules/castio/src/castio_ext.h",
+                     "modules/castio/src/mod_castio.c", "modules/audioif/src/audiopump_api.h", "modules/castio/micropython.mk"):
             with self.subTest(path=path):
                 self.assertIn("p4", self.reach(path))
-        for path in ("modules/tsmux/tests/test_tsmux.py", "modules/tsmux/README.md",
-                     "modules/tsmux/examples/demo.py", "modules/tsmux/tests/helper.c"):
+        for path in ("modules/castio/tests/check_castio_hls.py", "modules/castio/README.md",
+                     "modules/castio/examples/demo.py", "modules/castio/tests/helper.c"):
             with self.subTest(path=path):
                 self.assertNotIn("p4", self.reach(path))
 
@@ -49,7 +49,7 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertIn("test_ci_scope", gate)
 
     def test_a_module_reaches_the_jobs_that_build_it(self):
-        self.assertEqual(self.reach("modules/tsmux/src/mod_tsmux.c"), {"unix_modules", "p4"})
+        self.assertEqual(self.reach("modules/castio/src/mod_castio.c"), {"unix_modules", "p4"})
         self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost", "p4"})
 
     def test_the_function_table_headers_and_their_test_reach_the_module_build(self):
@@ -65,7 +65,7 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertEqual(self.reach("modules/audioif/src/audioif.c", "modules/tflite/src/a.c"), {"p4"})
 
     def test_docs_examples_and_the_other_interpreters_patches_reach_none(self):
-        self.assertEqual(self.reach("modules/tsmux/README.md", "modules/mdns/examples/a.py",
+        self.assertEqual(self.reach("modules/castio/README.md", "modules/mdns/examples/a.py",
                                     "modules/displayif/docs/x.md", "patches/micropython/0001-x.patch",
                                     "patches/tinyusb/0001-x.patch", "variants/LCD_7/x.cmake",
                                     "docs/a.md", "tests/test_release_firmware.py"), set())
@@ -84,7 +84,7 @@ class CircuitPythonJobs(unittest.TestCase):
 
     def test_the_workflow_reaches_all_and_another_workflow_none(self):
         self.assertEqual(self.reach(".github/workflows/circuitpython.yml"), set(ci_scope.CP_JOBS))
-        self.assertEqual(self.reach(".github/workflows/jpegio.yml"), set())
+        self.assertEqual(self.reach(".github/workflows/castio.yml"), set())
 
 
 class FirmwareCells(unittest.TestCase):
@@ -118,8 +118,8 @@ class FirmwareCells(unittest.TestCase):
 
     def test_docs_tests_and_other_builds_build_nothing(self):
         self.assertEqual(self.scope(["scripts/stage_firmware_page.py", "tests/test_release_firmware.py",
-                                     "README.md", "modules/tsmux/tests/test_a.py", "natmod/natmod.mk",
-                                     "variants/unix/omnipython/manifest.py", ".github/workflows/jpegio.yml",
+                                     "README.md", "modules/castio/tests/test_a.py", "natmod/natmod.mk",
+                                     "variants/unix/omnipython/manifest.py", ".github/workflows/castio.yml",
                                      "boards/micropython/esp32/LILYGO_T_EMBED_S3/README.md"]), (False, False, []))
 
     def test_the_workflow_and_the_pin_reader_build_the_whole_set(self):
@@ -141,11 +141,10 @@ class FirmwareCells(unittest.TestCase):
 
     def test_a_module_builds_the_cells_that_include_it(self):
         cells = ci_scope.cells_of(SOURCE)[0]
-        # tsmux: one cell per chip family that includes it, using an rp2040 cell
-        # that actually builds tsmux (not mp-pico) and leaving out stm32.
+        # mdns: one cell per chip family that includes it, using an rp2040 cell
+        # that actually builds mdns (not mp-pico) and leaving out stm32.
         self.assert_exact(
-            ["modules/tsmux/src/mod_tsmux.c"],
-            "cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7",
+            ["modules/mdns/src/mdns_lwip.c"],
             "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
             "mp-s3", "mp-s31-box", "mp-xiao-c5",
         )
@@ -163,7 +162,7 @@ class FirmwareCells(unittest.TestCase):
         ]
         self.assert_exact(h264_pr, "cp-p4-devkit", "mp-p4-devkit")
         # Every chip returned for a module compiles it.
-        _, _, got = self.scope(["modules/tsmux/src/mod_tsmux.c"])
+        _, _, got = self.scope(["modules/mdns/src/mdns_lwip.c"])
         rp2_chips = {cells[i]["chip"] for i in got if cells[i]["port"] == "rp2"}
         self.assertEqual(rp2_chips, {"rp2040", "rp2350"})
         self.assertNotIn("mp-pico", got)

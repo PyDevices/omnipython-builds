@@ -161,8 +161,8 @@ Then run the lifecycle API test under the same interpreter:
 [the protomatter/ README](third_party/protomatter/README.md)
 for the identified upstream revision and license text.
 
-The JPEG decoder, `jpegio`, moved to omnipython-builds'
-[modules/jpegio](../jpegio) on 2026-10-06, with its vendored TJpgDec and its notice.
+The JPEG decoder, `jpegio`, moved out on 2026-10-06, with its vendored
+TJpgDec and its notice. It is now [its own repository](https://github.com/PyDevices/jpegio).
 
 ## Related
 

@@ -3,7 +3,7 @@
 //
 // From modules/castio:
 //
-//   cc -O2 -Wall -Wno-unused-function -Itests/host -I../tsmux/src -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
+//   cc -O2 -Wall -Wno-unused-function -Itests/host -I../tsmux/src -I../.micropython-natmod/natmod/include -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
 //   ./test_castio_hls OUTDIR          # exit 0 when every check passes
 //   ./test_castio_hls OUTDIR --plant  # drops one keyframe: must fail
 //

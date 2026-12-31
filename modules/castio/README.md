@@ -162,4 +162,4 @@ pump itself. `set_tap()` needs audioif in the firmware as well as audiodsp, so
 it isn't on CircuitPython. The task keeps the track on the wall clock by dropping or
 inserting one 10 ms block at a time, never by jumping.
 
-The stream itself is tsmux's: see [`../tsmux/README.md`](../tsmux/README.md).
+The stream itself is tsmux's: see [tsmux's README](https://github.com/PyDevices/tsmux#readme).
