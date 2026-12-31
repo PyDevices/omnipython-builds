@@ -849,6 +849,27 @@ class ModulesFollowTheLock(unittest.TestCase):
         self.assertIn("could not fetch", str(cm.exception))
         self.assertEqual(self.commit(self.dest), self.old)
 
+    def test_a_folder_of_ignored_leftovers_clones_fresh(self):
+        self.git(self.tmp, "init", "-q")
+        (self.tmp / ".gitignore").write_text("__pycache__/\nup/\n")
+        (self.dest / "__pycache__").mkdir(parents=True)
+        (self.dest / "__pycache__" / "f.cpython-312.pyc").write_bytes(b"old")
+        self.pin_at(self.new)
+        said = self.build()
+        self.assertEqual(self.commit(self.dest), self.new)
+        self.assertIn("held only ignored files", said)
+
+    def test_a_folder_with_other_files_stops_the_build(self):
+        self.git(self.tmp, "init", "-q")
+        (self.tmp / ".gitignore").write_text("up/\n")
+        self.dest.mkdir()
+        (self.dest / "notes.txt").write_text("mine\n")
+        self.pin_at(self.new)
+        with self.assertRaises(SystemExit) as cm:
+            self.build()
+        self.assertIn("is not a git checkout", str(cm.exception))
+        self.assertEqual((self.dest / "notes.txt").read_text(), "mine\n")
+
     def test_a_linked_module_wins_over_the_pin(self):
         self.pin_at(self.new)
         (self.dest).symlink_to(self.upstream)

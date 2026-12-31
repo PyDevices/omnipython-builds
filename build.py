@@ -565,6 +565,26 @@ def move_to_pin(name, url, commit, dest):
     say(f"{name}: moved from {have[:12]} to {commit[:12]} to match {pins.LOCK}")
 
 
+def own_checkout(dest):
+    """True when `dest` is the top of a git checkout of its own. A folder inside
+    this repository answers git with this repository's HEAD instead."""
+    top = git_out(dest, "rev-parse", "--show-toplevel")
+    return bool(top) and Path(top).resolve() == Path(dest).resolve()
+
+
+def clear_leftover(name, dest):
+    """Delete a modules/<name> folder that isn't a checkout when all it holds is
+    files git ignores (bytecode, build output), so the module clones fresh. Any
+    other file in it stops the build rather than being lost."""
+    rel = os.path.relpath(dest, REPO)
+    kept = git_out(REPO, "ls-files", "--cached", "--others", "--exclude-standard", "--", rel)
+    if kept or not git_out(REPO, "rev-parse", "--show-toplevel"):
+        die(f"{dest} is not a git checkout of {name} but holds files: "
+            f"move what you want to keep and delete {dest}, and the build clones {name} again")
+    shutil.rmtree(dest)
+    say(f"{name}: removed {rel}, which held only ignored files, to clone it at its pin")
+
+
 def ensure_modules(ws):
     ws = sibling_trees(ws)
     for name, url, commit, _ in (p for p in lock().values() if p.group == "modules"):
@@ -572,6 +592,8 @@ def ensure_modules(ws):
         if dest.is_symlink():
             patch_module(name, dest, commit)
             continue
+        if dest.exists() and not own_checkout(dest):
+            clear_leftover(name, dest)
         if dest.exists():
             move_to_pin(name, url, commit, dest)
         elif ws and (ws / name).is_dir():
