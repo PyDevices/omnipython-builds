@@ -828,7 +828,7 @@ class KitCheckout(unittest.TestCase):
         (self.repo / "DEPENDENCIES.lock").write_text(f"micropython-natmod {(self.tmp / 'up').as_uri()} {commit}\n")
         with mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
             build_mp.use_kit(None)
-            self.assertEqual(os.environ["MODULE_API_DIR"], str((self.dest / "natmod" / "include").resolve()))
+            self.assertEqual(os.environ["MODULE_API_DIR"], (self.dest / "natmod" / "include").resolve().as_posix())
 
     def test_a_workspace_checkout_without_the_header_is_refused(self):
         ws = self.tmp / "ws"

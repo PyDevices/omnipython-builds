@@ -641,8 +641,9 @@ def kit_checkout(ws):
 
 def use_kit(ws):
     """Fetch the kit and hand every module's build its natmod/include as
-    MODULE_API_DIR, which make and CMake read from the environment."""
-    os.environ["MODULE_API_DIR"] = str((kit_checkout(ws) / KIT_HEADER.parent).resolve())
+    MODULE_API_DIR, which make and CMake read from the environment. It is
+    written with forward slashes: MSYS make on Windows drops backslashes."""
+    os.environ["MODULE_API_DIR"] = (kit_checkout(ws) / KIT_HEADER.parent).resolve().as_posix()
 
 
 def refuse_old_lvgl_names(names):
