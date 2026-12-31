@@ -1,0 +1,51 @@
+Subject: [PATCH] esp32: cap PSRAM split-heap growth under XIP on ESP32-P4
+
+Allow ports to bound GC split-heap doubling via
+MICROPY_GC_SPLIT_HEAP_MAX_GROWTH while still letting single large Python
+allocations succeed via MAX(grow, needed). Enable a 512 KB cap on ESP32-P4
+builds with CONFIG_SPIRAM_XIP_FROM_PSRAM so 720p/1080p H.264 encoders and
+other ESP-IDF PSRAM users keep contiguous headroom.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+
+diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+index fb3a102..196d5b8 100644
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -114,6 +114,16 @@
+ #define MICROPY_GC_SPLIT_HEAP_SPIRAM_RESERVE (256 * 1024)
+ #endif
+ 
++#if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4 && defined(CONFIG_SPIRAM_XIP_FROM_PSRAM) && CONFIG_SPIRAM_XIP_FROM_PSRAM
++// Cap idle GC split-heap slack so 720p/1080p H.264 encoders and other ESP-IDF
++// PSRAM users can still find contiguous blocks when code and rodata share
++// PSRAM via XIP. Single Python allocations larger than this cap still succeed
++// via MAX(grow, needed) in gc_try_add_heap().
++#ifndef MICROPY_GC_SPLIT_HEAP_MAX_GROWTH
++#define MICROPY_GC_SPLIT_HEAP_MAX_GROWTH (512 * 1024)
++#endif
++#endif
++
+ // extended modules
+ #ifndef MICROPY_PY_ESPNOW
+ #define MICROPY_PY_ESPNOW                   (1)
+diff --git a/py/gc.c b/py/gc.c
+index df4cb09..2e6b20d 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -477,7 +477,14 @@ static bool gc_try_add_heap(size_t failed_alloc) {
+ 
+     DEBUG_printf("total_heap " UINT_FMT " bytes\n", total_heap);
+ 
+-    size_t to_alloc = MIN(avail, MAX(total_heap, needed));
++    size_t grow = total_heap;
++    #if defined(MICROPY_GC_SPLIT_HEAP_MAX_GROWTH) && MICROPY_GC_SPLIT_HEAP_MAX_GROWTH > 0
++    if (grow > MICROPY_GC_SPLIT_HEAP_MAX_GROWTH) {
++        grow = MICROPY_GC_SPLIT_HEAP_MAX_GROWTH;
++    }
++    #endif
++
++    size_t to_alloc = MIN(avail, MAX(grow, needed));
+ 
+     mp_state_mem_area_t *new_heap = MP_PLAT_ALLOC_HEAP(to_alloc);
+ 

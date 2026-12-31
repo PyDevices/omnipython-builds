@@ -313,6 +313,19 @@ class Table(unittest.TestCase):
             self.assertEqual(args[args.index("--modules") + 1].split(","),
                              ["all", "btclassic", "openthread", "tflite", "vision", "picotts", "pdwidgets"], cell_id)
 
+    def test_p4_eye_and_p4_c6_remain_distinct_selectable_cells(self):
+        c6 = rf.cell("mp-p4-c6")
+        eye = rf.cell("mp-p4-eye")
+        self.assertEqual((c6["board"], c6["variant"], c6["label"]),
+                         ("ESP32_GENERIC_P4", "C6_WIFI", "ESP32_GENERIC_P4-C6_WIFI"))
+        self.assertEqual((eye["board"], eye["variant"], eye["label"]),
+                         ("ESP32_GENERIC_P4", "P4X_EYE", "ESP32_GENERIC_P4-P4X_EYE"))
+        self.assertNotEqual(rf.product(c6), rf.product(eye))
+        self.assertNotIn("asset_aliases", c6)
+        self.assertNotIn("asset_aliases", eye)
+        self.assertEqual(rf.build_args(c6)[rf.build_args(c6).index("--variant") + 1], "C6_WIFI")
+        self.assertEqual(rf.build_args(eye)[rf.build_args(eye).index("--variant") + 1], "P4X_EYE")
+
     def test_the_audio_kit_sizes_romfs_with_a_pinned_filesystem(self):
         args = rf.build_args(rf.cell("mp-esp32-audiokit"))
         self.assertNotIn("--no-autosize", args)

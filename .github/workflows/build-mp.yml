@@ -44,6 +44,9 @@ on:
       - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
+      - 'tests/test_p4_generic_hosted_and_xip.py'
+      - 'variants/esp32/sdkconfig.esp32p4'
+      - 'scripts/release_firmware.py'
       - 'scripts/update_provenance.py'
       - 'provenance.json'
       - '.github/workflows/build-mp.yml'
@@ -86,6 +89,9 @@ on:
       - 'tests/test_usbd_iso_in.py'
       - 'tests/test_unix_dupterm.py'
       - 'tests/test_provenance.py'
+      - 'tests/test_p4_generic_hosted_and_xip.py'
+      - 'variants/esp32/sdkconfig.esp32p4'
+      - 'scripts/release_firmware.py'
       - 'scripts/update_provenance.py'
       - 'provenance.json'
       - '.github/workflows/build-mp.yml'
@@ -121,6 +127,18 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Unit tests
         run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats -v
+      - name: Read the ESP-Hosted pin from DEPENDENCIES.lock
+        id: hosted-pin
+        run: echo "ref=$(python3 scripts/pins.py espressif__esp_hosted)" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned ESP-Hosted source
+        uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-hosted-mcu
+          ref: ${{ steps.hosted-pin.outputs.ref }}
+          path: deps/espressif__esp_hosted
+          fetch-depth: 1
+      - name: Generic P4 ESP-Hosted and PSRAM/XIP tests
+        run: PYTHONPATH=tests python3 -m unittest test_p4_generic_hosted_and_xip -v
       - name: provenance.json is current
         run: PYTHONPATH=tests python3 -m unittest test_provenance -v
 

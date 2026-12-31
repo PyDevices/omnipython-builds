@@ -320,6 +320,8 @@ def firmware_reach(path, cells, read):
         return pick(interpreter="micropython", deps="idf")
     if path.startswith("patches/esp_h264/"):
         return one_per_chip(pick(interpreter="micropython", chip="esp32p4"), cells)
+    if path.startswith("patches/esp_hosted/"):
+        return one_per_chip(pick(interpreter="micropython", chip="esp32p4"), cells)
     if path.startswith("patches/tinyusb/"):
         return one_per_chip({i for i in pick(interpreter="micropython")
                              if cells[i].get("chip") in ("esp32s2", "esp32s3", "esp32p4")}, cells)

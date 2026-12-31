@@ -1749,6 +1749,10 @@ static mp_obj_t cameraio_make_new(const mp_obj_type_t *type, size_t n_args,
         .data_lane_num = chosen->mipi_info.lane_num,
         .byte_swap_en = false,
         .queue_items = 1,
+        // cameraio_on_get_new_trans() always supplies one of the two
+        // pre-allocated buffers in c->fb[0..1], so the CSI driver's backup
+        // buffer is never used; disabling it saves one full frame of PSRAM.
+        .bk_buffer_dis = 1,
     };
     // The ESP-IDF error goes into the message: these fail for reasons a
     // board can't show (a clock source, memory, a bridge already claimed),

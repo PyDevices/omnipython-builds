@@ -1,0 +1,299 @@
+Subject: [PATCH] esp32: configure ESP-Hosted SDIO pins at runtime from NVS
+
+With ESP-Hosted's C constructor disabled (patches/esp_hosted/0001), do not
+apply transport config during boot. Instead, read and validate an optional
+8-byte SDIO pin map {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS
+namespace "omnipython", key "hosted_sdio", on demand:
+
+- At the start of mp_task(), esp_hosted_release_reset_hold() reads the
+  saved override (if any) without calling esp_hosted_sdio_set_config(), so
+  a same-boot Python write or clear before first radio use still takes
+  effect. If reading or validating NVS fails with an unexpected error, no
+  pin is touched. When no override is stored (ESP_ERR_NVS_NOT_FOUND), it
+  falls back to CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE and only drives
+  and releases the pin when its pad hold register is active (reading P4's
+  LP/HP hold registers directly so GPIO 0-15 do not abort in
+  gpio_ll_is_digital_io_hold()).
+
+- On the first WLAN() or BLE() use, esp_hosted_ensure_init() reads and
+  validates NVS under a mutex. If a valid override is found, it applies
+  esp_hosted_sdio_set_config() before esp_hosted_init(). If NVS returns
+  ESP_ERR_NVS_NOT_FOUND, it lets esp_hosted_init() use firmware defaults.
+  Any unexpected NVS error, corrupt blob, or transport-config failure is
+  logged and returned immediately without calling esp_hosted_init() or
+  marking hosted init done, so default pins are never driven after a read
+  or configuration failure.
+
+Guard all code with CONFIG_ESP_HOSTED_ENABLED (and
+CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE for SDIO config) so non-hosted and
+radio-free targets are unchanged.
+
+Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 16e1def..f1f60ca 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -48,6 +48,16 @@
+ #include "esp_memory_utils.h"
+ #include "esp_psram.h"
+ #include "driver/gpio.h"
++#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++#include "freertos/semphr.h"
++#include "esp_hosted.h"
++#include "hal/gpio_ll.h"
++#include "soc/soc_caps.h"
++#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++#include "nvs.h"
++#include "esp_hosted_transport_config.h"
++#endif
++#endif
+ 
+ #include "py/cstack.h"
+ #include "py/nlr.h"
+@@ -112,27 +122,176 @@ static time_t platform_mbedtls_time(time_t *timer) {
+ }
+ #endif
+ 
+-#if CONFIG_ESP_HOSTED_ENABLED && defined(CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE)
++#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++static StaticSemaphore_t hosted_init_mutex_buf;
++static SemaphoreHandle_t hosted_init_mutex;
++static portMUX_TYPE hosted_init_mux = portMUX_INITIALIZER_UNLOCKED;
++static bool hosted_init_done;
++
++#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++// Read and validate an 8-byte runtime SDIO pin map
++// {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS ("omnipython"/"hosted_sdio").
++// Returns ESP_OK when a valid override is loaded into *out_cfg,
++// ESP_ERR_NVS_NOT_FOUND when no override is stored, or another esp_err_t on
++// NVS or validation failure.
++static esp_err_t esp_hosted_read_sdio_config(struct esp_hosted_sdio_config *out_cfg) {
++    uint8_t blob[8];
++    size_t len = sizeof(blob);
++    nvs_handle_t nvs;
++    esp_err_t err = nvs_open("omnipython", NVS_READONLY, &nvs);
++    if (err != ESP_OK) {
++        if (err != ESP_ERR_NVS_NOT_FOUND) {
++            ESP_LOGE("esp_hosted", "nvs_open(\"omnipython\") failed: %s", esp_err_to_name(err));
++        }
++        return err;
++    }
++    err = nvs_get_blob(nvs, "hosted_sdio", blob, &len);
++    nvs_close(nvs);
++    if (err != ESP_OK) {
++        if (err != ESP_ERR_NVS_NOT_FOUND) {
++            ESP_LOGE("esp_hosted", "nvs_get_blob(\"hosted_sdio\") failed: %s", esp_err_to_name(err));
++        }
++        return err;
++    }
++    if (len != sizeof(blob)) {
++        ESP_LOGE("esp_hosted", "Invalid hosted_sdio length %u (expected %u)", (unsigned)len, (unsigned)sizeof(blob));
++        return ESP_ERR_INVALID_ARG;
++    }
++    uint8_t slot = blob[0];
++    if (slot >= SOC_SDMMC_NUM_SLOTS) {
++        ESP_LOGE("esp_hosted", "Invalid hosted_sdio slot %u", (unsigned)slot);
++        return ESP_ERR_INVALID_ARG;
++    }
++    for (int i = 1; i < 8; i++) {
++        if (blob[i] >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)blob[i])) {
++            ESP_LOGE("esp_hosted", "Invalid hosted_sdio GPIO %u", (unsigned)blob[i]);
++            return ESP_ERR_INVALID_ARG;
++        }
++        for (int j = i + 1; j < 8; j++) {
++            if (blob[i] == blob[j]) {
++                ESP_LOGE("esp_hosted", "Duplicate hosted_sdio GPIO %u", (unsigned)blob[i]);
++                return ESP_ERR_INVALID_ARG;
++            }
++        }
++    }
++    struct esp_hosted_sdio_config cfg = INIT_DEFAULT_HOST_SDIO_CONFIG();
++    cfg.slot = slot;
++    cfg.pin_clk = (gpio_pin_t) { .port = NULL, .pin = blob[1] };
++    cfg.pin_cmd = (gpio_pin_t) { .port = NULL, .pin = blob[2] };
++    cfg.pin_d0 = (gpio_pin_t) { .port = NULL, .pin = blob[3] };
++    cfg.pin_d1 = (gpio_pin_t) { .port = NULL, .pin = blob[4] };
++    cfg.pin_d2 = (gpio_pin_t) { .port = NULL, .pin = blob[5] };
++    cfg.pin_d3 = (gpio_pin_t) { .port = NULL, .pin = blob[6] };
++    cfg.pin_reset = (gpio_pin_t) { .port = NULL, .pin = blob[7] };
++    cfg.iomux_enable = false;
++    *out_cfg = cfg;
++    return ESP_OK;
++}
++#endif
++
++static bool esp_hosted_pin_is_held(gpio_num_t pin) {
++    #if defined(CONFIG_IDF_TARGET_ESP32P4) && CONFIG_IDF_TARGET_ESP32P4
++    #if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
++    if (pin < 32) {
++        return !!(LP_SYS.pad_rtc_hold_ctrl0.pad_rtc_hold_ctrl0 & (1UL << pin));
++    } else {
++        return !!(LP_SYS.pad_rtc_hold_ctrl1.pad_rtc_hold_ctrl1 & (1UL << (pin - 32)));
++    }
++    #else
++    uint64_t bit_mask = 1ULL << pin;
++    if (!(bit_mask & SOC_GPIO_VALID_DIGITAL_IO_PAD_MASK)) {
++        // GPIO 0-15: gpio_ll_is_digital_io_hold() aborts for LP pads on pre-rev3 P4.
++        uint32_t hold_mask = HAL_FORCE_READ_U32_REG_FIELD(LP_IOMUX.lp_pad_hold, reg_lp_gpio_hold);
++        return !!(hold_mask & bit_mask);
++    } else if (pin < 32 + SOC_RTCIO_PIN_COUNT) {
++        return !!(HP_SYSTEM.gpio_o_hold_ctrl0.reg_gpio_0_hold_low & (bit_mask >> SOC_RTCIO_PIN_COUNT));
++    } else {
++        return !!(HP_SYSTEM.gpio_o_hold_ctrl1.reg_gpio_0_hold_high & (bit_mask >> (32 + SOC_RTCIO_PIN_COUNT)));
++    }
++    #endif
++    #else
++    return gpio_ll_is_digital_io_hold(&GPIO, pin);
++    #endif
++}
++
+ // A deep sleep that held the companion chip's reset pin low (the board's own
+ // code asks for it, to keep the chip off) leaves the pin held after the chip
+ // restarts, and a software reset keeps it held too. ESP-Hosted then can't
+ // reset the chip, and Wi-Fi never comes up. Let the pin go before anything
+-// uses ESP-Hosted. The pin keeps driving low through the release, so the
+-// chip stays in reset until ESP-Hosted takes it out.
++// uses ESP-Hosted, but only if its pad hold is actually active so an
++// unconfigured boot does not drive the default reset pin. The pin keeps
++// driving low through the release, so the chip stays in reset until
++// ESP-Hosted takes it out.
+ static void esp_hosted_release_reset_hold(void) {
+     if (esp_reset_reason() == ESP_RST_POWERON) {
+         return;
+     }
+-    const gpio_num_t pin = (gpio_num_t)CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE;
++    int reset_pin = -1;
++    #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++    struct esp_hosted_sdio_config cfg;
++    esp_err_t err = esp_hosted_read_sdio_config(&cfg);
++    if (err == ESP_OK) {
++        reset_pin = cfg.pin_reset.pin;
++    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
++        return;
++    }
++    #endif
++    #ifdef CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE
++    if (reset_pin < 0) {
++        reset_pin = CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE;
++    }
++    #endif
++    if (reset_pin < 0 || reset_pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)reset_pin)) {
++        return;
++    }
++    const gpio_num_t pin = (gpio_num_t)reset_pin;
++    if (!esp_hosted_pin_is_held(pin)) {
++        return;
++    }
+     gpio_set_level(pin, 0);
+     gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+     gpio_hold_dis(pin);
+ }
++
++esp_err_t esp_hosted_ensure_init(void) {
++    portENTER_CRITICAL(&hosted_init_mux);
++    if (hosted_init_mutex == NULL) {
++        hosted_init_mutex = xSemaphoreCreateMutexStatic(&hosted_init_mutex_buf);
++    }
++    portEXIT_CRITICAL(&hosted_init_mux);
++
++    xSemaphoreTake(hosted_init_mutex, portMAX_DELAY);
++    esp_err_t err = ESP_OK;
++    if (!hosted_init_done) {
++        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++        struct esp_hosted_sdio_config cfg;
++        err = esp_hosted_read_sdio_config(&cfg);
++        if (err == ESP_OK) {
++            err = esp_hosted_sdio_set_config(&cfg);
++            if (err != ESP_OK) {
++                ESP_LOGE("esp_hosted", "esp_hosted_sdio_set_config failed: %s", esp_err_to_name(err));
++            }
++        } else if (err == ESP_ERR_NVS_NOT_FOUND) {
++            err = ESP_OK;
++        } else {
++            ESP_LOGE("esp_hosted", "Failed to load hosted_sdio config: %s", esp_err_to_name(err));
++        }
++        #endif
++        if (err == ESP_OK) {
++            err = esp_hosted_init();
++            if (err == ESP_OK) {
++                hosted_init_done = true;
++            }
++        }
++    }
++    xSemaphoreGive(hosted_init_mutex);
++    return err;
++}
+ #endif
+ 
+ void mp_task(void *pvParameter) {
+     volatile uint32_t sp = (uint32_t)esp_cpu_get_sp();
+-    #if CONFIG_ESP_HOSTED_ENABLED && defined(CONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE)
++    #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
+     esp_hosted_release_reset_hold();
+     #endif
+     #if MICROPY_PY_THREAD
+diff --git a/ports/esp32/modesp32.h b/ports/esp32/modesp32.h
+index a128f01..d27404c 100644
+--- a/ports/esp32/modesp32.h
++++ b/ports/esp32/modesp32.h
+@@ -93,4 +93,9 @@ void esp32_pcnt_deinit_all(void);
+ 
+ void esp32_partition_romfs_flash_written(uint32_t offset, size_t len);
+ 
++#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++#include "esp_err.h"
++esp_err_t esp_hosted_ensure_init(void);
++#endif
++
+ #endif // MICROPY_INCLUDED_ESP32_MODESP32_H
+diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c
+index e1d2a86..a08517c 100644
+--- a/ports/esp32/mpnimbleport.c
++++ b/ports/esp32/mpnimbleport.c
+@@ -37,6 +37,9 @@
+ #include "nimble/nimble_port_freertos.h"
+ 
+ #include "extmod/nimble/modbluetooth_nimble.h"
++#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++#include "modesp32.h"
++#endif
+ 
+ // On a target with no Bluetooth controller of its own (the ESP32-P4, which
+ // reaches a C6 over ESP-Hosted), ESP-IDF v5.5.4's esp_nimble_deinit() frees
+@@ -114,6 +117,12 @@ int mp_bluetooth_nimble_port_init(void) {
+         return MP_ENOMEM;
+     }
+     #endif
++    #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++    esp_err_t hosted_err = esp_hosted_ensure_init();
++    if (hosted_err != ESP_OK) {
++        return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;
++    }
++    #endif
+     // Returns an esp_err_t. On failure the controller is already undone.
+     esp_err_t err = nimble_port_init();
+     if (err != ESP_OK) {
+diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c
+index 8c0f91d..ef5c1d5 100644
+--- a/ports/esp32/network_wlan.c
++++ b/ports/esp32/network_wlan.c
+@@ -49,6 +49,8 @@
+ #include "esp_psram.h"
+ #if !CONFIG_ESP_HOSTED_ENABLED
+ #include "esp_wifi_ap_get_sta_list.h"
++#else
++#include "modesp32.h"
+ #endif
+ 
+ #ifndef NO_QSTR
+@@ -222,6 +224,9 @@ static void require_if(mp_obj_t wlan_if, int if_no) {
+ void esp_initialise_wifi(void) {
+     static int wifi_initialized = 0;
+     if (!wifi_initialized) {
++        #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
++        esp_exceptions(esp_hosted_ensure_init());
++        #endif
+         esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_wlan_wifi_event_handler, NULL, NULL));
+         esp_exceptions(esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_wlan_ip_event_handler, NULL, NULL));
+ 
