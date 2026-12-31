@@ -20,7 +20,11 @@ ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 ifeq ($(IDF_TARGET),esp32p4)
 
 CASTIO_MOD_DIR := $(USERMOD_DIR)
-CFLAGS_USERMOD += -I$(CASTIO_MOD_DIR)/.. -I$(CASTIO_MOD_DIR)/../tsmux/src -I$(CASTIO_MOD_DIR)/../h264enc/src -I$(CASTIO_MOD_DIR)/../audioif/src
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder;
+# without it they are looked for in modules/.micropython-natmod.
+MODULE_API_DIR ?= $(CASTIO_MOD_DIR)/../.micropython-natmod/natmod/include
+CFLAGS_USERMOD += -I$(MODULE_API_DIR) -I$(CASTIO_MOD_DIR)/../tsmux/src -I$(CASTIO_MOD_DIR)/../h264enc/src -I$(CASTIO_MOD_DIR)/../audioif/src
 
 SRC_USERMOD_C += $(CASTIO_MOD_DIR)/src/mod_castio.c $(CASTIO_MOD_DIR)/src/castio_hls.c $(CASTIO_MOD_DIR)/src/castio_rtsp.c
 CFLAGS_USERMOD += -I$(CASTIO_MOD_DIR)/src

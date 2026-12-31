@@ -10,6 +10,18 @@
 set(CAMERAIO_MOD_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(CAMERAIO_SRC_DIR ${CAMERAIO_MOD_DIR}/src)
 
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder, as
+# an environment variable; without it they are looked for in
+# modules/.micropython-natmod.
+if(NOT MODULE_API_DIR)
+    if(DEFINED ENV{MODULE_API_DIR})
+        set(MODULE_API_DIR $ENV{MODULE_API_DIR})
+    else()
+        set(MODULE_API_DIR ${CMAKE_CURRENT_LIST_DIR}/../.micropython-natmod/natmod/include)
+    endif()
+endif()
+
 add_library(usermod_cameraio INTERFACE)
 
 target_sources(usermod_cameraio INTERFACE
@@ -19,7 +31,7 @@ target_sources(usermod_cameraio INTERFACE
 )
 
 target_include_directories(usermod_cameraio INTERFACE
-    ${CMAKE_CURRENT_LIST_DIR}/..
+    ${MODULE_API_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/../jpegio/src
     ${CMAKE_CURRENT_LIST_DIR}/../pixelops/src
     ${CAMERAIO_SRC_DIR}

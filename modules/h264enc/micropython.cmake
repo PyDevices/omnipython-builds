@@ -18,11 +18,23 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
     if(NOT H264ENC_REVISION)
         set(H264ENC_REVISION "unknown")
     endif()
+    # module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+    # PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder, as
+    # an environment variable; without it they are looked for in
+    # modules/.micropython-natmod.
+    if(NOT MODULE_API_DIR)
+        if(DEFINED ENV{MODULE_API_DIR})
+            set(MODULE_API_DIR $ENV{MODULE_API_DIR})
+        else()
+            set(MODULE_API_DIR ${CMAKE_CURRENT_LIST_DIR}/../.micropython-natmod/natmod/include)
+        endif()
+    endif()
+
     add_library(usermod_h264enc INTERFACE)
     target_compile_definitions(usermod_h264enc INTERFACE H264ENC_REVISION=\"${H264ENC_REVISION}\")
     target_sources(usermod_h264enc INTERFACE ${CMAKE_CURRENT_LIST_DIR}/src/mod_h264enc.c)
     target_include_directories(usermod_h264enc INTERFACE
-        ${CMAKE_CURRENT_LIST_DIR}/..
+        ${MODULE_API_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/../pixelops/src
         ${CMAKE_CURRENT_LIST_DIR}/src
     )

@@ -13,7 +13,9 @@ NATMOD_BINDING_OBJ = pixelops_natmod.o
 NATMOD_GLOBALS = ppa_module_globals_table
 LINK_RUNTIME = 1
 PPA_REVISION := $(shell git -C .. describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
-CFLAGS += -I../src -I../.. -DPPA_REVISION='"$(PPA_REVISION)"'
+# module_api.h comes from the natmod kit's natmod/include.
+MODULE_API_DIR ?= ../../.micropython-natmod/natmod/include
+CFLAGS += -I../src -I$(MODULE_API_DIR) -DPPA_REVISION='"$(PPA_REVISION)"'
 CFLAGS += -Wno-unused-function -Wno-sign-compare
 
 include $(NATMOD_DIR)/natmod.mk

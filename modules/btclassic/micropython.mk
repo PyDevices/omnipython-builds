@@ -8,7 +8,11 @@ BTCLASSIC_MOD_DIR := $(USERMOD_DIR)
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/src/mod_btclassic.c
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/ring.c
 SRC_USERMOD_C += $(BTCLASSIC_MOD_DIR)/host/btclassic_host.c
-CFLAGS_USERMOD += -I$(BTCLASSIC_MOD_DIR)/.. -I$(BTCLASSIC_MOD_DIR)/../audioif/src -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/include -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic -DBTC_HOST=1
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder;
+# without it they are looked for in modules/.micropython-natmod.
+MODULE_API_DIR ?= $(BTCLASSIC_MOD_DIR)/../.micropython-natmod/natmod/include
+CFLAGS_USERMOD += -I$(MODULE_API_DIR) -I$(BTCLASSIC_MOD_DIR)/../audioif/src -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic/include -I$(BTCLASSIC_MOD_DIR)/esp-idf/btclassic -DBTC_HOST=1
 
 # Which btclassic this firmware was built from: btclassic.__revision__.
 BTCLASSIC_REVISION := $(shell git -C $(BTCLASSIC_MOD_DIR) describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)

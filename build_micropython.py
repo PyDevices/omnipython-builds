@@ -1076,6 +1076,7 @@ def build_micropython(args, make_extra, ws, msys2):
         MP = MP_S31
     ensure_micropython(ws)
     ensure_modules(ws)
+    use_kit(ws)
     mp = MP.resolve()
     # One build at a time in a MicroPython checkout: preparing rewrites the
     # tree, and two esp32 builds race on the port's managed_components/. The

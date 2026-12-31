@@ -8,7 +8,7 @@
 #ifndef H264ENC_H
 #define H264ENC_H
 
-#include "../../module_api_head.h"
+#include "module_api_head.h"
 
 #include <stdbool.h>
 #include <stdint.h>

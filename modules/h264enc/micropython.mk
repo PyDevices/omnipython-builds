@@ -23,7 +23,11 @@ ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 ifeq ($(IDF_TARGET),esp32p4)
 
 H264ENC_MOD_DIR := $(USERMOD_DIR)
-CFLAGS_USERMOD += -I$(H264ENC_MOD_DIR)/.. -I$(H264ENC_MOD_DIR)/../pixelops/src
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder;
+# without it they are looked for in modules/.micropython-natmod.
+MODULE_API_DIR ?= $(H264ENC_MOD_DIR)/../.micropython-natmod/natmod/include
+CFLAGS_USERMOD += -I$(MODULE_API_DIR) -I$(H264ENC_MOD_DIR)/../pixelops/src
 H264ENC_ESP_H264 := $(filter %/esp_h264,$(USER_ESP_IDF_COMPONENT_DIRS:/=))
 ifeq ($(H264ENC_ESP_H264),)
 $(error h264enc: USER_ESP_IDF_COMPONENT_DIRS names no esp_h264. ESP-IDF doesn't ship the H.264 encoder; build with omnipython-builds' build_mp.py, or pass the esp_h264 component's directory)

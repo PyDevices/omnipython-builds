@@ -10,7 +10,7 @@
 #ifndef TSMUX_CORE_H
 #define TSMUX_CORE_H
 
-#include "../../module_api_head.h"
+#include "module_api_head.h"
 
 #include <stdint.h>
 

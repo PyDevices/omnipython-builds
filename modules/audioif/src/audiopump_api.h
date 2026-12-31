@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: MIT
 //
 // audiopump's C function table, published as `audiopump._api` when audioif is
-// in the build and looked up with modules/module_api.h. Usable on its own by
+// in the build and looked up with module_api.h. Usable on its own by
 // modules (castio, btclassic) that may be built without audioif or audiodsp.
 #ifndef AUDIOPUMP_API_H
 #define AUDIOPUMP_API_H
 
-#include "../../module_api.h"
+#include "module_api.h"
 
 #include <stdbool.h>
 #include <stdint.h>

@@ -3,7 +3,7 @@
 #ifndef JPEGIO_H
 #define JPEGIO_H
 
-#include "../../module_api_head.h"
+#include "module_api_head.h"
 
 #include <stdbool.h>
 #include <stddef.h>

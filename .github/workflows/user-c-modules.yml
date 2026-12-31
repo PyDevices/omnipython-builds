@@ -62,13 +62,15 @@ jobs:
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           make -C mpy/ports/unix submodules
       - name: Build and import the modules
         run: |
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
           make -C mpy/ports/unix -j4 CC="ccache gcc" CXX="ccache g++" \
             USER_C_MODULES="$PWD $PWD/deps/audiodsp $PWD/modules/ulab/code" \
-            AUDIODSP_MODULES=audiopump \
+            AUDIODSP_MODULES=audiopump MODULE_API_DIR="$PWD/modules/.micropython-natmod/natmod/include" \
             OMNIPYTHON_MODULES="audioif btclassic displayif gifio jpegio mdns offheap picotts pixelops pngio svgio tflite tsmux ttfio usbhost"
           mpy/ports/unix/build-standard/micropython -c '
           for name in ("_audioif", "btclassic", "_sdl2", "gifio", "jpegio", "mdns", "offheap", "_picotts", "pixelops", "pngio", "svgio", "tflite", "tsmux", "ttfio", "_usbhost"):
@@ -110,6 +112,8 @@ jobs:
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           git -C mpy submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
       - name: Build the firmware and check module registration
@@ -125,6 +129,7 @@ jobs:
             -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
             -DUSER_C_MODULES="$repo;$repo/deps/audiodsp;$repo/modules/ulab/code" \
             -DAUDIODSP_MODULES=audiopump \
+            -DMODULE_API_DIR="$repo/modules/.micropython-natmod/natmod/include" \
             -DOMNIPYTHON_MODULES="audioif;cameraio;castio;displayif;gifio;h264enc;jpegio;mdns;offheap;picotts;pixelops;pngio;svgio;tflite;tsmux;ttfio;usbhost;vision" \
             -DEXTRA_COMPONENT_DIRS="$repo/modules/cameraio/components;$repo/modules/h264enc/components;$repo/modules/tflite/components;$repo/modules/usbhost/components;$repo/modules/vision/components" \
             build
@@ -243,6 +248,8 @@ jobs:
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           git -C mpy submodule update --init --depth 1 \
             lib/{btstack,cyw43-driver,lwip,mbedtls,micropython-lib,pico-sdk,tinyusb}
           make -C mpy/mpy-cross -j4 CC="ccache gcc"

@@ -16,6 +16,7 @@ on:
       - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
       - '.github/workflows/pixelops.yml'
       - '.github/actions/natmod-toolchain/**'
   pull_request:
@@ -29,6 +30,7 @@ on:
       - 'build_circuitpython.py'
       - 'build_mp.py'
       - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
       - '.github/workflows/pixelops.yml'
       - '.github/actions/natmod-toolchain/**'
   # Everything, weekly: the path filters skip what a change can't reach.
@@ -112,6 +114,11 @@ jobs:
       - name: Check generated binding tables
         if: matrix.arch == 'x64'
         run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
+
+      - name: The native-module kit, at its pin
+        run: |
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
 
       - name: Build pixelops.mpy
         run: |

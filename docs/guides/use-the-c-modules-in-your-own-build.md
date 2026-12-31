@@ -83,6 +83,20 @@ the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/mai
 | `usbhost` | ESP32-S2/S3/P4/S31, STM32 GIGA R1 with the host configured, bindings on Unix and Windows | Yes on the ESP32-P4 with USB device mode disabled. Sharing a controller needs the patch below. The S31 needs the port support patch. |
 | `vision` | ESP32-S3/P4 | Yes, with the dependencies below. Imports as `image`, `espdl` and, on the P4, `h264`. |
 
+`audioif`, `btclassic`, `cameraio`, `castio`, `h264enc`, `jpegio`, `pixelops`
+and `tsmux` include `module_api.h`, the header through which one C module
+finds another's functions. It comes from
+[micropython-natmod](https://github.com/PyDevices/micropython-natmod). Clone
+it beside the others:
+
+```sh
+git clone --branch v0.2.0 https://github.com/PyDevices/micropython-natmod.git
+```
+
+Then add `MODULE_API_DIR="$PWD/micropython-natmod/natmod/include"` to the
+`make` command, or `-DMODULE_API_DIR="$parent/micropython-natmod/natmod/include"`
+to `idf.py`.
+
 For `audioif`, check out [audiodsp](https://github.com/PyDevices/audiodsp) at
 the commit in [DEPENDENCIES.lock](https://github.com/PyDevices/omnipython-builds/blob/main/DEPENDENCIES.lock). Add its directory
 to `USER_C_MODULES` and select `AUDIODSP_MODULES=audiopump` if you only need

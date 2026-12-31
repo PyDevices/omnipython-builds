@@ -182,6 +182,11 @@ jobs:
         if: matrix.arch == 'x64'
         run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
 
+      - name: The native-module kit, at its pin
+        run: |
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
+
       - name: Build jpegio.mpy
         run: |
           make -C modules/jpegio/natmod -j4 MPY_DIR="$PWD/mpy" ARCH=${{ matrix.arch }} natmod-evidence NATMOD_ASSET="$PWD/dist/jpegio-${{ matrix.arch }}.mpy"

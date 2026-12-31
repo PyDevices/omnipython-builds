@@ -11,7 +11,9 @@ NATMOD_DIR ?= ../../../natmod
 NATMOD_BINDINGS = ../src/mod_tsmux.c
 NATMOD_BINDING_OBJ = tsmux_natmod.o
 TSMUX_REVISION := $(shell git -C .. describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
-CFLAGS += -I../src -I../.. -DTSMUX_REVISION='"$(TSMUX_REVISION)"'
+# module_api.h comes from the natmod kit's natmod/include.
+MODULE_API_DIR ?= ../../.micropython-natmod/natmod/include
+CFLAGS += -I../src -I$(MODULE_API_DIR) -DTSMUX_REVISION='"$(TSMUX_REVISION)"'
 CFLAGS += -Wno-unused-function -Wno-sign-compare
 
 include $(NATMOD_DIR)/natmod.mk

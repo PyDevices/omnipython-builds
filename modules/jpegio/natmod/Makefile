@@ -18,7 +18,9 @@ MICROPY_FLOAT_IMPL = float
 endif
 
 JPEGIO_REVISION := $(shell git -C .. describe --always --dirty --abbrev=7 2>/dev/null || echo unknown)
-CFLAGS += -I../src -I../.. -I../third_party/tjpgd -I../third_party/jpegenc
+# module_api.h comes from the natmod kit's natmod/include.
+MODULE_API_DIR ?= ../../.micropython-natmod/natmod/include
+CFLAGS += -I../src -I$(MODULE_API_DIR) -I../third_party/tjpgd -I../third_party/jpegenc
 CFLAGS += -DJPEGIO_REVISION='"$(JPEGIO_REVISION)"'
 CFLAGS += -Wno-unused-function -Wno-sign-compare
 

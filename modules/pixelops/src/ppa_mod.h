@@ -10,7 +10,7 @@
 #ifndef PPA_MOD_H
 #define PPA_MOD_H
 
-#include "../../module_api_head.h"
+#include "module_api_head.h"
 
 #include <stdbool.h>
 #include <stddef.h>

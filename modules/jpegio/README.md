@@ -206,7 +206,7 @@ to it).
 
 Other C modules can encode through `jpegio._api`, the `jpegio_api_t` in
 [`src/jpegio.h`](src/jpegio.h); cameraio's `capture_jpeg()` does. Look it up with
-`module_api_find()` in [`module_api.h`](../module_api.h), which gives `NULL` in a
+`module_api_find()` in [`module_api.h`](https://github.com/PyDevices/micropython-natmod/blob/v0.2.0/natmod/include/module_api.h), which gives `NULL` in a
 firmware without jpegio.
 
 ### Hardware decode (ESP32-P4)

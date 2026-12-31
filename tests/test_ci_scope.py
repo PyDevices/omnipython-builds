@@ -31,8 +31,7 @@ class CircuitPythonJobs(unittest.TestCase):
 
     def test_c_sources_and_headers_reach_the_p4_release_build(self):
         for path in ("modules/tsmux/src/tsmux_core.c", "modules/tsmux/src/tsmux_core.h",
-                     "modules/castio/src/mod_castio.c", "modules/module_api.h",
-                     "modules/audioif/src/audiopump_api.h", "modules/tsmux/micropython.mk"):
+                     "modules/castio/src/mod_castio.c", "modules/audioif/src/audiopump_api.h", "modules/tsmux/micropython.mk"):
             with self.subTest(path=path):
                 self.assertIn("p4", self.reach(path))
         for path in ("modules/tsmux/tests/test_tsmux.py", "modules/tsmux/README.md",
@@ -54,9 +53,10 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost", "p4"})
 
     def test_the_function_table_headers_and_their_test_reach_the_module_build(self):
-        for path in ("modules/module_api.h", "modules/module_api_head.h",
-                     "modules/audioif/src/audiopump_api.h", "tests/module_api/test_lookup.py"):
+        for path in ("modules/audioif/src/audiopump_api.h", "tests/module_api/test_lookup.py"):
             self.assertEqual(self.reach(path), {"unix_modules"} if path.startswith("tests/") else {"unix_modules", "p4"}, path)
+        # module_api.h itself comes from the kit's pin.
+        self.assertLessEqual({"unix_modules", "p4"}, self.reach("DEPENDENCIES.lock"))
 
     def test_circuitpython_probe_reaches_unix(self):
         self.assertEqual(self.reach("tests/circuitpython/audiocore_into_probe.py"), {"unix"})

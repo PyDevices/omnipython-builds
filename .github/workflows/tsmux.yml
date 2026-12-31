@@ -13,7 +13,7 @@ on:
       - 'tests/test_natmod_evidence.py'
       - 'modules/tsmux/**'
       - '!modules/tsmux/*.md'
-      - 'modules/module_api*.h'
+      - 'DEPENDENCIES.lock'
       - 'modules/audioif/src/audiopump_api.h'
       - 'modules/jpegio/src/**'
       - 'modules/pixelops/src/**'
@@ -32,7 +32,7 @@ on:
       - 'tests/test_natmod_evidence.py'
       - 'modules/tsmux/**'
       - '!modules/tsmux/*.md'
-      - 'modules/module_api*.h'
+      - 'DEPENDENCIES.lock'
       - 'modules/audioif/src/audiopump_api.h'
       - 'modules/jpegio/src/**'
       - 'modules/pixelops/src/**'
@@ -147,6 +147,11 @@ jobs:
       - name: Check generated binding tables
         if: matrix.arch == 'x64'
         run: python3 -m unittest discover -s tests -p 'test_natmod_*.py'
+
+      - name: The native-module kit, at its pin
+        run: |
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
 
       - name: Build tsmux.mpy
         run: |
