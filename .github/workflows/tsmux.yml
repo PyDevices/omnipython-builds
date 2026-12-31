@@ -80,12 +80,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libffi-dev pkg-config ffmpeg
 
+      - name: The native-module kit, at its pin
+        run: |
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
+
       - name: tsmux writes castio's stream byte for byte
         working-directory: modules/tsmux/tests
         run: |
           python3 extract_castio_ref.py
           git diff --exit-code castio_ref.inc
-          cc -O2 -Wall -Werror=undef -Wno-unused-function -I../src -o compare_castio compare_castio.c
+          cc -O2 -Wall -Werror=undef -Wno-unused-function -I../src -I../../.micropython-natmod/natmod/include -o compare_castio compare_castio.c
           ./compare_castio
           ! ./compare_castio --plant
 

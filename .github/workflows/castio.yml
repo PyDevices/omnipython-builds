@@ -13,6 +13,7 @@ on:
       - '!modules/castio/examples/**'
       - 'modules/tsmux/src/**'
       - 'modules/tsmux/tests/canned_160x96.h264'
+      - 'DEPENDENCIES.lock'
       - '.github/workflows/castio.yml'
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - '!modules/castio/examples/**'
       - 'modules/tsmux/src/**'
       - 'modules/tsmux/tests/canned_160x96.h264'
+      - 'DEPENDENCIES.lock'
       - '.github/workflows/castio.yml'
   # Everything, weekly: the path filters skip what a change can't reach.
   schedule:
@@ -48,9 +50,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
+      - name: The native-module kit, at its pin
+        run: |
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
+
       - name: Build the HLS test
         working-directory: modules/castio
-        run: cc -O2 -Wall -Werror -Wno-unused-function -Itests/host -I../tsmux/src -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
+        run: cc -O2 -Wall -Werror -Wno-unused-function -Itests/host -I../tsmux/src -I../.micropython-natmod/natmod/include -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
 
       - name: Segments, playlist and HTTP answers (and a planted fault fails)
         working-directory: modules/castio
