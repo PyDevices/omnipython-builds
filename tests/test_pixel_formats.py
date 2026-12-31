@@ -21,8 +21,16 @@ def table():
 
 
 def c_values(path, pattern):
-    """{name: number} for every `<prefix>NAME = n` or `#define <prefix>NAME n` in a C file."""
-    text = (MODULES / path).read_text()
+    """{name: number} for every `<prefix>NAME = n` or `#define <prefix>NAME n` in a C file.
+
+    pngio, gifio and qrio are checkouts at their DEPENDENCIES.lock pins: a build
+    puts them in modules/, and CI checks them out there before this test.
+    """
+    source = MODULES / path
+    if not source.is_file():
+        raise FileNotFoundError("%s is missing: check out %s at its DEPENDENCIES.lock commit in modules/, "
+                                "or run a build that fetches it" % (source, path.split("/")[0]))
+    text = source.read_text()
     found = {}
     for m in re.finditer(r"(?:#define\s+%s(\w+)\s+(\d+)\b)|(?:\b%s(\w+)\s*=\s*(\d+)\s*,)" % (pattern, pattern), text):
         name = m.group(1) or m.group(3)

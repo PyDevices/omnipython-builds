@@ -11,7 +11,7 @@ fix is a good first contribution.
 |---|---|
 | [`build.py`](build.py) | The build command. [`build_mp.py`](build_mp.py) runs it with the same arguments and output. |
 | [`DEPENDENCIES.lock`](DEPENDENCIES.lock) | The exact sources a firmware set is built from, one pin per line (everything a build fetches when it's missing): the MicroPython commit the patches apply to, the modules, omnipython-lvgl, esp-vision and the toolchains. [`scripts/pins.py`](scripts/pins.py) reads it for every script and workflow. |
-| [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `gifio`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pngio`, `pixelops`, `pymunk`, `qrio`, `svgio`, `tsmux`, `ttfio`, `usbhost`. Each has its own README and tests. |
+| [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned at their `DEPENDENCIES.lock` pins, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pixelops`, `tsmux`, `usbhost`. Each has its own README and tests. |
 | `modules/.omnipython-lvgl` | LVGL, its bindings and its ports, which `--modules lvgl` compiles: the sibling checkout, linked, or its `DEPENDENCIES.lock` commit, fetched. |
 | [`patches/`](patches) | The patch series and `apply_patches.py`. |
 | [`variants/`](variants), [`boards/`](boards) | Our variants and board folders for MicroPython and CircuitPython. |
@@ -103,7 +103,9 @@ lock pins the OmniPython release that carries the library lock):
 ## Run the tests
 
 The build code's unit tests decide things before any build, such as when a build
-directory has to be wiped. They need no toolchain:
+directory has to be wiped. They need no toolchain, but `test_build_mp` and
+`test_pixel_formats` read gifio, pngio and qrio in `modules/`, so run any build
+first, which fetches them at their `DEPENDENCIES.lock` pins:
 
 ```bash
 PYTHONPATH=tests python3 -m unittest test_build_mp test_freeze_list -v
@@ -112,7 +114,7 @@ PYTHONPATH=tests python3 -m unittest test_release_firmware test_stage_firmware_p
 PYTHONPATH=tests python3 -m unittest test_lib_overrides -v
 ```
 
-Each module has its own workflow under [`.github/workflows/`](.github/workflows), named for it.
+Each module that lives here has its own workflow under [`.github/workflows/`](.github/workflows), named for it. The modules pinned from their own repositories run their tests in `pinned-modules.yml`, against the firmware built here.
 
 ## Change a patch
 

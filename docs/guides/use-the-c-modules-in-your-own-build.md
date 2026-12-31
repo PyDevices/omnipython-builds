@@ -1,13 +1,20 @@
 # Use the C modules in your own MicroPython build
 
-You can add a few OmniPython C modules to MicroPython v1.29.0 with
+You can add OmniPython C modules to MicroPython v1.29.0 with
 `USER_C_MODULES`. Start with `pngio` and `ttfio` on Unix to try the build
 before putting the same modules in firmware.
 
-Clone both repositories into the same parent directory.
+`gifio`, `picotts`, `pngio`, `pymunk`, `qrio`, `svgio` and `ttfio` each live in
+a repository of their own, and you name its directory in `USER_C_MODULES`. The
+modules that live here, such as `mdns` and `offheap`, go through this
+repository's selector, which takes their names in `OMNIPYTHON_MODULES`.
+
+Clone what you need into the same parent directory.
 
 ```sh
 git clone --branch v1.29.0 https://github.com/micropython/micropython.git
+git clone --branch v0.2.0 https://github.com/PyDevices/pngio.git
+git clone --branch v0.2.0 https://github.com/PyDevices/ttfio.git
 git clone https://github.com/PyDevices/omnipython-builds.git
 modules_repo="$PWD/omnipython-builds"
 ```
@@ -15,21 +22,19 @@ modules_repo="$PWD/omnipython-builds"
 ## Build on Unix
 
 Install a C compiler, GNU Make, Python 3, pkg-config and the libffi
-development headers. Run these commands from the directory with both clones.
+development headers. Run these commands from the directory with the clones.
 
 ```sh
 make -C micropython/ports/unix submodules
 make -C micropython/mpy-cross -j4
 make -C micropython/ports/unix -j4 BUILD=build-guide \
-  USER_C_MODULES="$modules_repo" OMNIPYTHON_MODULES="pngio ttfio"
-micropython/ports/unix/build-guide/micropython -c 'import pngio, ttfio; print(pngio.__revision__, ttfio.__revision__)'
+  USER_C_MODULES="$PWD/pngio $PWD/ttfio $modules_repo" OMNIPYTHON_MODULES="mdns offheap"
+micropython/ports/unix/build-guide/micropython -c 'import pngio, ttfio, mdns, offheap; print(pngio.__revision__, ttfio.__revision__)'
 ```
 
-Use spaces between module names for Make. You can also give MicroPython a
-space-separated list of module directories, such as
-`USER_C_MODULES="$modules_repo/modules/pngio $modules_repo/modules/ttfio"`.
-Each module reports its source revision from Git, or `unknown` when you build
-from a source archive outside a Git checkout.
+Use spaces between directories and module names for Make. Each module
+reports its source revision from Git, or `unknown` when you build from a
+source archive outside a Git checkout.
 
 ## Build for an ESP32-P4
 
@@ -40,15 +45,14 @@ directory, load ESP-IDF's environment and build the firmware.
 . /path/to/esp-idf/export.sh
 git -C micropython submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
 make -C micropython/mpy-cross -j4
+parent="$PWD"
 cd micropython/ports/esp32
 idf.py -B build-guide -DMICROPY_BOARD=ESP32_GENERIC_P4 \
-  -DUSER_C_MODULES="$modules_repo" -DOMNIPYTHON_MODULES="displayif;pngio;ttfio" build
+  -DUSER_C_MODULES="$parent/pngio;$parent/ttfio;$modules_repo" -DOMNIPYTHON_MODULES="displayif" build
 ```
 
-Use semicolons between names on CMake ports. The build writes
-`build-guide/micropython.bin`. You can append another C module directory to
-`USER_C_MODULES` with a semicolon, or use individual module directories in
-place of the selector.
+Use semicolons between directories and names on CMake ports. The build
+writes `build-guide/micropython.bin`.
 
 ## Choose modules for your port
 
@@ -65,7 +69,8 @@ the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/mai
 
 | Modules | Ports | Stock MicroPython v1.29.0 |
 | --- | --- | --- |
-| `gifio`, `jpegio`, `picotts`, `pixelops`, `pngio`, `svgio`, `tsmux`, `ttfio` | Unix, ESP32, RP2 and other ports supported by their build files | Yes. JPEG hardware acceleration and the PPA need an ESP32-P4. |
+| [`gifio`](https://github.com/PyDevices/gifio), [`picotts`](https://github.com/PyDevices/picotts), [`pngio`](https://github.com/PyDevices/pngio), [`pymunk`](https://github.com/PyDevices/pymunk), [`qrio`](https://github.com/PyDevices/qrio), [`svgio`](https://github.com/PyDevices/svgio), [`ttfio`](https://github.com/PyDevices/ttfio) | Each repository's README says | Yes. Name the module's own directory in `USER_C_MODULES`. |
+| `jpegio`, `pixelops`, `tsmux` | Unix, ESP32, RP2 and other ports supported by their build files | Yes. JPEG hardware acceleration and the PPA need an ESP32-P4. |
 | `audioif` | Unix, Windows, ESP32, STM32H7 | Yes, with `audiodsp` in the build. |
 | `btclassic` | Unix (loopback), ESP32 or ESP32-S31, RP2 with BTstack | Unix works with stock MicroPython. The radio backends need the patches below. |
 | `cameraio` | ESP32-P4 | Yes, with the camera sensor component below. |

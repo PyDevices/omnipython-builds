@@ -13,22 +13,31 @@ tracked here or linked from a sibling checkout or cloned at the commit in
 | [`cameraio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/cameraio) | A MIPI-CSI camera as a MicroPython object, on the ESP32-P4. |
 | [`castio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/castio) | Casts an ESP32-P4's screen and sound to a TV over Wi-Fi Display, or serves them as live HLS. |
 | [`displayif`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/displayif) | The display buses and panels under `displaydev` (SPI, I2C, i80, dot-clock RGB, MIPI-DSI, RGB matrix, SDL2). The dot-clock, MIPI-DSI and RGB matrix modules keep CircuitPython's names. |
-| [`gifio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/gifio) | Play and write animated GIFs, RGB565 in and out, with CircuitPython's `gifio` classes. |
 | [`h264enc`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/h264enc) | RGB565 frames to H.264 on the ESP32-P4's hardware encoder. |
 | [`jpegio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/jpegio) | JPEG decode and encode, with CircuitPython's `jpegio` API. |
 | [`mdns`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/mdns) | Find and advertise services on the local network, with CircuitPython's `mdns` API (esp32, rp2, unix, windows). |
 | [`offheap`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/offheap) | Byte buffers outside the garbage-collected heap, so big pixel buffers don't slow every collection (esp32, unix, windows, webassembly). |
 | [`openthread`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/openthread) | A Thread network node on the ESP32-S31's own 802.15.4 radio: form or join a network, read the node's role, and send UDP between nodes. Opt-in. |
-| [`picotts`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/picotts) | Text to speech on the SVOX Pico engine, with the API of Adafruit's `adafruit_picotts`. Opt-in, and it needs PSRAM. |
-| [`pngio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pngio) | PNG encode and decode, RGB565 in and out. |
 | [`pixelops`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pixelops) | Scale, rotate, convert and fill pixel buffers, on the ESP32-P4's Pixel Processing Accelerator or in portable C elsewhere. |
-| [`pymunk`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/pymunk) | 2D rigid-body physics on Chipmunk2D, with desktop pymunk's API. Opt-in. |
-| [`svgio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/svgio) | SVG decode at any size, RGB565 with alpha, and an LVGL image decoder. |
 | [`tsmux`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/tsmux) | MPEG-TS and HLS segments from H.264. |
-| [`ttfio`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/ttfio) | TrueType glyphs drawn from a font where it lies, frozen in flash or loaded, with no heap use per glyph. |
 | [`usbhost`](https://github.com/PyDevices/omnipython-builds/tree/main/modules/usbhost) | The USB host port and isochronous streams that `usb.core` and the `usb.host.*` packages are built on (ESP32-S2, S3 and P4, and the Arduino GIGA R1's USB-A port without isochronous streams). |
 
-## Modules from other repositories
+## C modules from their own repositories
+
+Each is cloned at the release commit in `DEPENDENCIES.lock` when
+`modules/<name>` is missing, or linked from a sibling checkout.
+
+| Module | What it is |
+|---|---|
+| [`gifio`](https://github.com/PyDevices/gifio) | Play and write animated GIFs, RGB565 in and out, with CircuitPython's `gifio` classes. |
+| [`picotts`](https://github.com/PyDevices/picotts) | Text to speech on the SVOX Pico engine, with the API of Adafruit's `adafruit_picotts`. Opt-in, and it needs PSRAM. |
+| [`pngio`](https://github.com/PyDevices/pngio) | PNG encode and decode, RGB565 in and out. |
+| [`pymunk`](https://github.com/PyDevices/pymunk) | 2D rigid-body physics on Chipmunk2D, with desktop pymunk's API. Opt-in. |
+| [`qrio`](https://github.com/PyDevices/qrio) | Find QR codes in a camera picture, with CircuitPython's `qrio` API. MicroPython builds only: CircuitPython has its own. |
+| [`svgio`](https://github.com/PyDevices/svgio) | SVG decode at any size, RGB565 with alpha, and an LVGL image decoder. |
+| [`ttfio`](https://github.com/PyDevices/ttfio) | TrueType glyphs drawn from a font where it lies, frozen in flash or loaded, with no heap use per glyph. |
+
+## Other modules from other repositories
 
 | Module | Where it comes from |
 |---|---|
@@ -74,7 +83,7 @@ and the windows port builds the same set, run in
 | pngio | yes | all five | Decodes with CircuitPython's older uzlib. |
 | svgio | yes | all five | |
 | tsmux | yes | all five | |
-| ttfio | yes | no | Checked by its own workflow, `ttfio.yml`, with the `icons` package frozen beside it: on the unix port, and built for the ESP32-S3-Touch-LCD-4.3. Not named in the board cells yet. It draws glyph masks; it is not a `fontio` font for displayio yet. |
+| ttfio | yes | no | Checked in `pinned-modules.yml` with the `icons` package frozen beside it: on the unix port, and built for the ESP32-S3-Touch-LCD-4.3. Not named in the board cells yet. It draws glyph masks; it is not a `fontio` font for displayio yet. |
 | pixelops | yes (software) | ESP32-P4 | The hardware path on the P4. |
 | jpegio | yes | ESP32-P4 | Adds only the encoder's C API: CircuitPython has its own `jpegio` decoder. |
 | cameraio | yes (`available()` is False) | ESP32-P4 | |

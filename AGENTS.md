@@ -1,6 +1,6 @@
 # AGENTS.md
 
-- Run the build code's unit tests from the repo root with `PYTHONPATH=tests python3 -m unittest test_build_mp test_freeze_list -v`; they need no toolchain. The other suites are listed in [CONTRIBUTING.md](CONTRIBUTING.md#run-the-tests). Each module keeps its own tests under `modules/<name>/tests`.
+- Run the build code's unit tests from the repo root with `PYTHONPATH=tests python3 -m unittest test_build_mp test_freeze_list -v`; they need no toolchain, but read gifio, pngio and qrio from `modules/`, which any build fetches at their pins. The other suites are listed in [CONTRIBUTING.md](CONTRIBUTING.md#run-the-tests). Each module keeps its own tests under `modules/<name>/tests`; gifio, picotts, pngio, pymunk, qrio, svgio and ttfio live in their own repositories and are pinned in `DEPENDENCIES.lock`.
 - Never edit a patched upstream tree by hand: change the patch under `patches/` and prepare again. Pins move only in `DEPENDENCIES.lock` ([the rules](CONTRIBUTING.md#rules)).
 - Opt-in modules (`modules/<name>/OPT_IN`) are left out of `--modules all`; name them to build them.
 - A frozen module wins over `/lib` on the board, so a copied module never runs until you rebuild or put `/lib` first on `sys.path`.

@@ -1,0 +1,251 @@
+# The C modules pinned from their own repositories in DEPENDENCIES.lock:
+# gifio, picotts, pngio, pymunk, qrio, svgio and ttfio. Each repository tests
+# itself on stock MicroPython. This runs their tests and examples in the
+# firmware built here: beside LVGL, which only this firmware carries, and in
+# CircuitPython for pymunk and ttfio, ttfio on its espressif port as well
+# (circuitpython.yml runs pngio and svgio).
+name: pinned modules
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/gifio/**'
+      - 'patches/picotts/**'
+      - 'patches/pngio/**'
+      - 'patches/pymunk/**'
+      - 'patches/qrio/**'
+      - 'patches/svgio/**'
+      - 'patches/ttfio/**'
+      - '.github/workflows/pinned-modules.yml'
+  pull_request:
+    paths:
+      - 'build.py'
+      - 'build_micropython.py'
+      - 'build_circuitpython.py'
+      - 'build_mp.py'
+      - 'scripts/pins.py'
+      - 'DEPENDENCIES.lock'
+      - 'patches/gifio/**'
+      - 'patches/picotts/**'
+      - 'patches/pngio/**'
+      - 'patches/pymunk/**'
+      - 'patches/qrio/**'
+      - 'patches/svgio/**'
+      - 'patches/ttfio/**'
+      - '.github/workflows/pinned-modules.yml'
+  # Everything, weekly: the path filters skip what a change can't reach.
+  schedule:
+    - cron: '55 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run it supersedes. A push to main is
+# never cancelled: each one keeps its own record.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with the seven modules
+        run: python3 build_mp.py --port unix --modules gifio,picotts,pngio,pymunk,qrio,svgio,ttfio
+
+      - name: Each module is its pinned commit
+        run: |
+          for name in gifio picotts pngio pymunk qrio svgio ttfio; do
+            test "$(git -C modules/$name rev-parse HEAD)" = "$(python3 scripts/pins.py $name)"
+          done
+
+      - name: gifio
+        run: |
+          mkdir -p played
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=8M modules/gifio/tests/test_gifio.py --out played
+          cd played
+          timeout 60 ../builds/unix/standard/micropython ../modules/gifio/examples/gifio_simpletest.py | tee example.out
+          grep -q 'every pixel matches' example.out
+
+      - name: picotts, with the voice its manifest names
+        run: |
+          python3 modules/picotts/tests/fetch_voice.py "$RUNNER_TEMP/voice"
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=12M modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
+
+      - name: pngio
+        run: |
+          mkdir -p pngout
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/pngio/tests/test_pngio.py --out pngout
+
+      - name: pymunk
+        run: |
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=16M modules/pymunk/tests/test_pymunk.py
+          timeout 60 ./builds/unix/standard/micropython modules/pymunk/examples/pymunk_simpletest.py | tee example.out
+          grep -q '^t=2.00s  y=189.1$' example.out
+
+      - name: qrio
+        run: |
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=16M modules/qrio/tests/test_qrio.py
+          timeout 60 ./builds/unix/standard/micropython modules/qrio/examples/qrio_simpletest.py | tee example.out
+          grep -q '^0123456789012345$' example.out
+
+      - name: svgio
+        run: |
+          mkdir -p svgout
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio.py --out svgout
+          timeout 60 ./builds/unix/standard/micropython modules/svgio/examples/svgio_simpletest.py
+
+      - name: ttfio
+        run: |
+          mkdir -p ttfout
+          timeout 120 ./builds/unix/standard/micropython modules/ttfio/tests/test_ttfio.py --out ttfout
+          cp modules/ttfio/tests/data/icons20.ttf ttfout/
+          cd ttfout
+          timeout 60 ../builds/unix/standard/micropython ../modules/ttfio/examples/ttfio_simpletest.py | tee example.out
+          grep -q 'Same drawing: True' example.out
+
+  unix-lvgl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build the unix port with gifio, pngio, svgio and lvgl
+        run: python3 build_mp.py --port unix --modules gifio,pngio,svgio,lvgl
+
+      - name: One PNG decoder in the firmware, and lodepng is compiled out
+        working-directory: builds/unix/standard
+        run: |
+          test -f pngio/src/lvgl_decoder.o
+          nm pngio/src/lvgl_decoder.o | grep -q ' T pngio_lvgl_decoder_register$'
+          if find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep -E ' [Tt] lodepng_decode'; then
+            echo "LodePNG is still in the build" >&2
+            exit 1
+          fi
+
+      - name: gifio's decoder and LVGL's keep their own names
+        # LVGL's GIF widget carries AnimatedGIF too. gifio's copy is renamed
+        # in its header, so the link has one definition of each and gifio
+        # calls its own.
+        working-directory: builds/unix/standard
+        run: |
+          find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep -E ' T (gifio_)?GIF_playFrame$' | tee gif.txt
+          test "$(grep -c ' T gifio_GIF_playFrame$' gif.txt)" = 1
+          grep -q '^./gifio/third_party/animatedgif/gif.o:.* T gifio_GIF_playFrame$' gif.txt
+          nm gifio/src/gifio_core.o | grep -q ' U gifio_GIF_playFrame$'
+          ! nm gifio/src/gifio_core.o gifio/src/mod_gifio.o | grep -E ' U GIF_[A-Za-z]+$'
+
+      - name: The modules' tests, unchanged beside LVGL
+        run: |
+          mkdir -p pngout
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=8M modules/gifio/tests/test_gifio.py
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/pngio/tests/test_pngio.py --out pngout
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio.py
+
+      - name: PNGs through lv.image after lv.init() alone
+        run: timeout 120 ./builds/unix/standard/micropython modules/pngio/tests/test_pngio_lvgl.py
+
+      - name: SVGs through lv.image
+        run: timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio_lvgl.py
+
+  circuitpython:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the unix port's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libffi-dev pkg-config
+
+      - name: Build CircuitPython's unix port with pymunk, ttfio and icons
+        run: python3 build_mp.py --interpreter circuitpython --port unix --modules pymunk,ttfio,icons
+
+      - name: pymunk
+        run: timeout 300 ./builds/circuitpython/unix/coverage/micropython modules/pymunk/tests/test_pymunk.py
+
+      - name: ttfio, and icons drawing every icon through it, frozen
+        run: |
+          timeout 120 ./builds/circuitpython/unix/coverage/micropython modules/ttfio/tests/test_ttfio.py
+          timeout 300 ./builds/circuitpython/unix/coverage/micropython modules/.omnipython-lib/packages/icons/tests/run.py
+
+  # ttfio's C compiled by CircuitPython's espressif port, which builds with
+  # -Werror=float-equal, double-promotion and cast-align, and the icons package
+  # frozen into the image. The unix job doesn't see those warnings.
+  circuitpython-esp32s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CCACHE_DIR: /home/runner/.cache/ccache
+      CCACHE_MAXSIZE: 400M
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_ASM_COMPILER_LAUNCHER: ccache
+      IDF_CCACHE_ENABLE: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Packages the build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache gettext cmake ninja-build pkg-config libffi-dev
+
+      - name: The runner's Python, which the cached venvs are tied to
+        id: py
+        run: echo "version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" >> "$GITHUB_OUTPUT"
+
+      - name: The toolchain pins, which the cached deps/ is tied to
+        id: toolchains
+        run: echo "key=$(python3 scripts/pins.py --key toolchains)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the toolchains
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps/circuitpython
+            deps/circuitpython-venv
+            ~/.espressif
+          key: deps-cp-esp32s3-py${{ steps.py.outputs.version }}-${{ steps.toolchains.outputs.key }}-${{ hashFiles('patches/circuitpython/**') }}
+
+      - name: Cache compiler output
+        uses: actions/cache@v6
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-cp-esp32s3-ttfio-${{ hashFiles('DEPENDENCIES.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-cp-esp32s3-ttfio-${{ hashFiles('DEPENDENCIES.lock') }}-
+            ccache-cp-esp32s3-ttfio-
+
+      - name: Build CircuitPython for the ESP32-S3-Touch-LCD-4.3 with ttfio and icons
+        run: |
+          python3 build_mp.py --interpreter circuitpython --port espressif \
+            --board waveshare_esp32s3_touch_lcd_43 --modules ttfio,icons
+
+      - name: ttfio is linked and icons is frozen in the image
+        run: |
+          out=builds/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43
+          test -s "$out/firmware.bin"
