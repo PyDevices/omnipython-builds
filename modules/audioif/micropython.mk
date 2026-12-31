@@ -20,7 +20,11 @@ ifeq ($(wildcard $(AUDIODSP_DIR)/src/shared/audiodsp_port.h),)
 $(error audioif: audiodsp not found (looked in USER_C_MODULES and at $(AUDIODSP_DIR)). audioif drives audiodsp's audiopump and needs its headers: add audiodsp to the build's modules, or set AUDIODSP_DIR to an audiodsp checkout)
 endif
 
-CFLAGS_USERMOD += -I$(AUDIOPUMP_MOD_DIR)/.. -I$(AUDIOPUMP_MOD_DIR)/src -I$(AUDIODSP_DIR)/src
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder;
+# without it they are looked for in modules/.micropython-natmod.
+MODULE_API_DIR ?= $(AUDIOPUMP_MOD_DIR)/../.micropython-natmod/natmod/include
+CFLAGS_USERMOD += -I$(MODULE_API_DIR) -I$(AUDIOPUMP_MOD_DIR)/src -I$(AUDIODSP_DIR)/src
 
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/_audioif.c
 SRC_USERMOD_C += $(AUDIOPUMP_MOD_DIR)/src/audiobusio.c

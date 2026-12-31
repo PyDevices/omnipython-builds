@@ -57,6 +57,18 @@ elseif(NOT EXISTS ${AUDIOPUMP_AUDIODSP_DIR}/src/shared/audiodsp_port.h)
 endif()
 message(STATUS "audioif: audiodsp at ${AUDIOPUMP_AUDIODSP_DIR}")
 
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder, as
+# an environment variable; without it they are looked for in
+# modules/.micropython-natmod.
+if(NOT MODULE_API_DIR)
+    if(DEFINED ENV{MODULE_API_DIR})
+        set(MODULE_API_DIR $ENV{MODULE_API_DIR})
+    else()
+        set(MODULE_API_DIR ${CMAKE_CURRENT_LIST_DIR}/../.micropython-natmod/natmod/include)
+    endif()
+endif()
+
 add_library(usermod_audiopump INTERFACE)
 
 target_sources(usermod_audiopump INTERFACE
@@ -75,7 +87,7 @@ target_link_options(usermod_audiopump INTERFACE "-Wl,--wrap=esp_cache_msync")
 # only audioif_i2s_peek.c includes: the underrun count needs to know where the
 # driver's writer is (see that file).
 target_include_directories(usermod_audiopump INTERFACE
-    ${AUDIOPUMP_MOD_DIR}/..
+    ${MODULE_API_DIR}
     ${AUDIOPUMP_MOD_DIR}/src
     ${AUDIOPUMP_AUDIODSP_DIR}/src
     ${IDF_PATH}/components/esp_driver_i2s

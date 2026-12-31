@@ -22,7 +22,11 @@
 ifneq ($(wildcard $(TOP)/py/circuitpy_mpconfig.h),)
 
 CAMERAIO_MOD_DIR := $(USERMOD_DIR)
-CFLAGS_USERMOD += -I$(CAMERAIO_MOD_DIR)/.. -I$(CAMERAIO_MOD_DIR)/../jpegio/src -I$(CAMERAIO_MOD_DIR)/../pixelops/src
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder;
+# without it they are looked for in modules/.micropython-natmod.
+MODULE_API_DIR ?= $(CAMERAIO_MOD_DIR)/../.micropython-natmod/natmod/include
+CFLAGS_USERMOD += -I$(MODULE_API_DIR) -I$(CAMERAIO_MOD_DIR)/../jpegio/src -I$(CAMERAIO_MOD_DIR)/../pixelops/src
 
 SRC_USERMOD_C += $(CAMERAIO_MOD_DIR)/src/mod_cameraio.c
 CFLAGS_USERMOD += -I$(CAMERAIO_MOD_DIR)/src

@@ -3,9 +3,13 @@
 //
 // From modules/castio:
 //
-//   cc -O2 -Wall -Wno-unused-function -Itests/host -I../tsmux/src -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
+//   cc -O2 -Wall -Wno-unused-function -Itests/host -I../tsmux/src -I../.micropython-natmod/natmod/include -o test_castio_hls tests/test_castio_hls.c ../tsmux/src/tsmux_core.c
 //   ./test_castio_hls OUTDIR          # exit 0 when every check passes
 //   ./test_castio_hls OUTDIR --plant  # drops one keyframe: must fail
+//
+// modules/tsmux and modules/.micropython-natmod (for module_api.h) are clones
+// of tsmux and micropython-natmod at the commits `scripts/pins.py` names;
+// castio.yml fetches them the same way.
 //
 // It compiles src/castio_hls.c itself, everything but the encoder task and
 // the Python API, against tsmux's real muxer, and feeds it tsmux's canned

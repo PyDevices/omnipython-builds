@@ -379,7 +379,8 @@ class Esp32FlashCache(unittest.TestCase):
         self.run_make = mock.Mock(side_effect=SystemExit("reached mpy-cross"))
         self.enterContext(mock.patch.multiple(
             build_mp, MP=mp, OUT_DIR=out, MODULES_DIR=root / "modules", run=self.run_make,
-            ensure_micropython=mock.DEFAULT, ensure_modules=mock.DEFAULT, micropython_version=mock.Mock(return_value=None),
+            ensure_micropython=mock.DEFAULT, ensure_modules=mock.DEFAULT, use_kit=mock.DEFAULT,
+            micropython_version=mock.Mock(return_value=None),
         ))
 
     def run_build(self, *flags):
@@ -777,6 +778,65 @@ class Lvgl(unittest.TestCase):
             finally:
                 build_mp.REPO, build_mp.MODULES_DIR = saved
             self.assertIn("full 40-character commit", str(cm.exception))
+
+
+class KitCheckout(unittest.TestCase):
+    """The native-module kit, whose natmod/include holds module_api.h, lands
+    in modules/.micropython-natmod at its pin, or links the workspace's own
+    checkout, which has to hold the header."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "repo"
+        (self.repo / "modules").mkdir(parents=True)
+        saved = build_mp.REPO, build_mp.MODULES_DIR
+        build_mp.REPO, build_mp.MODULES_DIR = self.repo, self.repo / "modules"
+        self.addCleanup(lambda: setattr(build_mp, "REPO", saved[0]) or setattr(build_mp, "MODULES_DIR", saved[1]))
+        self.dest = self.repo / "modules" / ".micropython-natmod"
+
+    def kit(self, path):
+        (path / "natmod" / "include").mkdir(parents=True)
+        (path / "natmod" / "include" / "module_api.h").write_text("// header\n")
+        git = ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
+        subprocess.run([*git, "add", "natmod"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-qm", "kit"], check=True, capture_output=True)
+        return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def checkout(self, url, commit, ws=None):
+        (self.repo / "DEPENDENCIES.lock").write_text(f"micropython-natmod {url} {commit}\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return build_mp.kit_checkout(ws)
+
+    def test_it_is_cloned_at_its_pin(self):
+        commit = self.kit(self.tmp / "up")
+        dest = self.checkout((self.tmp / "up").as_uri(), commit)
+        self.assertEqual(dest, self.dest)
+        self.assertTrue((self.dest / "natmod" / "include" / "module_api.h").is_file())
+        self.assertEqual(subprocess.run(["git", "-C", str(self.dest), "rev-parse", "HEAD"], text=True,
+                                        capture_output=True, check=True).stdout.strip(), commit)
+
+    def test_the_workspace_checkout_is_linked(self):
+        ws = self.tmp / "ws"
+        commit = self.kit(ws / "micropython-natmod")
+        self.checkout("https://example.invalid/kit.git", commit, ws)
+        self.assertEqual(self.dest.resolve(), (ws / "micropython-natmod").resolve())
+
+    def test_the_build_is_handed_the_header_folder(self):
+        commit = self.kit(self.tmp / "up")
+        (self.repo / "DEPENDENCIES.lock").write_text(f"micropython-natmod {(self.tmp / 'up').as_uri()} {commit}\n")
+        with mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            build_mp.use_kit(None)
+            self.assertEqual(os.environ["MODULE_API_DIR"], (self.dest / "natmod" / "include").resolve().as_posix())
+
+    def test_a_workspace_checkout_without_the_header_is_refused(self):
+        ws = self.tmp / "ws"
+        GitRepo.git_repo(ws / "micropython-natmod")
+        with self.assertRaises(SystemExit) as cm:
+            self.checkout("https://example.invalid/kit.git", "0" * 40, ws)
+        self.assertIn("natmod/include/module_api.h", str(cm.exception))
+        self.assertFalse(self.dest.exists())
 
 
 class ModulesFollowTheLock(unittest.TestCase):

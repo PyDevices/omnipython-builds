@@ -1,9 +1,10 @@
 # The C modules pinned from their own repositories in DEPENDENCIES.lock:
-# gifio, picotts, pngio, pymunk, qrio, svgio and ttfio. Each repository tests
-# itself on stock MicroPython. This runs their tests and examples in the
-# firmware built here: beside LVGL, which only this firmware carries, and in
-# CircuitPython for pymunk and ttfio, ttfio on its espressif port as well
-# (circuitpython.yml runs pngio and svgio).
+# gifio, jpegio, picotts, pixelops, pngio, pymunk, qrio, svgio, tsmux and
+# ttfio. Each repository tests itself on stock MicroPython. This runs their
+# tests and examples in the firmware built here, with the function tables they
+# publish looked up from another module; beside LVGL, which only this firmware
+# carries; and in CircuitPython for pymunk and ttfio, ttfio on its espressif
+# port as well (circuitpython.yml runs jpegio, pixelops, pngio, svgio and tsmux).
 name: pinned modules
 
 on:
@@ -17,12 +18,16 @@ on:
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'patches/gifio/**'
+      - 'patches/jpegio/**'
       - 'patches/picotts/**'
+      - 'patches/pixelops/**'
       - 'patches/pngio/**'
       - 'patches/pymunk/**'
       - 'patches/qrio/**'
       - 'patches/svgio/**'
+      - 'patches/tsmux/**'
       - 'patches/ttfio/**'
+      - 'tests/module_api/**'
       - '.github/workflows/pinned-modules.yml'
   pull_request:
     paths:
@@ -33,12 +38,16 @@ on:
       - 'scripts/pins.py'
       - 'DEPENDENCIES.lock'
       - 'patches/gifio/**'
+      - 'patches/jpegio/**'
       - 'patches/picotts/**'
+      - 'patches/pixelops/**'
       - 'patches/pngio/**'
       - 'patches/pymunk/**'
       - 'patches/qrio/**'
       - 'patches/svgio/**'
+      - 'patches/tsmux/**'
       - 'patches/ttfio/**'
+      - 'tests/module_api/**'
       - '.github/workflows/pinned-modules.yml'
   # Everything, weekly: the path filters skip what a change can't reach.
   schedule:
@@ -64,14 +73,14 @@ jobs:
       - name: Install the unix port's build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libffi-dev pkg-config
+          sudo apt-get install -y libffi-dev pkg-config ffmpeg
 
-      - name: Build the unix port with the seven modules
-        run: python3 build_mp.py --port unix --modules gifio,picotts,pngio,pymunk,qrio,svgio,ttfio
+      - name: Build the unix port with the ten modules and the function-table test
+        run: python3 build_mp.py --port unix --modules "gifio,jpegio,picotts,pixelops,pngio,pymunk,qrio,svgio,tsmux,ttfio,$PWD/tests/module_api"
 
       - name: Each module is its pinned commit
         run: |
-          for name in gifio picotts pngio pymunk qrio svgio ttfio; do
+          for name in gifio jpegio picotts pixelops pngio pymunk qrio svgio tsmux ttfio; do
             test "$(git -C modules/$name rev-parse HEAD)" = "$(python3 scripts/pins.py $name)"
           done
 
@@ -83,10 +92,24 @@ jobs:
           timeout 60 ../builds/unix/standard/micropython ../modules/gifio/examples/gifio_simpletest.py | tee example.out
           grep -q 'every pixel matches' example.out
 
+      - name: jpegio, its encoder read back by Pillow, and without LVGL
+        run: |
+          timeout 300 ./builds/unix/standard/micropython modules/jpegio/tests/test_jpegio.py
+          timeout 300 ./builds/unix/standard/micropython -X heapsize=16M modules/jpegio/tests/test_jpegio_encode.py --out encoded
+          python3 -m pip install --quiet pillow
+          timeout 300 python3 modules/jpegio/tests/check_encode_pil.py ./builds/unix/standard/micropython encoded
+          timeout 60 ./builds/unix/standard/micropython modules/jpegio/tests/test_jpegio_lvgl.py | tee lvgl.out
+          grep -q 'register_lvgl_decoder() -> RuntimeError' lvgl.out
+          grep -q 'lvgl_decoders() == ()' lvgl.out
+          grep -q '^SKIP' lvgl.out
+
       - name: picotts, with the voice its manifest names
         run: |
           python3 modules/picotts/tests/fetch_voice.py "$RUNNER_TEMP/voice"
           timeout 300 ./builds/unix/standard/micropython -X heapsize=12M modules/picotts/tests/test_picotts.py "$RUNNER_TEMP/voice"
+
+      - name: pixelops
+        run: timeout 300 ./builds/unix/standard/micropython -X heapsize=16M modules/pixelops/tests/test_pixelops.py
 
       - name: pngio
         run: |
@@ -120,6 +143,14 @@ jobs:
           timeout 60 ../builds/unix/standard/micropython ../modules/ttfio/examples/ttfio_simpletest.py | tee example.out
           grep -q 'Same drawing: True' example.out
 
+      - name: tsmux, and ffmpeg decoding its stream, segments and playlist
+        run: |
+          timeout 300 ./builds/unix/standard/micropython modules/tsmux/tests/test_tsmux.py --out tsout
+          python3 modules/tsmux/tests/check_tsmux_ffmpeg.py tsout
+
+      - name: jpegio's, pixelops' and tsmux's function tables, found by another module
+        run: timeout 120 ./builds/unix/standard/micropython tests/module_api/test_lookup.py
+
   unix-lvgl:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -131,8 +162,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libffi-dev pkg-config
 
-      - name: Build the unix port with gifio, pngio, svgio and lvgl
-        run: python3 build_mp.py --port unix --modules gifio,pngio,svgio,lvgl
+      - name: Build the unix port with gifio, jpegio, pngio, svgio and lvgl
+        run: python3 build_mp.py --port unix --modules gifio,jpegio,pngio,svgio,lvgl
 
       - name: One PNG decoder in the firmware, and lodepng is compiled out
         working-directory: builds/unix/standard
@@ -143,6 +174,19 @@ jobs:
             echo "LodePNG is still in the build" >&2
             exit 1
           fi
+
+      - name: One TJpgDec in the firmware, and it is jpegio's
+        # LVGL carries TJpgDec too. jpegio's copy is renamed in its header, so
+        # the link has one jpegio_jd_prepare and jpegio calls only its own.
+        working-directory: builds/unix/standard
+        run: |
+          find . -name '*.o' -exec nm -A {} + 2>/dev/null | grep ' T jpegio_jd_prepare$' > jd.txt
+          cat jd.txt
+          test "$(wc -l < jd.txt)" = 1
+          grep -q '^./jpegio/third_party/tjpgd/tjpgd.o:' jd.txt
+          nm jpegio/src/jpegio.o | grep -q ' U jpegio_jd_prepare$'
+          nm jpegio/src/lvgl_decoder.o | grep -q ' U jpegio_jd_decomp$'
+          ! nm jpegio/src/jpegio.o jpegio/src/lvgl_decoder.o | grep -E ' U jd_(prepare|decomp)$'
 
       - name: gifio's decoder and LVGL's keep their own names
         # LVGL's GIF widget carries AnimatedGIF too. gifio's copy is renamed
@@ -160,11 +204,15 @@ jobs:
         run: |
           mkdir -p pngout
           timeout 300 ./builds/unix/standard/micropython -X heapsize=8M modules/gifio/tests/test_gifio.py
+          timeout 300 ./builds/unix/standard/micropython modules/jpegio/tests/test_jpegio.py
           timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/pngio/tests/test_pngio.py --out pngout
           timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio.py
 
       - name: PNGs through lv.image after lv.init() alone
         run: timeout 120 ./builds/unix/standard/micropython modules/pngio/tests/test_pngio_lvgl.py
+
+      - name: JPEGs through lv.image
+        run: timeout 120 ./builds/unix/standard/micropython modules/jpegio/tests/test_jpegio_lvgl.py
 
       - name: SVGs through lv.image
         run: timeout 300 ./builds/unix/standard/micropython -X heapsize=32M modules/svgio/tests/test_svgio_lvgl.py

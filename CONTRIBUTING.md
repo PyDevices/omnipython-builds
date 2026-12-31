@@ -11,7 +11,7 @@ fix is a good first contribution.
 |---|---|
 | [`build.py`](build.py) | The build command. [`build_mp.py`](build_mp.py) runs it with the same arguments and output. |
 | [`DEPENDENCIES.lock`](DEPENDENCIES.lock) | The exact sources a firmware set is built from, one pin per line (everything a build fetches when it's missing): the MicroPython commit the patches apply to, the modules, omnipython-lvgl, esp-vision and the toolchains. [`scripts/pins.py`](scripts/pins.py) reads it for every script and workflow. |
-| [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned at their `DEPENDENCIES.lock` pins, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `h264enc`, `jpegio`, `mdns`, `offheap`, `pixelops`, `tsmux`, `usbhost`. Each has its own README and tests. |
+| [`modules/`](modules) | The module manifest, `all/`, `tflite/` and `vision/` (esp-vision's), the modules linked or cloned at their `DEPENDENCIES.lock` pins, and the C modules that live only here: `audioif`, `cameraio`, `castio`, `displayif`, `h264enc`, `mdns`, `offheap`, `usbhost`. Each has its own README and tests. |
 | `modules/.omnipython-lvgl` | LVGL, its bindings and its ports, which `--modules lvgl` compiles: the sibling checkout, linked, or its `DEPENDENCIES.lock` commit, fetched. |
 | [`patches/`](patches) | The patch series and `apply_patches.py`. |
 | [`variants/`](variants), [`boards/`](boards) | Our variants and board folders for MicroPython and CircuitPython. |
@@ -103,8 +103,9 @@ lock pins the OmniPython release that carries the library lock):
 ## Run the tests
 
 The build code's unit tests decide things before any build, such as when a build
-directory has to be wiped. They need no toolchain, but `test_build_mp` and
-`test_pixel_formats` read gifio, pngio and qrio in `modules/`, so run any build
+directory has to be wiped. They need no toolchain, but `test_build_mp`, `test_pixel_formats` and
+`test_natmod_gen_init` read gifio, jpegio, pixelops, pngio, qrio and tsmux in
+`modules/`, so run any build
 first, which fetches them at their `DEPENDENCIES.lock` pins:
 
 ```bash

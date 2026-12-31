@@ -22,6 +22,18 @@ if(NOT BTCLASSIC_REVISION)
     set(BTCLASSIC_REVISION "unknown")
 endif()
 
+# module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+# PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder, as
+# an environment variable; without it they are looked for in
+# modules/.micropython-natmod.
+if(NOT MODULE_API_DIR)
+    if(DEFINED ENV{MODULE_API_DIR})
+        set(MODULE_API_DIR $ENV{MODULE_API_DIR})
+    else()
+        set(MODULE_API_DIR ${CMAKE_CURRENT_LIST_DIR}/../.micropython-natmod/natmod/include)
+    endif()
+endif()
+
 if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s31"))
     set(BTCLASSIC_IDF ${CMAKE_CURRENT_LIST_DIR}/esp-idf/btclassic)
     add_library(usermod_btclassic INTERFACE)
@@ -56,7 +68,7 @@ if(ESP_PLATFORM AND (IDF_TARGET STREQUAL "esp32" OR IDF_TARGET STREQUAL "esp32s3
         ${BTCLASSIC_IDF}/sdp_shared.c
         ${BTCLASSIC_IDF}/service.c)
     target_include_directories(usermod_btclassic INTERFACE
-        ${CMAKE_CURRENT_LIST_DIR}/..
+        ${MODULE_API_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/../audioif/src
         ${BTCLASSIC_IDF}/include
         ${BTCLASSIC_IDF}
@@ -168,7 +180,7 @@ elseif(MICROPY_BLUETOOTH_BTSTACK)
         ${CMAKE_CURRENT_LIST_DIR}/src/mod_btclassic_l2cap.c
         ${CMAKE_CURRENT_LIST_DIR}/src/mod_btclassic_service.c)
     target_include_directories(usermod_btclassic INTERFACE
-        ${CMAKE_CURRENT_LIST_DIR}/..
+        ${MODULE_API_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/../audioif/src
     )
     # Through MICROPY_DEF_BOARD, so the qstr scan sees the HID and phone book

@@ -413,6 +413,7 @@ def build_circuitpython(args, make_extra, ws):
     # Before anything is fetched.
     refuse_old_lvgl_names([Path(i.strip()).name for i in (args.modules or "").split(",")])
     ensure_modules(ws)
+    use_kit(ws)
     cp = ensure_circuitpython()
     lock = lock_beside(cp)  # noqa: F841 -- held until exit
     cp_patches = prepare_circuitpython(cp)

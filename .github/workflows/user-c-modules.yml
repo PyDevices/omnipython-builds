@@ -58,17 +58,19 @@ jobs:
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
-          for name in gifio picotts pngio svgio ttfio; do
+          for name in gifio jpegio picotts pixelops pngio svgio tsmux ttfio; do
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           make -C mpy/ports/unix submodules
       - name: Build and import the modules
         run: |
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
           make -C mpy/ports/unix -j4 CC="ccache gcc" CXX="ccache g++" \
             USER_C_MODULES="$PWD $PWD/deps/audiodsp $PWD/modules/ulab/code" \
-            AUDIODSP_MODULES=audiopump \
+            AUDIODSP_MODULES=audiopump MODULE_API_DIR="$PWD/modules/.micropython-natmod/natmod/include" \
             OMNIPYTHON_MODULES="audioif btclassic displayif gifio jpegio mdns offheap picotts pixelops pngio svgio tflite tsmux ttfio usbhost"
           mpy/ports/unix/build-standard/micropython -c '
           for name in ("_audioif", "btclassic", "_sdl2", "gifio", "jpegio", "mdns", "offheap", "_picotts", "pixelops", "pngio", "svgio", "tflite", "tsmux", "ttfio", "_usbhost"):
@@ -106,10 +108,12 @@ jobs:
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
-          for name in gifio picotts pngio svgio ttfio; do
+          for name in gifio jpegio picotts pixelops pngio svgio tsmux ttfio; do
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           git -C mpy submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
       - name: Build the firmware and check module registration
@@ -125,6 +129,7 @@ jobs:
             -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
             -DUSER_C_MODULES="$repo;$repo/deps/audiodsp;$repo/modules/ulab/code" \
             -DAUDIODSP_MODULES=audiopump \
+            -DMODULE_API_DIR="$repo/modules/.micropython-natmod/natmod/include" \
             -DOMNIPYTHON_MODULES="audioif;cameraio;castio;displayif;gifio;h264enc;jpegio;mdns;offheap;picotts;pixelops;pngio;svgio;tflite;tsmux;ttfio;usbhost;vision" \
             -DEXTRA_COMPONENT_DIRS="$repo/modules/cameraio/components;$repo/modules/h264enc/components;$repo/modules/tflite/components;$repo/modules/usbhost/components;$repo/modules/vision/components" \
             build
@@ -140,7 +145,8 @@ jobs:
           cd mpy/ports/esp32
           idf.py -B build-castio-alone -DMICROPY_BOARD=ESP32_GENERIC_P4 \
             -DMICROPY_DEF_BOARD=MICROPY_HW_ENABLE_USBDEV=0 \
-            -DUSER_C_MODULES="$repo" -DOMNIPYTHON_MODULES="castio" build
+            -DUSER_C_MODULES="$repo" -DOMNIPYTHON_MODULES="castio" \
+            -DMODULE_API_DIR="$repo/modules/.micropython-natmod/natmod/include" build
           test -s build-castio-alone/micropython.elf
           grep -w MP_QSTR_castio build-castio-alone/genhdr/moduledefs.h
           if grep -Ew 'MP_QSTR_(tsmux|h264enc|_audioif)' build-castio-alone/genhdr/moduledefs.h; then
@@ -239,10 +245,12 @@ jobs:
       - name: Build Pico 2 W firmware and check module registration
         run: |
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
-          for name in gifio picotts pngio svgio ttfio; do
+          for name in gifio jpegio picotts pixelops pngio svgio tsmux ttfio; do
             git clone "$(python3 scripts/pins.py $name url)" modules/$name
             git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
           done
+          git clone "$(python3 scripts/pins.py micropython-natmod url)" modules/.micropython-natmod
+          git -C modules/.micropython-natmod checkout --detach "$(python3 scripts/pins.py micropython-natmod commit)"
           git -C mpy submodule update --init --depth 1 \
             lib/{btstack,cyw43-driver,lwip,mbedtls,micropython-lib,pico-sdk,tinyusb}
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
@@ -251,6 +259,7 @@ jobs:
           cmake -S . -B build-usermods -G Ninja -DMICROPY_BOARD=RPI_PICO2_W \
             -DPICO_NO_PICOTOOL=1 -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DUSER_C_MODULES="$repo" \
+            -DMODULE_API_DIR="$repo/modules/.micropython-natmod/natmod/include" \
             -DOMNIPYTHON_MODULES="displayif;gifio;jpegio;mdns;picotts;pixelops;pngio;svgio;tsmux;ttfio"
           cmake --build build-usermods -j4
           test -s build-usermods/firmware.elf

@@ -603,6 +603,49 @@ def ensure_modules(ws):
         patch_module(name, dest, commit)
 
 
+# micropython-natmod is the kit for C modules built as native .mpy files, and
+# the home of module_api.h, the header through which one C module finds
+# another's function table. It is not a module: it is pinned with the sources
+# and lands in modules/.micropython-natmod (the dot keeps it out of "all").
+# Every module that includes the header puts MODULE_API_DIR on its include
+# path, and use_kit() sets that to the kit's natmod/include.
+KIT = "micropython-natmod"
+KIT_HEADER = Path("natmod", "include", "module_api.h")
+
+
+def kit_checkout(ws):
+    """modules/.micropython-natmod: the kit at its DEPENDENCIES.lock commit,
+    or the workspace's own checkout of it, which wins like a module's."""
+    url, commit = pin(KIT)[1:3]
+    dest = MODULES_DIR / f".{KIT}"
+    if dest.is_symlink():
+        if (dest / KIT_HEADER).is_file():
+            return dest
+        dest.unlink()
+    elif dest.is_dir():
+        if git_out(dest, "rev-parse", "HEAD") == commit:
+            return dest
+        say(f"{dest} is not at {pins.LOCK}'s {commit[:12]}; fetching it again")
+        shutil.rmtree(dest)
+    ws = sibling_trees(ws)
+    sibling = ws / KIT if ws else None
+    if sibling and sibling.is_dir():
+        if not (sibling / KIT_HEADER).is_file():
+            die(f"{sibling} has no {KIT_HEADER.as_posix()}: bring it to {pins.LOCK}'s {commit[:12]}"
+                f" or later (git -C {sibling} pull), or move it aside to build from the pin")
+        link(dest, sibling)
+        return dest
+    clone_at(url, commit, dest, source=local_source(KIT, url))
+    return dest
+
+
+def use_kit(ws):
+    """Fetch the kit and hand every module's build its natmod/include as
+    MODULE_API_DIR, which make and CMake read from the environment. It is
+    written with forward slashes: MSYS make on Windows drops backslashes."""
+    os.environ["MODULE_API_DIR"] = (kit_checkout(ws) / KIT_HEADER.parent).resolve().as_posix()
+
+
 def refuse_old_lvgl_names(names):
     """lvgl-micropython, lvgl-circuitpython and lvgl-bindings are one repository
     now, omnipython-lvgl, named `lvgl` here whatever the interpreter."""

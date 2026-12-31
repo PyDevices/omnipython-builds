@@ -23,18 +23,20 @@ table fragments and any source with their string objects in `NATMOD_BINDINGS`.
 files, and the qstr scan reads their strings. A source the scan has to see
 but whose tables the generator must not read, such as one with tables only a
 firmware build uses, stays out of the list and gets its own line after the
-include, as the [jpegio Makefile](../modules/jpegio/natmod/Makefile) does:
+include, as the [jpegio Makefile](https://github.com/PyDevices/jpegio/blob/v0.2.0/natmod/Makefile) does:
 
 ```make
 $(CONFIG_H): ../src/jpegio_enc.c
 ```
 
-The [jpegio Makefile](../modules/jpegio/natmod/Makefile) builds a native module
+The [jpegio Makefile](https://github.com/PyDevices/jpegio/blob/v0.2.0/natmod/Makefile) builds a native module
 for x64, Xtensa Windowed, RV32IMC, ARMv6-M and ARMv7E-M with single-precision
 floating point.
 
+From a checkout of [jpegio](https://github.com/PyDevices/jpegio):
+
 ```sh
-make -C modules/jpegio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+make -C natmod MPY_DIR=/path/to/micropython ARCH=x64
 ```
 
 Set `NATMOD_LIBM=1` if your module needs math functions. For builds that patch
@@ -46,9 +48,9 @@ type symbols to your builder. You can use `natmod_config.h` as its
 
 ## Add a module
 
-Beside its Makefile, a native module needs these. [jpegio](../modules/jpegio),
-[pixelops](../modules/pixelops) and [tsmux](../modules/tsmux) are examples to
-copy from:
+Beside its Makefile, a native module needs these. [jpegio](https://github.com/PyDevices/jpegio),
+[pixelops](https://github.com/PyDevices/pixelops) and
+[tsmux](https://github.com/PyDevices/tsmux) are examples to copy from:
 
 - A `natmod/.gitignore` with `build-*/`, `*.mpy`, `.mpy_ld_cache-*/` and
   `dist-*/`, so build output stays out of the tree.
@@ -262,10 +264,11 @@ the local build and CI use the same inputs.
 
 ## Release evidence
 
-Build a release asset and its `.json` evidence together with:
+Build a release asset and its `.json` evidence together with, from a jpegio
+checkout:
 
 ```sh
-make -C modules/jpegio/natmod MPY_DIR=/path/to/micropython ARCH=x64 \
+make -C natmod MPY_DIR=/path/to/micropython ARCH=x64 \
   natmod-evidence NATMOD_ASSET=/path/to/dist/jpegio-x64.mpy
 ```
 

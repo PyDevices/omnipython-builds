@@ -3,8 +3,12 @@
 //
 // From modules/castio:
 //
-//   cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castio_rtsp tests/test_castio_rtsp.c -lm
+//   cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -I../.micropython-natmod/natmod/include -o test_castio_rtsp tests/test_castio_rtsp.c -lm
 //   ./test_castio_rtsp PORT SECONDS
+//
+// modules/tsmux (castio_ext.h reads its header) and modules/.micropython-natmod
+// (for module_api.h) are clones of tsmux and micropython-natmod at the commits
+// `scripts/pins.py` names; castio.yml fetches them the same way.
 //
 // It compiles src/castio_rtsp.c itself, everything but the encoder task and
 // the Python API, and serves tsmux's canned 160x96 stream (90 frames, a

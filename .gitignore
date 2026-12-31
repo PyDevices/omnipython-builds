@@ -8,8 +8,6 @@
 !/modules/manifest.py
 !/modules/library.py
 !/modules/library_index.py
-!/modules/module_api.h
-!/modules/module_api_head.h
 !/modules/firmware_info.py
 !/modules/romfs_manifest.py
 !/modules/left_out.py
@@ -30,9 +28,6 @@
 !/modules/cameraio/
 !/modules/displayif/
 !/modules/h264enc/
-!/modules/tsmux/
-!/modules/pixelops/
-!/modules/jpegio/
 !/modules/mdns/
 !/modules/openthread/
 !/modules/offheap/

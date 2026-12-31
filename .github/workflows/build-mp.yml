@@ -20,9 +20,9 @@ on:
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
       - 'tests/test_pixel_formats.py'
+      - 'tests/test_natmod_*.py'
+      - 'natmod/**'
       - 'docs/reference/pixel-formats.md'
-      - 'modules/jpegio/src/jpegio.h'
-      - 'modules/pixelops/src/ppa_mod.h'
       - 'modules/cameraio/src/mod_cameraio.c'
       - 'modules/h264enc/src/mod_h264enc.c'
       - 'modules/icons/**'
@@ -64,9 +64,9 @@ on:
       - 'modules/audioeffects/**'
       - 'tests/test_icons_compress.py'
       - 'tests/test_pixel_formats.py'
+      - 'tests/test_natmod_*.py'
+      - 'natmod/**'
       - 'docs/reference/pixel-formats.md'
-      - 'modules/jpegio/src/jpegio.h'
-      - 'modules/pixelops/src/ppa_mod.h'
       - 'modules/cameraio/src/mod_cameraio.c'
       - 'modules/h264enc/src/mod_h264enc.c'
       - 'modules/icons/**'
@@ -123,12 +123,14 @@ jobs:
             /ports/stm32/boards/
             /ports/mimxrt/boards/
           sparse-checkout-cone-mode: false
-      # test_pixel_formats reads pngio's, gifio's and qrio's format numbers, and
-      # test_build_mp the MICROPYTHON_ONLY files gifio and qrio ship.
-      - name: Read the pngio, gifio and qrio pins from DEPENDENCIES.lock
+      # test_pixel_formats reads pngio's, gifio's, qrio's, jpegio's and
+      # pixelops' format numbers, test_build_mp the MICROPYTHON_ONLY files
+      # gifio and qrio ship and jpegio's CircuitPython declaration, and
+      # test_natmod_gen_init pixelops' and tsmux's bindings.
+      - name: Read the pngio, gifio, qrio, jpegio, pixelops and tsmux pins from DEPENDENCIES.lock
         id: module-pins
         run: |
-          for name in pngio gifio qrio; do
+          for name in pngio gifio qrio jpegio pixelops tsmux; do
             echo "$name=$(python3 scripts/pins.py $name)" >> "$GITHUB_OUTPUT"
           done
       - name: Check out pngio at its pin
@@ -152,8 +154,29 @@ jobs:
           ref: ${{ steps.module-pins.outputs.qrio }}
           path: modules/qrio
           fetch-depth: 1
+      - name: Check out jpegio at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/jpegio
+          ref: ${{ steps.module-pins.outputs.jpegio }}
+          path: modules/jpegio
+          fetch-depth: 1
+      - name: Check out pixelops at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/pixelops
+          ref: ${{ steps.module-pins.outputs.pixelops }}
+          path: modules/pixelops
+          fetch-depth: 1
+      - name: Check out tsmux at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/tsmux
+          ref: ${{ steps.module-pins.outputs.tsmux }}
+          path: modules/tsmux
+          fetch-depth: 1
       - name: Unit tests
-        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats -v
+        run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats test_natmod_gen_init test_natmod_evidence -v
       - name: Read the ESP-Hosted pin from DEPENDENCIES.lock
         id: hosted-pin
         run: echo "ref=$(python3 scripts/pins.py espressif__esp_hosted)" >> "$GITHUB_OUTPUT"

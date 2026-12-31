@@ -119,7 +119,7 @@ YUV 4:2:0, the only raw format the pre-revision-3 P4 accepts.
 `h264enc_encode()` into the session's own buffer, `h264enc_force_idr()`,
 `h264enc_set_bitrate()`, `h264enc_close()`. The module
 publishes them as `h264enc._api`, an `h264enc_api_t`, and castio looks that
-table up with [`module_api.h`](../module_api.h), so it still builds without
+table up with [`module_api.h`](https://github.com/PyDevices/micropython-natmod/blob/v0.2.0/natmod/include/module_api.h), so it still builds without
 h264enc.
 
 ## Tests

@@ -4,8 +4,9 @@ You can add OmniPython C modules to MicroPython v1.29.0 with
 `USER_C_MODULES`. Start with `pngio` and `ttfio` on Unix to try the build
 before putting the same modules in firmware.
 
-`gifio`, `picotts`, `pngio`, `pymunk`, `qrio`, `svgio` and `ttfio` each live in
-a repository of their own, and you name its directory in `USER_C_MODULES`. The
+`gifio`, `jpegio`, `picotts`, `pixelops`, `pngio`, `pymunk`, `qrio`, `svgio`,
+`tsmux` and `ttfio` each live in a repository of their own, and you name its
+directory in `USER_C_MODULES`. The
 modules that live here, such as `mdns` and `offheap`, go through this
 repository's selector, which takes their names in `OMNIPYTHON_MODULES`.
 
@@ -69,8 +70,7 @@ the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/mai
 
 | Modules | Ports | Stock MicroPython v1.29.0 |
 | --- | --- | --- |
-| [`gifio`](https://github.com/PyDevices/gifio), [`picotts`](https://github.com/PyDevices/picotts), [`pngio`](https://github.com/PyDevices/pngio), [`pymunk`](https://github.com/PyDevices/pymunk), [`qrio`](https://github.com/PyDevices/qrio), [`svgio`](https://github.com/PyDevices/svgio), [`ttfio`](https://github.com/PyDevices/ttfio) | Each repository's README says | Yes. Name the module's own directory in `USER_C_MODULES`. |
-| `jpegio`, `pixelops`, `tsmux` | Unix, ESP32, RP2 and other ports supported by their build files | Yes. JPEG hardware acceleration and the PPA need an ESP32-P4. |
+| [`gifio`](https://github.com/PyDevices/gifio), [`jpegio`](https://github.com/PyDevices/jpegio), [`picotts`](https://github.com/PyDevices/picotts), [`pixelops`](https://github.com/PyDevices/pixelops), [`pngio`](https://github.com/PyDevices/pngio), [`pymunk`](https://github.com/PyDevices/pymunk), [`qrio`](https://github.com/PyDevices/qrio), [`svgio`](https://github.com/PyDevices/svgio), [`tsmux`](https://github.com/PyDevices/tsmux), [`ttfio`](https://github.com/PyDevices/ttfio) | Each repository's README says | Yes. Name the module's own directory in `USER_C_MODULES`. |
 | `audioif` | Unix, Windows, ESP32, STM32H7 | Yes, with `audiodsp` in the build. |
 | `btclassic` | Unix (loopback), ESP32 or ESP32-S31, RP2 with BTstack | Unix works with stock MicroPython. The radio backends need the patches below. |
 | `cameraio` | ESP32-P4 | Yes, with the camera sensor component below. |
@@ -82,6 +82,28 @@ the [QSTR scanner patch](https://github.com/PyDevices/omnipython-builds/blob/mai
 | `tflite` | Unix, Windows, WebAssembly, ESP32-S3/P4/S31 | Yes on Unix, ESP32-S3 and ESP32-P4 with the dependencies below. The S31 needs the port support patch. |
 | `usbhost` | ESP32-S2/S3/P4/S31, STM32 GIGA R1 with the host configured, bindings on Unix and Windows | Yes on the ESP32-P4 with USB device mode disabled. Sharing a controller needs the patch below. The S31 needs the port support patch. |
 | `vision` | ESP32-S3/P4 | Yes, with the dependencies below. Imports as `image`, `espdl` and, on the P4, `h264`. |
+
+`audioif`, `btclassic`, `cameraio`, `castio`, `h264enc`, `jpegio`, `pixelops`
+and `tsmux` include `module_api.h`, the header through which one C module
+finds another's functions. It comes from
+[micropython-natmod](https://github.com/PyDevices/micropython-natmod). Clone
+it beside the others:
+
+```sh
+git clone --branch v0.2.0 https://github.com/PyDevices/micropython-natmod.git
+```
+
+Then add `MODULE_API_DIR="$PWD/micropython-natmod/natmod/include"` to the
+`make` command, or `-DMODULE_API_DIR="$parent/micropython-natmod/natmod/include"`
+to `idf.py`.
+
+`castio` reads `tsmux`'s header, and `cameraio` reads `jpegio`'s and
+`pixelops`', from `$modules_repo/modules`. To build either one, clone those
+modules there as well, and name those folders in `USER_C_MODULES`:
+
+```sh
+git clone --branch v0.2.0 https://github.com/PyDevices/tsmux.git "$modules_repo/modules/tsmux"
+```
 
 For `audioif`, check out [audiodsp](https://github.com/PyDevices/audiodsp) at
 the commit in [DEPENDENCIES.lock](https://github.com/PyDevices/omnipython-builds/blob/main/DEPENDENCIES.lock). Add its directory

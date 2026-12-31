@@ -16,6 +16,18 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
     if(NOT CASTIO_REVISION)
         set(CASTIO_REVISION "unknown")
     endif()
+    # module_api.h and module_api_head.h are the natmod kit's (natmod/include in
+    # PyDevices/micropython-natmod). build.py sets MODULE_API_DIR to that folder, as
+    # an environment variable; without it they are looked for in
+    # modules/.micropython-natmod.
+    if(NOT MODULE_API_DIR)
+        if(DEFINED ENV{MODULE_API_DIR})
+            set(MODULE_API_DIR $ENV{MODULE_API_DIR})
+        else()
+            set(MODULE_API_DIR ${CMAKE_CURRENT_LIST_DIR}/../.micropython-natmod/natmod/include)
+        endif()
+    endif()
+
     add_library(usermod_castio INTERFACE)
     target_compile_definitions(usermod_castio INTERFACE CASTIO_REVISION=\"${CASTIO_REVISION}\")
     target_sources(usermod_castio INTERFACE
@@ -24,7 +36,7 @@ if(ESP_PLATFORM AND IDF_TARGET STREQUAL "esp32p4")
         ${CMAKE_CURRENT_LIST_DIR}/src/castio_rtsp.c
     )
     target_include_directories(usermod_castio INTERFACE
-        ${CMAKE_CURRENT_LIST_DIR}/..
+        ${MODULE_API_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/../tsmux/src
         ${CMAKE_CURRENT_LIST_DIR}/../h264enc/src
         ${CMAKE_CURRENT_LIST_DIR}/../audioif/src
