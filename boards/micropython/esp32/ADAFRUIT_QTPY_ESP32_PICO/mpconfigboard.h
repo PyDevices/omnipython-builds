@@ -9,7 +9,7 @@
 #endif
 
 // Leave 384 KB of PSRAM free for ESP-IDF on this 2 MB board (the port default
-// is 256 KB). Starting Bluetooth audio under Home with Wi-Fi and RemoteDisplay
+// is 256 KB). Starting Bluetooth audio under Home with Wi-Fi and a browser display
 // uses about 285 KB of PSRAM for Bluedroid, the 1 s A2DP sink buffer (192 KB),
 // HandsFree and Messages; leaving only 256 KB runs PSRAM down to single digits
 // and panics Core 0 inside Bluedroid. A 512 KB reserve shrinks the Python heap

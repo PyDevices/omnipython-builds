@@ -69,7 +69,7 @@ jobs:
           cat > /tmp/check.py <<'EOF'
           import sys
           print(sys.implementation)
-          for name in ("displaydev", "lvgl",
+          for name in ("displaydev", "displaydev.httpdisplay", "lvgl",
                        "avmp4mux", "backends", "boardssdp", "httpserver",
                        "inputevents", "keycodes", "netsockets", "orientation",
                        "audiocomponent", "audioinstruments", "audioeffects",
