@@ -60,7 +60,7 @@ next frame into it straight away. Three methods report on the transfer:
 
 | Method | Returns |
 |--------|---------|
-| `busy()` | True while a queued transfer is still going |
+| `busy()` | True while a queued display transfer or a peripheral exchange is pending |
 | `wait()` | None, once every queued transfer is done. Raises `OSError(ETIMEDOUT)` after a second without progress |
 | `register_callback(fn)` | Calls `fn()` after every `send()` that carried data, when your buffer is free. `None` removes it |
 
@@ -73,8 +73,9 @@ at the same moment. A callback scheduled from the transfer-done interrupt was
 the other choice, and it would hang LVGL: LVGL waits for a flush in a C loop
 that never lets a scheduled Python callback run.
 
-The bus uses the blocking `machine.SPI` bus instead, with the same methods
-(`busy()` is always False and `wait()` returns at once), when:
+With the default `dma=None`, the bus uses the blocking `machine.SPI` bus in
+the cases below. On that bus, `busy()` is always False and `wait()` returns at
+once.
 
 - `soft=True`, there's no `command` pin (9-bit mode), or `bits` isn't 8;
 - `sck` or `mosi` isn't given;
@@ -88,10 +89,47 @@ The bus uses the blocking `machine.SPI` bus instead, with the same methods
 bigger than that (16 KB chunks, a power of two, at least 32 KB): a board that
 needs its internal RAM for something else, such as a 1080p H.264 encoder's
 155 KB on the ESP32-P4, asks for `dma=32768` and gives up nothing but how much
-of a frame is queued at once. While waiting for a transfer the bus
-releases the GIL, so other threads run. `deinit()`, `__del__` and a soft reset
-wait for queued transfers (up to a second), then free the panel IO, the SPI
-host and the buffers.
+of a frame is queued at once. While waiting for queued LCD transfers, the bus
+releases the GIL so other threads can run. A concurrent send, reset, device
+operation, wait, deinit or replacement of the same bus raises `OSError(EBUSY)`
+during that wait. Keep transfer buffers and any backing storage the same size
+until the call returns. `deinit()`, the finaliser and a soft reset let the SDK
+drain the LCD transfers, then release the panel IO, attached device, SPI host
+and buffers.
+
+#### Sharing the DMA host with one SPI device
+
+Call `bus.device(chip_select, *, baudrate, polarity=0, phase=0)` to attach an
+8-bit, MSB-first peripheral to the display's ESP32 DMA host. Give the display
+and peripheral separate chip-select pins. The peripheral's chip select must
+be an output-capable GPIO distinct from the bus signal, D/C and reset pins.
+Set `polarity` and `phase` to 0 or 1 and pass a positive `baudrate` in Hz.
+The SPI host uses the closest clock it can make for the requested rate.
+
+`device.write(buffer)` and `device.write_readinto(outgoing, incoming)` wait
+for the queued display traffic and then transfer synchronously, with
+active-low hardware chip select held for the entire exchange.
+`write_readinto` needs a MISO pin configured on the DMA bus and a writable
+receive buffer with the same byte length as the transmit buffer. Include
+any command and dummy bytes in the transmit buffer. The corresponding
+received bytes start at index zero. Choose a baudrate that suits your
+peripheral and wiring, since this full-duplex transfer has no automatic
+dummy clocks for receive timing. Transfers can be up to 16,384 bytes.
+Empty transfers clock no bytes. The calling thread waits for the exchange
+while other Python threads can run. During that wait, other operations on the
+same bus or device raise `OSError(EBUSY)`, including deinitializing or replacing
+the bus. You can use `busy()` to check whether an exchange is pending.
+
+The bus copies the outgoing bytes before starting the exchange and writes the
+incoming bytes when it completes. Keep the receive buffer and any backing
+storage the same size until the call returns. If the receive buffer changes
+size during the exchange, `write_readinto()` raises `ValueError`. The device
+sends raw bytes even with `swap_bytes=True` on the display bus.
+
+The bus owns the device until it is deinitialized, replaced or soft-reset.
+A second `device()` call on the same bus raises `OSError(EBUSY)`. Keep the
+returned object for later transfers. Its methods raise `RuntimeError` once
+the bus is closed.
 
 #### Swapping colour bytes in the bus's copy
 
@@ -112,9 +150,10 @@ and their parameters aren't colours, so a driver sends its pixel writes with
 already prefers `send_color()` when the bus has one, so pass it
 `reverse_bytes_in_word=False` (or the driver swaps a second time). The data must
 be a whole number of 16-bit words. Without `swap_bytes`, `send_color()` is
-`send()`. The bus refuses `swap_bytes=True` where it would use the blocking bus
-(`soft=True`, `dma=False`, a `miso` pin and the other cases above), which has no
-`send_color()`.
+`send()`. You can use `swap_bytes=True` with a `miso` pin by explicitly
+requesting DMA with `dma=True` or `dma=<bytes>`. With the default `dma=None`,
+a `miso` pin selects the blocking bus. Construction raises `ValueError` if
+you request `swap_bytes=True` and the bus would use the blocking path.
 
 On an ST7789 at 40 MHz on an ESP32-S3 with the frame in PSRAM, `blit_rect()`
 returned after, with `ulab`'s in-place swap in the driver and with `swap_bytes`:

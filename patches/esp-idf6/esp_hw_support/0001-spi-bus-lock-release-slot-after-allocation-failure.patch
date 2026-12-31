@@ -1,0 +1,17 @@
+spi bus lock: release the slot after allocation fails
+
+The slot is already reserved when the lock allocation fails. Return
+it just as the semaphore-allocation failure path does, so the
+caller can retry or safely free the parent bus.
+
+diff --git a/components/esp_hw_support/spi_bus_lock.c b/components/esp_hw_support/spi_bus_lock.c
+--- a/components/esp_hw_support/spi_bus_lock.c
++++ b/components/esp_hw_support/spi_bus_lock.c
+@@ -683,6 +683,7 @@
+
+     spi_bus_lock_dev_t* dev_lock = (spi_bus_lock_dev_t*)heap_caps_calloc(1, sizeof(spi_bus_lock_dev_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+     if (dev_lock == NULL) {
++        atomic_store(&lock->dev[id], (intptr_t)NULL);
+         return ESP_ERR_NO_MEM;
+     }
+     dev_lock->semphr = xSemaphoreCreateBinaryWithCaps(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);

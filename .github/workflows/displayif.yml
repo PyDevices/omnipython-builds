@@ -68,6 +68,38 @@ jobs:
       - name: Borrowed framebuffer views detach before deinit frees buffers
         working-directory: modules/displayif/tests
         run: python3 -m unittest test_fb_view_lifecycle -v
+      - name: ESP32 display and touch share the SPI host
+        working-directory: modules/displayif/tests
+        run: timeout 30 python3 -m unittest test_esp32_spibus -v
+      - name: Read the ESP-IDF pins
+        id: idf
+        run: |
+          idf5=$(python3 scripts/pins.py esp-idf)
+          idf6=$(python3 scripts/pins.py esp-idf6)
+          echo "idf5=$idf5" >> "$GITHUB_OUTPUT"
+          echo "idf6=$idf6" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-idf
+          ref: ${{ steps.idf.outputs.idf5 }}
+          path: deps/esp-idf
+          sparse-checkout: |
+            components/esp_driver_spi
+            components/esp_hw_support
+      - uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-idf
+          ref: ${{ steps.idf.outputs.idf6 }}
+          path: deps/esp-idf6
+          sparse-checkout: |
+            components/esp_driver_spi
+            components/esp_hw_support
+      - name: ESP-IDF SPI attachment returns chip-select slots on failure
+        working-directory: modules/displayif/tests
+        env:
+          DISPLAYIF_IDF5: ${{ github.workspace }}/deps/esp-idf
+          DISPLAYIF_IDF6: ${{ github.workspace }}/deps/esp-idf6
+        run: timeout 45 python3 -m unittest test_idf_spi_attach -v
       - name: Restore Ubuntu's package sources if the runner left them empty
         # Some ubuntu-26.04 runners start with an empty ubuntu.sources, so apt finds
         # no Ubuntu packages: https://github.com/actions/runner-images/issues/15501
