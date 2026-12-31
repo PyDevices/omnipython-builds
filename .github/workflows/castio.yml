@@ -73,9 +73,9 @@ jobs:
       - name: Build the RTSP test, and its planted fault
         working-directory: modules/castio
         run: |
-          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -o test_castio_rtsp tests/test_castio_rtsp.c -lm
-          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT -Itests/host -o test_castio_rtsp_plant tests/test_castio_rtsp.c -lm
-          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT_AUDIO -Itests/host -o test_castio_rtsp_plant_audio tests/test_castio_rtsp.c -lm
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -Itests/host -I../.micropython-natmod/natmod/include -o test_castio_rtsp tests/test_castio_rtsp.c -lm
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT -Itests/host -I../.micropython-natmod/natmod/include -o test_castio_rtsp_plant tests/test_castio_rtsp.c -lm
+          cc -O2 -Wall -Werror -Wno-unused-function -DRTP_MAX=200 -DCASTIO_RTSP_PLANT_AUDIO -Itests/host -I../.micropython-natmod/natmod/include -o test_castio_rtsp_plant_audio tests/test_castio_rtsp.c -lm
 
       - name: ffmpeg plays the RTSP server's video and sound over TCP and UDP (and the planted faults fail)
         working-directory: modules/castio
