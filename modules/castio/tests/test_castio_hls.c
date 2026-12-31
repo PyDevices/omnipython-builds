@@ -7,6 +7,10 @@
 //   ./test_castio_hls OUTDIR          # exit 0 when every check passes
 //   ./test_castio_hls OUTDIR --plant  # drops one keyframe: must fail
 //
+// modules/tsmux and modules/.micropython-natmod (for module_api.h) are clones
+// of tsmux and micropython-natmod at the commits `scripts/pins.py` names;
+// castio.yml fetches them the same way.
+//
 // It compiles src/castio_hls.c itself, everything but the encoder task and
 // the Python API, against tsmux's real muxer, and feeds it tsmux's canned
 // 160x96 stream (90 frames, a keyframe every 30) four times over at 30 fps.

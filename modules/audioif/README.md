@@ -515,6 +515,15 @@ out anywhere; failing that it looks at `../audiodsp`. A build that names audioif
 but can't find audiodsp stops with an error saying so. Tested on the unix port against MicroPython v1.29.0, where
 `pump.driver_name()` answers `'pthread'`.
 
+audioif also includes `module_api.h`, which comes from
+[micropython-natmod](https://github.com/PyDevices/micropython-natmod). Clone
+it too (`git clone --branch v0.2.0
+https://github.com/PyDevices/micropython-natmod.git`) and add
+`MODULE_API_DIR=/path/to/micropython-natmod/natmod/include` to the `make`
+command, or `-DMODULE_API_DIR=/path/to/micropython-natmod/natmod/include` to
+`idf.py`. Without it the build stops at `module_api.h: No such file`. This
+applies to the `USER_C_MODULES` route below as well.
+
 The platform driver is unix, Windows, esp32 and the STM32H7 (`audioio.AudioOut`
 on its DAC). Any other port (rp2, say) skips it by design.
 
