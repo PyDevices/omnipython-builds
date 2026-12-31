@@ -1,21 +1,19 @@
 # Where each MicroPython patch belongs
 
 Every MicroPython build here is upstream MicroPython at the commit
-`DEPENDENCIES.lock` pins, plus the 120 patches in
+`DEPENDENCIES.lock` pins, plus the 126 patches in
 [`patches/micropython/`](https://github.com/PyDevices/omnipython-builds/tree/main/patches/micropython).
 This page sorts them by where each one belongs, so you can tell what a stock
 build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
-- **Upstream (82).** A fix or build change any MicroPython user could hit,
+- **Upstream (85).** A fix or build change any MicroPython user could hit,
   with no new names but `machine.CAN` (0112). All but five (0089, 0114, 0115, 0117 and 0118) apply cleanly to
   upstream's `master`, and each would leave our series if upstream took it.
-- **Here (37).** New names, new behaviour or build plumbing for our own
+- **Here (41).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
   names are listed in [Names stock MicroPython doesn't
   have](../reference/micropython-additions.md).
-- **Gone at the next pin (1).** Upstream has fixed it since the pinned commit,
-  so it leaves when the pin moves.
 
 ## Behaviour that differs from stock
 
@@ -39,11 +37,13 @@ Six patches change what existing code sees, rather than adding a name.
 
 When the pin moves, the series is applied to the new commit. A patch that no
 longer applies either went upstream, and leaves, or needs its context brought
-up to date. Against upstream `master` at e07ce386e, three didn't apply: 0103,
-which upstream fixed in [micropython#20026](https://github.com/micropython/micropython/pull/20026),
-and 0089 and 0096, whose context upstream changed
-([fe741588e](https://github.com/micropython/micropython/commit/fe741588e) and
-[e0f6c0111](https://github.com/micropython/micropython/commit/e0f6c0111)).
+up to date. At the move to v1.30.0, two left because upstream fixed the same
+thing: 0087 ([4b0ad01c6](https://github.com/micropython/micropython/commit/4b0ad01c6))
+and 0103 ([abeb1b2f1](https://github.com/micropython/micropython/commit/abeb1b2f1)).
+Four had their context brought up to date: 0089 and 0123
+([fe741588e](https://github.com/micropython/micropython/commit/fe741588e)),
+0096 ([e0f6c0111](https://github.com/micropython/micropython/commit/e0f6c0111))
+and 0112 ([4acf0d5d9](https://github.com/micropython/micropython/commit/4acf0d5d9)).
 
 Two patches carry the number 0049. They apply in name order, and touch
 different files.
@@ -141,7 +141,6 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0084 | esp32 | `network.LAN` builds with the Ethernet MAC turned off | build | upstream |
 | 0085 | extmod | `os.statvfs()` on littlefs v2 counts each directory once | fix | upstream |
 | 0086 | esp32 | An `esp32.NVS` object closes its handle when it's collected | fix | upstream |
-| 0087 | py | The MPCHECKS pragma only when the checks plugin is loaded | build | upstream |
 | 0088 | unix | A dupterm stream may detach itself while the REPL waits | fix | upstream |
 | 0089 | rp2 | Flash is erased and programmed on an SRAM stack | fix | upstream |
 | 0090 | esp32 | `machine.unique_id()` is the factory MAC on every chip | fix | upstream |
@@ -157,7 +156,6 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0100 | esp32 | `BLE().active(True)` raises when the NimBLE host task can't start | fix | upstream |
 | 0101 | esp32 | SD card: power-cycle a card that stops answering | fix | upstream |
 | 0102 | esp32 | `BLE().active(True)` raises `ENOMEM` rather than let the controller run short | fix | upstream |
-| 0103 | py | A heap added for one large allocation is big enough to hold it | fix | gone at the next pin |
 | 0104 | extmod/btstack | `BLE().active()` raises `EBUSY` rather than hang with the scheduler locked | fix | upstream |
 | 0105 | webassembly | `time.sleep` and tight loops yield to the event loop and wake on Ctrl-C under Asyncify. JavaScript callbacks wait for the suspended call to finish | fix | upstream |
 | 0106 | shared/tinyusb | Failed IN stream packets are sent again, and `stream_stats` counts bus errors | fix | here |
@@ -177,3 +175,11 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0120 | esp32 | With `CONFIG_SPIRAM_XIP_FROM_PSRAM`, ROMFS copies its used bytes into PSRAM instead of holding a flash mmap open | fix | upstream |
 | 0121 | esp32 | Native littlefs writes and erases on the ROMFS partition mark the PSRAM copy stale | fix | here |
 | 0122 | esp32, extmod | A soft reset waits up to 5 s for GIL-released native littlefs calls to finish before deleting worker threads, and restarts on timeout | fix | here |
+| 0123 | rp2 | On an RP2350 with PSRAM, flash erase and program pause DMA, so a transfer reading PSRAM can't hang the board | fix | upstream |
+| 0124 | py | `micropython.mem_info(1)` stopped by Ctrl-C gives back the GC and filesystem locks | fix | upstream |
+| 0125 | esp32 | `machine.I2S` keeps its DMA callbacks' state in internal RAM, so it starts on an S3 with PSRAM | fix | upstream |
+| 0126 | esp32 | On the ESP32-S31, partition and littlefs reads go through a flash mapping, so a USB host stream keeps its packets during a read | fix | here |
+| 0127 | esp32 | The ESP32-P4 picks its USB device controller, high or full speed, at boot | feature | here |
+| 0128 | esp32 | SD card: drive strength and power pin are set for each ESP32-P4 slot | fix | upstream |
+| 0129 | esp32 | ESP-Hosted's SDIO pins can be set at run time, kept in NVS | feature | here |
+| 0130 | esp32, py | On an ESP32-P4 running code from PSRAM, the GC heap grows at most 512 KB at a time, leaving room for other PSRAM users | config | here |

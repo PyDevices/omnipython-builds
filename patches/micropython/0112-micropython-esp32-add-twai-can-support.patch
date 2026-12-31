@@ -6,7 +6,7 @@ head 4ee37ae80c1caad80c52de1f8bd51e178a0f54e6.
 The LILYGO_T2CAN board is omitted.
 
 diff --git a/docs/library/machine.CAN.rst b/docs/library/machine.CAN.rst
-index e583f67ae21..927bc494d2c 100644
+index 5f6fba333..12805f0c7 100644
 --- a/docs/library/machine.CAN.rst
 +++ b/docs/library/machine.CAN.rst
 @@ -24,7 +24,12 @@ errors.
@@ -70,7 +70,7 @@ index e583f67ae21..927bc494d2c 100644
 +          transmission finishes. Disabling ``IRQ_TX`` discards unread transmit
 +          completions and releases those buffers.
 diff --git a/extmod/machine_can.c b/extmod/machine_can.c
-index 908b13186a9..c409c0fadee 100644
+index 908b13186..c409c0fad 100644
 --- a/extmod/machine_can.c
 +++ b/extmod/machine_can.c
 @@ -28,6 +28,7 @@
@@ -170,7 +170,7 @@ index 908b13186a9..c409c0fadee 100644
      machine_can_check_initialised(self);
      machine_can_port_restart(self);
 diff --git a/extmod/machine_can_port.h b/extmod/machine_can_port.h
-index 87b1bb35052..500cf5a0776 100644
+index 87b1bb350..500cf5a07 100644
 --- a/extmod/machine_can_port.h
 +++ b/extmod/machine_can_port.h
 @@ -96,7 +96,7 @@ typedef struct _machine_can_obj_t {
@@ -184,7 +184,7 @@ index 87b1bb35052..500cf5a0776 100644
      machine_can_mode_t mode;
 diff --git a/ports/esp32/machine_can.c b/ports/esp32/machine_can.c
 new file mode 100644
-index 00000000000..1545ad70635
+index 000000000..1545ad706
 --- /dev/null
 +++ b/ports/esp32/machine_can.c
 @@ -0,0 +1,1118 @@
@@ -1307,10 +1307,10 @@ index 00000000000..1545ad70635
 +    return mp_const_none;
 +}
 diff --git a/ports/esp32/main.c b/ports/esp32/main.c
-index 4f9ded00600..f586b65276e 100644
+index b258dd167..2eed69b10 100644
 --- a/ports/esp32/main.c
 +++ b/ports/esp32/main.c
-@@ -203,6 +203,9 @@ void mp_task(void *pvParameter) {
+@@ -248,6 +248,9 @@ soft_reset_exit:
      #if MICROPY_PY_MACHINE_UART
      machine_uart_deinit_all();
      #endif
@@ -1321,7 +1321,7 @@ index 4f9ded00600..f586b65276e 100644
      #if MICROPY_PY_ESP32_PCNT
      esp32_pcnt_deinit_all();
 diff --git a/ports/esp32/modmachine.h b/ports/esp32/modmachine.h
-index 61b6633e349..249f9b13bca 100644
+index 61b6633e3..249f9b13b 100644
 --- a/ports/esp32/modmachine.h
 +++ b/ports/esp32/modmachine.h
 @@ -19,6 +19,9 @@ void machine_pins_deinit(void);
@@ -1335,10 +1335,10 @@ index 61b6633e349..249f9b13bca 100644
  
  #ifdef MICROPY_ESP32_USE_BOOTLOADER_RTC
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
-index 16e0bab0e1c..abfa76f150a 100644
+index f6a6a3e0c..318ed93e5 100644
 --- a/ports/esp32/mpconfigport.h
 +++ b/ports/esp32/mpconfigport.h
-@@ -166,6 +166,24 @@
+@@ -197,6 +197,24 @@
  #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/esp32/machine_uart.c"
  #define MICROPY_PY_MACHINE_UART_SENDBREAK   (1)
  #define MICROPY_PY_MACHINE_UART_IRQ         (1)
@@ -1364,10 +1364,10 @@ index 16e0bab0e1c..abfa76f150a 100644
  #define MICROPY_PY_MACHINE_WDT_INCLUDEFILE  "ports/esp32/machine_wdt.c"
  #ifndef MICROPY_HW_RTC_USER_MEM_MAX
 diff --git a/ports/esp32/mphalport.c b/ports/esp32/mphalport.c
-index c6b8808d6cd..5ca44780dce 100644
+index 90ef378f5..f82b2108a 100644
 --- a/ports/esp32/mphalport.c
 +++ b/ports/esp32/mphalport.c
-@@ -153,7 +153,9 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
+@@ -157,7 +157,9 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, size_t len) {
      mp_uint_t ret = len;
      bool did_write = false;
      #if MICROPY_HW_ENABLE_UART_REPL || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
@@ -1379,10 +1379,10 @@ index c6b8808d6cd..5ca44780dce 100644
      // If verbose debug output is enabled some strings are printed before the
      // GIL mutex is set up.  When that happens, no Python code is running and
 diff --git a/tests/extmod_hardware/machine_can_timings.py b/tests/extmod_hardware/machine_can_timings.py
-index e7276694945..64c362866be 100644
+index e72766949..64c362866 100644
 --- a/tests/extmod_hardware/machine_can_timings.py
 +++ b/tests/extmod_hardware/machine_can_timings.py
-@@ -26,6 +26,29 @@ def test_bitrate(self):
+@@ -26,6 +26,29 @@ class TestTimings(unittest.TestCase):
              self.assertAlmostEqual(timings[0], bitrate, delta=1_000)
              can.deinit()
  
@@ -1412,7 +1412,7 @@ index e7276694945..64c362866be 100644
      def test_sample_point(self):
          # Verify that tseg1 and tseg2 are set correctly from the sample_point argument
          for sample_point in (66, 75, 95):
-@@ -45,6 +68,22 @@ def test_tseg_args(self):
+@@ -45,6 +68,22 @@ class TestTimings(unittest.TestCase):
              bitrate, _sjw, ret_tseg1, ret_tseg2, _fd, _port = can.get_timings()
              self.assertEqual(ret_tseg1, tseg1)
              self.assertEqual(ret_tseg2, tseg2)
@@ -1436,10 +1436,10 @@ index e7276694945..64c362866be 100644
      def test_invalid_timing_args(self):
          # Test various kwargs out of their allowed value ranges
 diff --git a/tests/multi_extmod/machine_can_04_tx_order.py b/tests/multi_extmod/machine_can_04_tx_order.py
-index 32fa905f99e..ec1b2c5a04d 100644
+index 32fa905f9..ec1b2c5a0 100644
 --- a/tests/multi_extmod/machine_can_04_tx_order.py
 +++ b/tests/multi_extmod/machine_can_04_tx_order.py
-@@ -77,6 +77,11 @@ def instance0():
+@@ -77,6 +77,11 @@ for _ in range(NUM_MSGS * 2):
      sent.append([None, None])
  num_sent = 0
  
@@ -1493,7 +1493,7 @@ index 32fa905f99e..ec1b2c5a04d 100644
                  "Low priority message %d overtook high priority %d at index %d"
                  % (val, high_val, idx)
 diff --git a/tests/multi_extmod/machine_can_05_tx_prio_cancel.py b/tests/multi_extmod/machine_can_05_tx_prio_cancel.py
-index 3ed35edefda..5e87c2cd6a4 100644
+index 3ed35edef..5e87c2cd6 100644
 --- a/tests/multi_extmod/machine_can_05_tx_prio_cancel.py
 +++ b/tests/multi_extmod/machine_can_05_tx_prio_cancel.py
 @@ -83,6 +83,7 @@ def irq_send(can):
@@ -1548,10 +1548,10 @@ index 3ed35edefda..5e87c2cd6a4 100644
      print("total cancels", total_cancels)  # should equal ITERS
  
 diff --git a/tests/multi_extmod/machine_can_08_init_mode.py b/tests/multi_extmod/machine_can_08_init_mode.py
-index 37768030a26..410e2693493 100644
+index 37768030a..410e26934 100644
 --- a/tests/multi_extmod/machine_can_08_init_mode.py
 +++ b/tests/multi_extmod/machine_can_08_init_mode.py
-@@ -9,10 +9,8 @@
+@@ -9,10 +9,8 @@ import sys
  # Note this test assumes no other CAN nodes are connected apart from the test
  # instances (or if they are connected they must be in silent mode.)
  #
@@ -1588,7 +1588,7 @@ index 37768030a26..410e2693493 100644
      print("Normal again", "MODE_NORMAL" in str(can))
      can.send(0x55, b"Normal2")  # should be received by instance1 only, again
 diff --git a/tests/multi_extmod/machine_can_08_init_mode.py.exp b/tests/multi_extmod/machine_can_08_init_mode.py.exp
-index b9f0f11ae10..2f568d04b0a 100644
+index b9f0f11ae..2f568d04b 100644
 --- a/tests/multi_extmod/machine_can_08_init_mode.py.exp
 +++ b/tests/multi_extmod/machine_can_08_init_mode.py.exp
 @@ -2,10 +2,8 @@
@@ -1605,7 +1605,7 @@ index b9f0f11ae10..2f568d04b0a 100644
  recv 0x50 b'Normal'
 diff --git a/tests/multi_extmod/machine_can_09_silent_loopback.py b/tests/multi_extmod/machine_can_09_silent_loopback.py
 new file mode 100644
-index 00000000000..2b9540e2f1c
+index 000000000..2b9540e2f
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_09_silent_loopback.py
 @@ -0,0 +1,41 @@
@@ -1652,7 +1652,7 @@ index 00000000000..2b9540e2f1c
 +    multitest.broadcast("peer done")
 diff --git a/tests/multi_extmod/machine_can_09_silent_loopback.py.exp b/tests/multi_extmod/machine_can_09_silent_loopback.py.exp
 new file mode 100644
-index 00000000000..da7d4348697
+index 000000000..da7d43486
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_09_silent_loopback.py.exp
 @@ -0,0 +1,6 @@
@@ -1664,7 +1664,7 @@ index 00000000000..da7d4348697
 +no ACK True
 diff --git a/tests/multi_extmod/machine_can_10_tx_completion.py b/tests/multi_extmod/machine_can_10_tx_completion.py
 new file mode 100644
-index 00000000000..b5e41a5847f
+index 000000000..b5e41a584
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_10_tx_completion.py
 @@ -0,0 +1,49 @@
@@ -1719,7 +1719,7 @@ index 00000000000..b5e41a5847f
 +    print("done")
 diff --git a/tests/multi_extmod/machine_can_10_tx_completion.py.exp b/tests/multi_extmod/machine_can_10_tx_completion.py.exp
 new file mode 100644
-index 00000000000..b062182daf4
+index 000000000..b062182da
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_10_tx_completion.py.exp
 @@ -0,0 +1,15 @@
@@ -1740,7 +1740,7 @@ index 00000000000..b062182daf4
 +done
 diff --git a/tests/multi_extmod/machine_can_11_filter_lifetime.py b/tests/multi_extmod/machine_can_11_filter_lifetime.py
 new file mode 100644
-index 00000000000..5588e3046e0
+index 000000000..5588e3046
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_11_filter_lifetime.py
 @@ -0,0 +1,70 @@
@@ -1816,7 +1816,7 @@ index 00000000000..5588e3046e0
 +    print("done")
 diff --git a/tests/multi_extmod/machine_can_11_filter_lifetime.py.exp b/tests/multi_extmod/machine_can_11_filter_lifetime.py.exp
 new file mode 100644
-index 00000000000..51db55940a2
+index 000000000..51db55940
 --- /dev/null
 +++ b/tests/multi_extmod/machine_can_11_filter_lifetime.py.exp
 @@ -0,0 +1,15 @@
@@ -1837,7 +1837,7 @@ index 00000000000..51db55940a2
 +done
 diff --git a/tests/ports/esp32/machine_can_irq_reconfigure.py b/tests/ports/esp32/machine_can_irq_reconfigure.py
 new file mode 100644
-index 00000000000..da660dad05d
+index 000000000..da660dad0
 --- /dev/null
 +++ b/tests/ports/esp32/machine_can_irq_reconfigure.py
 @@ -0,0 +1,66 @@
@@ -1909,19 +1909,19 @@ index 00000000000..da660dad05d
 +    can.deinit()
 diff --git a/tests/ports/esp32/machine_can_irq_reconfigure.py.exp b/tests/ports/esp32/machine_can_irq_reconfigure.py.exp
 new file mode 100644
-index 00000000000..69addab2d58
+index 000000000..69addab2d
 --- /dev/null
 +++ b/tests/ports/esp32/machine_can_irq_reconfigure.py.exp
 @@ -0,0 +1 @@
 +hard IRQ reconfiguration rejected; controller state preserved
 diff --git a/tests/target_wiring/esp32.py b/tests/target_wiring/esp32.py
-index a707a171c8b..c757763fee4 100644
+index 2565b7257..b5453ede8 100644
 --- a/tests/target_wiring/esp32.py
 +++ b/tests/target_wiring/esp32.py
-@@ -57,3 +57,7 @@
- i2c_loopback_controller_kwargs = {"scl": pin_1a, "sda": pin_2a}
- i2c_loopback_target_args = (0,)
+@@ -61,3 +61,7 @@ i2c_loopback_target_args = (0,)
  i2c_loopback_target_kwargs = {"scl": pin_1b, "sda": pin_2b}
+ 
+ rmt_loopback_kwargs = {"send": pin_1a, "recv": pin_1b}
 +
 +# CAN args assume no connection for single device tests
 +can_args = (1,)

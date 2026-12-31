@@ -1,5 +1,5 @@
 {
- "upstream": "micropython/micropython main at ced2dfa37c7f (v1.30.0-preview-395)",
+ "upstream": "micropython/micropython main at f96cd97824d6 (v1.30.0)",
  "migrated-from": "PyDevices/cmods (patches/, wasmbridge/, variants/) on 2026-08-29",
  "patches": {
   "0001-micropython-windows-enable-networking-sockets-select-ssl-msvc.patch": {
@@ -254,14 +254,11 @@
   "0086-micropython-esp32-nvs-closes-its-handle-when-collected.patch": {
    "sha256": "120062d4ea8b024dd48423bced664a39a8ed06bdfedd97d0e530b71ae4db71e3"
   },
-  "0087-micropython-py-the-ll-checks-pragma-needs-the-checks-plugin.patch": {
-   "sha256": "6b513ea552f44a9cf8ddfcae638734b01b858db7060bebbd1566760374c86255"
-  },
   "0088-micropython-unix-a-dupterm-stream-may-detach-itself-while-the-repl-waits.patch": {
    "sha256": "fbec41595cf816a3737e56163236265f847fc1700cb8a1694d50fdb44b19916e"
   },
   "0089-micropython-rp2-a-thread-with-its-stack-in-psram-can-write-flash.patch": {
-   "sha256": "8cd9ddcc1e4d132bb4be8d2ca452e016bf99ce0c2034fee8adcf2f3f8f2d2f18"
+   "sha256": "283aad7276d8d91c1ea50983a0476ec767da5a0c9257f4b2bd60d02a55d6bf1a"
   },
   "0090-micropython-esp32-unique-id-is-the-factory-mac-on-every-chip.patch": {
    "sha256": "30b7fa3e21d36b43bbd4c90aaf965222f7782ce20a9893ad9a0b9a1049e5e05a"
@@ -282,7 +279,7 @@
    "sha256": "7ac7a814fbcd1b7e9fd0a605bf606871f35ef8c6318f69f9a8fe00f13a61a4c9"
   },
   "0096-micropython-extmod-vfs-lfs2-lookahead-and-read-size-sized-for-the-filesystem.patch": {
-   "sha256": "52ceed45d0af76fc1f10413be6c9ac5aca5c46b65dcd618aff2810e8dbd5ddab"
+   "sha256": "80ab8f8c317df03bcc41020e1d053281d6838bda8cb05ea3a55012102b1efe95"
   },
   "0097-micropython-extmod-vfs-lfs2-other-threads-run-while-littlefs-works.patch": {
    "sha256": "7c4d1975b4cda50af3a299f2dab17d2c7d675bd6d6953e22f2f420a80ec6b0c5"
@@ -301,9 +298,6 @@
   },
   "0102-micropython-esp32-ble-active-raises-enomem-when-the-controller-would-run-short.patch": {
    "sha256": "10746074b016517b4f31f55c73577bb979b429bfda66a6328bdc3530dc639ec6"
-  },
-  "0103-micropython-py-gc-a-heap-added-for-a-large-allocation-holds-it.patch": {
-   "sha256": "c88b676b9000a4d03084b362b523f7abb3ec9950526c24596a9fc59b8db7e662"
   },
   "0104-micropython-extmod-btstack-ble-active-refuses-with-ebusy-rather-than-hang-with-the-scheduler-locked.patch": {
    "sha256": "8beec39abc646491f07b52aa3b6d41f59b5c2b73bc478c2b74f13b12339ecffd"
@@ -330,7 +324,7 @@
    "sha256": "3b061ca36fcb5fb7e322b196ea95b40d9bb80831713f8687307454d08866689c"
   },
   "0112-micropython-esp32-add-twai-can-support.patch": {
-   "sha256": "df6d8faef442847339814fa9ecc174427dca4547020be92099b2c173636f9273"
+   "sha256": "67fa6cddbba35a3e6ce392fd78f99d979743dffb93d8b850f128688e30700742"
   },
   "0113-micropython-esp32-configure-can-pins-at-runtime.patch": {
    "sha256": "995e09d3f03a33671d623f0d24ba6968fd097ebab89373c8bd172e1a30662bb7"
@@ -363,7 +357,7 @@
    "sha256": "0fe85c6a6b146df765524e35014d98b6dd86521b7a10fda9dec7e523532ab821"
   },
   "0123-micropython-rp2-flash-erase-and-program-pause-dma.patch": {
-   "sha256": "23bea61f13278040276b89c86df38ee1dc9b291bdd4b6da457b9f5c29a61aa2e"
+   "sha256": "3fe3b3ca6b683564909e09861d2c818d3891908374e40acd4bd84115d0f1a759"
   },
   "0124-micropython-py-gc-mem-info-releases-locks-on-exception.patch": {
    "sha256": "55b0ac0caaa210ed032f6a5307086710b9c83a6dac00ee34a03f5429064452e9"

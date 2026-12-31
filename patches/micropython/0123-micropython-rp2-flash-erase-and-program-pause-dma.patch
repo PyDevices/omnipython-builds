@@ -43,13 +43,13 @@ or writes to the timers during the pause. Live audio may glitch.
 Only PSRAM builds pause DMA. Without PSRAM on CS1 the QMI can't wedge,
 so DMA keeps running through a flash operation as before.
 
-Based-on: micropython ced2dfa37 (v1.30.0-preview.395)
+Based-on: micropython f96cd9782 (tag v1.30.0)
 ---
- ports/rp2/rp2_flash.c | 399 ++++++++++++++++++++++++++++++++++++-----
- 1 file changed, 351 insertions(+), 48 deletions(-)
+ ports/rp2/rp2_flash.c | 397 +++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 350 insertions(+), 47 deletions(-)
 
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index 79998612..1a2d60d9 100644
+index 86aa3eecf..1a2d60d9a 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
 @@ -32,6 +32,7 @@
@@ -63,7 +63,7 @@ index 79998612..1a2d60d9 100644
 @@ -181,9 +182,302 @@ static void end_critical_flash_section(uint32_t state) {
      }
  }
-
+ 
 +// Only PSRAM on QMI CS1 can wedge the QMI, so other builds leave DMA running
 +// through a flash operation, as before.
 +#if MICROPY_HW_ENABLE_PSRAM
@@ -399,7 +399,7 @@ index 79998612..1a2d60d9 100644
 +    #endif
 +    rp2_flash_range_op_internal(offset, data, len, clock_hz);
  }
-
+ 
  #if MICROPY_HW_ENABLE_PSRAM
 @@ -223,11 +545,19 @@ typedef struct _rp2_flash_range_op_t {
      uint32_t offset;
@@ -409,7 +409,7 @@ index 79998612..1a2d60d9 100644
 +    uint32_t clock_hz;
 +    bool ok;
  } rp2_flash_range_op_t;
-
+ 
  static void __no_inline_not_in_flash_func(rp2_flash_range_op_entry)(void *arg) {
 -    const rp2_flash_range_op_t *op = arg;
 -    rp2_flash_range_op_internal(op->offset, op->data, op->len);
@@ -421,12 +421,12 @@ index 79998612..1a2d60d9 100644
 +    }
 +    rp2_flash_resume_dma(&paused_dma);
  }
-
+ 
  // Call fn(arg) with sp set to stack_top, and put the caller's sp back after.
 @@ -261,15 +591,22 @@ __attribute__((naked, noinline)) static void rp2_flash_call_on_stack(void *arg,
-
+ 
  #endif
-
+ 
 -static void rp2_flash_range_op(uint32_t offset, const uint8_t *data, size_t len) {
 +// Return block-device errors so littlefs can unwind its open file and
 +// directory lists before the VFS raises an exception.
@@ -447,7 +447,7 @@ index 79998612..1a2d60d9 100644
 +    return 0;
 +    #endif
  }
-
+ 
  static mp_obj_t rp2_flash_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
 @@ -349,47 +686,14 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
      uint32_t offset = mp_obj_get_int(args[1]) * BLOCK_SIZE_BYTES;
@@ -455,7 +455,7 @@ index 79998612..1a2d60d9 100644
      mp_get_buffer_raise(args[2], &bufinfo, MP_BUFFER_READ);
 -    if (n_args == 3) {
 -        rp2_flash_range_op(self->flash_base + offset, NULL, bufinfo.len);
--        mp_event_handle_nowait();
+-        mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_ONLY);
 -        // TODO check return value
 -    } else {
 +    if (n_args == 4) {
@@ -473,7 +473,6 @@ index 79998612..1a2d60d9 100644
 -    if (write_direct) {
 -        // If copying from SRAM, write direct
 -        rp2_flash_range_op(self->flash_base + offset, bufinfo.buf, bufinfo.len);
--        mp_event_handle_nowait();
 -    }
 -    #if MICROPY_HW_ENABLE_PSRAM
 -    else {
@@ -489,7 +488,7 @@ index 79998612..1a2d60d9 100644
 -                break;
 -            }
 -            bytes_left -= COPY_BUFFER_SIZE_BYTES;
--            mp_event_handle_nowait();
+-            mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_ONLY);
 -        }
 +    int ret = rp2_flash_range_op(self->flash_base + offset, bufinfo.buf, bufinfo.len, n_args == 3);
 +    if (ret < 0) {
@@ -497,8 +496,8 @@ index 79998612..1a2d60d9 100644
      }
 -    #endif
 -
+     mp_event_handle_nowait();
 -    // TODO check return value
-+    mp_event_handle_nowait();
      return mp_const_none;
  }
  static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(rp2_flash_writeblocks_obj, 3, 4, rp2_flash_writeblocks);
