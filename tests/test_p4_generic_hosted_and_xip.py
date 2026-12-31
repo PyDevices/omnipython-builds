@@ -25,6 +25,7 @@ import release_firmware  # noqa: E402
 from pins import read as read_pins  # noqa: E402
 
 PATCH_HOSTED = REPO / "patches" / "esp_hosted" / "0001-esp-hosted-defer-host-init-for-runtime-sdio-config.patch"
+PATCH_0075 = REPO / "patches" / "micropython" / "0075-micropython-usb-networking-leases-name-no-dns-server.patch"
 PATCH_0129 = REPO / "patches" / "micropython" / "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch"
 PATCH_0130 = REPO / "patches" / "micropython" / "0130-micropython-esp32-cap-psram-split-heap-growth-under-xip.patch"
 CAMERAIO_C = REPO / "modules" / "cameraio" / "src" / "mod_cameraio.c"
@@ -147,9 +148,131 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
         # Both Wi-Fi and NimBLE call esp_hosted_ensure_init() before starting.
         self.assertIn("diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c", text)
         self.assertIn("esp_exceptions(esp_hosted_ensure_init());", text)
+        wlan_diff = self._extract_patch_file_diff(PATCH_0129, "ports/esp32/network_wlan.c")
+        self.assertIn(
+            " void esp_initialise_wifi(void) {\n"
+            "     static int wifi_initialized = 0;\n"
+            "     if (!wifi_initialized) {\n"
+            "+        #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED\n"
+            "+        esp_exceptions(esp_hosted_ensure_init());\n"
+            "+        #endif\n"
+            "         esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT,",
+            wlan_diff,
+        )
+        self.assertEqual(wlan_diff.count("esp_hosted_ensure_init"), 1)
         self.assertIn("diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c", text)
         self.assertIn("esp_err_t hosted_err = esp_hosted_ensure_init();", text)
         self.assertIn("return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;", text)
+
+    def _extract_patch_file_diff(self, patch_path, rel_path):
+        """Return the unified diff section for a single file inside a patch."""
+        text = patch_path.read_text()
+        header = f"diff --git a/{rel_path} b/{rel_path}\n"
+        self.assertIn(header, text, f"{rel_path} not found in {patch_path.name}")
+        start = text.index(header)
+        nxt = text.find("\ndiff --git ", start + len(header))
+        return text[start:] if nxt == -1 else text[start:nxt + 1]
+
+    def _upstream_network_wlan_c(self):
+        """Load pinned upstream ports/esp32/network_wlan.c, or a minimal verbatim excerpt.
+
+        CI's unit job only sparse-checks-out MicroPython's manifest tools and board
+        dirs, so when ports/esp32/network_wlan.c is absent we construct a minimal
+        file containing the verbatim upstream include block and esp_initialise_wifi()
+        at their original line numbers so 0075 and 0129 apply cleanly via git apply.
+        """
+        override = os.environ.get("MICROPYTHON")
+        mp = Path(override) if override else REPO / "micropython"
+        if (mp / ".git").exists():
+            commit = read_pins(REPO)["micropython"].ref
+            res = subprocess.run(
+                ["git", "-C", str(mp), "show", f"{commit}:ports/esp32/network_wlan.c"],
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0:
+                return res.stdout
+
+        # Verbatim excerpt from pinned MicroPython ced2dfa37 ports/esp32/network_wlan.c
+        # (lines 48-56 and lines 220-263), padded to original line numbers.
+        includes = (
+            '#include "esp_log.h"\n'
+            '#include "esp_psram.h"\n'
+            '#if !CONFIG_ESP_HOSTED_ENABLED\n'
+            '#include "esp_wifi_ap_get_sta_list.h"\n'
+            '#endif\n'
+            '\n'
+            '#ifndef NO_QSTR\n'
+            '#include "mdns.h"\n'
+            '#endif\n'
+        )
+        init_wifi = (
+            '}\n'
+            '\n'
+            'void esp_initialise_wifi(void) {\n'
+            '    static int wifi_initialized = 0;\n'
+            '    if (!wifi_initialized) {\n'
+            '        esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_wlan_wifi_event_handler, NULL, NULL));\n'
+            '        esp_exceptions(esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_wlan_ip_event_handler, NULL, NULL));\n'
+            '\n'
+            '        wlan_sta_obj.base.type = &esp_network_wlan_type;\n'
+            '        wlan_sta_obj.if_id = ESP_IF_WIFI_STA;\n'
+            '        wlan_sta_obj.netif = esp_netif_create_default_wifi_sta();\n'
+            '        wlan_sta_obj.active = false;\n'
+            '\n'
+            '        wlan_ap_obj.base.type = &esp_network_wlan_type;\n'
+            '        wlan_ap_obj.if_id = ESP_IF_WIFI_AP;\n'
+            '        wlan_ap_obj.netif = esp_netif_create_default_wifi_ap();\n'
+            '        wlan_ap_obj.active = false;\n'
+            '\n'
+            '        wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();\n'
+            '        #if CONFIG_SPIRAM_IGNORE_NOTFOUND\n'
+            '        if (!esp_psram_is_initialized()) {\n'
+            '            // If PSRAM failed to initialize, disable "Wi-Fi Cache TX Buffers"\n'
+            '            // (default SPIRAM config ESP32_WIFI_CACHE_TX_BUFFER_NUM==32, this is 54,400 bytes of heap)\n'
+            '            cfg.cache_tx_buf_num = 0;\n'
+            '            cfg.feature_caps &= ~CONFIG_FEATURE_CACHE_TX_BUF_BIT;\n'
+            '\n'
+            '            // Set some other options back to the non-SPIRAM default values\n'
+            '            // to save more RAM.\n'
+            '            //\n'
+            '            // These can be determined from ESP-IDF components/esp_wifi/Kconfig and the\n'
+            '            // WIFI_INIT_CONFIG_DEFAULT macro\n'
+            '            cfg.tx_buf_type = 1; // Dynamic, this "magic number" is defined in IDF KConfig\n'
+            '            cfg.static_tx_buf_num = 0; // Probably don\'t need, due to tx_buf_type\n'
+            '            cfg.dynamic_tx_buf_num = 32; // ESP-IDF default value (maximum)\n'
+            '        }\n'
+            '        #endif\n'
+            '        ESP_LOGD("modnetwork", "Initializing WiFi");\n'
+            '        esp_exceptions(esp_wifi_init(&cfg));\n'
+            '        esp_exceptions(esp_wifi_set_storage(WIFI_STORAGE_RAM));\n'
+            '\n'
+            '        ESP_LOGD("modnetwork", "Initialized");\n'
+            '        wifi_initialized = 1;\n'
+            '    }\n'
+            '}\n'
+        )
+        return ("\n" * 47) + includes + ("\n" * 163) + init_wifi
+
+    def _patched_esp_initialise_wifi(self):
+        """Apply 0075 and 0129 to ports/esp32/network_wlan.c and extract esp_initialise_wifi()."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            target = work / "ports" / "esp32" / "network_wlan.c"
+            target.parent.mkdir(parents=True)
+            target.write_text(self._upstream_network_wlan_c())
+            subprocess.run(["git", "-C", str(work), "init", "-q"], check=True)
+            for patch in (PATCH_0075, PATCH_0129):
+                diff_text = self._extract_patch_file_diff(patch, "ports/esp32/network_wlan.c")
+                res = subprocess.run(
+                    ["git", "-C", str(work), "apply"],
+                    input=diff_text, capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 0, f"{patch.name} failed to apply:\n{res.stderr}")
+            patched = target.read_text()
+
+        m = re.search(r"void esp_initialise_wifi\(void\) \{.*?\n\}\n", patched, re.S)
+        self.assertIsNotNone(m, "failed to extract patched esp_initialise_wifi()")
+        return m.group(0)
 
     def _extract_0129_hosted_c_block(self):
         """Reconstruct the post-patch CONFIG_ESP_HOSTED_ENABLED C block from patch 0129."""
@@ -202,16 +325,10 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
         self.assertEqual(out[-1].strip(), "#endif")
         return "\n".join(out) + "\n"
 
-    def test_0129_c_unit_harness_pre_rev3_and_rev3_plus(self):
-        cc = os.environ.get("CC", "gcc")
-        if shutil.which(cc) is None:
-            if os.environ.get("CI") == "true":
-                self.fail(f"C compiler {cc!r} not found")
-            self.skipTest(f"C compiler {cc!r} not found")
-
-        hosted_block = self._extract_0129_hosted_c_block()
-        harness = r'''
+    def _hosted_c_harness_prefix(self, hosted_block):
+        return r'''
 #include <assert.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -235,6 +352,7 @@ static const char *esp_err_to_name(esp_err_t err) {
 
 #define ESP_LOGE(tag, fmt, ...) do { (void)(tag); (void)(fmt); } while (0)
 #define ESP_LOGW(tag, fmt, ...) do { (void)(tag); (void)(fmt); } while (0)
+#define ESP_LOGD(tag, fmt, ...) do { (void)(tag); (void)(fmt); } while (0)
 
 typedef int StaticSemaphore_t;
 typedef int *SemaphoreHandle_t;
@@ -482,6 +600,17 @@ static void set_nvs_blob(const uint8_t *data, size_t len) {
     stub_nvs_blob_len = len;
 }
 #endif
+'''
+
+    def test_0129_c_unit_harness_pre_rev3_and_rev3_plus(self):
+        cc = os.environ.get("CC", "gcc")
+        if shutil.which(cc) is None:
+            if os.environ.get("CI") == "true":
+                self.fail(f"C compiler {cc!r} not found")
+            self.skipTest(f"C compiler {cc!r} not found")
+
+        hosted_block = self._extract_0129_hosted_c_block()
+        harness = self._hosted_c_harness_prefix(hosted_block) + r'''
 
 int main(void) {
     (void)esp_err_to_name;
@@ -773,6 +902,264 @@ int main(void) {
                 self.assertEqual(res.returncode, 0, f"{label} compile failed:\n{res.stderr}")
                 run = subprocess.run([str(exe)], capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, f"{label} run failed:\n{run.stderr}")
+
+    def test_0129_wlan_initialise_wifi_retries_cleanly_after_hosted_failure(self):
+        cc = os.environ.get("CC", "gcc")
+        if shutil.which(cc) is None:
+            if os.environ.get("CI") == "true":
+                self.fail(f"C compiler {cc!r} not found")
+            self.skipTest(f"C compiler {cc!r} not found")
+
+        init_fn = self._patched_esp_initialise_wifi()
+        # Static ordering check on the patched esp_initialise_wifi() body.
+        self.assertLess(init_fn.index("if (!wifi_initialized)"), init_fn.index("esp_exceptions(esp_hosted_ensure_init());"))
+        self.assertLess(init_fn.index("esp_exceptions(esp_hosted_ensure_init());"), init_fn.index("esp_event_handler_instance_register"))
+        self.assertLess(init_fn.index("esp_event_handler_instance_register"), init_fn.index("esp_netif_create_default_wifi_sta"))
+        self.assertLess(init_fn.index("esp_netif_create_default_wifi_sta"), init_fn.index("esp_wifi_init(&cfg)"))
+
+        # Lift the function-local `static int wifi_initialized = 0;` to file scope
+        # so the harness can assert its value directly while keeping every statement verbatim.
+        decl = "    static int wifi_initialized = 0;\n"
+        self.assertEqual(init_fn.count(decl), 1)
+        init_fn_exposed = "static int wifi_initialized = 0;\n" + init_fn.replace(decl, "", 1)
+
+        hosted_block = self._extract_0129_hosted_c_block()
+        harness = self._hosted_c_harness_prefix(hosted_block) + r'''
+#define CONFIG_SPIRAM_IGNORE_NOTFOUND 0
+#define ESP_EVENT_ANY_ID (-1)
+#define ESP_IF_WIFI_STA 0
+#define ESP_IF_WIFI_AP 1
+#define WIFI_STORAGE_RAM 1
+
+typedef const char *esp_event_base_t;
+typedef void (*esp_event_handler_t)(void *, esp_event_base_t, int32_t, void *);
+typedef struct { int dummy; } mp_obj_type_t;
+typedef struct { const mp_obj_type_t *type; } mp_obj_base_t;
+typedef struct { int dummy; } esp_netif_t;
+typedef struct {
+    mp_obj_base_t base;
+    int if_id;
+    esp_netif_t *netif;
+    bool active;
+} wlan_if_obj_t;
+typedef struct { int dummy; } wifi_init_config_t;
+#define WIFI_INIT_CONFIG_DEFAULT() { 0 }
+
+static const char *const WIFI_EVENT = "WIFI_EVENT";
+static const char *const IP_EVENT = "IP_EVENT";
+static const mp_obj_type_t esp_network_wlan_type = { 0 };
+static wlan_if_obj_t wlan_sta_obj;
+static wlan_if_obj_t wlan_ap_obj;
+static esp_netif_t stub_sta_netif_storage;
+static esp_netif_t stub_ap_netif_storage;
+
+static jmp_buf stub_exc_jmp;
+static bool stub_exc_armed = false;
+static esp_err_t stub_last_exc_err = ESP_OK;
+
+static int events = 0;
+static int sta_creates = 0;
+static int ap_creates = 0;
+static int ap_dns_calls = 0;
+static int wifi_init = 0;
+static int wifi_storage_calls = 0;
+static bool wifi_sta_def_registered = false;
+static bool wifi_ap_def_registered = false;
+
+static void esp_exceptions(esp_err_t err) {
+    if (err != ESP_OK) {
+        stub_last_exc_err = err;
+        assert(stub_exc_armed);
+        longjmp(stub_exc_jmp, 1);
+    }
+}
+
+static void network_wlan_wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg; (void)base; (void)id; (void)data;
+}
+
+static void network_wlan_ip_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg; (void)base; (void)id; (void)data;
+}
+
+static esp_err_t esp_event_handler_instance_register(
+    esp_event_base_t base, int32_t id, esp_event_handler_t handler, void *arg, void *inst) {
+    (void)base; (void)id; (void)handler; (void)arg; (void)inst;
+    events++;
+    return ESP_OK;
+}
+
+static esp_netif_t *esp_netif_create_default_wifi_sta(void) {
+    /* Duplicate WIFI_STA_DEF registration fails in ESP-IDF with assert(netif). */
+    assert(!wifi_sta_def_registered);
+    wifi_sta_def_registered = true;
+    sta_creates++;
+    return &stub_sta_netif_storage;
+}
+
+static esp_netif_t *esp_netif_create_default_wifi_ap(void) {
+    /* Duplicate WIFI_AP_DEF registration fails in ESP-IDF with assert(netif). */
+    assert(!wifi_ap_def_registered);
+    wifi_ap_def_registered = true;
+    ap_creates++;
+    return &stub_ap_netif_storage;
+}
+
+static void esp_ap_offer_own_dns(esp_netif_t *netif) {
+    assert(netif == &stub_ap_netif_storage);
+    ap_dns_calls++;
+}
+
+static esp_err_t esp_wifi_init(const wifi_init_config_t *cfg) {
+    (void)cfg;
+    wifi_init++;
+    return ESP_OK;
+}
+
+static esp_err_t esp_wifi_set_storage(int storage) {
+    assert(storage == WIFI_STORAGE_RAM);
+    wifi_storage_calls++;
+    return ESP_OK;
+}
+
+/* --- Patched esp_initialise_wifi() from ports/esp32/network_wlan.c --- */
+''' + init_fn_exposed + r'''
+/* --- End patched esp_initialise_wifi() --- */
+
+static void reset_wlan_test(void) {
+    reset_state();
+    wifi_initialized = 0;
+    events = 0;
+    sta_creates = 0;
+    ap_creates = 0;
+    ap_dns_calls = 0;
+    wifi_init = 0;
+    wifi_storage_calls = 0;
+    wifi_sta_def_registered = false;
+    wifi_ap_def_registered = false;
+    stub_exc_armed = false;
+    stub_last_exc_err = ESP_OK;
+    memset(&wlan_sta_obj, 0, sizeof(wlan_sta_obj));
+    memset(&wlan_ap_obj, 0, sizeof(wlan_ap_obj));
+}
+
+static bool call_esp_initialise_wifi_catching(void) {
+    stub_last_exc_err = ESP_OK;
+    stub_exc_armed = true;
+    if (setjmp(stub_exc_jmp) != 0) {
+        stub_exc_armed = false;
+        return true;
+    }
+    esp_initialise_wifi();
+    stub_exc_armed = false;
+    return false;
+}
+
+int main(void) {
+    (void)esp_err_to_name;
+    (void)gpio_ll_is_digital_io_hold;
+    (void)GPIO;
+    (void)set_pin_held;
+    (void)esp_hosted_release_reset_hold;
+
+    /* 1. NVS error (ESP_ERR_NVS_INVALID_HANDLE = 0x1107) on attempt 1 raises out
+          before any event registration or netif creation; attempt 2 after clearing
+          NVS succeeds cleanly without hitting the duplicate WIFI_STA_DEF guard. */
+    reset_wlan_test();
+    stub_nvs_open_err = ESP_ERR_NVS_INVALID_HANDLE;
+    assert(call_esp_initialise_wifi_catching() == true);
+    assert(stub_last_exc_err == ESP_ERR_NVS_INVALID_HANDLE);
+    assert(events == 0);
+    assert(sta_creates == 0);
+    assert(ap_creates == 0);
+    assert(ap_dns_calls == 0);
+    assert(stub_hosted_init_calls == 0);
+    assert(wifi_init == 0);
+    assert(wifi_storage_calls == 0);
+    assert(wifi_initialized == 0);
+    assert(hosted_init_done == false);
+
+    stub_nvs_open_err = ESP_ERR_NVS_NOT_FOUND;
+    assert(call_esp_initialise_wifi_catching() == false);
+    assert(stub_last_exc_err == ESP_OK);
+    assert(events == 2);
+    assert(sta_creates == 1);
+    assert(ap_creates == 1);
+    assert(ap_dns_calls == 1);
+    assert(stub_set_config_calls == 0);
+    assert(stub_hosted_init_calls == 1);
+    assert(wifi_init == 1);
+    assert(wifi_storage_calls == 1);
+    assert(wifi_initialized == 1);
+    assert(hosted_init_done == true);
+
+    /* Subsequent WLAN() call in same boot is a no-op. */
+    assert(call_esp_initialise_wifi_catching() == false);
+    assert(events == 2);
+    assert(sta_creates == 1);
+    assert(ap_creates == 1);
+    assert(stub_hosted_init_calls == 1);
+    assert(wifi_init == 1);
+    assert(wifi_initialized == 1);
+
+    /* 2. Corrupt NVS blob validation failure on attempt 1, then valid NVS override on attempt 2. */
+    reset_wlan_test();
+    {
+        const uint8_t bad_len[7] = {1, 18, 19, 14, 15, 16, 17};
+        set_nvs_blob(bad_len, sizeof(bad_len));
+    }
+    assert(call_esp_initialise_wifi_catching() == true);
+    assert(stub_last_exc_err == ESP_ERR_INVALID_ARG);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0);
+    assert(stub_hosted_init_calls == 0 && wifi_init == 0 && wifi_initialized == 0);
+    {
+        const uint8_t good_map[8] = {1, 18, 19, 14, 15, 16, 17, 9};
+        set_nvs_blob(good_map, sizeof(good_map));
+    }
+    assert(call_esp_initialise_wifi_catching() == false);
+    assert(events == 2 && sta_creates == 1 && ap_creates == 1);
+    assert(stub_set_config_calls == 1 && stub_last_cfg.pin_reset.pin == 9);
+    assert(stub_hosted_init_calls == 1 && wifi_init == 1 && wifi_initialized == 1);
+
+    /* 3. esp_hosted_sdio_set_config() failure on attempt 1, then recovery on attempt 2. */
+    reset_wlan_test();
+    {
+        const uint8_t good_map[8] = {1, 18, 19, 14, 15, 16, 17, 10};
+        set_nvs_blob(good_map, sizeof(good_map));
+    }
+    stub_set_config_err = ESP_ERR_INVALID_STATE;
+    assert(call_esp_initialise_wifi_catching() == true);
+    assert(stub_last_exc_err == ESP_ERR_INVALID_STATE);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0);
+    assert(stub_hosted_init_calls == 0 && wifi_init == 0 && wifi_initialized == 0);
+
+    stub_set_config_err = ESP_OK;
+    assert(call_esp_initialise_wifi_catching() == false);
+    assert(events == 2 && sta_creates == 1 && ap_creates == 1);
+    assert(stub_set_config_calls == 2 && stub_last_cfg.pin_reset.pin == 10);
+    assert(stub_hosted_init_calls == 1 && wifi_init == 1 && wifi_initialized == 1);
+
+    return 0;
+}
+'''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "test_0129_wlan_caller.c"
+            exe = Path(tmp) / "test_0129_wlan_caller"
+            src.write_text(harness)
+            cmd = [
+                cc, "-Wall", "-Wextra", "-Werror", "-Wundef",
+                "-DCONFIG_ESP_HOSTED_ENABLED=1",
+                "-DCONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=1",
+                "-DCONFIG_ESP_HOSTED_GPIO_SLAVE_RESET_SLAVE=54",
+                "-DCONFIG_IDF_TARGET_ESP32P4=1",
+                "-DCHIP_REV_VAL=100",
+                str(src), "-o", str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"compile failed:\n{res.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f"run failed:\n{run.stderr}")
 
 
 class CameraAndPsramXipTests(unittest.TestCase):

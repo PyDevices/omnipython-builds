@@ -275,7 +275,7 @@ index e1d2a86..a08517c 100644
      esp_err_t err = nimble_port_init();
      if (err != ESP_OK) {
 diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c
-index 8c0f91d..362eadb 100644
+index 8c0f91d..ef5c1d5 100644
 --- a/ports/esp32/network_wlan.c
 +++ b/ports/esp32/network_wlan.c
 @@ -49,6 +49,8 @@
@@ -287,13 +287,13 @@ index 8c0f91d..362eadb 100644
  #endif
  
  #ifndef NO_QSTR
-@@ -255,6 +257,9 @@ void esp_initialise_wifi(void) {
-         }
-         #endif
-         ESP_LOGD("modnetwork", "Initializing WiFi");
+@@ -222,6 +224,9 @@ static void require_if(mp_obj_t wlan_if, int if_no) {
+ void esp_initialise_wifi(void) {
+     static int wifi_initialized = 0;
+     if (!wifi_initialized) {
 +        #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
 +        esp_exceptions(esp_hosted_ensure_init());
 +        #endif
-         esp_exceptions(esp_wifi_init(&cfg));
-         esp_exceptions(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+         esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_wlan_wifi_event_handler, NULL, NULL));
+         esp_exceptions(esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_wlan_ip_event_handler, NULL, NULL));
  
