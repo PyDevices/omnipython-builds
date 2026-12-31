@@ -192,8 +192,8 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
             if res.returncode == 0:
                 return res.stdout
 
-        # Verbatim excerpt from pinned MicroPython ced2dfa37 ports/esp32/network_wlan.c
-        # (lines 48-56 and lines 220-263), padded to original line numbers.
+        # Verbatim excerpt from MicroPython v1.30.0 ports/esp32/network_wlan.c
+        # (lines 51-59 and lines 223-266), padded to original line numbers.
         includes = (
             '#include "esp_log.h"\n'
             '#include "esp_psram.h"\n'
@@ -251,7 +251,7 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
             '    }\n'
             '}\n'
         )
-        return ("\n" * 47) + includes + ("\n" * 163) + init_wifi
+        return ("\n" * 50) + includes + ("\n" * 163) + init_wifi
 
     def _patched_esp_initialise_wifi(self):
         """Apply 0075 and 0129 to ports/esp32/network_wlan.c and extract esp_initialise_wifi()."""

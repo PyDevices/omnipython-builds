@@ -8,8 +8,9 @@ build lacks and what is waiting for upstream. Each patch's own header says why
 it exists, with what it fixed on which board.
 
 - **Upstream (85).** A fix or build change any MicroPython user could hit,
-  with no new names but `machine.CAN` (0112). All but five (0089, 0114, 0115, 0117 and 0118) apply cleanly to
-  upstream's `master`, and each would leave our series if upstream took it.
+  with no new names but `machine.CAN` (0112). Each would leave our series if
+  upstream took it, though many build on an earlier patch here and won't
+  apply to upstream's `master` alone.
 - **Here (41).** New names, new behaviour or build plumbing for our own
   modules. Code written against them runs on OmniPython firmware only. The
   names are listed in [Names stock MicroPython doesn't
