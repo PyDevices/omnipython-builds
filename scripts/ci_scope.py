@@ -18,7 +18,7 @@ a file no rule names reach everything.
     ci_scope.py firmware --nightly <sha> --artifacts <firmware.json> --filled <resolved-locks.json>
         the nightly run: the whole set, unless main at <sha> already has one
 
-    ci_scope.py circuitpython --files modules/pngio/src/pngio.c
+    ci_scope.py circuitpython --files modules/tsmux/src/mod_tsmux.c
 
 Prints the answer and, under GitHub Actions, writes it to $GITHUB_OUTPUT.
 """
@@ -68,10 +68,11 @@ CP_COMMON = BUILD_ENTRY_POINTS + ("DEPENDENCIES.lock", "scripts/pins.py", "patch
              "modules/library.py", "modules/manifest.py", "scripts/ci_scope.py")
 CP_NOT_BUILT = ("patches/micropython/**", "patches/micropython-lib/**", "patches/tinyusb/**",
                 "patches/esp_hosted/**", "patches/esp-idf/**", "patches/esp-idf6/**", "patches/apply_patches.py", "modules/*/examples/**", "modules/*/docs/**")
-# The modules the unix-modules job names. The rest (audioif, picotts, tflite,
-# vision, ttfio, audioinstruments, audioeffects, audiocomponents, all) are not in its list.
-UNIX_MODULES = ("displayif", "omnipython", "pdwidgets", "palettes", "pngio", "tsmux", "pixelops", "jpegio", "cameraio",
-                "mdns", "svgio", "usbhost", "castio", "h264enc")
+# The modules under modules/ that the unix-modules job names. The rest (audioif,
+# tflite, vision, audioinstruments, audioeffects, audiocomponents, all) are not
+# in its list. Its pngio and svgio come from DEPENDENCIES.lock, which reaches every job.
+UNIX_MODULES = ("displayif", "omnipython", "pdwidgets", "palettes", "tsmux", "pixelops", "jpegio", "cameraio",
+                "mdns", "usbhost", "castio", "h264enc")
 CP_JOBS = {
     # pygraphics comes from DEPENDENCIES.lock: nothing under modules/ is built with it.
     "unix": CP_COMMON,
@@ -129,6 +130,21 @@ PIN_CELLS = {
     "pygraphics": ["mp-s3", "mp-pico", "mp-giga-shield", "cp-s3-lcd7", "cp-feather-rp2040"],
     "audiodsp": ["mp-s3", "mp-pico-plus2-w", "mp-giga-shield", "cp-s3-lcd7"],
     "ulab": ["mp-s3", "mp-giga-shield"],
+    # The modules in repositories of their own: the cells whose module lists
+    # take each one, one for each chip that compiles it.
+    "gifio": ["mp-esp32-pico", "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3",
+              "mp-s31-box", "mp-xiao-c5"],
+    "picotts": ["mp-p4-devkit", "mp-pico-plus2-w", "mp-s3-16mb", "mp-s31-box"],
+    "pngio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit",
+              "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
+    "pymunk": ["mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
+               "mp-xiao-c5"],
+    "qrio": ["mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
+             "mp-xiao-c5"],
+    "svgio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit",
+              "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
+    "ttfio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-giga-shield",
+              "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
     "espressif__tinyusb": ["mp-s3", "mp-p4-devkit"],
     "espressif__esp_hosted": ["mp-p4-devkit", "mp-p4-panel", "mp-p4-c5", "mp-p4-c6", "mp-p4-pre-rev3-c5"],
     "esp_h264": ["mp-p4-devkit"],

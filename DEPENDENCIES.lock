@@ -18,10 +18,18 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # Modules. build_mp.py clones a module at its commit only when modules/<name>
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
 # and wins. castio is not here: it lives in modules/castio, tracked in this
-# repository.
+# repository. gifio, picotts, pngio, pymunk, qrio, svgio and ttfio are each
+# their own repository, pinned at a release tag.
 audiodsp          https://github.com/PyDevices/audiodsp.git           349273de4c71dea090213f937e086d9a9a52450b  # tag v0.7.1.dev3
 pygraphics        https://github.com/PyDevices/pygraphics.git         0e8fc854251356c797c178449eacf316a519367b  # tag v0.4.0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
+gifio             https://github.com/PyDevices/gifio.git              8aa80f7f8310841d36bfb2acab7f1da0d24a24ac  # tag v0.2.0
+picotts           https://github.com/PyDevices/picotts.git            ef88c5c465412cce9d2f0b39f4534b77fe796e9a  # tag v0.2.0
+pngio             https://github.com/PyDevices/pngio.git              463a12a29caa90b83dc3c382789f32c6f2596c2d  # tag v0.2.0
+pymunk            https://github.com/PyDevices/pymunk.git             f0965d91ac389cd4a296259599a05330cf065e15  # tag v0.2.0
+qrio              https://github.com/PyDevices/qrio.git               9a6a8a4e7169286d1985ab4440e7fbaa65771bef  # tag v0.2.0
+svgio             https://github.com/PyDevices/svgio.git              1ed26faccbbeca53db746f437c7b6e3f3883eda1  # tag v0.2.0
+ttfio             https://github.com/PyDevices/ttfio.git              f1c7add212e3f35804a1938ddc9dad1acc4acbbb  # tag v0.2.0
 
 # omnipython-lvgl is not a module directory: it is LVGL, its generated
 # bindings and a port per interpreter. --modules names it lvgl ("all" takes it

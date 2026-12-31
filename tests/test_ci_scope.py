@@ -50,7 +50,7 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertIn("test_ci_scope", gate)
 
     def test_a_module_reaches_the_jobs_that_build_it(self):
-        self.assertEqual(self.reach("modules/pngio/src/pngio.c"), {"unix_modules", "p4"})
+        self.assertEqual(self.reach("modules/tsmux/src/mod_tsmux.c"), {"unix_modules", "p4"})
         self.assertEqual(self.reach("modules/usbhost/src/host.c"), {"unix_modules", "usbhost", "p4"})
 
     def test_the_function_table_headers_and_their_test_reach_the_module_build(self):
@@ -65,7 +65,7 @@ class CircuitPythonJobs(unittest.TestCase):
         self.assertEqual(self.reach("modules/audioif/src/audioif.c", "modules/tflite/src/a.c"), {"p4"})
 
     def test_docs_examples_and_the_other_interpreters_patches_reach_none(self):
-        self.assertEqual(self.reach("modules/pngio/README.md", "modules/mdns/examples/a.py",
+        self.assertEqual(self.reach("modules/tsmux/README.md", "modules/mdns/examples/a.py",
                                     "modules/displayif/docs/x.md", "patches/micropython/0001-x.patch",
                                     "patches/tinyusb/0001-x.patch", "variants/LCD_7/x.cmake",
                                     "docs/a.md", "tests/test_release_firmware.py"), set())
@@ -118,7 +118,7 @@ class FirmwareCells(unittest.TestCase):
 
     def test_docs_tests_and_other_builds_build_nothing(self):
         self.assertEqual(self.scope(["scripts/stage_firmware_page.py", "tests/test_release_firmware.py",
-                                     "README.md", "modules/pngio/tests/test_a.py", "natmod/natmod.mk",
+                                     "README.md", "modules/tsmux/tests/test_a.py", "natmod/natmod.mk",
                                      "variants/unix/omnipython/manifest.py", ".github/workflows/jpegio.yml",
                                      "boards/micropython/esp32/LILYGO_T_EMBED_S3/README.md"]), (False, False, []))
 
@@ -141,10 +141,10 @@ class FirmwareCells(unittest.TestCase):
 
     def test_a_module_builds_the_cells_that_include_it(self):
         cells = ci_scope.cells_of(SOURCE)[0]
-        # pngio: one cell per chip family that includes it, using an rp2040 cell
-        # that actually builds pngio (not mp-pico) and leaving out stm32.
+        # tsmux: one cell per chip family that includes it, using an rp2040 cell
+        # that actually builds tsmux (not mp-pico) and leaving out stm32.
         self.assert_exact(
-            ["modules/pngio/src/mod_pngio.c"],
+            ["modules/tsmux/src/mod_tsmux.c"],
             "cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7",
             "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
             "mp-s3", "mp-s31-box", "mp-xiao-c5",
@@ -163,7 +163,7 @@ class FirmwareCells(unittest.TestCase):
         ]
         self.assert_exact(h264_pr, "cp-p4-devkit", "mp-p4-devkit")
         # Every chip returned for a module compiles it.
-        _, _, got = self.scope(["modules/pngio/src/mod_pngio.c"])
+        _, _, got = self.scope(["modules/tsmux/src/mod_tsmux.c"])
         rp2_chips = {cells[i]["chip"] for i in got if cells[i]["port"] == "rp2"}
         self.assertEqual(rp2_chips, {"rp2040", "rp2350"})
         self.assertNotIn("mp-pico", got)

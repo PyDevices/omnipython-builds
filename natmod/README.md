@@ -29,12 +29,12 @@ include, as the [jpegio Makefile](../modules/jpegio/natmod/Makefile) does:
 $(CONFIG_H): ../src/jpegio_enc.c
 ```
 
-The [pngio Makefile](../modules/pngio/natmod/Makefile) builds a native module
+The [jpegio Makefile](../modules/jpegio/natmod/Makefile) builds a native module
 for x64, Xtensa Windowed, RV32IMC, ARMv6-M and ARMv7E-M with single-precision
 floating point.
 
 ```sh
-make -C modules/pngio/natmod MPY_DIR=/path/to/micropython ARCH=x64
+make -C modules/jpegio/natmod MPY_DIR=/path/to/micropython ARCH=x64
 ```
 
 Set `NATMOD_LIBM=1` if your module needs math functions. For builds that patch
@@ -46,9 +46,9 @@ type symbols to your builder. You can use `natmod_config.h` as its
 
 ## Add a module
 
-Beside its Makefile, a native module needs these. [gifio](../modules/gifio),
-[pngio](../modules/pngio) and [ttfio](../modules/ttfio) are examples to copy
-from:
+Beside its Makefile, a native module needs these. [jpegio](../modules/jpegio),
+[pixelops](../modules/pixelops) and [tsmux](../modules/tsmux) are examples to
+copy from:
 
 - A `natmod/.gitignore` with `build-*/`, `*.mpy`, `.mpy_ld_cache-*/` and
   `dist-*/`, so build output stays out of the tree.
@@ -72,7 +72,7 @@ The kit's `strlen`, `memcmp` and `memchr` in
 `mp_obj_str_get_data` returns a byte length. A one-character string such as
 `"é"` is two bytes long. If your binding takes Unicode text, decode the UTF-8
 yourself in the `MICROPY_ENABLE_DYNRUNTIME` branch, as `ttfio_codepoint` does
-in [`mod_ttfio.c`](../modules/ttfio/src/mod_ttfio.c), and keep the firmware's
+in [`mod_ttfio.c`](https://github.com/PyDevices/ttfio/blob/v0.2.0/src/mod_ttfio.c), and keep the firmware's
 `utf8_get_char` in the other branch.
 
 The RV32IMC build has no floating point unless the Makefile asks for it.
@@ -95,7 +95,7 @@ links the helpers too.
 To leave floats off, as gifio does, keep the value a Python float object and
 let the interpreter do the arithmetic through `mp_binary_op`, converting only
 the final result to an integer. `gifio_delay_cs` in
-[`mod_gifio.c`](../modules/gifio/src/mod_gifio.c) shows how.
+[`mod_gifio.c`](https://github.com/PyDevices/gifio/blob/v0.2.0/src/mod_gifio.c) shows how.
 
 ## Traps
 
@@ -107,7 +107,7 @@ when you meet them.
 **A qstr isn't a constant.** In a native module `MP_QSTR_name` reads a table
 the loader fills in at import, so it can't sit in a static initializer: the
 compiler stops with `initializer element is not constant`. Build argument and
-field tables as locals instead of `static`. [`mod_qrio.c`](../modules/qrio/src/mod_qrio.c)
+field tables as locals instead of `static`. [`mod_qrio.c`](https://github.com/PyDevices/qrio/blob/v0.2.0/src/mod_qrio.c)
 does it with one macro that is `const` in a native build and `static const`
 in firmware. For `mp_rom_map_elem_t` tables, [`gen_init.py`](gen_init.py)
 writes the import-time code for you.
@@ -124,7 +124,7 @@ double-precision `lib/libm_dbl` plus single-precision wrappers
 ([`natmod_libm.c`](natmod_libm.c)). It has no `nearbyintf`, though MicroPython
 supplies one in `lib/libm/nearbyintf.c`, so a call to it fails at link with
 `undefined symbol: nearbyintf`. Add that file to `SRC` on x64, as the
-[qrio Makefile](../modules/qrio/natmod/Makefile) does.
+[qrio Makefile](https://github.com/PyDevices/qrio/blob/v0.2.0/natmod/Makefile) does.
 
 **`NATMOD_CONFIG` is read before the kit's prefix.** `natmod.mk` forces each
 file in `NATMOD_CONFIG` with `-include`, ahead of
@@ -170,7 +170,7 @@ misread objects. The Arduino Giga, Portenta H7, Nicla Vision and Opta, the
 OpenMV N6 and AE3, and the Unix `longlong` variant all use C. The release evidence
 writes the representation a file was built for into its `.json`, but the
 loader never looks at it. Have `mpy_init` check, as
-[`qrio_natmod.c`](../modules/qrio/natmod/qrio_natmod.c) does, and raise
+[`qrio_natmod.c`](https://github.com/PyDevices/qrio/blob/v0.2.0/natmod/qrio_natmod.c) does, and raise
 `ImportError`.
 
 **`ARCH` isn't the whole answer.** Check the chip, the firmware's float ABI
@@ -197,8 +197,8 @@ from `sys.modules` and collect, and the context is freed while a decoder or
 other object you handed out still calls into your code. Its attribute lookups
 then fail (`'QRDecoder' object has no attribute 'width'`). Keep the table
 pointer in BSS, which stays rooted, as `qrio_native_qstrs` does in
-[`qrio_natmod.c`](../modules/qrio/natmod/qrio_natmod.c), and test it the way
-`t_outlives_module` does in [`test_qrio.py`](../modules/qrio/tests/test_qrio.py):
+[`qrio_natmod.c`](https://github.com/PyDevices/qrio/blob/v0.2.0/natmod/qrio_natmod.c), and test it the way
+`t_outlives_module` does in [`test_qrio.py`](https://github.com/PyDevices/qrio/blob/v0.2.0/tests/test_qrio.py):
 
 ```c
 const uint16_t *volatile mymod_native_qstrs;   // a global in BSS, so rooted
@@ -230,9 +230,9 @@ same.
 Test every path that can raise or build an exception, helpers included.
 Rebind the builtin in the module that calls your native method and call the
 method from there. A callback defined in another module sees that module's
-globals and hides the bug. [`t_shadowed_builtins`](../modules/qrio/tests/test_qrio.py)
+globals and hides the bug. [`t_shadowed_builtins`](https://github.com/PyDevices/qrio/blob/v0.2.0/tests/test_qrio.py)
 and `test_shadowed_float` in
-[`test_pymunk.py`](../modules/pymunk/tests/test_pymunk.py) show the pattern.
+[`test_pymunk.py`](https://github.com/PyDevices/pymunk/blob/v0.2.0/tests/test_pymunk.py) show the pattern.
 
 **There's no finaliser allocator.** A native module can't allocate with a
 finaliser, so nothing runs when the collector frees your object. Memory from
@@ -244,7 +244,7 @@ allocates through libc-style calls, fail each allocation in turn, catch the
 `MemoryError`, and run the same operation again. An operation that takes a
 lock before it allocates leaves it held when the allocation raises:
 pymunk's `Space.step()` did, and refused every later call.
-[`test_pymunk_pressure.py`](../modules/pymunk/tests/test_pymunk_pressure.py)
+[`test_pymunk_pressure.py`](https://github.com/PyDevices/pymunk/blob/v0.2.0/tests/test_pymunk_pressure.py)
 fails each allocation of each operation in turn and checks the space still
 works.
 
@@ -265,11 +265,11 @@ the local build and CI use the same inputs.
 Build a release asset and its `.json` evidence together with:
 
 ```sh
-make -C modules/pngio/natmod MPY_DIR=/path/to/micropython ARCH=x64 \
-  natmod-evidence NATMOD_ASSET=/path/to/dist/pngio-x64.mpy
+make -C modules/jpegio/natmod MPY_DIR=/path/to/micropython ARCH=x64 \
+  natmod-evidence NATMOD_ASSET=/path/to/dist/jpegio-x64.mpy
 ```
 
 The target cleans and rebuilds the module, then checks the object representation
 with the binding's compiler flags. It writes the asset's basename, SHA-256 and
-object representation to `pngio-x64.mpy.json`. Set `NATMOD_BINDING_OBJ` to the
+object representation to `jpegio-x64.mpy.json`. Set `NATMOD_BINDING_OBJ` to the
 binding object; its C source must have the same basename.

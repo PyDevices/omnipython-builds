@@ -21,7 +21,6 @@ on:
       - 'tests/test_icons_compress.py'
       - 'tests/test_pixel_formats.py'
       - 'docs/reference/pixel-formats.md'
-      - 'modules/pngio/src/pngio_core.h'
       - 'modules/jpegio/src/jpegio.h'
       - 'modules/pixelops/src/ppa_mod.h'
       - 'modules/cameraio/src/mod_cameraio.c'
@@ -66,7 +65,6 @@ on:
       - 'tests/test_icons_compress.py'
       - 'tests/test_pixel_formats.py'
       - 'docs/reference/pixel-formats.md'
-      - 'modules/pngio/src/pngio_core.h'
       - 'modules/jpegio/src/jpegio.h'
       - 'modules/pixelops/src/ppa_mod.h'
       - 'modules/cameraio/src/mod_cameraio.c'
@@ -125,6 +123,35 @@ jobs:
             /ports/stm32/boards/
             /ports/mimxrt/boards/
           sparse-checkout-cone-mode: false
+      # test_pixel_formats reads pngio's, gifio's and qrio's format numbers, and
+      # test_build_mp the MICROPYTHON_ONLY files gifio and qrio ship.
+      - name: Read the pngio, gifio and qrio pins from DEPENDENCIES.lock
+        id: module-pins
+        run: |
+          for name in pngio gifio qrio; do
+            echo "$name=$(python3 scripts/pins.py $name)" >> "$GITHUB_OUTPUT"
+          done
+      - name: Check out pngio at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/pngio
+          ref: ${{ steps.module-pins.outputs.pngio }}
+          path: modules/pngio
+          fetch-depth: 1
+      - name: Check out gifio at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/gifio
+          ref: ${{ steps.module-pins.outputs.gifio }}
+          path: modules/gifio
+          fetch-depth: 1
+      - name: Check out qrio at its pin
+        uses: actions/checkout@v7
+        with:
+          repository: PyDevices/qrio
+          ref: ${{ steps.module-pins.outputs.qrio }}
+          path: modules/qrio
+          fetch-depth: 1
       - name: Unit tests
         run: PYTHONPATH=tests python3 -m unittest test_build_mp test_pins test_freeze_list test_romfs_manifest test_effects_selection test_icons_compress test_pixel_formats -v
       - name: Read the ESP-Hosted pin from DEPENDENCIES.lock

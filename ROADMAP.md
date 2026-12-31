@@ -36,9 +36,9 @@ or missing for you, open an
 
 ## Native modules
 
-- **More modules as native `.mpy` files.** tsmux, jpegio's decoder, ttfio and
-  svgio install with mip, by architecture, on stock MicroPython, all built
-  from one shared native-module kit.
+- **More modules as native `.mpy` files.** tsmux, jpegio and pixelops install
+  with mip, by architecture, on stock MicroPython, each from its own
+  repository like pngio, gifio, ttfio, qrio, svgio, pymunk and picotts.
 
 ## Watching a board
 

@@ -51,13 +51,17 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-stock-unix-${{ env.MPY_TAG }}-${{ github.run_id }}
           restore-keys: ccache-stock-unix-${{ env.MPY_TAG }}-
-      - name: Clone tagged MicroPython and module dependencies
+      - name: Clone tagged MicroPython and the pinned modules
         run: |
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
           git clone "$(python3 scripts/pins.py audiodsp url)" deps/audiodsp
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
+          for name in gifio picotts pngio svgio ttfio; do
+            git clone "$(python3 scripts/pins.py $name url)" modules/$name
+            git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
+          done
           make -C mpy/ports/unix submodules
       - name: Build and import the modules
         run: |
@@ -93,7 +97,7 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-stock-p4-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-${{ github.run_id }}
           restore-keys: ccache-stock-p4-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-
-      - name: Clone tagged MicroPython, ESP-IDF and module dependencies
+      - name: Clone tagged MicroPython, ESP-IDF and the pinned modules
         run: |
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
           git clone --depth 1 --recursive --shallow-submodules --branch "$IDF_TAG" https://github.com/espressif/esp-idf.git idf
@@ -102,6 +106,10 @@ jobs:
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
+          for name in gifio picotts pngio svgio ttfio; do
+            git clone "$(python3 scripts/pins.py $name url)" modules/$name
+            git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
+          done
           git -C mpy submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
       - name: Build the firmware and check module registration
@@ -143,6 +151,61 @@ jobs:
             exit 1
           fi
 
+  # picotts alone, built the way its README says: an ESP32-S3 with octal PSRAM
+  # and picotts's own directory in USER_C_MODULES. MicroPython v1.29.0 checks
+  # the Wi-Fi constants of the ESP-IDF it builds with, so this board, which has
+  # Wi-Fi, uses the ESP-IDF that release recommends. The esp32 port compiles
+  # user C modules with -Werror=all, so a new warning in picotts fails here.
+  esp32s3-picotts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IDF_TAG: v5.5.2
+      IDF_CCACHE_ENABLE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ESP-IDF build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache cmake ninja-build python3-venv
+      - uses: actions/cache@v6
+        with:
+          path: ~/.espressif
+          key: esp-idf-tools-stock-s3-${{ runner.os }}-${{ env.IDF_TAG }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-stock-s3-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-${{ github.run_id }}
+          restore-keys: ccache-stock-s3-${{ env.MPY_TAG }}-${{ env.IDF_TAG }}-${{ hashFiles('DEPENDENCIES.lock') }}-
+      - name: Clone tagged MicroPython, ESP-IDF and picotts at its pin
+        run: |
+          git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          git clone --depth 1 --recursive --shallow-submodules --branch "$IDF_TAG" https://github.com/espressif/esp-idf.git idf
+          idf/install.sh esp32s3
+          git clone "$(python3 scripts/pins.py picotts url)" modules/picotts
+          git -C modules/picotts checkout --detach "$(python3 scripts/pins.py picotts commit)"
+          git -C mpy submodule update --init lib/berkeley-db-1.xx lib/micropython-lib
+          make -C mpy/mpy-cross -j4 CC="ccache gcc"
+      - name: Build the firmware with picotts
+        run: |
+          source idf/export.sh
+          make -C mpy/ports/esp32 -j4 BOARD=ESP32_GENERIC_S3 BOARD_VARIANT=SPIRAM_OCT \
+            BUILD=build-picotts USER_C_MODULES="$PWD/modules/picotts"
+          test -s mpy/ports/esp32/build-picotts/micropython.bin
+          grep -w MP_QSTR__picotts mpy/ports/esp32/build-picotts/genhdr/moduledefs.h
+      - name: Every picotts source compiled with -Werror=all
+        run: |
+          python3 - mpy/ports/esp32/build-picotts/compile_commands.json <<'EOF'
+          import json
+          import sys
+
+          commands = [c for c in json.load(open(sys.argv[1])) if "picotts" in c["file"]]
+          assert commands, "no picotts sources in the build"
+          for c in commands:
+              assert "-Werror=all" in c["command"], c["file"]
+          print(len(commands), "picotts sources, each with -Werror=all")
+          EOF
+
   rp2:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -176,6 +239,10 @@ jobs:
       - name: Build Pico 2 W firmware and check module registration
         run: |
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
+          for name in gifio picotts pngio svgio ttfio; do
+            git clone "$(python3 scripts/pins.py $name url)" modules/$name
+            git -C modules/$name checkout --detach "$(python3 scripts/pins.py $name commit)"
+          done
           git -C mpy submodule update --init --depth 1 \
             lib/{btstack,cyw43-driver,lwip,mbedtls,micropython-lib,pico-sdk,tinyusb}
           make -C mpy/mpy-cross -j4 CC="ccache gcc"
