@@ -422,7 +422,8 @@ def ensure_micropython(ws):
         link(MP, ws / "micropython")
     else:
         mp = pin(pins.MICROPYTHON)
-        clone_at(mp.url, mp.ref, MP, source=source)
+        # A release pin is fetched by its tag, so `git describe` names it.
+        clone_at(mp.url, mp.tag or mp.ref, MP, commit=mp.ref, source=source)
         fetch_history(MP)
     say(f"MicroPython checkout: {MP.resolve()}")
 
