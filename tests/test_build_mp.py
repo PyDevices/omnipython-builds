@@ -2874,12 +2874,21 @@ class FetchPin(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         root = Path(self.dir.name)
-        self.upstream = GitRepo.git_repo(root / "upstream")
+        self.upstream = GitRepo.git_repo(root / "sources" / "micropython")
         self.url = self.upstream.as_uri()
         self.old = self.git(self.upstream, "rev-parse", "HEAD")
         self.git(self.upstream, "tag", "v1.0")
+        config = self.upstream / "py" / "mpconfig.h"
+        config.parent.mkdir()
+        config.write_text(
+            "#define MICROPY_VERSION_MAJOR 2\n"
+            "#define MICROPY_VERSION_MINOR 0\n"
+            "#define MICROPY_VERSION_MICRO 0\n"
+            "#define MICROPY_VERSION_PRERELEASE 0\n"
+        )
+        self.git(self.upstream, "add", "py/mpconfig.h")
         self.new = self.commit("release")
-        self.git(self.upstream, "tag", "v2.0")
+        self.git(self.upstream, "tag", "v2.0.0")
         self.later = self.commit("after the release")
         self.mp = root / "micropython"
         self.git(root, "clone", "-q", "--depth", "1", "--branch", "v1.0", self.url, str(self.mp))
@@ -2897,8 +2906,8 @@ class FetchPin(unittest.TestCase):
             build_mp.fetch_pin(self.mp, build_mp.pins.Pin("micropython", self.url, ref, tag))
 
     def test_a_release_pin_is_fetched_by_its_tag(self):
-        self.fetch(self.new, "v2.0")
-        self.assertEqual(self.git(self.mp, "rev-parse", "refs/tags/v2.0^{commit}"), self.new)
+        self.fetch(self.new, "v2.0.0")
+        self.assertEqual(self.git(self.mp, "rev-parse", "refs/tags/v2.0.0^{commit}"), self.new)
         self.assertEqual(self.git(self.mp, "rev-parse", "--is-shallow-repository"), "true")
         self.git(self.mp, "checkout", "-q", self.new)
 
@@ -2912,15 +2921,48 @@ class FetchPin(unittest.TestCase):
 
     def test_a_tag_at_another_commit_is_refused(self):
         with self.assertRaises(SystemExit) as e:
-            self.fetch(self.later, "v2.0")
+            self.fetch(self.later, "v2.0.0")
         self.assertIn(f"is {self.new} after fetching it", str(e.exception))
 
     def test_ensure_micropython_fetches_into_an_existing_checkout(self):
-        pin = build_mp.pins.Pin("micropython", self.url, self.new, "v2.0")
+        pin = build_mp.pins.Pin("micropython", self.url, self.new, "v2.0.0")
         with mock.patch.object(build_mp, "MP", self.mp), mock.patch.object(build_mp, "LOCAL_SOURCES", []), \
                 mock.patch.object(build_mp, "pin", lambda name: pin), contextlib.redirect_stdout(io.StringIO()):
             build_mp.ensure_micropython(None)
         self.git(self.mp, "checkout", "-q", self.new)
+
+    def ensure_commit_pin(self, sources=()):
+        root = self.mp.parent
+        (root / "DEPENDENCIES.lock").write_text(f"micropython {self.url} {self.later}\n")
+        with mock.patch.multiple(build_mp, MP=self.mp, REPO=root, LOCAL_SOURCES=sources):
+            build_mp.ensure_micropython(None)
+
+    def move_to_commit_pin(self, sources=()):
+        self.ensure_commit_pin(sources)
+        self.assertEqual(self.git(self.mp, "rev-parse", "HEAD"), self.old)
+        self.git(self.mp, "checkout", "-q", self.later)
+
+    def assert_commit_pin_version(self):
+        self.assertEqual(build_mp.micropython_version(self.mp, self.later),
+                         (f"v2.0.0-1.g{self.later[:10]}", self.later[:10]))
+
+    def test_a_shallow_checkout_gets_the_release_history_for_a_commit_pin(self):
+        self.move_to_commit_pin()
+        self.assert_commit_pin_version()
+
+    def test_a_reused_checkout_can_move_to_a_local_pin_offline(self):
+        self.url = (self.mp.parent / "absent" / "upstream").as_uri()
+        self.git(self.mp, "remote", "set-url", "origin", self.url)
+        self.move_to_commit_pin([self.upstream.parent])
+        self.assertEqual(self.git(self.mp, "rev-parse", "HEAD"), self.later)
+        self.assert_commit_pin_version()
+        self.assertEqual(self.git(self.mp, "remote", "get-url", "origin"), self.url)
+
+    def test_a_fresh_checkout_gets_the_release_history_for_a_commit_pin(self):
+        shutil.rmtree(self.mp)
+        self.ensure_commit_pin()
+        self.assertEqual(self.git(self.mp, "rev-parse", "HEAD"), self.later)
+        self.assert_commit_pin_version()
 
 
 class Coredump(unittest.TestCase):

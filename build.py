@@ -418,7 +418,7 @@ def ensure_micropython(ws):
     if MP.exists():
         if source and MP.is_dir() and not MP.is_symlink():
             use_local_submodules(MP, source)
-        fetch_pin(MP, pin(pins.MICROPYTHON))
+        fetch_pin(MP, pin(pins.MICROPYTHON), source=source)
     elif ws and MP != MP_S31:
         link(MP, ws / "micropython")
     else:
@@ -429,26 +429,35 @@ def ensure_micropython(ws):
     say(f"MicroPython checkout: {MP.resolve()}")
 
 
-def fetch_pin(mp, p):
-    """Fetch p's commit into an existing checkout that lacks it, so preparing
-    can move the checkout to a new pin. A pin with a tag is fetched by its tag,
-    which `git describe` then names. A shallow checkout stays shallow, and a
-    full one full."""
+def fetch_pin(mp, p, source=None):
+    """Fetch the pin into an existing checkout, using a complete local copy
+    if available. Give a shallow checkout enough history to name the release."""
     want = (f"refs/tags/{p.tag}" if p.tag else p.ref) + "^{commit}"
-    if git_out(mp, "rev-parse", "-q", "--verify", want) == p.ref:
-        return
-    # + moves a tag of that name the checkout has at another commit.
-    spec = f"+refs/tags/{p.tag}:refs/tags/{p.tag}" if p.tag else p.ref
-    depth = ["--depth", "1"] if git_out(mp, "rev-parse", "--is-shallow-repository") == "true" else []
-    say(f"fetching MicroPython {p.tag or p.ref} from {p.url}, the commit {pins.LOCK} pins")
-    if subprocess.run(["git", "-C", str(mp), "fetch", "-q", *depth, p.url, spec]).returncode != 0:
-        die(f"could not fetch {p.tag or p.ref} from {p.url} into {mp}")
     have = git_out(mp, "rev-parse", "-q", "--verify", want)
+    shallow = git_out(mp, "rev-parse", "--is-shallow-repository") == "true"
+    needs_history = shallow and not p.tag and not git_out(mp, "describe", "--tags", "--match", "v[1-9].*", p.ref)
+    if have == p.ref and not needs_history:
+        return
+    url = p.url
+    if (source and git_out(source, "rev-parse", "-q", "--verify", want) == p.ref
+            and complete_at(git_dir(source), p.ref)):
+        url = str(source)
     if have != p.ref:
-        die(f"{p.url} {p.tag or p.ref} is {have or 'missing'} after fetching it, but {pins.LOCK} pins {p.ref}")
+        # + moves a tag of that name the checkout has at another commit.
+        spec = f"+refs/tags/{p.tag}:refs/tags/{p.tag}" if p.tag else p.ref
+        depth = ["--depth", "1"] if shallow else []
+        say(f"fetching MicroPython {p.tag or p.ref} from {url}, the commit {pins.LOCK} pins")
+        if subprocess.run(["git", "-C", str(mp), "fetch", "-q", *depth, url, spec]).returncode != 0:
+            die(f"could not fetch {p.tag or p.ref} from {url} into {mp}")
+        have = git_out(mp, "rev-parse", "-q", "--verify", want)
+        if have != p.ref:
+            die(f"{url} {p.tag or p.ref} is {have or 'missing'} after fetching it, but {pins.LOCK} pins {p.ref}")
+    if needs_history:
+        # Preparing the overlay will check out the pin after the fetch.
+        fetch_history(mp, ref=p.ref, remote=url)
 
 
-def fetch_history(mp):
+def fetch_history(mp, *, ref="HEAD", remote="origin"):
     """The commits since the release tag the checkout follows, and that tag, onto
     a depth-1 clone, so `git describe` can say which release the pinned commit
     follows. Without them the build's sys.version is a bare commit hash, and the
@@ -458,24 +467,24 @@ def fetch_history(mp):
 
     The tag is the one mpconfig.h names: upstream tags the commit that sets the
     version, vX.Y.Z at a release and vX.Y.Z-preview at the start of a cycle."""
-    if git_out(mp, "describe", "--tags", "--exact-match"):
+    if git_out(mp, "describe", "--tags", "--exact-match", ref):
         return  # the pin is a tag
     if git_out(mp, "rev-parse", "--is-shallow-repository") == "false" and \
-            git_out(mp, "describe", "--tags", "--match", "v[1-9].*", "HEAD"):
+            git_out(mp, "describe", "--tags", "--match", "v[1-9].*", ref):
         return  # cloned from a local source with its history (--sources)
-    text = (mp / "py" / "mpconfig.h").read_text()
+    text = (mp / "py" / "mpconfig.h").read_text() if ref == "HEAD" else git_out(mp, "show", f"{ref}:py/mpconfig.h")
     n = [re.search(rf"define MICROPY_VERSION_{k} (\d+)", text) for k in ("MAJOR", "MINOR", "MICRO", "PRERELEASE")]
     if not all(n):
         say("py/mpconfig.h has no version; sys.version will show a commit")
         return
     tag = "v" + ".".join(m.group(1) for m in n[:3]) + ("-preview" if int(n[3].group(1)) else "")
-    head = git_out(mp, "rev-parse", "HEAD")
+    head = git_out(mp, "rev-parse", ref)
     say(f"fetching MicroPython's commits since {tag}, for its version")
     # --shallow-exclude stops at the tag's child; one more level reaches the tag's commit.
     # No auto maintenance: newer git runs it detached after a fetch, and it rewrote
     # the shallow file under the next fetch ("shallow file has changed since we
     # read it") on GitHub's runners. A failed fetch gets one more try for the same reason.
-    git = ["git", "-C", str(mp), "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "-q", "origin"]
+    git = ["git", "-C", str(mp), "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "-q", remote]
     for cmd in (["--shallow-exclude=" + tag, head], ["--deepen=1", head], [f"refs/tags/{tag}:refs/tags/{tag}"]):
         if subprocess.run(git + cmd).returncode != 0 and subprocess.run(git + cmd).returncode != 0:
             say(f"could not fetch {tag}; sys.version will show a commit")
