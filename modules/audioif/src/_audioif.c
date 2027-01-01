@@ -1175,8 +1175,7 @@ static bool audiopump_write_in_flight;             // a write belongs to this co
 static bool audiopump_hold_deferred;               // a hold began inside a write
 static uint64_t audiopump_holes;                   // silence between writes, bytes
 static uint64_t audiopump_starved_said;            // what starved() last returned
-static uint64_t audiopump_starved_value(void);
-static void audiopump_starved_reset_locked(bool keep_count);
+static void audiopump_starved_reset_locked(void);
 
 // Who holds the open channel (AUDIOPUMP_I2S_HOLD_*), and what it was opened
 // with. A second holder joins only if it asks for the same wire.
@@ -2212,7 +2211,7 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
         if (!audiopump_i2s_rx_alone) {
             audiopump_rx_bytes = 0;
         }
-        audiopump_starved_reset_locked(cfg->keep_starved);
+        audiopump_starved_reset_locked();
         const uint32_t frame_bytes = (uint32_t)(cfg->bits / 8)
             * (uint32_t)(cfg->channels == 1 ? 1 : 2);
         audiopump_dma_depth = (uint32_t)chan_config.dma_desc_num
@@ -3632,8 +3631,9 @@ uint32_t audiopump_i2s_live_rate(void) {
 // zero there is the true answer rather than a stub: a desktop's pacing
 // failures are wall-clock drift, which is a different number and is already
 // reported as one.
-#if AUDIOIF_DRV_ESP
-static uint64_t audiopump_starved_value(void) {
+uint64_t audiopump_i2s_starved(void) {
+    #if AUDIOIF_DRV_ESP
+    portENTER_CRITICAL(&audiopump_starved_mux);
     uint64_t holes = audiopump_holes;
     if (audiopump_starved_live && !audiopump_write_in_flight) {
         holes += audiopump_starved_past();
@@ -3648,14 +3648,9 @@ static uint64_t audiopump_starved_value(void) {
     // A hole still growing is measured to the last finished descriptor, and
     // the write that ends it can land up to a descriptor earlier than that:
     // never report less than before.
-    return n < audiopump_starved_said ? audiopump_starved_said : n;
-}
-#endif
-
-uint64_t audiopump_i2s_starved(void) {
-    #if AUDIOIF_DRV_ESP
-    portENTER_CRITICAL(&audiopump_starved_mux);
-    const uint64_t n = audiopump_starved_value();
+    if (n < audiopump_starved_said) {
+        n = audiopump_starved_said;
+    }
     audiopump_starved_said = n;
     portEXIT_CRITICAL(&audiopump_starved_mux);
     return n;
@@ -3665,10 +3660,8 @@ uint64_t audiopump_i2s_starved(void) {
 }
 
 #if AUDIOIF_DRV_ESP
-static void audiopump_starved_reset_locked(bool keep_count) {
-    // A retune after a join timeout replaces the ring. Keep the old total
-    // in its original byte units and discard any late write to the old ring.
-    audiopump_starved_said = keep_count ? audiopump_starved_value() : 0;
+static void audiopump_starved_reset_locked(void) {
+    audiopump_starved_said = 0;
     audiopump_sink_bytes = audiopump_dma_bytes;
     audiopump_starved_live = false;
     audiopump_write_in_flight = false;
@@ -3676,14 +3669,14 @@ static void audiopump_starved_reset_locked(bool keep_count) {
     audiopump_holes = 0;
     audiopump_halted_us = 0;
     audiopump_settling = false;
-    audiopump_starved_pending = !keep_count;
+    audiopump_starved_pending = true;
 }
 #endif
 
 void audiopump_i2s_starved_reset(void) {
     #if AUDIOIF_DRV_ESP
     portENTER_CRITICAL(&audiopump_starved_mux);
-    audiopump_starved_reset_locked(false);
+    audiopump_starved_reset_locked();
     portEXIT_CRITICAL(&audiopump_starved_mux);
     #endif
 }

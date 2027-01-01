@@ -55,6 +55,7 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool deinited;
     bool opened;              // a channel is open (esp32) / the object is live
     bool playing;             // play() has been called and stop() has not
+    bool join_pending;        // our stopped writer still holds the pump slot
     // CircuitPython's `paused` is a flag its pause()/resume() set, and this
     // one is too -- NOT a read of whether the pump has physically reached its
     // park. unpark() clears park_req and wakes the thread; `ctx.parked` stays
@@ -453,6 +454,10 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
 
 static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     if (!self->playing) {
+        if (self->join_pending) {
+            self->join_pending = !audiopump_c_join(0);
+            return !self->join_pending;
+        }
         return !audiopump_is_running();
     }
     audiopump_i2s_starved_hold();
@@ -468,6 +473,7 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
         }
     }
     const bool joined = audiopump_c_join(5000);
+    self->join_pending = !joined;
     self->playing = false;
     self->paused = false;
     self->sample = MP_OBJ_NULL;
@@ -767,8 +773,10 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
 
     // CircuitPython stops whatever was playing. So do we, and the join is
     // what makes the pump free for the new graph.
-    const bool joined = audiobusio_halt(self);
-    audiobusio_reap(self);
+    if (!audiobusio_halt(self)) {
+        mp_raise_ValueError(MP_ERROR_TEXT(
+            "a pump is already spawned; call audiopump.shutdown() first"));
+    }
 
     // Retune the wire to the sample's rate and slot count.
     const bool direct = audiobusio_direct(sample, base)
@@ -781,19 +789,14 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
         self->wire.rate = (int)base->sample_rate;
         self->wire.channels = want_channels;
         self->wire.dma_frame = audiobusio_dma_frame(self->wire.rate);
-        audiopump_i2s_cfg_t wire = self->wire;
-        wire.keep_starved = !joined;
-        (void)audiopump_i2s_open(&wire);
+        (void)audiopump_i2s_open(&self->wire);
         self->rate = base->sample_rate;
     }
 
     audiosample_reset_buffer(sample, false, 0);
     self->loop = args[ARG_loop].u_bool;
-    // The previous writer keeps its count if joining it timed out. A new
-    // performance starts counting at its first write.
-    if (joined) {
-        audiopump_i2s_starved_reset();
-    }
+    // A new performance starts counting at its first write.
+    audiopump_i2s_starved_reset();
     self->converting = false;
     self->tail_channels = base->channel_count;
     if (direct) {

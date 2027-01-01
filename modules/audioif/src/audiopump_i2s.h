@@ -35,7 +35,6 @@ typedef struct {
     int mclk_fs;
     int dma_desc;
     bool flash_buffered;
-    bool keep_starved;   // retuning after the old writer's join timed out
     int dma_frame;
     int din;
     int in_port;

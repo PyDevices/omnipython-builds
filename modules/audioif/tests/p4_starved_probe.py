@@ -207,32 +207,67 @@ def run_join_timeout(bclk=12, ws=10, data=9, mclk=13, retune=False):
         sample = tone()
         out.play(sample, loop=True)
         time.sleep_ms(100)
-        park_gap(out, "prime the old performance with a real gap")
-        # This write outlasts play()'s five-second join.
+        primed = park_gap(out, "prime the old performance with a real gap")
+        # Leave another gap for the long write to book when it returns.
         samples = array.array("h", bytes(7 * RATE * FRAME))
+        parked = audiopump.park(200000)
         out.retarget(audiocore.RawSample(samples, sample_rate=RATE, channel_count=2),
                      loop=True)
+        time.sleep_ms(100)
+        audiopump.unpark()
         time.sleep_ms(150)
         out.pause()
         held = out.starved()
+        state = _audioif.i2s_state()
+        wire = _audioif.i2s_dma_bytes()
+        next_rate = 2 * RATE if retune else RATE
+        next_sample = tone(rate=next_rate) if retune else sample
         start = time.ticks_ms()
         refused = False
         try:
-            out.play(tone(rate=2 * RATE) if retune else sample, loop=True)
+            out.play(next_sample, loop=True)
         except ValueError as exc:
             if "already spawned" not in str(exc):
                 raise
             refused = True
         elapsed = time.ticks_diff(time.ticks_ms(), start)
         failed_play = out.starved()
-        retired = refused and audiopump.join(4000)
+        after_state = _audioif.i2s_state()
+        check("timed-out play leaves the I2S channel running",
+              elapsed >= 4900 and refused and state == after_state
+              and _audioif.i2s_dma_bytes() > wire,
+              "%d ms, %s -> %s, retune=%s"
+              % (elapsed, state, after_state, retune))
+
+        # Observe the thread finish without releasing its slot ourselves.
+        deadline = time.ticks_add(time.ticks_ms(), 4000)
+        while audiopump.running() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
+            time.sleep_ms(10)
+        finished = not audiopump.running()
         after_writer = out.starved()
-        check("timed-out play preserves the old count",
-              elapsed >= 4900 and retired and held > 0 and held == failed_play == after_writer,
-              "%d ms, %d -> %d -> %d, retune=%s"
-              % (elapsed, held, failed_play, after_writer, retune))
+        new_gap = after_writer - held
+        check("timed-out play preserves the gap from the last write",
+              parked and finished and held >= primed > 0 and held == failed_play
+              and RATE * FRAME * 50 // 1000 <= new_gap <= RATE * FRAME * 150 // 1000,
+              "%d -> %d -> %d, retune=%s" % (held, failed_play, after_writer, retune))
+
+        restarted = False
+        if finished:
+            try:
+                out.play(next_sample, loop=True)
+            except ValueError as exc:
+                if "already spawned" not in str(exc):
+                    raise
+            else:
+                restarted = out.playing
+        rate = _audioif.i2s_state()[0]
+        reset = out.starved()
+        check("play retries after the old writer finishes without join()",
+              restarted and rate == next_rate and reset == 0,
+              "restarted=%s at %d Hz, %d -> %d" % (restarted, rate, after_writer, reset))
     finally:
         out.stop()
+        audiopump.join(4000)
         out.deinit()
     return not FAILS
 
