@@ -440,7 +440,6 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     if (!self->playing || audiopump_is_running()) {
         return;
     }
-    audiopump_i2s_starved_hold();
     (void)audiopump_c_join(2000);
     self->playing = false;
     self->paused = false;
@@ -1034,11 +1033,9 @@ MP_PROPERTY_GETTER(audiobusio_i2sout_paused_obj,
 //
 // It now reports audio that should have played and did not, in bytes --
 // divide by the frame size and the rate for milliseconds -- since `play()`.
-// `_audioif` counts it as events in the DMA's interrupt: a descriptor started
-// with nothing written into it, or the DMA standing still. So it reads 0 on a
-// clean playback and never goes down; a pause is not counted, and the count
-// survives one. The witnesses, and the measurements behind each, are written
-// down beside their state in `_audioif.c`.
+// `_audioif` counts gaps in the data sent to DMA and time the DMA stands
+// still. The count reads 0 on clean playback, holds through pauses, and
+// stops growing when playback stops or the sample ends.
 //
 // `sink_timeouts()` below keeps the old number under its real name, because
 // it is not worthless -- it says the pump produced a block the DMA had no
