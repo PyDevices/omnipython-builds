@@ -27,6 +27,7 @@ class AppsPin(unittest.TestCase):
         files = {
             lock_url: lock_text,
             allapps.OMNIPYTHON_RAW % (tag, "packages/palettes/VERSION"): "1.0\n",
+            allapps.OMNIPYTHON_RAW % (tag, "GAMELIBS_REF"): "v0.11.0\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
             args = [str(BUILDER), "--omnipython-version", tag, "--out", tmp]
@@ -52,6 +53,7 @@ class AppsPin(unittest.TestCase):
         self.assertEqual(wanted["omnipython-desktop"], "0.11.1")
         self.assertEqual(wanted["omnipython-apps"], "0.3.1")
         self.assertEqual(wanted["omnipython-applibs"], "0.3.1")
+        self.assertEqual(wanted["omnipython-gamelibs"], "0.11.0")
 
     def test_agreeing_flag_accepts_tag_and_package_version(self):
         for flag in ("v0.2.1rc29", "0.2.1rc29"):
@@ -105,11 +107,12 @@ class AppsPin(unittest.TestCase):
             native_omni_ref = resolved["omnipython-lib"].tag
             self.assertEqual((native_omni_ref, native_apps_ref), (release_tag, apps_tag))
             palettes = allapps.OMNIPYTHON_RAW % (native_omni_ref, "packages/palettes/VERSION")
+            games = allapps.OMNIPYTHON_RAW % (native_omni_ref, "GAMELIBS_REF")
             args = [str(BUILDER), "--omnipython-version", native_omni_ref, "--apps-version", native_apps_ref,
                     "--resolved-library-lock", str(lock), "--out", str(Path(tmp) / "page")]
             with patch.object(sys, "argv", args), \
                  patch.object(allapps, "read_lock", return_value=resolved), \
-                 patch.object(allapps, "fetch_text", side_effect={palettes: "1.0\n"}.__getitem__), \
+                 patch.object(allapps, "fetch_text", side_effect={palettes: "1.0\n", games: "v0.11.0\n"}.__getitem__), \
                  patch.object(allapps, "fetch_pyodide", return_value=(
                      "1.0", {"python": "3.12.9", "abi_version": "2026_0"}, [])), \
                  patch.object(allapps, "resolve", return_value=[]) as resolve:

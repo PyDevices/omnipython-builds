@@ -23,7 +23,8 @@ folder this writes holds no Python of the apps' own:
   omnipython's lib-lock.json,
   omnipython and omnipython-desktop at the omnipython release, LVGL and
   audiodsp at the tags DEPENDENCIES.lock pins, and the packages that
-  omnipython release's ``lib-lock.json`` pins. It also records what went in.
+  omnipython release's ``lib-lock.json`` pins, and omnipython-gamelibs at
+  the Games release its ``GAMELIBS_REF`` names. It also records what went in.
 
 Every package is checked on PyPI here first: that the version exists, has a
 wheel this Pyodide can install, and needs nothing the page neither installs
@@ -212,6 +213,10 @@ def wanted_versions(lock, apps, tag, pinned):
     for name in OMNIPYTHON_PACKAGES:
         version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
         got.append(("omnipython-" + name, version))
+    # omnipython-desktop needs Gamekit, at the Games release the omnipython
+    # release names.
+    games = fetch_text(OMNIPYTHON_RAW % (tag, "GAMELIBS_REF")).strip()
+    got.append(("omnipython-gamelibs", version_of(games, "PyDevices/games")))
     got += [("omnipython-applibs", apps), ("omnipython-apps", apps)]
     return got
 
