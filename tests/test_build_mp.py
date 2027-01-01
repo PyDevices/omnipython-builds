@@ -1669,6 +1669,14 @@ class Rp2FlashHeadroom(unittest.TestCase):
                     self.assertEqual("::warning title=Flash headroom::" in log,
                                      bool(actions) and remaining < 65536)
 
+    def test_reports_no_flash_region_for_a_ram_only_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            (build / "firmware.elf.map").write_text("RAM  0x20000000  0x00080000  xrw\n")
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                build_mp.rp2_flash_headroom(build, "RPI_PICO2")
+            self.assertIn("RPI_PICO2: the link map has no FLASH region to report", output.getvalue())
+
 
 class Rp2Speed(unittest.TestCase):
     """Every rp2 build runs its CPU at its chip's rated clock, and one that

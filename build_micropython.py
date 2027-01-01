@@ -1104,7 +1104,9 @@ def rp2_flash_headroom(build, board):
     link_map = (build / "firmware.elf.map").read_text()
     region = re.search(r"^FLASH[ \t]+0x[\da-f]+[ \t]+(0x[\da-f]+)[ \t]", link_map, re.M)
     if not region:
-        die(f"{board}: the link map does not record the FLASH region")
+        # The Pico SDK also links RAM-only images, which have no FLASH region.
+        say(f"{board}: the link map has no FLASH region to report")
+        return
     report_flash_headroom(board, "FLASH", int(region.group(1), 16), (build / "firmware.bin").stat().st_size)
 
 
