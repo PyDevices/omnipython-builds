@@ -39,6 +39,13 @@ _tree = os.path.abspath(os.environ["OMNIPYTHON_LIBRARY"])
 _packages = _index["library_packages"](_tree, 3)
 _imports = _index["import_paths"](_packages)
 _named = {n.strip().rstrip("/").rsplit("/", 1)[-1] for n in os.environ.get("OMNIPYTHON_MODULES", "").split(",")}
+# Add Gamekit here so the browser can open games offline.
+_gamekit = os.environ.get("OMNIPYTHON_GAMEKIT")
+if _gamekit:
+    package("gamekit", base_path=os.path.dirname(_gamekit), opt=3)
+elif "gamekit" in _packages:
+    require("gamekit", library="omnipython-lib", opt=3)
+
 # Frozen with the apps, or by the variant itself: the apps' shared libraries
 # (applibs is apps/lib), another app, and the Fetch-backed requests the
 # omnipython variant freezes in place of micropython-lib's.
