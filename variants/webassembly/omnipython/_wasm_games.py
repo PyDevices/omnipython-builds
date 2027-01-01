@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2027 PyDevices
+#
 # SPDX-License-Identifier: MIT
 """Make the bundled browser games available to their file-based launcher."""
 
 import os
+from errno import ENOENT
 
 
 def unpack():
@@ -17,16 +19,17 @@ def unpack():
             parent += "/" + part
             if parent not in directories:
                 try:
-                    os.mkdir(parent)
+                    os.stat(parent)
                 except OSError as error:
-                    if error.args[0] != 17:  # EEXIST
+                    if error.args[0] != ENOENT:
                         raise
+                    os.mkdir(parent)
                 directories.add(parent)
 
         try:
             os.stat(path)
         except OSError as error:
-            if error.args[0] != 2:  # ENOENT
+            if error.args[0] != ENOENT:
                 raise
             with open(path, "wb") as destination:
                 destination.write(data)

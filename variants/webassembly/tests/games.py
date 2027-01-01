@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2027 PyDevices
+#
 # SPDX-License-Identifier: MIT
 """Check that the Wasm runtime has its game engine and game files offline."""
 

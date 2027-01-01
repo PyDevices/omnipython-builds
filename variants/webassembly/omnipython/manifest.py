@@ -32,6 +32,7 @@ import os
 
 _browser_games = os.environ.get("OMNIPYTHON_BROWSER_GAMES")
 if _browser_games:
-    include(os.path.join(_browser_games, "gamelibs", "manifest.py"))
-    include(os.path.join(_browser_games, "games", "manifest.py"))
+    add_library("browser-games", _browser_games)
+    require("gamelibs", library="browser-games")
+    require("games", library="browser-games")
     module("_wasm_games.py", opt=3)

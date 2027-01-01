@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2027 PyDevices
+#
 # SPDX-License-Identifier: MIT
 """Stage the OmniPython-pinned Gamekit and browser game files for freezing."""
 
