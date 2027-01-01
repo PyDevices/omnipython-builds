@@ -439,6 +439,7 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     if (!self->playing || audiopump_is_running()) {
         return;
     }
+    audiopump_i2s_starved_hold();
     (void)audiopump_c_join(2000);
     self->playing = false;
     self->paused = false;
@@ -450,10 +451,11 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     self->feed_buf = MP_OBJ_NULL;
 }
 
-static void audiobusio_halt(audiobusio_i2sout_obj_t *self) {
+static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     if (!self->playing) {
-        return;
+        return !audiopump_is_running();
     }
+    audiopump_i2s_starved_hold();
     audiopump_c_unpark();
     audiopump_c_stop();
     // With no thread (the stm32 port, WebAssembly) the loop only sees `stop`
@@ -465,7 +467,7 @@ static void audiobusio_halt(audiobusio_i2sout_obj_t *self) {
             audiopump_c_service(1);
         }
     }
-    (void)audiopump_c_join(5000);
+    const bool joined = audiopump_c_join(5000);
     self->playing = false;
     self->paused = false;
     self->sample = MP_OBJ_NULL;
@@ -478,6 +480,7 @@ static void audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     self->feed_at = 0;
     self->src = NULL;
     self->src_left = 0;
+    return joined;
 }
 
 extern const mp_obj_type_t audioif_i2sout_type;
@@ -764,14 +767,10 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
 
     // CircuitPython stops whatever was playing. So do we, and the join is
     // what makes the pump free for the new graph.
-    audiobusio_halt(self);
+    const bool joined = audiobusio_halt(self);
     audiobusio_reap(self);
 
-    // CircuitPython retunes the bus to the sample's rate on every play, and
-    // the amplifier hears the difference. The channel is idle at this exact
-    // moment -- the pump has been joined -- which is the only moment it is
-    // safe to reopen. The slot count moves with it: a mono signed sample
-    // opens a mono channel rather than being copied into a stereo one.
+    // Retune the wire to the sample's rate and slot count.
     const bool direct = audiobusio_direct(sample, base)
         && !(audiobusio_stereo_locked(self) && base->channel_count != 2);
     const int want_channels = direct ? (int)base->channel_count : 2;
@@ -782,17 +781,19 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
         self->wire.rate = (int)base->sample_rate;
         self->wire.channels = want_channels;
         self->wire.dma_frame = audiobusio_dma_frame(self->wire.rate);
-        (void)audiopump_i2s_open(&self->wire);
+        audiopump_i2s_cfg_t wire = self->wire;
+        wire.keep_starved = !joined;
+        (void)audiopump_i2s_open(&wire);
         self->rate = base->sample_rate;
     }
 
     audiosample_reset_buffer(sample, false, 0);
     self->loop = args[ARG_loop].u_bool;
-    // `starved()` counts THIS performance. Whatever the channel clocked while
-    // nothing was playing -- between a stop and this play, most of all --
-    // is silence somebody asked for, and charging it here would make the
-    // number grow with how long the board sat idle.
-    audiopump_i2s_starved_reset();
+    // The previous writer keeps its count if joining it timed out. A new
+    // performance starts counting at its first write.
+    if (joined) {
+        audiopump_i2s_starved_reset();
+    }
     self->converting = false;
     self->tail_channels = base->channel_count;
     if (direct) {
