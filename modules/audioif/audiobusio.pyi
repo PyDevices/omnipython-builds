@@ -81,7 +81,7 @@ class I2SOut:
         """Pause, leaving the bus clocking zeros.
 
         Raises:
-            RuntimeError: Nothing is playing.
+            RuntimeError: Nothing is playing or the audio pump did not park in time.
         """
     def resume(self) -> None:
         """Carry on from where `pause()` stopped."""

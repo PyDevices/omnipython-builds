@@ -57,12 +57,9 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool opened;              // a channel is open (esp32) / the object is live
     bool playing;             // play() has been called and stop() has not
     bool join_pending;        // our stopped writer still holds the pump slot
-    // CircuitPython's `paused` is a flag its pause()/resume() set, and this
-    // one is too -- NOT a read of whether the pump has physically reached its
-    // park. unpark() clears park_req and wakes the thread; `ctx.parked` stays
-    // set until that thread's spin loop notices, so asking the pump made
-    // `i2s.resume(); i2s.paused` intermittently True. It passed four runs and
-    // failed the fifth.
+    // Remember an acknowledged pause. unpark() wakes the pump, which clears
+    // its own parked flag later. Reading that flag would make
+    // `i2s.resume(); i2s.paused` intermittently True.
     bool paused;
     bool loop;
     audiopump_i2s_cfg_t wire; // what the constructor was given
@@ -1026,8 +1023,11 @@ static mp_obj_t audiobusio_i2sout_pause(mp_obj_t self_in) {
     // it clocks zeros -- so a pause is silence with the bus still up, where
     // CircuitPython disables the channel outright. See "what differs".
     audiopump_i2s_starved_hold();
-    (void)audiopump_c_park_in_write(200000);
-    self->paused = true;
+    self->paused = audiopump_c_park_in_write(200000);
+    if (!self->paused) {
+        audiopump_i2s_starved_resume();
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Audio pump did not park"));
+    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_pause_obj,
