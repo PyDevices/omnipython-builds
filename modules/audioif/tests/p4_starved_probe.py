@@ -27,9 +27,11 @@ import math
 import time
 
 import _audioif
-import audioutility
 import audiocore
+import audiomixer
 import audiopump
+import audioutility
+import synthio
 
 RATE = 24000
 FRAME = 4               # 16-bit stereo on the wire
@@ -65,7 +67,52 @@ def watch(out, seconds, step_ms=100, between=None):
     return seen, fell
 
 
+def park_gap(out, name):
+    before = out.starved()
+    parked = audiopump.park(200000)
+    time.sleep_ms(200)
+    audiopump.unpark()
+    # Read after writing has restarted so this also checks the booked gap.
+    time.sleep_ms(100)
+    planted = out.starved() - before
+    lo, hi = RATE * FRAME * 150 // 1000, RATE * FRAME * 260 // 1000
+    check(name, parked and lo <= planted <= hi,
+          "%d bytes, %d ms" % (planted, planted * 1000 // (RATE * FRAME)))
+    return planted
+
+
+def slow_after_resume(out):
+    # Render 128 frames per pull, with enough voices to miss DMA deadlines.
+    # Compare the sink and wire clocks to prove the load actually ran slow.
+    voices = 48
+    mixer = audiomixer.Mixer(voice_count=voices, buffer_size=1024,
+                            sample_rate=RATE, channel_count=2)
+    notes = tuple(range(48, 60))
+    for voice in mixer.voice:
+        synth = synthio.Synthesizer(sample_rate=RATE, channel_count=2)
+        synth.press(notes)
+        voice.play(synth)
+        voice.level = 1 / voices
+    out.play(mixer)
+    time.sleep_ms(200)
+    out.pause()
+    time.sleep_ms(150)
+    held = out.starved()
+    sink = _audioif.i2s_sink_bytes()
+    wire = _audioif.i2s_dma_bytes()
+    out.resume()
+    time.sleep_ms(600)
+    written = _audioif.i2s_sink_bytes() - sink
+    missed = _audioif.i2s_dma_bytes() - wire - written
+    counted = out.starved() - held
+    margin = RATE * FRAME * 40 // 1000
+    check("slow pump after resume: real gaps keep counting",
+          written > 0 and missed >= 2 * margin and counted >= missed - margin,
+          "wrote %d, missed %d, counted %d bytes" % (written, missed, counted))
+
+
 def run(bclk=12, ws=10, data=9, mclk=13, din=11):
+    FAILS.clear()
     # No port named: the driver picks a free one, as CircuitPython's does.
     out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     try:
@@ -117,15 +164,7 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
               out.starved() <= 1024, "%d" % out.starved())
         out.play(tone(), loop=True)
 
-        before = out.starved()
-        audiopump.park(200000)
-        time.sleep_ms(200)
-        audiopump.unpark()
-        time.sleep_ms(100)
-        planted = out.starved() - before
-        lo, hi = RATE * FRAME * 150 // 1000, RATE * FRAME * 260 // 1000
-        check("planted 200 ms park: counted", lo <= planted <= hi,
-              "%d bytes, %d ms" % (planted, planted * 1000 // (RATE * FRAME)))
+        planted = park_gap(out, "planted 200 ms park: counted")
         seen, fell = watch(out, 1.0, between=gc.collect)
         check("after the park: never goes down", not fell and seen[0] >= planted,
               "%d .. %d" % (seen[0], seen[-1]))
@@ -144,6 +183,21 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         time.sleep(1)
         check("play() again starts from 0", out.starved() == 0,
               "%d" % out.starved())
+
+        out.pause()
+        time.sleep_ms(150)
+        sink = _audioif.i2s_sink_bytes()
+        out.resume()
+        started = time.ticks_ms()
+        while (_audioif.i2s_sink_bytes() == sink
+               and time.ticks_diff(time.ticks_ms(), started) < 100):
+            pass
+        after_resume = "planted 200 ms park just after resume: counted"
+        if _audioif.i2s_sink_bytes() == sink:
+            check(after_resume, False, "first write after resume did not finish")
+        else:
+            park_gap(out, after_resume)
+        slow_after_resume(out)
 
         # A recorder on the same channel makes the ring run shallower; the old
         # count read tens to hundreds of bytes here on a clean playback.
