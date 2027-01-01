@@ -37,6 +37,7 @@
 # build is the case to plan for: the cache is a bonus, dropped after 7 days
 # unused.
 name: Release firmware
+run-name: ${{ github.event_name == 'repository_dispatch' && format('Firmware canary for {0} {1}', github.event.client_payload.repository, github.event.client_payload.tag) || github.event.schedule == '47 11 * * *' && 'Daily firmware canary' || '' }}
 
 on:
   workflow_dispatch:
@@ -85,11 +86,15 @@ on:
         required: false
         default: ''
         type: string
+  repository_dispatch:
+    types: [module-release]
   schedule:
     # Mondays, from the newest releases.
     - cron: '17 5 * * 1'
     # Every other night, main as recorded.
     - cron: '17 8 * * 0,2-6'
+    # The module-release canary's daily backstop, from the newest releases.
+    - cron: '47 11 * * *'
   # Every pull request but a docs-only one: the gate job decides what it builds.
   pull_request:
     paths-ignore:
@@ -103,7 +108,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-firmware-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Keep one canary running and one pending. The newest pending run resolves
+  # every pin again, so it also picks up releases from superseded events.
+  group: release-firmware-${{ (github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *') && 'canary' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # bash with -eo pipefail, so a failing build is not hidden by the tee after it.
@@ -115,11 +122,13 @@ jobs:
   # A manual or Monday run fills the locks from the newest releases first. A
   # run from the recorded lock, the nightly one included, only lists the pins
   # that trail. A pull request only checks that the two locks agree.
+  # A release canary fills the locks the same way, for its four build cells.
   drift:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.from_run == '' && inputs.from_draft == '') }}
     uses: ./.github/workflows/lock-drift.yml
     with:
-      fill_locks: ${{ github.event.schedule == '17 5 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
+      canary: ${{ github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *' }}
+      fill_locks: ${{ github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *' || github.event.schedule == '17 5 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.use_recorded_lock != true) }}
       release_channel: ${{ inputs.release_channel || 'all' }}
       library_from_lock: true
 
@@ -127,7 +136,7 @@ jobs:
   # name is taken by a tag, a release, a draft or the nightly. Pull requests
   # publish nothing, so they skip this and use the bare date.
   name:
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'repository_dispatch' && github.event.schedule != '47 11 * * *' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -169,7 +178,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
-          CELLS: ${{ inputs.cells }}
+          # CircuitPython RISC-V and Xtensa, STM32 flash, and MicroPython ESP-IDF.
+          CELLS: ${{ (github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *') && 'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-s3-16mb' || inputs.cells }}
           DRAFT: ${{ inputs.draft_release }}
           SCHEDULE: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.token }}
@@ -182,7 +192,10 @@ jobs:
             { echo "build=true"; echo "full=false"; echo "only=$CELLS"; } | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = schedule ] && [ "$SCHEDULE" != '17 5 * * 1' ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=firmware&per_page=100" > "$RUNNER_TEMP/artifacts.json"
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" > "$RUNNER_TEMP/filled.json"
+            # Every page: each daily canary keeps a resolved-locks artifact too,
+            # and a Monday set's must not fall out of the first hundred.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" \
+              --jq '.artifacts[]' | jq -s '{artifacts: .}' > "$RUNNER_TEMP/filled.json"
             python3 scripts/ci_scope.py firmware --nightly "$GITHUB_SHA" --artifacts "$RUNNER_TEMP/artifacts.json" --filled "$RUNNER_TEMP/filled.json"
           else
             python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
@@ -639,7 +652,7 @@ jobs:
   # the ones this run used.
   record:
     needs: [drift, assemble]
-    if: ${{ !cancelled() && needs.drift.outputs.filled == 'true' && needs.assemble.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.drift.outputs.filled == 'true' && needs.assemble.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'repository_dispatch' && github.event.schedule != '47 11 * * *' }}
     uses: ./.github/workflows/record-locks.yml
     with:
       source: Release firmware

@@ -31,6 +31,10 @@ on:
         description: Read lib-lock.json at the omnipython-lib tag DEPENDENCIES.lock pins, as the build does (when library_ref is empty)
         type: boolean
         default: false
+      canary:
+        description: Name the module release that requested a firmware canary
+        type: boolean
+        default: false
       fill_locks:
         description: Fill both locks from the newest published releases and keep them as resolved-locks
         type: boolean
@@ -84,6 +88,17 @@ jobs:
     outputs:
       filled: ${{ steps.fill.outputs.filled }}
     steps:
+      - name: Summarize the release that requested the build
+        if: inputs.canary && github.event_name == 'repository_dispatch'
+        env:
+          MODULE_REPO: ${{ github.event.client_payload.repository }}
+          MODULE_TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          if [[ ! "$MODULE_REPO" =~ ^PyDevices/[a-zA-Z0-9._-]+$ || ! "$MODULE_TAG" =~ ^v[0-9][a-zA-Z0-9.+-]*$ ]]; then
+            echo "::error::module-release requires a PyDevices repository and a version tag."
+            exit 1
+          fi
+          printf '### Firmware canary requested by %s@%s\n' "$MODULE_REPO" "$MODULE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

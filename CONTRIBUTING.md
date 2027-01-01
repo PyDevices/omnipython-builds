@@ -79,6 +79,14 @@ that names an omnipython ref don't fill or record: the page builds read
 `lib-lock.json` at the omnipython ref they build, and list the pins that trail
 in the job summary.
 
+The firmware canary also fills locks after a module release notification and
+every day. It builds a P4 Panel and an S3 LCD7 with CircuitPython, plus a GIGA
+Display Shield and a 16 MB ESP32-S3 with MicroPython. Its job summary names
+the release that requested the run and shows which pins advanced. It fills the
+locks exactly as the firmware round does, so a passing canary means those cells
+will build in the round. It keeps its build artifacts and resolved locks
+for inspection, with no release or lock pull requests.
+
 To repeat a build, start the workflow on the commit or tag of the earlier
 build and tick `use_recorded_lock`: it builds from `DEPENDENCIES.lock` as
 committed there, without filling it. The drift check then reads `lib-lock.json` at
