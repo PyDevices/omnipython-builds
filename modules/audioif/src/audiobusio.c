@@ -461,7 +461,8 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
         return !audiopump_is_running();
     }
     audiopump_i2s_starved_hold();
-    audiopump_c_unpark();
+    // Stop wakes the pump after setting the flag, so a paused write
+    // discards the rest of its block.
     audiopump_c_stop();
     // With no thread (the stm32 port, WebAssembly) the loop only sees `stop`
     // inside service(), and join() waits for it to have seen it. Without this
