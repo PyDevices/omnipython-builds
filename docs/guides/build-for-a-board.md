@@ -27,15 +27,14 @@ Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
 ```bash
 # Waveshare ESP32-P4-WIFI6-DEV-KIT
 make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT
-# Espressif ESP32-P4X-EYE
-make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/ESPRESSIF_ESP32_P4X_EYE
 # Waveshare ESP32-P4-WIFI6-Touch-LCD-4B with a pre-revision-3 chip
 make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3
 ```
 
-Open the UART console on the DEV-KIT or Touch-LCD-4B. On the ESP32-P4X-EYE,
-use the USB port marked `Debug`. Back up your files before you switch images.
-Stock MicroPython starts the filesystem at `0x200000`. The OmniPython releases
+Open the UART console on the DEV-KIT or Touch-LCD-4B. The ESP32-P4X-EYE has
+no build of its own: flash the `ESP32_GENERIC_P4-C6_WIFI` image, then run
+`mcuctl omip esp32-p4x-eye` to add its board config. Back up your files
+before you switch images. Stock MicroPython starts the filesystem at `0x200000`. The OmniPython releases
 start it at `0x9c0000`.
 
 ## Build stock MicroPython for an ESP32-S3 product

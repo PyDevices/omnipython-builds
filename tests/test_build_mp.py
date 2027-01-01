@@ -1812,7 +1812,7 @@ class Esp32KeepFs(unittest.TestCase):
         return {r[0]: (int(r[3], 0), int(r[4], 0)) for r in build_mp.esp32_table_rows(dest)}
 
     def test_a_table_kept_at_its_own_size_is_unchanged(self):
-        for variant, fs, mb in (("ESP32_GENERIC_P4/P4X_EYE", 0x6D0000, 16), ("ESP32_GENERIC/AUDIO_KIT", 0x26000, 4)):
+        for variant, fs, mb in (("ESP32_GENERIC_P4/WIFI6_DEV_KIT_H2", 0x9F0000, 16), ("ESP32_GENERIC/AUDIO_KIT", 0x26000, 4)):
             src = build_mp.VARIANTS_DIR / "esp32" / variant / "partitions.csv"
             before = {r[0]: (int(r[3], 0), int(r[4], 0)) for r in build_mp.esp32_table_rows(src)}
             self.assertEqual(self.keep(fs, mb, src=src), before, variant)
@@ -2066,7 +2066,6 @@ class Esp32P4ProductBoards(unittest.TestCase):
     def test_release_variants_keep_their_selectors_and_board_defaults(self):
         for cell_id, variant, flash, seed, override in (
             ("mp-p4-devkit", "WIFI6_DEV_KIT_H2", "16MB", "partitions.csv", None),
-            ("mp-p4-eye", "P4X_EYE", "16MB", "partitions.csv", "CONFIG_SPIRAM_XIP_FROM_PSRAM=n"),
             ("mp-p4-panel", "PRE_REV3_C6_WIFI", "32MB", "partitions.esp32p4.csv",
              "CONFIG_CACHE_L2_CACHE_256KB=y"),
         ):
@@ -2122,7 +2121,7 @@ class Esp32P4ProductBoards(unittest.TestCase):
 
     def test_only_radio_free_p4_variants_disable_wifi_remote_and_hosted(self):
         for variant in (None, "PRE_REV3", "C5_WIFI", "C6_WIFI",
-                        "PRE_REV3_C5_WIFI", "PRE_REV3_C6_WIFI", "WIFI6_DEV_KIT_H2", "P4X_EYE"):
+                        "PRE_REV3_C5_WIFI", "PRE_REV3_C6_WIFI", "WIFI6_DEV_KIT_H2"):
             with self.subTest(variant=variant):
                 fragment, _ = build_mp.esp32_fragment(
                     "esp32p4", [], "ESP32_GENERIC_P4", variant, None, None)
@@ -2148,7 +2147,6 @@ class Esp32ReleaseRomfs(unittest.TestCase):
     FILESYSTEMS = {
         "mp-p4-devkit": (0x9C0000, 6553600),
         "mp-p4-panel": (0x9C0000, 23330816),
-        "mp-p4-eye": (0x9C0000, 6553600),
         "mp-s31-box": (0x810000, 8323072),
         "mp-s31-zero": (0x810000, 25100288),
         "mp-s3-lcd7": (0x5C0000, 2359296),

@@ -28,8 +28,6 @@ or missing for you, open an
   QT Py ESP32 Pico and Audio Kit builds.
 - **Dev Kit and Pico on the generic C6 image.** Move the 32 KB task stack,
   SD power pin and drive strength into settings the image takes at run time.
-- **P4 EYE on the generic C6 image.** Keep the EYE image available until
-  the generic build can start its radio and record H.264 at 1080p and 720p.
 - **Builds that stay.** The Pico Plus 2 W and Giga keep builds of their own.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
