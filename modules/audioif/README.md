@@ -77,11 +77,12 @@ with `audiobusio.I2SOut`, so close one before opening the other.
 Read `starved()` for bytes of silence caused by underruns and `sink_timeouts()`
 for blocks the sink refused.
 
-On an ESP32, `starved()` can miss a little real starvation around a pause:
+On an ESP32, `starved()` can miss a little real starvation around a pause
+or a fresh start:
 
-- For one lap of the DMA ring after `resume()`, a late write that leaves part
-  of a DMA descriptor unplayed isn't counted. The driver skips the same part
-  after a pause, and `starved()` can't tell the two apart. That is at most one
+- For one lap of the DMA ring after `play()` or `resume()`, a late write that
+  leaves part of a DMA descriptor unplayed isn't counted. The driver skips the
+  same part after an idle spell, and `starved()` can't tell the two apart. That is at most one
   descriptor each time, about 5 ms for this output (`rate / 200` frames,
   between 64 and 240). Whole missed descriptors still count.
 - If a pause times out inside a write and `resume()` comes before that write
