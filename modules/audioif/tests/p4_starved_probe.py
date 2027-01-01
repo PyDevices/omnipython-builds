@@ -594,6 +594,27 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
               held == stopped == after_stop and _audioif.i2s_dma_bytes() > wire,
               "%d -> %d -> %d" % (held, stopped, after_stop))
 
+        # Reuse the same channel after the idle wire has filled the driver's
+        # queue of free buffers. The first writes are smaller than a descriptor.
+        out.play(tone(), loop=True)
+        seen, _ = watch(out, 0.5)
+        check("replay after idle stop: starved() stays 0",
+              audiopump.running() and max(seen) == 0, "max %d" % max(seen))
+
+        out.play(tone())
+        time.sleep_ms(100)
+        finished = not audiopump.running()
+        wire = _audioif.i2s_dma_bytes()
+        first = out.starved()
+        time.sleep_ms(300)
+        idle = out.starved()
+        playing = out.playing
+        reaped = out.starved()
+        check("one-shot end: starved() stays 0 before playing read",
+              finished and not playing and _audioif.i2s_dma_bytes() > wire
+              and first == idle == reaped == 0,
+              "%d -> %d -> %d, pump finished=%s" % (first, idle, reaped, finished))
+
         # A recorder on the same channel makes the ring run shallower; the old
         # count read tens to hundreds of bytes here on a clean playback.
         out.deinit()

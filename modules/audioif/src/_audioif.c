@@ -520,6 +520,7 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
+static void audiopump_starved_finish(void);
 static void audiopump_i2s_stop_under_pump(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
@@ -537,6 +538,7 @@ static void audiopump_task(void *arg) {
     if (audiopump_task_exit_delay_ms != 0) {
         vTaskDelay(pdMS_TO_TICKS(audiopump_task_exit_delay_ms));
     }
+    audiopump_starved_finish();
     // Never self-delete. A WithCaps task must be freed with
     // vTaskDeleteWithCaps, and IDF's own note says to do that from another
     // task's context; thread_release() does it. Suspending here also means the
@@ -1025,6 +1027,8 @@ static void audiopump_thread_release(void) {
     TaskHandle_t handle = audiopump_task_handle;
     audiopump_task_handle = NULL;
     if (handle != NULL) {
+        // join() can see the loop end before the task reaches its own finish.
+        audiopump_starved_finish();
         // A join releases the task only once the loop has finished, and the
         // loop makes no I2S call after that, so the task goes as it is and
         // the channels stay up for the next play(). Only a teardown whose
@@ -1144,12 +1148,19 @@ static volatile uint32_t audiopump_frame_bytes;
 //   use the wire past the audio only between writes.
 //   A pause that begins inside a write ends the count when that write has
 //   been counted, so silence from before the write isn't lost.
+//   If that pause times out and resume() comes before the write returns,
+//   counting starts again at the next write, so an underrun inside that
+//   window isn't counted.
 //
-//   A pause can leave the driver's queue of free buffers full, so the first
-//   writes after resume can skip the tail of a partially filled buffer.
-//   For one lap of the wire after resume, subtract only tails the driver
-//   actually skipped. Whole missing buffers still count, and the allowance
-//   expires even if the pump is too slow to refill the ring.
+//   An idle channel can leave the driver's queue of free buffers full, so
+//   the first writes after play or resume can skip a partially filled tail.
+//   For one lap of the wire, subtract only tails the driver actually skipped.
+//   Whole missing buffers still count, and the allowance expires even if
+//   the pump is too slow to refill the ring.
+//   The cost: a late write in that lap can leave the same skipped tail,
+//   and nothing here tells the two apart, so up to one buffer of real
+//   starvation per such tail goes uncounted. Telling them apart would need
+//   when the write started against when the last descriptor finished.
 //
 //   This replaced a count of the driver's queue overflowing, which needs
 //   the writer to miss three descriptors in a row. A pump a little late on
@@ -1184,8 +1195,8 @@ static uint64_t audiopump_halted_us;               // DMA gaps beyond one descri
 static int64_t audiopump_last_sent_us;             // last descriptor finished
 static bool audiopump_starved_live;                // counting now
 static bool audiopump_starved_pending;             // count from the next write
-static bool audiopump_settling;                    // refilling after a resume
-static uint32_t audiopump_resume_wire;             // start of the refill allowance
+static bool audiopump_settling;                    // refilling after play or resume
+static uint32_t audiopump_refill_wire;             // start of the refill allowance
 static uint32_t audiopump_wire;                    // bytes the TX DMA has sent
 static uint8_t **audiopump_ring;                   // the driver's TX buffers
 static uint32_t audiopump_ring_n;                  // ... how many
@@ -1530,16 +1541,24 @@ static void audiopump_note_write(uint32_t written, bool settling) {
     audiopump_audio_offset = offset;
 }
 
-// The wire past the written audio. Read with the lock held.
+// The wire past the written audio, with the lock held. A finished pump
+// owes no more data, even before its task reaches the freeze.
 static uint32_t audiopump_starved_past(void) {
     const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
-    return past > 0 ? (uint32_t)past : 0;
+    return past > 0 && audiopump_is_running() ? (uint32_t)past : 0;
 }
 
 // Fold the live gap once, in the same critical section that stops the count.
 static void audiopump_starved_end_count(void) {
     audiopump_starved_live = false;
     audiopump_holes += audiopump_starved_past();
+}
+
+static void audiopump_starved_finish(void) {
+    portENTER_CRITICAL(&audiopump_starved_mux);
+    // The last write booked its gap. Silence after the queued audio is idle.
+    audiopump_starved_live = false;
+    portEXIT_CRITICAL(&audiopump_starved_mux);
 }
 
 static bool audiopump_sink_ready(void) {
@@ -1553,7 +1572,7 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     }
     size_t written = 0;
     portENTER_CRITICAL(&audiopump_starved_mux);
-    if (audiopump_settling && audiopump_wire - audiopump_resume_wire
+    if (audiopump_settling && audiopump_wire - audiopump_refill_wire
         >= audiopump_ring_n * audiopump_ring_bytes) {
         audiopump_settling = false;
     }
@@ -3683,11 +3702,9 @@ uint32_t audiopump_i2s_live_rate(void) {
 // state, under "the underrun count". This only adds them up.
 //
 // **Silence that was asked for is not starvation.** A stopped output and a
-// paused one both leave the channel clocking zeros on purpose. The caller
-// says which: `audiopump_i2s_starved_reset()` where a performance begins
-// (`play()`, the channel opening), `audiopump_i2s_starved_hold()` where
-// playback pauses or stops, and `audiopump_i2s_starved_resume()` where a
-// pause ends. Only a new performance clears the total.
+// paused one both leave the channel clocking zeros on purpose, as does a
+// finished sample. Reset starts a new total from the next write. Hold and
+// resume keep the total, and the pump's task freezes it when the loop ends.
 //
 // A file sink has no clock and cannot run ahead of what was written to it, so
 // zero there is the true answer rather than a stub: a desktop's pacing
@@ -3722,16 +3739,21 @@ uint64_t audiopump_i2s_starved(void) {
 }
 
 #if AUDIOIF_DRV_ESP
+static void audiopump_starved_reanchor_locked(void) {
+    audiopump_starved_live = false;
+    audiopump_write_in_flight = false;
+    audiopump_refill_wire = audiopump_wire;
+    audiopump_settling = true;
+    audiopump_starved_pending = true;
+}
+
 static void audiopump_starved_reset_locked(void) {
     audiopump_starved_said = 0;
     audiopump_sink_bytes = audiopump_dma_bytes;
-    audiopump_starved_live = false;
-    audiopump_write_in_flight = false;
     audiopump_hold_deferred = false;
     audiopump_holes = 0;
     audiopump_halted_us = 0;
-    audiopump_settling = false;
-    audiopump_starved_pending = true;
+    audiopump_starved_reanchor_locked();
 }
 #endif
 
@@ -3770,11 +3792,7 @@ void audiopump_i2s_starved_resume(void) {
     } else {
         // The previous first write may still be blocked after a park timeout.
         // Only a write that starts after this resume can set the new anchor.
-        audiopump_write_in_flight = false;
-        audiopump_starved_live = false;
-        audiopump_resume_wire = audiopump_wire;
-        audiopump_settling = true;
-        audiopump_starved_pending = true;
+        audiopump_starved_reanchor_locked();
     }
     portEXIT_CRITICAL(&audiopump_starved_mux);
     #endif

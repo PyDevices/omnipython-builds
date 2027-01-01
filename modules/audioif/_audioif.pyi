@@ -91,6 +91,10 @@ def i2s_sink_bytes() -> int:
 def i2s_starved_bytes() -> int:
     """ESP32. Return the bytes of silence the DMA sent because nothing was written."""
 
+def task_exit_delay(ms: int) -> None:
+    """ESP32, for tests. Hold the pump's task for `ms` milliseconds after its
+    loop ends, as a task preempted there would be. 0, the default, is no wait."""
+
 def i2s_state() -> tuple[int, int, bool, int] | None:
     """ESP32. Return `(rate, channels, has_rx, holders)`, or None with no channel open.
 
