@@ -69,9 +69,10 @@ def _board_has_can(target, variables):
 
 
 _target = os.environ.get("OMNIPYTHON_TARGET", "")
+_variables = module.__self__._path_vars
 _can_board = (os.environ.get("OMNIPYTHON_PLATFORM") == "board"
               and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython" and bool(_target))
-_has_can = _can_board and _board_has_can(_target, module.__self__._path_vars)
+_has_can = _can_board and _board_has_can(_target, _variables)
 if _can_board and not _has_can and os.path.isfile(os.path.join(_tree, "canio", "manifest.py")):
     _gone.add("canio")
 # A MicroPython board also leaves two of bledev's modules out: cpble, the
@@ -81,6 +82,15 @@ if _can_board and not _has_can and os.path.isfile(os.path.join(_tree, "canio", "
 if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
     _gone |= {"bledev.cpble", "bledev.fake"}
 _split_library = os.path.isfile(os.path.join(_tree, "omnipython-core", "manifest.py"))
+# These backends import bluetooth or btclassic when loaded. On an RP2
+# build without their C support, the rest of bledev and audiodev still work.
+if _split_library and _variables.get("RP2_NO_BLUETOOTH") == "1":
+    _gone |= {"bledev.mpble", "audiodev.bt_audio"}
+# wifi.py creates its network.WLAN radio at import time. Keep wifi_manager,
+# which can still manage settings and accept an injected radio.
+if _split_library and _variables.get("RP2_NO_WLAN") == "1":
+    _gone.add("wifi")
+
 _libraries = {}  # library package -> the names left out of it
 if _gone and not _split_library:
     for _name in _gone:

@@ -122,7 +122,7 @@ jobs:
   # A manual or Monday run fills the locks from the newest releases first. A
   # run from the recorded lock, the nightly one included, only lists the pins
   # that trail. A pull request only checks that the two locks agree.
-  # A release canary fills the locks the same way, for its four build cells.
+  # A release canary fills the locks the same way, for its five build cells.
   drift:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.from_run == '' && inputs.from_draft == '') }}
     uses: ./.github/workflows/lock-drift.yml
@@ -179,7 +179,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           # CircuitPython RISC-V and Xtensa, STM32 flash, and MicroPython ESP-IDF.
-          CELLS: ${{ (github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *') && 'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-s3-16mb' || inputs.cells }}
+          CELLS: ${{ (github.event_name == 'repository_dispatch' || github.event.schedule == '47 11 * * *') && 'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-pico,mp-s3-16mb' || inputs.cells }}
           DRAFT: ${{ inputs.draft_release }}
           SCHEDULE: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.token }}

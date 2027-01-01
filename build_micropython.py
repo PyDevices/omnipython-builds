@@ -437,8 +437,19 @@ def stm32_overflow(log_text):
 
 
 # Warn while there is still room for several dependency updates. A 3 KB
-# increase was enough to overflow a GIGA build already using the M4 slot.
-STM32_FLASH_WARN_BYTES = 64 * 1024
+# increase overflowed a GIGA using the M4 slot, and 1.6 KB overflowed a Pico.
+FLASH_WARN_BYTES = 64 * 1024
+
+
+def report_flash_headroom(board, region, capacity, used):
+    free = capacity - used
+    say(f"{board} {region} ({capacity // 1024:,} KiB): {free:,} bytes free "
+        f"({used:,} of {capacity:,} bytes used)")
+    if free < FLASH_WARN_BYTES:
+        warning = f"{board} {region} is below {FLASH_WARN_BYTES // 1024} KiB of headroom: {free:,} bytes free."
+        say(f"WARNING: {warning}")
+        if os.environ.get("GITHUB_ACTIONS"):
+            print(f"::warning title=Flash headroom::{warning}", flush=True)
 
 
 def stm32_flash_headroom(image, board, grown):
@@ -447,16 +458,7 @@ def stm32_flash_headroom(image, board, grown):
     capacity = (end if grown else m4) - start
     # The internal binary includes loadable data and gaps between sections.
     # On split builds the QSPI image is a separate binary.
-    used = image.stat().st_size
-    free = capacity - used
-    say(f"{board} FLASH_TEXT ({capacity // 1024:,} KiB): {free:,} bytes free "
-        f"({used:,} of {capacity:,} bytes used)")
-    if free < STM32_FLASH_WARN_BYTES:
-        warning = f"{board} FLASH_TEXT is below {STM32_FLASH_WARN_BYTES // 1024} KiB of headroom: {free:,} bytes free."
-        say(f"WARNING: {warning}")
-        if os.environ.get("GITHUB_ACTIONS"):
-            # An annotation on the run's summary page, where a log line goes unread.
-            print(f"::warning title=Flash headroom::{warning}", flush=True)
+    report_flash_headroom(board, "FLASH_TEXT", capacity, image.stat().st_size)
 
 
 def stm32_m4_boot_words(image, text):
@@ -1097,6 +1099,17 @@ def rp2_autosize(log_text):
     return storage if storage >= align else None
 
 
+def rp2_flash_headroom(build, board):
+    """Report the app's flash space from the final map and raw binary."""
+    link_map = (build / "firmware.elf.map").read_text()
+    region = re.search(r"^FLASH[ \t]+0x[\da-f]+[ \t]+(0x[\da-f]+)[ \t]", link_map, re.M)
+    if not region:
+        # The Pico SDK also links RAM-only images, which have no FLASH region.
+        say(f"{board}: the link map has no FLASH region to report")
+        return
+    report_flash_headroom(board, "FLASH", int(region.group(1), 16), (build / "firmware.bin").stat().st_size)
+
+
 def build_micropython(args, make_extra, ws, msys2):
     global MP
     s31 = args.board in S31_BOARDS
@@ -1525,8 +1538,10 @@ def build_micropython(args, make_extra, ws, msys2):
             # What the image was built with, grown now or on an earlier run (CMake caches it).
             got = re.search(r"^MICROPY_HW_FLASH_STORAGE_BYTES:\w+=(\d+)$", cache.read_text(), re.M) if cache.exists() else None
             rp2_storage = int(got.group(1)) if rc == 0 and got else None
-            if rc == 0 and cache.exists():
-                rp2_speed_note(cache.read_text(), rp2_build_flags(build))
+            if rc == 0:
+                rp2_flash_headroom(build, board)
+                if cache.exists():
+                    rp2_speed_note(cache.read_text(), rp2_build_flags(build))
         elif port == "stm32" and board in STM32_M4_SLOT:
             base = stm32_product or board_dir(port, board)
             gen = build / board
