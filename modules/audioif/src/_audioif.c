@@ -524,6 +524,9 @@ static bool audiopump_task_psram;
 // inside an I2S call; cleared when the next task is made.
 static bool audiopump_task_done;
 static void audiopump_i2s_stop_under_pump(void);
+// A test hook: how long the task waits between its loop ending and parking,
+// as a task preempted there would. 0, the default, is no wait.
+static uint32_t audiopump_task_exit_delay_ms;
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -534,6 +537,9 @@ static int audiopump_default_core(void) {
 static void audiopump_task(void *arg) {
     (void)arg;
     audiopump_entry_fn(audiopump_entry_arg);
+    if (audiopump_task_exit_delay_ms != 0) {
+        vTaskDelay(pdMS_TO_TICKS(audiopump_task_exit_delay_ms));
+    }
     __atomic_store_n(&audiopump_task_done, true, __ATOMIC_RELEASE);
     // Never self-delete. A WithCaps task must be freed with
     // vTaskDeleteWithCaps, and IDF's own note says to do that from another
@@ -2395,6 +2401,16 @@ static mp_obj_t audiopump_i2s_sink_bytes(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_i2s_sink_bytes_obj,
     audiopump_i2s_sink_bytes);
 
+// For tests: hold the pump's task for `ms` after its loop ends, before it
+// parks, so a test can release it in that gap.
+static mp_obj_t audiopump_task_exit_delay(mp_obj_t ms_in) {
+    const mp_int_t ms = mp_obj_get_int(ms_in);
+    audiopump_task_exit_delay_ms = ms > 0 ? (uint32_t)ms : 0;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(audiopump_task_exit_delay_obj,
+    audiopump_task_exit_delay);
+
 static mp_obj_t audiopump_i2s_starved_bytes(void) {
     return mp_obj_new_int_from_uint((mp_uint_t)audiopump_i2s_starved());
 }
@@ -3565,6 +3581,8 @@ static const mp_rom_map_elem_t audioif_driver_globals_table[] = {
       MP_ROM_PTR(&audiopump_i2s_rx_bytes_obj) },
     { MP_ROM_QSTR(MP_QSTR_i2s_sink_bytes),
       MP_ROM_PTR(&audiopump_i2s_sink_bytes_obj) },
+    { MP_ROM_QSTR(MP_QSTR_task_exit_delay),
+      MP_ROM_PTR(&audiopump_task_exit_delay_obj) },
     { MP_ROM_QSTR(MP_QSTR_i2s_starved_bytes),
       MP_ROM_PTR(&audiopump_i2s_starved_bytes_obj) },
     { MP_ROM_QSTR(MP_QSTR_i2s_state), MP_ROM_PTR(&audiopump_i2s_state_obj) },

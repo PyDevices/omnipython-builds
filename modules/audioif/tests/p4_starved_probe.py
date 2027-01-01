@@ -15,6 +15,8 @@ the probe is silent: the count is the DMA's business, not the speaker's.
 Every leg prints PASS or FAIL and the last line is the tally.
 `run_join_timeout()` and `run_deinit_timeout()` also test firmware that
 writes whole samples to I2S.
+`run_stop_slow_park()` holds the pump's task after its loop ends with
+`_audioif.task_exit_delay()`, so `stop()` releases it in that gap.
 
 A soft reset under a writer that is still writing takes two calls with a
 Ctrl-D between them, typed at the REPL while the writer still writes:
@@ -350,6 +352,32 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
         out.deinit()
         if nxt is not None:
             nxt.deinit()
+    return not FAILS
+
+
+def run_stop_slow_park(bclk=12, ws=10, data=9, mclk=13, delay_ms=100):
+    # stop() joins the pump's loop and then releases its task. A task still
+    # short of parking then, as one preempted there would be, must not cost
+    # the output its channel: the next play() has to write.
+    FAILS.clear()
+    out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+    try:
+        out.play(tone(), loop=True)
+        time.sleep_ms(100)
+        _audioif.task_exit_delay(delay_ms)
+        try:
+            out.stop()
+        finally:
+            _audioif.task_exit_delay(0)
+        out.play(tone(), loop=True)
+        time.sleep_ms(100)
+        sink = _audioif.i2s_sink_bytes()
+        time.sleep_ms(200)
+        written = _audioif.i2s_sink_bytes() - sink
+        check("play() writes after a stop() whose task parked late",
+              out.playing and written > 0, "%d bytes written" % written)
+    finally:
+        out.deinit()
     return not FAILS
 
 
