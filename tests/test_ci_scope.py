@@ -106,7 +106,7 @@ class FirmwareCells(unittest.TestCase):
 
     def test_the_cells_parse(self):
         cells, rest = ci_scope.cells_of(SOURCE)
-        self.assertEqual(len(cells), 37)
+        self.assertEqual(len(cells), 36)
         self.assertIn("cp-twatch", cells)
         self.assertTrue(rest)
         self.assertEqual(set(ci_scope.SMOKE_CELLS) - set(cells), set())

@@ -80,51 +80,22 @@ class PatchSeriesTests(unittest.TestCase):
 
 
 class RuntimeHostedConfigPatchTests(unittest.TestCase):
-    def test_p4_c6_and_p4_eye_selectors_stay_distinct_and_intact(self):
+    def test_the_p4_eye_is_served_by_the_generic_c6_selector(self):
         board = "ESP32_GENERIC_P4"
-        variants = build_mp.variants("esp32", board)
-        self.assertIn("P4X_EYE", variants)
-        eye_board_dir = REPO / "boards" / "micropython" / "esp32" / "ESPRESSIF_ESP32_P4X_EYE"
-        eye_variant_dir = REPO / "variants" / "esp32" / "ESP32_GENERIC_P4" / "P4X_EYE"
+        self.assertNotIn("P4X_EYE", build_mp.variants("esp32", board))
         self.assertIsNone(build_mp.esp32_product_board(board, "C6_WIFI"))
-        self.assertEqual(build_mp.esp32_product_board(board, "P4X_EYE"), eye_board_dir)
+        self.assertIsNone(build_mp.esp32_product_board(board, "P4X_EYE"))
+        self.assertFalse((REPO / "boards" / "micropython" / "esp32" / "ESPRESSIF_ESP32_P4X_EYE").exists())
 
         c6_cell = release_firmware.cell("mp-p4-c6")
-        eye_cell = release_firmware.cell("mp-p4-eye")
         self.assertEqual((c6_cell["board"], c6_cell["variant"]), (board, "C6_WIFI"))
-        self.assertEqual((eye_cell["board"], eye_cell["variant"]), (board, "P4X_EYE"))
-        self.assertNotEqual(c6_cell["label"], eye_cell["label"])
-        self.assertNotIn("asset_aliases", c6_cell)
-        self.assertNotIn("asset_aliases", eye_cell)
+        self.assertIn("espressif_esp32_p4x_eye", c6_cell["asset_aliases"])
 
         c6_fragment, _ = build_mp.esp32_fragment("esp32p4", [], board, "C6_WIFI", "16MB", None)
         self.assertIn("CONFIG_SPIRAM_XIP_FROM_PSRAM=y", c6_fragment)
         self.assertNotIn("CONFIG_SPIRAM_XIP_FROM_PSRAM=n", c6_fragment)
         self.assertNotIn("CONFIG_ESP_HOSTED_ENABLED=n", c6_fragment)
         self.assertNotIn("CONFIG_ESP_WIFI_REMOTE_ENABLED=n", c6_fragment)
-
-        eye_fragment, _ = build_mp.esp32_fragment("esp32p4", [], board, "P4X_EYE", "16MB", None)
-        self.assertIn("CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=27", eye_fragment)
-        self.assertIn("CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=28", eye_fragment)
-        self.assertIn("CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=9", eye_fragment)
-        self.assertIn("CONFIG_SPIRAM_XIP_FROM_PSRAM=n", eye_fragment)
-
-        for name in ("board.json", "manifest.py", "mpconfigboard.cmake", "mpconfigboard.h", "sdkconfig.board"):
-            self.assertTrue((eye_board_dir / name).is_file(), name)
-        for name in ("mpconfigvariant.cmake", "partitions.csv"):
-            self.assertTrue((eye_variant_dir / name).is_file(), name)
-
-        eye_sdkconfig = (eye_board_dir / "sdkconfig.board").read_text()
-        self.assertIn("CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=27", eye_sdkconfig)
-        self.assertIn("CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=28", eye_sdkconfig)
-        self.assertIn("CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=9", eye_sdkconfig)
-        self.assertIn("CONFIG_SPIRAM_XIP_FROM_PSRAM=n", eye_sdkconfig)
-        eye_header = (eye_board_dir / "mpconfigboard.h").read_text()
-        self.assertIn("#define MICROPY_TASK_STACK_SIZE (32 * 1024)", eye_header)
-        self.assertIn("#define MICROPY_HW_SDMMC_DRIVE_STRENGTH (2)", eye_header)
-        eye_variant = (eye_variant_dir / "mpconfigvariant.cmake").read_text()
-        self.assertIn("include(boards/ESP32_GENERIC_P4/mpconfigvariant_C6_WIFI.cmake)", eye_variant)
-        self.assertIn('MICROPY_HW_BOARD_NAME="Espressif ESP32-P4X-EYE"', eye_variant)
 
     def test_0129_guards_nvs_validation_and_call_sites(self):
         text = PATCH_0129.read_text()
