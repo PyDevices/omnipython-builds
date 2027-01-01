@@ -473,7 +473,11 @@ class Assemble(unittest.TestCase):
         self.assertEqual(doc["run"], "https://run")
         lock = rf.pinfile.read(rf.REPO)
         self.assertEqual(doc["omnipython"], lock["omnipython-lib"].tag.lstrip("v"))
-        self.assertEqual(doc["pins"]["micropython"], dict({"commit": lock["micropython"].ref}, **({"tag": lock["micropython"].tag} if lock["micropython"].tag else {})))
+        # A release pin carries its tag; a commit pin has no tag key at all.
+        micropython = {"commit": lock["micropython"].ref}
+        if lock["micropython"].tag:
+            micropython["tag"] = lock["micropython"].tag
+        self.assertEqual(doc["pins"]["micropython"], micropython)
         self.assertEqual(doc["pins"]["esp-idf"], {"commit": lock["esp-idf"].ref, "tag": lock["esp-idf"].tag})
         self.assertEqual(doc["pins"]["SDL2"], {"version": lock["SDL2"].ref})
         self.assertEqual(set(doc["pins"]), set(lock))
