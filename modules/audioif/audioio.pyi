@@ -45,7 +45,12 @@ class AudioOut:
     def __enter__(self) -> "AudioOut": ...
     def __exit__(self, *exc: Any) -> None: ...
     def deinit(self) -> None:
-        """Stop playing and release the DAC."""
+        """Stop playing and release the DAC.
+
+        A write still in progress when the stop times out keeps the DAC
+        until it ends. Until then a new output raises `RuntimeError`; once
+        it has ended, the new output or another `deinit()` releases it.
+        """
     def play(self, sample: Any, *, loop: bool = False) -> None:
         """Start playing a sample, stopping any that plays. Takes a `RawSample`
         or a `WaveFile`."""

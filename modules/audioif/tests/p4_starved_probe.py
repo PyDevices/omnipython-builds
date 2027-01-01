@@ -13,7 +13,8 @@ others to `run()` for another board. Nothing is powered on the codec side, so
 the probe is silent: the count is the DMA's business, not the speaker's.
 
 Every leg prints PASS or FAIL and the last line is the tally.
-`run_join_timeout()` also tests firmware that writes whole samples to I2S.
+`run_join_timeout()` and `run_deinit_timeout()` also test firmware that
+writes whole samples to I2S.
 
 The planted fault is `audiopump.park()`: the pump stops handing the DMA
 anything for 200 ms while `I2SOut` still thinks it is playing, which is
@@ -269,6 +270,77 @@ def run_join_timeout(bclk=12, ws=10, data=9, mclk=13, retune=False):
         out.stop()
         audiopump.join(4000)
         out.deinit()
+    return not FAILS
+
+
+def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
+    # deinit() keeps the channel while a writer it could not join still
+    # writes. A later deinit(), or the next output when `reopen`, closes it.
+    FAILS.clear()
+    out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+    nxt = None
+    try:
+        out.play(tone(), loop=True)
+        time.sleep_ms(100)
+        # One write of 7 s of silence outlasts the 5 s join in deinit().
+        samples = array.array("h", bytes(7 * RATE * FRAME))
+        parked = audiopump.park(200000)
+        out.retarget(audiocore.RawSample(samples, sample_rate=RATE, channel_count=2),
+                     loop=True)
+        time.sleep_ms(100)
+        audiopump.unpark()
+        time.sleep_ms(150)
+        start = time.ticks_ms()
+        out.deinit()
+        elapsed = time.ticks_diff(time.ticks_ms(), start)
+        state = _audioif.i2s_state()
+        wire = _audioif.i2s_dma_bytes()
+        time.sleep_ms(50)
+        check("timed-out deinit leaves the channel to the writer",
+              parked and elapsed >= 4900 and state is not None
+              and audiopump.running() and _audioif.i2s_dma_bytes() > wire,
+              "%d ms, state %s" % (elapsed, state))
+
+        try:
+            nxt = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+        except RuntimeError:
+            busy = True
+        else:
+            busy = False
+        check("a new output waits for that writer", busy and audiopump.running())
+
+        deadline = time.ticks_add(time.ticks_ms(), 4000)
+        while audiopump.running() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
+            time.sleep_ms(10)
+        finished = not audiopump.running()
+        left = _audioif.i2s_state()
+        if reopen:
+            if nxt is None:
+                nxt = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+            try:
+                nxt.play(tone(), loop=True)
+            except ValueError as exc:
+                refused = str(exc)
+            else:
+                refused = ""
+            time.sleep_ms(100)
+            wire = _audioif.i2s_dma_bytes()
+            time.sleep_ms(50)
+            check("the next output takes the channel once it is done",
+                  finished and left is not None and not refused and nxt.playing
+                  and _audioif.i2s_dma_bytes() > wire,
+                  "state %s -> %s %s" % (left, _audioif.i2s_state(), refused))
+            nxt.deinit()
+        else:
+            out.deinit()
+        check("the channel closes after the writer finishes",
+              finished and left is not None and _audioif.i2s_state() is None,
+              "state %s -> %s" % (left, _audioif.i2s_state()))
+    finally:
+        audiopump.join(8000)
+        out.deinit()
+        if nxt is not None:
+            nxt.deinit()
     return not FAILS
 
 

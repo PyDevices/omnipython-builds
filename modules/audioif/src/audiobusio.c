@@ -489,6 +489,27 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     return joined;
 }
 
+// Give the channel and the peripheral back. A writer we could not join may
+// still be inside an I2S write, and closing the channel under it can crash,
+// so while it runs this leaves both alone and returns false. With no thread
+// nothing is inside a write.
+static bool audiobusio_release(audiobusio_i2sout_obj_t *self) {
+    if (self->join_pending && !audiopump_c_service_mode()) {
+        self->join_pending = !audiopump_c_join(0);
+        if (self->join_pending) {
+            return false;
+        }
+    }
+    if (self->opened && audiopump_i2s_have()) {
+        audiopump_i2s_shutdown();
+    }
+    self->opened = false;
+    if (audiobusio_owner() == self) {
+        MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
+    }
+    return true;
+}
+
 extern const mp_obj_type_t audioif_i2sout_type;
 
 static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
@@ -556,7 +577,8 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
         // silently half-shifted bus.
         mp_raise_NotImplementedError(MP_ERROR_TEXT("left_justified"));
     }
-    if (audiobusio_owner() != NULL) {
+    audiobusio_i2sout_obj_t *old = audiobusio_owner();
+    if (old != NULL && !(old->deinited && audiobusio_release(old))) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("Peripheral in use"));
     }
@@ -617,21 +639,17 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
     return MP_OBJ_FROM_PTR(self);
 }
 
+// The object is finished at once. If its writer outlives the stop, the
+// channel goes when a later deinit() or the next output's constructor
+// finds the writer done.
 static mp_obj_t audiobusio_i2sout_deinit(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
-    if (self->deinited) {
-        return mp_const_none;
+    if (!self->deinited) {
+        audiobusio_halt(self);
+        self->deinited = true;
+        self->status = MP_OBJ_NULL;
     }
-    audiobusio_halt(self);
-    if (self->opened && audiopump_i2s_have()) {
-        audiopump_i2s_shutdown();
-    }
-    self->opened = false;
-    self->deinited = true;
-    self->status = MP_OBJ_NULL;
-    if (audiobusio_owner() == self) {
-        MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
-    }
+    (void)audiobusio_release(self);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_deinit_obj,
@@ -1204,7 +1222,8 @@ static mp_obj_t audioio_audioout_make_new(const mp_obj_type_t *type,
     if (args[ARG_quiescent_value].u_int != 0x8000) {
         mp_raise_NotImplementedError(MP_ERROR_TEXT("quiescent_value"));
     }
-    if (audiobusio_owner() != NULL) {
+    audiobusio_i2sout_obj_t *old = audiobusio_owner();
+    if (old != NULL && !(old->deinited && audiobusio_release(old))) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("Peripheral in use"));
     }
