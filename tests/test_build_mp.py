@@ -2763,6 +2763,113 @@ class MicropythonLibPatches(unittest.TestCase):
             self.assertIn('version="0.2.3"', (lib / "micropython/usb/usb-device/manifest.py").read_text())
 
 
+class SubmoduleRestore(unittest.TestCase):
+    """Taking our patches off a make port's submodule puts its whole tree back
+    to its commit, so the edit of a patch since dropped from the series doesn't
+    stay behind, and a failed `make submodules` stops the build."""
+
+    def setUp(self):
+        import apply_patches
+
+        self.apply_patches = apply_patches
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.mp = Path(self.dir.name) / "micropython"
+        self.sub = GitRepo.git_repo(self.mp / "lib" / "tinyusb", "ncm_device.c")
+        (self.sub / ".gitignore").write_text("build/\n")
+        subprocess.run(["git", "-C", str(self.sub), "add", ".gitignore"], check=True)
+        subprocess.run(["git", "-C", str(self.sub), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "-m", "ignore"], check=True)
+        # Today's series for the submodule is empty: its one patch went upstream.
+        overlay = Path(self.dir.name) / "lib-tinyusb"
+        overlay.mkdir()
+        p = mock.patch.object(apply_patches, "SUBMODULE_OVERLAYS", ((overlay, Path("lib") / "tinyusb"),))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_dropped_patch_leaves_nothing(self):
+        (self.sub / "ncm_device.c").write_text("x = 2  # the dropped patch's edit\n")
+        (self.sub / "added.c").write_text("a file the dropped patch added\n")
+        (self.sub / "build").mkdir()
+        (self.sub / "build" / "out.o").write_text("ignored build output\n")
+        self.apply_patches.unprepare_submodules(self.mp)
+        self.assertEqual((self.sub / "ncm_device.c").read_text(), "x = 1\n")
+        self.assertFalse((self.sub / "added.c").exists())
+        self.assertTrue((self.sub / "build" / "out.o").is_file())
+
+    def test_a_submodule_not_fetched_yet_is_left_alone(self):
+        shutil.rmtree(self.sub)
+        self.apply_patches.unprepare_submodules(self.mp)
+        self.assertFalse(self.sub.exists())
+
+    def test_make_submodules_stops_on_failure(self):
+        with mock.patch.object(self.apply_patches, "prepare_submodules") as prepare, \
+                self.assertRaises(SystemExit) as e:
+            build_mp.make_submodules(lambda cmd: 2, ["make"], self.mp)
+        self.assertIn("`make submodules` failed (exit 2)", str(e.exception))
+        prepare.assert_not_called()
+        with mock.patch.object(self.apply_patches, "prepare_submodules") as prepare:
+            build_mp.make_submodules(lambda cmd: 0, ["make"], self.mp)
+        prepare.assert_called_once_with(self.mp)
+
+
+class FetchPin(unittest.TestCase):
+    """A MicroPython checkout made at an older pin can move to a new one: the
+    pinned commit is fetched, by its tag when the lock line has one."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        root = Path(self.dir.name)
+        self.upstream = GitRepo.git_repo(root / "upstream")
+        self.url = self.upstream.as_uri()
+        self.old = self.git(self.upstream, "rev-parse", "HEAD")
+        self.git(self.upstream, "tag", "v1.0")
+        self.new = self.commit("release")
+        self.git(self.upstream, "tag", "v2.0")
+        self.later = self.commit("after the release")
+        self.mp = root / "micropython"
+        self.git(root, "clone", "-q", "--depth", "1", "--branch", "v1.0", self.url, str(self.mp))
+
+    def git(self, path, *args):
+        return subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git(self.upstream, "commit", "-q", "--allow-empty", "-m", message)
+        return self.git(self.upstream, "rev-parse", "HEAD")
+
+    def fetch(self, ref, tag=""):
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_mp.fetch_pin(self.mp, build_mp.pins.Pin("micropython", self.url, ref, tag))
+
+    def test_a_release_pin_is_fetched_by_its_tag(self):
+        self.fetch(self.new, "v2.0")
+        self.assertEqual(self.git(self.mp, "rev-parse", "refs/tags/v2.0^{commit}"), self.new)
+        self.assertEqual(self.git(self.mp, "rev-parse", "--is-shallow-repository"), "true")
+        self.git(self.mp, "checkout", "-q", self.new)
+
+    def test_a_commit_pin_is_fetched_by_its_commit(self):
+        self.fetch(self.later)
+        self.git(self.mp, "checkout", "-q", self.later)
+
+    def test_a_pin_already_present_asks_nothing(self):
+        self.url = "file:///absent/upstream"
+        self.fetch(self.old, "v1.0")
+
+    def test_a_tag_at_another_commit_is_refused(self):
+        with self.assertRaises(SystemExit) as e:
+            self.fetch(self.later, "v2.0")
+        self.assertIn(f"is {self.new} after fetching it", str(e.exception))
+
+    def test_ensure_micropython_fetches_into_an_existing_checkout(self):
+        pin = build_mp.pins.Pin("micropython", self.url, self.new, "v2.0")
+        with mock.patch.object(build_mp, "MP", self.mp), mock.patch.object(build_mp, "LOCAL_SOURCES", []), \
+                mock.patch.object(build_mp, "pin", lambda name: pin), contextlib.redirect_stdout(io.StringIO()):
+            build_mp.ensure_micropython(None)
+        self.git(self.mp, "checkout", "-q", self.new)
+
+
 class Coredump(unittest.TestCase):
     """A standard esp32 build has no flash core dump; --coredump adds one, with
     the partition it writes to. Reads the generated sdkconfig and the table
