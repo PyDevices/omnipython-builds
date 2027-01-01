@@ -79,6 +79,21 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         check("gc.collect() between reads: still 0", max(seen) == 0,
               "max %d" % max(seen))
 
+        # A sample of one second reaches the sink as one write that blocks for
+        # that second. The wire is not ahead of audio still being written, so a
+        # read in the middle of the write must not count it.
+        one_cycle = [int(3000 * math.sin(2 * math.pi * i / 24)) for i in range(24)]
+        long_buf = array.array("h", [v for v in one_cycle for _ in (0, 1)] * 1000)
+        out.play(audiocore.RawSample(long_buf, sample_rate=RATE,
+                                     channel_count=2), loop=True)
+        time.sleep_ms(1500)
+        first = out.starved()
+        seen, fell = watch(out, 2.0)
+        check("one-second sample: a read inside a write counts 0",
+              first <= 1024 and max(seen) <= 1024,
+              "%d, then max %d" % (first, max(seen)))
+        out.play(tone(), loop=True)
+
         before = out.starved()
         audiopump.park(200000)
         time.sleep_ms(200)

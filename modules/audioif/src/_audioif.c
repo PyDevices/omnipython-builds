@@ -1114,7 +1114,10 @@ static volatile uint32_t audiopump_frame_bytes;
 //   after its buffers had gone out empty, or the driver gave up on a buffer
 //   it had only partly filled (it does, whenever its queue of free buffers
 //   is nearly full). A wire that has run past the written audio and not
-//   been written to since is a hole still growing, and counts too.
+//   been written to since is a hole still growing, and counts too, except
+//   while a write is in progress: the writer is then blocked filling the
+//   ring with audio `audiopump_audio_end` doesn't yet include, so the wire
+//   is not ahead of it, and the write's own gap is counted when it returns.
 //
 //   This replaced a count of the driver's queue overflowing, which needs
 //   the writer to miss three descriptors in a row. A pump a little late on
@@ -1154,6 +1157,7 @@ static uint32_t audiopump_ring_n;                  // ... how many
 static uint32_t audiopump_ring_bytes;              // ... bytes in each
 static volatile uint32_t audiopump_ring_done[AUDIOPUMP_RING_MAX]; // wire when each last finished
 static volatile uint32_t audiopump_audio_end;      // wire position the written audio ends at
+static volatile bool audiopump_writing;            // inside a sink write, audio_end not yet updated
 static uint64_t audiopump_holes;                   // silence between writes, bytes
 static uint64_t audiopump_starved_said;            // what starved() last returned
 
@@ -1460,6 +1464,7 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
         return 0;
     }
     size_t written = 0;
+    audiopump_writing = true;
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
     *timed_out = (err == ESP_ERR_TIMEOUT);
@@ -1467,6 +1472,7 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     if (written > 0) {
         audiopump_note_write((uint32_t)written);
     }
+    audiopump_writing = false;
     return (uint32_t)written;
 }
 
@@ -3570,7 +3576,7 @@ uint32_t audiopump_i2s_live_rate(void) {
 uint64_t audiopump_i2s_starved(void) {
     #if AUDIOIF_DRV_ESP
     uint64_t holes = audiopump_holes;
-    if (audiopump_starved_live) {
+    if (audiopump_starved_live && !audiopump_writing) {
         // The wire past the written audio, not written to since.
         const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
         if (past > 0) {
@@ -3613,7 +3619,7 @@ void audiopump_i2s_starved_reset(void) {
 // A pause begins: the zeros it clocks were asked for. Keep what was counted.
 void audiopump_i2s_starved_hold(void) {
     #if AUDIOIF_DRV_ESP
-    if (audiopump_starved_live) {
+    if (audiopump_starved_live && !audiopump_writing) {
         const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
         if (past > 0) {
             audiopump_holes += (uint64_t)past;
