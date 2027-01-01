@@ -6,12 +6,9 @@
 
     python3 scripts/fill_locks.py --out resolved-locks
 
-Moves DEPENDENCIES.lock in this checkout (move_locks.py's rules), then reads
-OmniPython's lib-lock.json at the `omnipython-lib` release it now names and
-moves that too. The output folder gets both resolved files and one patch for
-each, which a later step applies to the repository's main to record what the
-build used. The build then runs from the resolved files, so the drift check
-afterwards agrees by construction.
+Resolve the Builds lock, then copy the library lock from the OmniPython
+release it selects. Write those locks to the output folder for the build,
+along with patches that record the updated pins on each default branch.
 """
 
 import argparse
@@ -67,38 +64,48 @@ def set_audiodsp(text, pin, tag):
     return text
 
 
-def fill(builds_path, out, fetch=library_text):
+def fill(builds_path, out, fetch=library_text, *, channel="all"):
     """Write the resolved locks and their patches into `out`; return the moves as (lock, row, repo, old, new).
 
-    The Builds lock follows the newest published releases. An OmniPython
+    The Builds lock follows the newest published releases in the selected channel. An OmniPython
     release builds its library from the tags its own lib-lock names, and the
     drift check insists the Builds lock names the same audiodsp, so for this
     build audiodsp takes the tag that release carries and the build reads that
-    lib-lock unmoved. The default branch's lib-lock moves every row, audiodsp
-    included (as a patch to record), so the next OmniPython release carries
-    the newer tags and the Builds lock's audiodsp follows it then.
+    lib-lock unmoved. A downgrade or a change between incomparable tags stops
+    the fill before it writes output. The default branch's lib-lock moves
+    every row, audiodsp included (as a patch to record), so the next OmniPython
+    release carries the newer tags and the Builds lock's audiodsp follows it then.
     """
-    out.mkdir(parents=True, exist_ok=True)
     old_builds = builds_path.read_text(encoding="utf-8")
     builds = pins.parse(old_builds, builds_path)
-    new_builds, moves = move_locks.move_builds(old_builds, builds, names=[n for n in drift.BUILDS_ROWS if n != "audiodsp"])
+    names = [name for name in drift.BUILDS_ROWS if name != "audiodsp"]
+    new_builds, moves = move_locks.move_builds(old_builds, builds, names, channel=channel)
     moves = [(pins.LOCK, *move) for move in moves]
     resolved = pins.parse(new_builds, builds_path)
     pyodide = resolved[drift.PYODIDE].ref
-    released = fetch(resolved["omnipython-lib"].tag)
+    release_tag = resolved["omnipython-lib"].tag
+    released = fetch(release_tag)
     carried = carried_audiodsp(released)
     audiodsp = resolved["audiodsp"]
     if audiodsp.tag != carried:
+        recorded_version = drift.version(audiodsp.tag or "")
+        carried_version = drift.version(carried)
+        context = f"OmniPython {release_tag} carries audiodsp {carried}"
+        if recorded_version is None or carried_version is None:
+            raise drift.AuditError(f"{context}; cannot compare it with the Builds pin {audiodsp.tag}")
+        if carried_version < recorded_version:
+            raise drift.AuditError(f"{context}, older than the Builds pin {audiodsp.tag}")
         new_builds = set_audiodsp(new_builds, audiodsp, carried)
         moves.append((pins.LOCK, "audiodsp", drift.build_repo(audiodsp), audiodsp.tag, carried))
     # The library lock to build from is the release's own, unmoved: its libbuild refuses an apps or audiodsp
     # tag other than the ones that lock names. The default branch's lock is the one that moves, so the next
     # OmniPython release carries the newer tags.
     old_main = fetch(None)
-    new_main, library_moves = move_locks.move_library(old_main, pyodide)
+    new_main, library_moves = move_locks.move_library(old_main, pyodide, channel=channel)
     moves += [(drift.LIB_LOCK, *move) for move in library_moves]
     for text in (released, new_main):
         json.loads(text)
+    out.mkdir(parents=True, exist_ok=True)
     (out / pins.LOCK).write_text(new_builds, encoding="utf-8")
     (out / drift.LIB_LOCK).write_text(released, encoding="utf-8")
     (out / "builds-lock.patch").write_text(patch(pins.LOCK, old_builds, new_builds), encoding="utf-8")
@@ -108,7 +115,7 @@ def fill(builds_path, out, fetch=library_text):
 
 def summary(moves):
     if not moves:
-        return "Every lock row was already at the newest published release."
+        return "No managed lock rows need updating."
     rows = "\n".join(f"| {lock} | {name} | {old} | {new} |" for lock, name, _repo, old, new in moves)
     return f"| Lock | Row | Was | Filled to |\n|---|---|---|---|\n{rows}"
 
@@ -117,9 +124,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True, help="folder for the resolved locks and their patches")
     parser.add_argument("--builds-lock", type=Path, default=pins.REPO / pins.LOCK)
+    parser.add_argument("--channel", choices=drift.CHANNELS, default="all")
     args = parser.parse_args()
     try:
-        moves = fill(args.builds_lock, args.out)
+        moves = fill(args.builds_lock, args.out, channel=args.channel)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired, drift.AuditError) as error:
         print(f"Lock fill could not complete: {error}", file=sys.stderr)
         return 1

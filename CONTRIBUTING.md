@@ -46,7 +46,7 @@ construction. Three things hold it back:
 
 - A release has to be complete: its GitHub uploads and the PyPI wheels the
   [All Apps page](docs/guides/build-the-all-apps-page.md#the-same-apps-on-pyodide)
-  installs on its pinned Pyodide runtime. A newer pre-release that's still
+  installs on its pinned Pyodide runtime. A newer release that's still
   waiting for them is skipped.
 - The packages OmniPython freezes follow the OmniPython release the build
   uses. A release builds its library from the apps and audiodsp tags its own
@@ -59,6 +59,14 @@ construction. Three things hold it back:
   have to agree on audiodsp. A disagreement fails every build, and every pull
   request or push that changes the Builds lock. OmniPython's `main` may be
   ahead of that release on audiodsp, so it isn't compared.
+
+Automatic selection compares version numbers across published finals and
+prereleases. Choose `final` or `prerelease` in the workflow's `release_channel`
+input to limit selection. The channel also controls which upgrades the pin
+audit reports. The audit checks the exact pinned release even if it belongs
+to another channel. Newer eligible releases appear in the job summary.
+Missing uploads for a pinned release, a missing tag, a commit mismatch or an
+unavailable audit check fails the job.
 
 What a build used is recorded. A draft firmware Release carries the filled
 `DEPENDENCIES.lock` and `lib-lock.json`, and the `resolved-locks` artifact (90
@@ -84,7 +92,8 @@ When a repository needs a newer dependency before the next build, move the
 rows yourself with `scripts/move_locks.py`. It picks the newest release whose
 GitHub uploads and PyPI files are all there, and leaves a row alone when it's
 already at that release or ahead of it. Only the changed tags and commits
-differ in the files. Add `--dry-run` first to see the rows it would change.
+differ in the files. Use `--channel final` or `--channel prerelease` to select
+from one channel, and add `--dry-run` to see the rows it would change.
 In this order (the two locks must end up agreeing on audiodsp, and the Builds
 lock pins the OmniPython release that carries the library lock):
 

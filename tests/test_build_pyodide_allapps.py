@@ -87,10 +87,10 @@ class AppsPin(unittest.TestCase):
         release_library = initial_library.replace("v0.3.0", apps_tag)
         library_at = {"v0.11.0": initial_library, release_tag: release_library, None: release_library}
 
-        def newest(repo, pyodide):
+        def newest(repo, pyodide, channel):
             if repo in ("PyDevices/omnipython", "PyDevices/apps"):
                 return releases[repo], {}
-            return fake_newest(repo, pyodide)
+            return fake_newest(repo, pyodide, channel)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
