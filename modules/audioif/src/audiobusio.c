@@ -1018,12 +1018,14 @@ static mp_obj_t audiobusio_i2sout_pause(mp_obj_t self_in) {
     if (!self->playing) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Not playing"));
     }
-    // The pump parks at a block boundary and stops handing the DMA anything.
+    // The pump parks and stops handing the DMA anything. It parks between the
+    // chunks of a block it is writing, so a looped sample that is one block
+    // of a second pauses as fast as a short one.
     // The channel keeps clocking, and because it was opened with auto_clear
     // it clocks zeros -- so a pause is silence with the bus still up, where
     // CircuitPython disables the channel outright. See "what differs".
     audiopump_i2s_starved_hold();
-    (void)audiopump_c_park(200000);
+    (void)audiopump_c_park_in_write(200000);
     self->paused = true;
     return mp_const_none;
 }
