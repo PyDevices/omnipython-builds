@@ -13,7 +13,7 @@
 # MicroPython, the commit the patch series applies to. Moving it re-validates
 # every patch (patches/apply_patches.py), and provenance.json says what it is
 # called (scripts/update_provenance.py).
-micropython       https://github.com/micropython/micropython          ced2dfa37c7fc00d2452b6945a76631665cd6ab4
+micropython       https://github.com/micropython/micropython          f96cd97824d6b037593a27a8a39709ccb8df538b  # tag v1.30.0
 
 # Modules. build_mp.py clones a module at its commit only when modules/<name>
 # is missing; in a workspace modules/<name> is a link to the sibling checkout
@@ -116,9 +116,9 @@ espressif__tinyusb https://github.com/micropython/tinyusb-espressif.git 5c5c6603
 espressif__esp_hosted https://github.com/espressif/esp-hosted-mcu.git 0e8d0e3f0c2723deaf15441200cb4d8c53fea230  # version 2.13.1
 # CircuitPython is the second interpreter, and the one toolchain pin that is a
 # source tree. Always our own checkout in deps/, never a link to a sibling. Its
-# core is MicroPython 1.29, while the micropython pin above is the 1.30
-# preview, so our C modules build against both cores. Its espressif port
-# moved to ESP-IDF 6.1.
+# core is MicroPython 1.29, while the micropython pin above is 1.30.0, so
+# our C modules build against both cores. Its espressif port moved to
+# ESP-IDF 6.1.
 circuitpython     https://github.com/adafruit/circuitpython.git       490c2d0460ba38a6e25a71f16db35cf96d3fe7e5  # tag 11.0.0
 
 # The ESP32-S31. Upstream supports it only in an open pull request,

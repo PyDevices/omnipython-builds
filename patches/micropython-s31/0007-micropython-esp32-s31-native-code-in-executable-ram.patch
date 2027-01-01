@@ -10,22 +10,25 @@ in PSRAM, and the CPU can't fetch instructions from there: calling a
 @micropython.native or @micropython.viper function raised an instruction
 access fault at the function's address in PSRAM. Copy the code into
 MALLOC_CAP_EXEC memory there, as on targets with the split.
+
+Based-on: micropython f96cd9782 (tag v1.30.0), with the series before it
 ---
- ports/esp32/mpconfigport.h | 4 +++-
- 1 file changed, 3 insertions(+), 1 deletion(-)
+ ports/esp32/mpconfigport.h | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/ports/esp32/mpconfigport.h b/ports/esp32/mpconfigport.h
+index 6e1a6d9a7..8823160ed 100644
 --- a/ports/esp32/mpconfigport.h
 +++ b/ports/esp32/mpconfigport.h
-@@ -382,8 +382,10 @@
+@@ -431,7 +431,10 @@
  // type definitions for the specific machine
  
  #define MICROPY_MAKE_POINTER_CALLABLE(p) ((void *)((mp_uint_t)(p)))
 -#if SOC_CPU_IDRAM_SPLIT_USING_PMP && !CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT
 +#if SOC_CPU_IDRAM_SPLIT_USING_PMP && !CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT && !CONFIG_IDF_TARGET_ESP32S31
- // On targets with this configuration all RAM is executable so no need for a custom commit function.
 +// The ESP32-S31 is left out: its GC heap is in PSRAM, which it can't fetch
 +// instructions from, so native code is copied to internal RAM there.
- #else
- void *esp_native_code_commit(void *, size_t, void *);
- #define MP_PLAT_COMMIT_EXEC(buf, len, reloc) esp_native_code_commit(buf, len, reloc)
++//
+ // On targets with this configuration (C2,C5,C6,P4) all internal memory is executable (provided mapped via IRAM region)
+ // and the default malloc() returns IRAM addresses by default.
+ //

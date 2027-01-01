@@ -35,26 +35,27 @@ for a 2 MB filesystem of 4 KB blocks, 768 for 24 MB); with progsize 32
 the two caches grow from 128 to 1024 bytes each, and each open file's
 cache the same.
 
-Based-on: micropython b9620707e (v1.30.0-preview-322)
+Based-on: micropython f96cd9782 (tag v1.30.0)
 ---
- docs/library/vfs.rst |   18 ++++++++++++++++--
- extmod/vfs_lfs.c     |   19 +++++++++++++++++--
- extmod/vfs_lfsx.c    |   34 ++++++++++++++++++++++++++++++++--
+ docs/library/vfs.rst | 18 ++++++++++++++++--
+ extmod/vfs_lfs.c     | 19 +++++++++++++++++--
+ extmod/vfs_lfsx.c    | 34 ++++++++++++++++++++++++++++++++--
  3 files changed, 65 insertions(+), 6 deletions(-)
 
 diff --git a/docs/library/vfs.rst b/docs/library/vfs.rst
+index 6e4c30a57..c0b5af80f 100644
 --- a/docs/library/vfs.rst
 +++ b/docs/library/vfs.rst
-@@ -79,7 +79,7 @@
+@@ -79,7 +79,7 @@ Filesystem Types
      .. note:: There are reports of littlefs v1 failing in certain situations,
                for details see `littlefs issue 347`_.
  
--.. class:: VfsLfs2(block_dev, readsize=32, progsize=32, lookahead=32, mtime=True)
-+.. class:: VfsLfs2(block_dev, readsize=0, progsize=32, lookahead=0, mtime=True)
+-.. class:: VfsLfs2(block_dev, /, *, readsize=32, progsize=32, lookahead=32, mtime=True)
++.. class:: VfsLfs2(block_dev, /, *, readsize=0, progsize=32, lookahead=0, mtime=True)
  
      Create a filesystem object that uses the `littlefs v2 filesystem format`_.
      Storage of the littlefs filesystem is provided by *block_dev*, which must
-@@ -94,9 +94,23 @@
+@@ -94,9 +94,23 @@ Filesystem Types
      transparently to existing files once they are opened for writing.  When *mtime*
      is enabled `os.stat` on files without timestamps will return 0 for the timestamp.
  
@@ -74,15 +75,16 @@ diff --git a/docs/library/vfs.rst b/docs/library/vfs.rst
 +
      See :ref:`filesystem` for more information.
  
--    .. staticmethod:: mkfs(block_dev, readsize=32, progsize=32, lookahead=32)
-+    .. staticmethod:: mkfs(block_dev, readsize=0, progsize=32, lookahead=0)
+-    .. staticmethod:: mkfs(block_dev, /, *, readsize=32, progsize=32, lookahead=32)
++    .. staticmethod:: mkfs(block_dev, /, *, readsize=0, progsize=32, lookahead=0)
  
          Build a Lfs2 filesystem on *block_dev*.
  
 diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
+index 19063d630..daeec65c4 100644
 --- a/extmod/vfs_lfs.c
 +++ b/extmod/vfs_lfs.c
-@@ -37,9 +37,11 @@
+@@ -37,9 +37,11 @@ enum { LFS_MAKE_ARG_bdev, LFS_MAKE_ARG_readsize, LFS_MAKE_ARG_progsize, LFS_MAKE
  
  static const mp_arg_t lfs_make_allowed_args[] = {
      { MP_QSTR_, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL} },
@@ -96,7 +98,7 @@ diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
      { MP_QSTR_mtime, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true} },
  };
  
-@@ -102,6 +104,19 @@
+@@ -102,6 +104,19 @@ mp_obj_t mp_vfs_lfs1_file_open(mp_obj_t self_in, mp_obj_t path_in, mp_obj_t mode
  #define MP_TYPE_VFS_LFSx mp_type_vfs_lfs2
  #define MP_TYPE_VFS_LFSx_(s) mp_type_vfs_lfs2##s
  
@@ -117,9 +119,10 @@ diff --git a/extmod/vfs_lfs.c b/extmod/vfs_lfs.c
  #define LFS_ATTR_MTIME (1) // 64-bit little endian, nanoseconds since 1970/1/1
  
 diff --git a/extmod/vfs_lfsx.c b/extmod/vfs_lfsx.c
+index fd814769a..243870d68 100644
 --- a/extmod/vfs_lfsx.c
 +++ b/extmod/vfs_lfsx.c
-@@ -87,19 +87,49 @@
+@@ -87,19 +87,49 @@ static void MP_VFS_LFSx(init_config)(MP_OBJ_VFS_LFSx * self, mp_obj_t bdev, size
      int bc = MP_VFS_LFSx(dev_ioctl)(config, MP_BLOCKDEV_IOCTL_BLOCK_COUNT, 0, true); // get block count
      self->blockdev.block_size = bs;
  

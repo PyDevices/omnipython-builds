@@ -18,7 +18,7 @@ it, so one stack serves both cores.  Builds without PSRAM call the same
 code on their own stack, as before.
 
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index d030b7886..79998612d 100644
+index 9d68437fa..86aa3eecf 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
 @@ -171,8 +171,19 @@ static uint32_t begin_critical_flash_section(void) {
@@ -139,7 +139,7 @@ index d030b7886..79998612d 100644
 -        flash_range_erase(self->flash_base + offset, bufinfo.len);
 -        end_critical_flash_section(atomic_state);
 +        rp2_flash_range_op(self->flash_base + offset, NULL, bufinfo.len);
-         mp_event_handle_nowait();
+         mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_ONLY);
          // TODO check return value
      } else {
 @@ -295,9 +367,7 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
@@ -150,10 +150,10 @@ index d030b7886..79998612d 100644
 -        flash_range_program(self->flash_base + offset, bufinfo.buf, bufinfo.len);
 -        end_critical_flash_section(atomic_state);
 +        rp2_flash_range_op(self->flash_base + offset, bufinfo.buf, bufinfo.len);
-         mp_event_handle_nowait();
      }
      #if MICROPY_HW_ENABLE_PSRAM
-@@ -308,9 +378,7 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
+     else {
+@@ -307,9 +377,7 @@ static mp_obj_t rp2_flash_writeblocks(size_t n_args, const mp_obj_t *args) {
  
          while (bytes_left) {
              memcpy(copy_buffer, bufinfo.buf + bytes_offset, MIN(bytes_left, COPY_BUFFER_SIZE_BYTES));
