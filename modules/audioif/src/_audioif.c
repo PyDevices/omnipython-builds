@@ -520,9 +520,6 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
-// Set by the pump's task once the loop has returned, so it can no longer be
-// inside an I2S call; cleared when the next task is made.
-static bool audiopump_task_done;
 static void audiopump_i2s_stop_under_pump(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
@@ -540,7 +537,6 @@ static void audiopump_task(void *arg) {
     if (audiopump_task_exit_delay_ms != 0) {
         vTaskDelay(pdMS_TO_TICKS(audiopump_task_exit_delay_ms));
     }
-    __atomic_store_n(&audiopump_task_done, true, __ATOMIC_RELEASE);
     // Never self-delete. A WithCaps task must be freed with
     // vTaskDeleteWithCaps, and IDF's own note says to do that from another
     // task's context; thread_release() does it. Suspending here also means the
@@ -950,7 +946,6 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     #else
     audiopump_task_psram = cfg->psram;
     #endif
-    audiopump_task_done = false;
     if (audiopump_task_psram) {
         ok = xTaskCreatePinnedToCoreWithCaps(audiopump_task, "audiopump",
             (configSTACK_DEPTH_TYPE)cfg->stack, NULL,
@@ -1030,21 +1025,18 @@ static void audiopump_thread_release(void) {
     TaskHandle_t handle = audiopump_task_handle;
     audiopump_task_handle = NULL;
     if (handle != NULL) {
-        // After a join the loop has returned, or is a few instructions from
-        // it. After a teardown whose wait ran out it is still going, though
-        // told to stop, and may be inside an I2S call or about to start one.
-        // Deleting it inside one leaves the channel's semaphore taken, and
-        // the close that follows waits for it forever.
-        for (int i = 0; i < 2 && !__atomic_load_n(&audiopump_task_done,
-            __ATOMIC_ACQUIRE); i++) {
-            vTaskDelay(1);
-        }
-        if (!__atomic_load_n(&audiopump_task_done, __ATOMIC_ACQUIRE)) {
+        // A join releases the task only once the loop has finished, and the
+        // loop makes no I2S call after that, so the task goes as it is and
+        // the channels stay up for the next play(). Only a teardown whose
+        // wait ran out gets here with the loop still going: told to stop,
+        // but perhaps inside an I2S call or about to start one. Deleting it
+        // inside one leaves the channel's semaphore taken, and the close
+        // that follows waits for it forever, so the channels go first.
+        if (audiopump_is_running()) {
             audiopump_i2s_stop_under_pump();
-            // Give the loop a moment to see `stop` and park. Once the
+            // Give the loop a moment to see `stop` and end. Once the
             // channels are disabled, deleting it anywhere is safe.
-            for (int i = 0; i < 50 && !__atomic_load_n(&audiopump_task_done,
-                __ATOMIC_ACQUIRE); i++) {
+            for (int i = 0; i < 50 && audiopump_is_running(); i++) {
                 vTaskDelay(1);
             }
         }
