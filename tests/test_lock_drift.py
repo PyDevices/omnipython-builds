@@ -63,13 +63,16 @@ class LockDriftTests(unittest.TestCase):
 
     def test_nonstandard_tag_stays_exact(self):
         findings, behind, notices = [], [], set()
-        with (patch.object(drift, "tag_commit", return_value="exact") as resolve,
+        stdout = StringIO()
+        with (redirect_stdout(stdout),
+              patch.object(drift, "tag_commit", return_value="exact") as resolve,
               patch.object(drift, "published_releases") as releases):
             drift.check_pin("pinned.module", "org/repo", "module-v2.0", findings, behind, notices,
                             pyodide="314.0.8", channel="final", commit="exact")
         resolve.assert_called_once_with("org/repo", "module-v2.0")
         releases.assert_not_called()
         self.assertEqual((findings, behind, notices), ([], [], set()))
+        self.assertIn("Notice: Skipping org/repo@module-v2.0 in version comparison", stdout.getvalue())
 
     def test_peels_an_annotated_tag(self):
         data = [{"object": {"type": "tag", "sha": "annotation"}},
@@ -172,6 +175,7 @@ class LockDriftTests(unittest.TestCase):
             base = f"repos/{repo}"
             paths[f"{base}/releases?per_page=100"] = [release(old, 1), release("package-v2.0.0rc1", 3)]
             paths[f"{base}/git/ref/tags/{old}"] = {"object": {"type": "commit", "sha": old}}
+        paths[f"repos/{graphics}/releases?per_page=100"].append(release("vnightly", 4))
         for repo, specs in manifests.items():
             base = f"repos/{repo}"
             paths[f"{base}/releases?per_page=100"].append(release(new, 2))
@@ -292,6 +296,10 @@ class LockDriftTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             status, output = run()
         self.assertIn("::warning::DEPENDENCIES.lock audiodsp: newer eligible release", output)
+        for tag in ("package-v2.0.0rc1", "vnightly"):
+            line = f"Skipping {graphics}@{tag} in release selection"
+            self.assertEqual(output.count(f"Notice: {line}"), 1)
+            self.assertEqual(output.count(f"::notice::{line}"), 1)
         # A build of an OmniPython ref reads that ref's lock.
         status, output = run("--library-ref", old)
         self.assertEqual(status, 0, output)

@@ -81,6 +81,14 @@ def version(tag):
     return None
 
 
+def _report_skipped_tag(repo, tag, context):
+    message = f"Skipping {repo}@{tag} in {context} because it has no standard v-prefixed version."
+    print(f"Notice: {message}")
+    if os.environ.get("GITHUB_ACTIONS"):
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::notice::{escaped}")
+
+
 @cache
 def published_releases(repo):
     releases = github(f"repos/{repo}/releases?per_page=100", paginate=True)
@@ -88,7 +96,10 @@ def published_releases(repo):
     for release in releases:
         tag = release["tag_name"]
         parsed = version(tag)
-        if parsed is None or release["draft"] or not release["published_at"]:
+        if parsed is None:
+            _report_skipped_tag(repo, tag, "release selection")
+            continue
+        if release["draft"] or not release["published_at"]:
             continue
         if release["prerelease"] == parsed.is_prerelease:
             eligible.append((parsed, release["published_at"], tag, release["id"]))
@@ -236,7 +247,7 @@ def check_pin(where, repo, pinned, findings, behind, notices, *, pyodide, channe
 
     old = version(pinned)
     if old is None:
-        # A package-specific tag cannot be compared with the managed version stream.
+        _report_skipped_tag(repo, pinned, "version comparison")
         return
     pinned_release = published_releases(repo).get(pinned)
     if pinned_release is None:
@@ -313,7 +324,6 @@ def main():
     parser.add_argument("--channel", choices=CHANNELS, default="all", help="Release channel for newer versions")
     parser.add_argument("--agreement-only", action="store_true",
                         help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
-    parser.add_argument("--allow-stale", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         builds = pins.parse(args.builds_lock.read_text(encoding="utf-8"), args.builds_lock)
