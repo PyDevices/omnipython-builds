@@ -20,7 +20,7 @@ micropython       https://github.com/micropython/micropython          ced2dfa37c
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository. gifio, jpegio, picotts, pixelops, pngio, pymunk, qrio, svgio,
 # tsmux and ttfio are each their own repository, pinned at a release tag.
-audiodsp          https://github.com/PyDevices/audiodsp.git           349273de4c71dea090213f937e086d9a9a52450b  # tag v0.7.1.dev3
+audiodsp          https://github.com/PyDevices/audiodsp.git           4ddf735edb43d03337638848869d776fc1340d2a  # tag v0.7.1.dev4
 pygraphics        https://github.com/PyDevices/pygraphics.git         0e8fc854251356c797c178449eacf316a519367b  # tag v0.4.0
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 gifio             https://github.com/PyDevices/gifio.git              8aa80f7f8310841d36bfb2acab7f1da0d24a24ac  # tag v0.2.0
