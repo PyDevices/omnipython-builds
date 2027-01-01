@@ -911,7 +911,14 @@ class AudioSource:
     def connect(self, addr: bytes | None = None) -> None:
         """Connect to a receiver, or the last one with no argument. Pairing
         happens then if it's needed. The link comes up later; watch for
-        `CONNECTION`. The stream starts by itself once it does."""
+        `CONNECTION`. The stream starts by itself once it does.
+
+        On the ESP32-S31, the board stops answering searches and connection
+        attempts from the moment you call this until the link is up or has
+        failed, and is found again afterwards, as `config(discoverable=,
+        connectable=)` says. Its Bluetooth controller asserts if those scans
+        change while it is calling a receiver. A receiver that calls the
+        board at the same moment doesn't get through, so it tries again."""
     def disconnect(self) -> None: ...
     def start(self) -> None:
         """Start the stream again after `suspend`."""

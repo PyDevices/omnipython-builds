@@ -84,6 +84,9 @@ size_t btc_get_text(const char *field, char *dst, size_t size);
 // hides the board completely, so no link starts while it goes.
 void btc_radio_hold_hidden(bool hidden);
 void btc_radio_hold_unlisted(bool unlisted);
+// A link the board starts keeps the board out of searches and not
+// connectable until the link is up, has failed, or a timer ends the hold.
+void btc_radio_hold_linking(bool linking);
 
 // The profiles running, for the Class of Device. Each profile says when it
 // starts and stops; the HID device also gives its subclass.

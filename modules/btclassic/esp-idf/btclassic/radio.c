@@ -24,6 +24,7 @@
 #include "esp_wifi.h"
 
 #include "btc_bluedroid.h"
+#include "scan_policy.h"
 
 static const char *TAG = "btclassic";
 
@@ -46,6 +47,7 @@ static struct {
     bool connectable;
     bool hidden;        // a profile is stopping: no new links at all
     bool unlisted;      // a profile holds its one device: out of searches
+    bool linking;       // the board is setting up a link of its own
     char name[BT_NAME_MAX + 1];
     char pin[BT_PIN_MAX + 1];
     uint32_t changes;
@@ -141,12 +143,23 @@ void btc_radio_mark(uint32_t bits) {
     mark(bits);
 }
 
+static btc_scan_in_t scan_in(void) {
+    return (btc_scan_in_t){
+        .discoverable = r.discoverable,
+        .connectable = r.connectable,
+        .hidden = r.hidden,
+        .unlisted = r.unlisted,
+        .linking = r.linking,
+    };
+}
+
 static void apply_scan_mode(void) {
     if (!r.on) {
         return;
     }
-    bool connectable = r.connectable && !r.hidden;
-    bool discoverable = connectable && r.discoverable && !r.unlisted;
+    btc_scan_in_t in = scan_in();
+    bool connectable, discoverable;
+    btc_scan_wanted(&in, &connectable, &discoverable);
     esp_bt_gap_set_scan_mode(connectable ? ESP_BT_CONNECTABLE : ESP_BT_NON_CONNECTABLE,
         discoverable ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE);
 }
@@ -159,6 +172,52 @@ void btc_radio_hold_hidden(bool hidden) {
 void btc_radio_hold_unlisted(bool unlisted) {
     r.unlisted = unlisted;
     apply_scan_mode();
+}
+
+// A link the board starts keeps both scans off until it is up or has
+// failed. The controller asserts if a scan turns on or off while it pages,
+// and the Class of Device restart (apply_class) does exactly that a moment
+// after a profile starts, which is when a first connect() is paging. A
+// profile that hears nothing back can't leave the scans off for good, so a
+// timer ends the hold after the page timeout and the service search.
+
+#define LINKING_SLACK_US 10000000
+
+static esp_timer_handle_t linking_timer;
+
+static void linking_end(void *arg) {
+    (void)arg;
+    if (r.linking) {
+        ESP_LOGW(TAG, "link setup took too long: scans back on");
+        r.linking = false;
+        apply_scan_mode();
+    }
+}
+
+void btc_radio_hold_linking(bool linking) {
+    if (!linking && linking_timer == NULL) {
+        r.linking = false;      // no hold was ever made
+        return;
+    }
+    if (linking_timer == NULL) {
+        const esp_timer_create_args_t args = {.callback = linking_end, .name = "btclassic_link"};
+        if (esp_timer_create(&args, &linking_timer) != ESP_OK) {
+            linking_timer = NULL;
+            return;     // the scans stay as they are: a hold with no way out is worse
+        }
+    }
+    esp_timer_stop(linking_timer);
+    if (r.linking == linking) {
+        if (linking) {
+            esp_timer_start_once(linking_timer, (uint64_t)r.page_timeout_ms * 1000 + LINKING_SLACK_US);
+        }
+        return;
+    }
+    r.linking = linking;
+    apply_scan_mode();
+    if (linking) {
+        esp_timer_start_once(linking_timer, (uint64_t)r.page_timeout_ms * 1000 + LINKING_SLACK_US);
+    }
 }
 
 static void apply_pin(void) {
@@ -465,8 +524,12 @@ static void apply_class(void *arg) {
     // The controller answers inquiries with the class it had when inquiry
     // scan was last turned on, so a new class reaches a scanning phone only
     // once scanning restarts. Restart it here, while the board is found.
-    bool connectable = r.connectable && !r.hidden;
-    if (connectable && r.discoverable && !r.unlisted) {
+    // Not while a link is being set up: the scans are off then, and turn
+    // on again, with the class current, when it is done.
+    btc_scan_in_t in = scan_in();
+    bool connectable, discoverable;
+    btc_scan_wanted(&in, &connectable, &discoverable);
+    if (connectable && discoverable) {
         esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
         apply_scan_mode();
     }
@@ -767,6 +830,7 @@ int btc_radio_start(void) {
     r.on = true;
     r.hidden = false;
     r.unlisted = false;
+    r.linking = false;
     apply_scan_mode();
     schedule_class();
     // Settings made before start, where they differ from the stack's own.
@@ -813,6 +877,12 @@ void btc_radio_stop(void) {
 #if BTC_JOIN_TURNS
     turns_stop();
 #endif
+    if (linking_timer) {
+        esp_timer_stop(linking_timer);
+        esp_timer_delete(linking_timer);
+        linking_timer = NULL;
+    }
+    r.linking = false;
     r.on = false;
     users &= ~USER_CLASSIC;
     if (!users) {
