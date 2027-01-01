@@ -112,33 +112,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ inputs.apps_ref }}
           OMNIPYTHON_REF: ${{ inputs.omnipython_ref || github.event.client_payload.omnipython_ref }}
-          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           library_ref="$OMNIPYTHON_REF"
-          candidate=false
           if [ -z "$OMNIPYTHON_REF" ]; then
-            read -r pin OMNIPYTHON_REF < <(awk '$1 == "omnipython-lib" {print $3, ($5 == "tag" ? $6 : "")}' DEPENDENCIES.lock)
+            read -r pin OMNIPYTHON_REF < <(awk '$1 == "omnipython-lib" && $5 == "tag" {print $3, $6}' DEPENDENCIES.lock) || true
             if [ -z "$OMNIPYTHON_REF" ]; then
-              if [ "$EVENT" != pull_request ]; then
-                echo "::error::DEPENDENCIES.lock's omnipython-lib line names no tag"
-                exit 1
-              fi
-              candidate=true
-              OMNIPYTHON_REF="$pin"
-              # Apps 0.11.0 migration. The published OmniPython tag supplies an Apps pin at cutover.
-              APPS_REF=2fd51684b155b49f9234ad048cf6548bdf4f6dc6
-            else
-              tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
-              if [ "$tagged" != "$pin" ]; then
-                echo "::error::omnipython $OMNIPYTHON_REF is ${tagged:-missing}, but DEPENDENCIES.lock pins $pin"
-                exit 1
-              fi
+              echo "::error::DEPENDENCIES.lock's omnipython-lib line names no tag"
+              exit 1
+            fi
+            tagged=$(git ls-remote https://github.com/PyDevices/omnipython.git "refs/tags/$OMNIPYTHON_REF" "refs/tags/$OMNIPYTHON_REF^{}" | sort -k2 | tail -n 1 | cut -f1)
+            if [ "$tagged" != "$pin" ]; then
+              echo "::error::omnipython $OMNIPYTHON_REF is ${tagged:-missing}, but DEPENDENCIES.lock pins $pin"
+              exit 1
             fi
             library_ref="$pin"
           fi
           if [ -z "$APPS_REF" ]; then
-            # A filled build carries the library lock from its selected release.
+            # A filled build reads its own moved lock; any other reads the release's.
             if [ -f resolved-locks/lib-lock.json ]; then
               lock=$(cat resolved-locks/lib-lock.json)
             elif ! lock=$(gh api --method GET repos/PyDevices/omnipython/contents/lib-lock.json \
@@ -156,11 +147,8 @@ jobs:
             fi
           fi
           echo "apps at $APPS_REF, omnipython at $OMNIPYTHON_REF"
-          {
-            echo "apps=$APPS_REF"
-            echo "omnipython=$OMNIPYTHON_REF"
-            echo "candidate=$candidate"
-          } >> "$GITHUB_OUTPUT"
+          echo "apps=$APPS_REF" >> "$GITHUB_OUTPUT"
+          echo "omnipython=$OMNIPYTHON_REF" >> "$GITHUB_OUTPUT"
 
       # The webassembly port's dev container, as the WebAssembly runtime
       # workflow builds in: install.sh's packages, and emsdk fetched at its pin.
@@ -169,23 +157,15 @@ jobs:
         env:
           APPS_REF: ${{ steps.refs.outputs.apps }}
           OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
-          CANDIDATE: ${{ steps.refs.outputs.candidate }}
         with:
           configFile: .devcontainer/webassembly/devcontainer.json
           push: never
           env: |
             APPS_REF
             OMNIPYTHON_REF
-            CANDIDATE
           runCmd: |
             set -e
-            set --
-            if [ "$CANDIDATE" = true ]; then
-              # The host wheel build needs these checkouts. The container's deps volume is private.
-              set -- --work builds/allapps-sources
-            fi
-            ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" \
-              --out builds/allapps-page "$@"
+            ./scripts/build_wasm_allapps.py --apps-ref "$APPS_REF" --omnipython-ref "$OMNIPYTHON_REF" --out builds/allapps-page
 
       # The same apps on CPython, in the page's pyodide/ folder: Pyodide, and
       # a list of the PyPI releases the page installs when it opens, with the
@@ -193,7 +173,6 @@ jobs:
       # packages only, so a run that names a branch or commit gets the
       # released ones on this side.
       - name: Build the Pyodide page
-        if: steps.refs.outputs.candidate != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           APPS_REF: ${{ steps.refs.outputs.apps }}
@@ -218,42 +197,6 @@ jobs:
           python3 scripts/build_pyodide_allapps.py --apps-version "$APPS_REF" --omnipython-version "$OMNIPYTHON_REF" \
             --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide "${lock[@]}"
 
-      - uses: actions/checkout@v7
-        if: steps.refs.outputs.candidate == 'true'
-        with:
-          repository: PyDevices/.github
-          ref: publishing-v37
-          path: publishing-tools
-          persist-credentials: false
-
-      - name: Build the candidate Pyodide page from source wheels
-        if: steps.refs.outputs.candidate == 'true'
-        env:
-          OMNIPYTHON_REF: ${{ steps.refs.outputs.omnipython }}
-          OMNIPYTHON_VERSION: '0.11.0'
-        run: |
-          set -euo pipefail
-          sudo chown -R "$(id -u):$(id -g)" builds
-          apps_version=$(tr -d '[:space:]' < builds/allapps-sources/apps/VERSION)
-          wheel_dir="$RUNNER_TEMP/allapps-wheels"
-          python3 -m pip install build twine
-          # The wheel builder runs python -m build. Keep the firmware build.py out of its import path.
-          workspace="$PWD"
-          (
-            cd "$RUNNER_TEMP"
-            python3 "$workspace/publishing-tools/scripts/build_omnipython_python_distributions.py" \
-              --source-repository "$workspace/builds/allapps-sources/omnipython" \
-              --output "$wheel_dir/omnipython" --version "$OMNIPYTHON_VERSION"
-          )
-          python3 -m pip wheel --no-deps --wheel-dir "$wheel_dir/apps" ./builds/allapps-sources/apps ./builds/allapps-sources/apps/apps
-          wheels=()
-          for wheel in "$wheel_dir"/omnipython/dist/*.whl "$wheel_dir"/apps/*.whl; do
-            wheels+=(--wheel "$wheel")
-          done
-          python3 scripts/build_pyodide_allapps.py --apps-version "$apps_version" \
-            --omnipython-version "$OMNIPYTHON_VERSION" --omnipython-source-ref "$OMNIPYTHON_REF" \
-            --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide "${wheels[@]}"
-
       - name: It starts and imports what Home needs
         run: |
           cat > /tmp/check.py <<'EOF'
@@ -276,15 +219,9 @@ jobs:
       - name: It runs Wake word's model
         run: node variants/webassembly/tests/wakeword.mjs builds/allapps-page
       - name: Home starts on the Pyodide page
-        env:
-          CANDIDATE: ${{ steps.refs.outputs.candidate }}
         run: |
           python3 -m pip install --quiet playwright==1.62.0
-          set --
-          if [ "$CANDIDATE" = true ]; then
-            set -- --allow-wheels
-          fi
-          python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page "$@"
+          python3 variants/webassembly/tests/pyodide_home.py builds/allapps-page
 
       - uses: actions/upload-artifact@v7
         with:

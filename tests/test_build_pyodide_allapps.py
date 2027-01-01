@@ -119,38 +119,6 @@ class AppsPin(unittest.TestCase):
             self.assertEqual(wanted["omnipython-applibs"], "0.3.1rc1")
             self.assertEqual(resolve.call_args.args[3], {})
 
-    def test_candidate_uses_its_source_lock_and_local_wheel_versions(self):
-        ref = "a" * 40
-        lock_url = allapps.OMNIPYTHON_RAW % (ref, "lib-lock.json")
-        files = {
-            lock_url: json.dumps({"pinned": {"applibs": {"repository": "PyDevices/apps", "ref": "v0.2.1"}}}),
-            allapps.OMNIPYTHON_RAW % (ref, "packages/palettes/VERSION"): "1.0\n",
-        }
-        versions = {"omnipython": "0.11.0", "omnipython-desktop": "0.11.0",
-                    "omnipython-apps": "0.3.0", "omnipython-applibs": "0.3.0"}
-        with tempfile.TemporaryDirectory() as tmp:
-            args = [str(BUILDER), "--omnipython-version", "0.11.0", "--apps-version", "0.3.0",
-                    "--omnipython-source-ref", ref, "--out", str(Path(tmp) / "page")]
-            for project, version in versions.items():
-                wheel = Path(tmp) / f"{project}-{version}.whl"
-                with zipfile.ZipFile(wheel, "w") as archive:
-                    archive.writestr(f"{project}-{version}.dist-info/METADATA",
-                                     f"Name: {project}\nVersion: {version}\n")
-                args += ["--wheel", str(wheel)]
-            with patch.object(sys, "argv", args), \
-                 patch.object(allapps, "fetch_text", side_effect=files.__getitem__), \
-                 patch.object(allapps, "fetch_pyodide", return_value=(
-                     "1.0", {"python": "3.12.9", "abi_version": "2026_0"}, [])), \
-                 patch.object(allapps, "resolve", return_value=[]) as resolve:
-                allapps.main()
-                wanted = dict(resolve.call_args.args[0])
-                self.assertEqual({project: wanted[project] for project in versions}, versions)
-                self.assertEqual(set(resolve.call_args.args[3]), set(versions))
-            with patch.object(sys, "argv", args[:-2]), \
-                 patch.object(allapps, "fetch_text", side_effect=files.__getitem__):
-                with self.assertRaisesRegex(SystemExit, r"candidate needs a local omnipython-applibs 0\.3\.0 wheel"):
-                    allapps.main()
-
 
 class ResolveMarkers(unittest.TestCase):
     def resolve(self, requirement, python):
