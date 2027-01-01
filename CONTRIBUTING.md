@@ -82,9 +82,9 @@ in the job summary.
 The firmware canary also fills locks after a module release notification and
 every day. It builds a P4 Panel and an S3 LCD7 with CircuitPython, plus a GIGA
 Display Shield and a 16 MB ESP32-S3 with MicroPython. Its job summary names
-the release that requested the run and shows which pins advanced. The canary
-tests newly published standalone C modules and pairs audiodsp with the frozen
-packages from its own release. It keeps its build artifacts and resolved locks
+the release that requested the run and shows which pins advanced. It fills the
+locks exactly as the firmware round does, so a passing canary means those cells
+will build in the round. It keeps its build artifacts and resolved locks
 for inspection, with no release or lock pull requests.
 
 To repeat a build, start the workflow on the commit or tag of the earlier

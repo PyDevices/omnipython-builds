@@ -538,7 +538,7 @@ def build_dir(c):
     return REPO / "builds" / c["port"] / c["board"] / (c["variant"] or "default")
 
 
-def build_args(c, *, canary=False):
+def build_args(c):
     args = [sys.executable, str(REPO / "build_mp.py"), "--port", c["port"], "--board", c["board"]]
     if c["interpreter"] == "circuitpython":
         args[2:2] = ["--interpreter", "circuitpython"]
@@ -551,22 +551,16 @@ def build_args(c, *, canary=False):
     if c.get("board_table"):
         args += ["--no-autosize"]
     args += ["--modules", c["modules"]]
-    if canary:
-        # Use the same audiodsp checkout for the C modules and the frozen
-        # packages. build_mp.py fetches it before assembling the library.
-        source = REPO / "modules" / "audiodsp"
-        args += ["--library-source", f"audiocomponent={source}",
-                 "--library-source", f"audiovorbis={source}"]
     return args
 
 
-def build(cell_id, out, *, canary=False):
+def build(cell_id, out):
     c = cell(cell_id)
     out = Path(out) / c["id"]
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    args = build_args(c, canary=canary)
+    args = build_args(c)
     print("+", " ".join(args), flush=True)
     start = time.time()
     rc = subprocess.run(args, cwd=REPO).returncode
@@ -1313,7 +1307,6 @@ def main(argv=None):
     b = sub.add_parser("build")
     b.add_argument("cell")
     b.add_argument("out")
-    b.add_argument("--canary", action="store_true", help="freeze the packages from the pinned audiodsp checkout")
     a = sub.add_parser("assemble")
     a.add_argument("indir")
     a.add_argument("out")
@@ -1379,7 +1372,7 @@ def main(argv=None):
             else:
                 print(text)
         elif args.cmd == "build":
-            build(args.cell, args.out, canary=args.canary)
+            build(args.cell, args.out)
         elif args.cmd in ("assemble", "rename"):
             doc = (assemble(args.indir, args.out, args.pico2, args.tag, args.run_url, final=args.final)
                    if args.cmd == "assemble" else rename(args.indir, args.out, args.tag, final=args.final))

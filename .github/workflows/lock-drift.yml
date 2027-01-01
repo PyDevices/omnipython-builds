@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       canary:
-        description: Fill the firmware canary's module pins
+        description: Name the module release that requested a firmware canary
         type: boolean
         default: false
       fill_locks:
@@ -120,14 +120,9 @@ jobs:
         id: fill
         if: inputs.fill_locks == true
         env:
-          CANARY: ${{ inputs.canary }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          args=()
-          if [[ "$CANARY" == true ]]; then
-            args+=(--canary)
-          fi
-          python scripts/fill_locks.py --channel "$RELEASE_CHANNEL" --out resolved-locks "${args[@]}"
+          python scripts/fill_locks.py --channel "$RELEASE_CHANNEL" --out resolved-locks
           echo "filled=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.fill.outputs.filled == 'true'
@@ -141,14 +136,8 @@ jobs:
       - name: Check the filled locks
         if: steps.fill.outputs.filled == 'true'
         env:
-          CANARY: ${{ inputs.canary }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          args=()
-          if [[ "$CANARY" == true ]]; then
-            args+=(--canary)
-          fi
-          python scripts/check_lock_drift.py --channel "$RELEASE_CHANNEL" --builds-lock resolved-locks/DEPENDENCIES.lock --library-lock resolved-locks/lib-lock.json "${args[@]}"
+        run: python scripts/check_lock_drift.py --channel "$RELEASE_CHANNEL" --builds-lock resolved-locks/DEPENDENCIES.lock --library-lock resolved-locks/lib-lock.json
       - name: Check both locks against the newest releases
         if: github.event_name != 'pull_request' && github.event_name != 'push' && inputs.fill_locks != true
         env:

@@ -283,13 +283,11 @@ def check_audio(build, library, where, findings):
                             f"audiodsp pins {repo}@{build.tag} at {build.ref}. Align the tag and commit.")
 
 
-def audit(builds, library, library_where, *, agreement_only=False, library_leads=False, channel="all", canary=False):
+def audit(builds, library, library_where, *, agreement_only=False, library_leads=False, channel="all"):
     """Return (findings, behind, notices): what fails, what trails the newest release, what waits.
 
     `library_leads` is for OmniPython's default-branch lock: it carries the newest audiodsp for the next
     release, so only the lock at the pinned omnipython-lib release has to agree with the Builds lock.
-    A canary freezes the packages from the pinned audiodsp checkout, so its
-    Builds lock has to agree with the derived library lock.
     """
     findings = []
     behind = []
@@ -307,10 +305,9 @@ def audit(builds, library, library_where, *, agreement_only=False, library_leads
     if not library_leads:
         check_audio(builds["audiodsp"], library, library_where, findings)
 
-    if not canary:
-        lib_pin = builds["omnipython-lib"]
-        released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
-        check_audio(builds["audiodsp"], released, f"{LIBRARY}@{lib_pin.tag} {LIB_LOCK}", findings)
+    lib_pin = builds["omnipython-lib"]
+    released = contents(LIBRARY, LIB_LOCK, tag_commit(LIBRARY, lib_pin.tag))["pinned"]
+    check_audio(builds["audiodsp"], released, f"{LIBRARY}@{lib_pin.tag} {LIB_LOCK}", findings)
     return findings, behind, notices
 
 
@@ -332,10 +329,7 @@ def main():
     parser.add_argument("--channel", choices=CHANNELS, default="all", help="Release channel for newer versions")
     parser.add_argument("--agreement-only", action="store_true",
                         help="Only check that the two locks agree on audiodsp, not whether pins trail new releases")
-    parser.add_argument("--canary", action="store_true", help="check the firmware canary's derived library lock")
     args = parser.parse_args()
-    if args.canary and not args.library_lock:
-        parser.error("--canary requires --library-lock")
     try:
         builds = pins.parse(args.builds_lock.read_text(encoding="utf-8"), args.builds_lock)
         library = (json.loads(args.library_lock.read_text(encoding="utf-8")) if args.library_lock
@@ -346,7 +340,7 @@ def main():
         findings, behind, notices = audit(builds, library["pinned"], library_where,
                                           agreement_only=args.agreement_only,
                                           library_leads=not (args.library_lock or args.library_ref),
-                                          channel=args.channel, canary=args.canary)
+                                          channel=args.channel)
     except InvalidTag as error:
         print(f"Lock inconsistency: {error}", file=sys.stderr)
         return 1
@@ -363,12 +357,11 @@ def main():
         print(finding, file=sys.stderr)
     if findings:
         return 1
-    source = "the canary's resolved library lock" if args.canary else "the pinned OmniPython release"
-    agreement = f"Both audiodsp rows agree with Builds at {source}."
     if args.agreement_only:
-        print(agreement)
+        print(f"Both audiodsp rows agree with Builds at the pinned OmniPython release.")
         return 0
-    print(f"Checked {len(BUILDS_ROWS)} Builds pins and {len(LIBRARY_ROWS)} OmniPython pins. {agreement}")
+    print(f"Checked {len(BUILDS_ROWS)} Builds pins and {len(LIBRARY_ROWS)} OmniPython pins. "
+          f"Both audiodsp rows agree with Builds at the pinned OmniPython release.")
     return 0
 
 
