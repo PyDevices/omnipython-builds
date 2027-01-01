@@ -1476,13 +1476,17 @@ static bool audiopump_past_now(int32_t *past) {
     return true;
 }
 
-// A pause's end of the count: fold in the silence still growing, then stop.
+// A pause's end of the count: stop, then fold in the silence still growing.
+// Live goes first, and `audiopump_i2s_starved()` reads `holes` before `live`,
+// so a read between the two sees the old total with no past term, or the new
+// total with none: never the new total and the same past added again. It
+// leaves `pending` alone, so a resume that raced it keeps its restart.
 static void audiopump_starved_end_count(int32_t past) {
+    audiopump_starved_live = false;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (past > 0) {
         audiopump_holes += (uint64_t)past;
     }
-    audiopump_starved_pending = false;
-    audiopump_starved_live = false;
 }
 
 static bool audiopump_sink_ready(void) {
@@ -3612,6 +3616,7 @@ uint32_t audiopump_i2s_live_rate(void) {
 uint64_t audiopump_i2s_starved(void) {
     #if AUDIOIF_DRV_ESP
     uint64_t holes = audiopump_holes;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);  // `holes` above, then `live`
     int32_t past;
     if (audiopump_starved_live && audiopump_past_now(&past)) {
         // The wire past the written audio, not written to since.
@@ -3672,6 +3677,7 @@ void audiopump_i2s_starved_hold(void) {
         }
         int32_t past;
         if (audiopump_past_now(&past)) {
+            audiopump_starved_pending = false;
             audiopump_starved_end_count(past);
             return;
         }
@@ -3682,6 +3688,11 @@ void audiopump_i2s_starved_hold(void) {
 // The pause ends: count again from the pump's next write, keeping the total.
 void audiopump_i2s_starved_resume(void) {
     #if AUDIOIF_DRV_ESP
+    if (__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
+        // The pause began inside a write that hasn't returned: it never took
+        // effect, so the count it would have ended simply goes on.
+        return;
+    }
     audiopump_starved_live = false;
     audiopump_starved_pending = true;
     #endif

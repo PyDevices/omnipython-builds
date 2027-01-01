@@ -105,6 +105,16 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         check("pause inside a one-second write: no phantom, count holds",
               held <= 1024 and out.starved() == held,
               "%d -> %d" % (held, out.starved()))
+        # A pause and a resume inside one write: nothing phantom is counted.
+        out.play(audiocore.RawSample(long_buf, sample_rate=RATE,
+                                     channel_count=2), loop=True)
+        time.sleep_ms(1300)
+        out.pause()
+        time.sleep_ms(100)
+        out.resume()
+        time.sleep(2)
+        check("pause and resume inside a write: no phantom",
+              out.starved() <= 1024, "%d" % out.starved())
         out.play(tone(), loop=True)
 
         before = out.starved()
