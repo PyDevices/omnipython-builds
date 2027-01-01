@@ -1118,6 +1118,10 @@ static volatile uint32_t audiopump_frame_bytes;
 //   while a write is in progress: the writer is then blocked filling the
 //   ring with audio `audiopump_audio_end` doesn't yet include, so the wire
 //   is not ahead of it, and the write's own gap is counted when it returns.
+//   `audiopump_write_seq` is odd for the length of a write, and a reader
+//   takes the wire past the audio only if it didn't change while it read.
+//   A pause that begins inside a write ends the count when that write has
+//   been counted, so silence from before the write isn't lost.
 //
 //   This replaced a count of the driver's queue overflowing, which needs
 //   the writer to miss three descriptors in a row. A pump a little late on
@@ -1157,7 +1161,8 @@ static uint32_t audiopump_ring_n;                  // ... how many
 static uint32_t audiopump_ring_bytes;              // ... bytes in each
 static volatile uint32_t audiopump_ring_done[AUDIOPUMP_RING_MAX]; // wire when each last finished
 static volatile uint32_t audiopump_audio_end;      // wire position the written audio ends at
-static volatile bool audiopump_writing;            // inside a sink write, audio_end not yet updated
+static volatile uint32_t audiopump_write_seq;      // odd while a sink write is in flight
+static volatile bool audiopump_hold_deferred;      // a pause began inside a write
 static uint64_t audiopump_holes;                   // silence between writes, bytes
 static uint64_t audiopump_starved_said;            // what starved() last returned
 
@@ -1454,6 +1459,32 @@ static void audiopump_note_write(uint32_t written) {
     audiopump_audio_end = end;
 }
 
+// The wire past the written audio, if no write began, ended or was in flight
+// while it was read. On the reader's task or the writer's.
+static bool audiopump_past_now(int32_t *past) {
+    const uint32_t before = __atomic_load_n(&audiopump_write_seq, __ATOMIC_ACQUIRE);
+    if (before & 1u) {
+        return false;
+    }
+    const uint32_t wire = audiopump_wire;
+    const uint32_t end = audiopump_audio_end;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&audiopump_write_seq, __ATOMIC_RELAXED) != before) {
+        return false;
+    }
+    *past = (int32_t)(wire - end);
+    return true;
+}
+
+// A pause's end of the count: fold in the silence still growing, then stop.
+static void audiopump_starved_end_count(int32_t past) {
+    if (past > 0) {
+        audiopump_holes += (uint64_t)past;
+    }
+    audiopump_starved_pending = false;
+    audiopump_starved_live = false;
+}
+
 static bool audiopump_sink_ready(void) {
     return audiopump_i2s_tx != NULL;
 }
@@ -1464,7 +1495,7 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
         return 0;
     }
     size_t written = 0;
-    audiopump_writing = true;
+    __atomic_add_fetch(&audiopump_write_seq, 1u, __ATOMIC_SEQ_CST);
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
     *timed_out = (err == ESP_ERR_TIMEOUT);
@@ -1472,7 +1503,12 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     if (written > 0) {
         audiopump_note_write((uint32_t)written);
     }
-    audiopump_writing = false;
+    __atomic_add_fetch(&audiopump_write_seq, 1u, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
+        // A pause began while the write was in flight: its audio is counted
+        // now, so end the count here.
+        audiopump_starved_end_count((int32_t)(audiopump_wire - audiopump_audio_end));
+    }
     return (uint32_t)written;
 }
 
@@ -3576,9 +3612,9 @@ uint32_t audiopump_i2s_live_rate(void) {
 uint64_t audiopump_i2s_starved(void) {
     #if AUDIOIF_DRV_ESP
     uint64_t holes = audiopump_holes;
-    if (audiopump_starved_live && !audiopump_writing) {
+    int32_t past;
+    if (audiopump_starved_live && audiopump_past_now(&past)) {
         // The wire past the written audio, not written to since.
-        const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
         if (past > 0) {
             holes += (uint64_t)past;
         }
@@ -3609,6 +3645,7 @@ void audiopump_i2s_starved_reset(void) {
     #if AUDIOIF_DRV_ESP
     audiopump_sink_bytes = audiopump_dma_bytes;
     audiopump_starved_live = false;
+    audiopump_hold_deferred = false;
     audiopump_holes = 0;
     audiopump_starved_said = 0;
     audiopump_halted_us = 0;
@@ -3619,14 +3656,26 @@ void audiopump_i2s_starved_reset(void) {
 // A pause begins: the zeros it clocks were asked for. Keep what was counted.
 void audiopump_i2s_starved_hold(void) {
     #if AUDIOIF_DRV_ESP
-    if (audiopump_starved_live && !audiopump_writing) {
-        const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
-        if (past > 0) {
-            audiopump_holes += (uint64_t)past;
+    if (!audiopump_starved_live) {
+        audiopump_starved_pending = false;
+        return;
+    }
+    for (;;) {
+        // Ask the writer to end the count, then see whether it is in a write.
+        // Whoever takes the flag does it, once.
+        __atomic_store_n(&audiopump_hold_deferred, true, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&audiopump_write_seq, __ATOMIC_SEQ_CST) & 1u) {
+            return;
+        }
+        if (!__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
+            return;
+        }
+        int32_t past;
+        if (audiopump_past_now(&past)) {
+            audiopump_starved_end_count(past);
+            return;
         }
     }
-    audiopump_starved_pending = false;
-    audiopump_starved_live = false;
     #endif
 }
 

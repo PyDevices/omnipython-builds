@@ -92,6 +92,19 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         check("one-second sample: a read inside a write counts 0",
               first <= 1024 and max(seen) <= 1024,
               "%d, then max %d" % (first, max(seen)))
+        # A pause that begins inside that write ends the count when the write
+        # returns: nothing is added by the pause itself, and the count holds.
+        out.play(audiocore.RawSample(long_buf, sample_rate=RATE,
+                                     channel_count=2), loop=True)
+        time.sleep_ms(1500)
+        out.pause()
+        time.sleep(2)
+        held = out.starved()
+        out.resume()
+        time.sleep(2)
+        check("pause inside a one-second write: no phantom, count holds",
+              held <= 1024 and out.starved() == held,
+              "%d -> %d" % (held, out.starved()))
         out.play(tone(), loop=True)
 
         before = out.starved()
