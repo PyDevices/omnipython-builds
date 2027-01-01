@@ -655,6 +655,24 @@ static mp_obj_t audiobusio_i2sout_deinit(mp_obj_t self_in) {
 static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_deinit_obj,
     audiobusio_i2sout_deinit);
 
+// The owner is rooted, so only a soft reset's gc_sweep_all() finalises it.
+// The heap is about to be re-inited, so the owner slot must not outlive this
+// even when the writer is still inside a write: the next output would read a
+// freed object through it. The channel stays: the pump's guard is finalised
+// in the same sweep, stops the writer and then closes the channel, and
+// closing it here first would be closing it under that writer.
+static mp_obj_t audiobusio_i2sout_del(mp_obj_t self_in) {
+    audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    audiobusio_i2sout_deinit(self_in);
+    if (audiobusio_owner() == self) {
+        self->opened = false;
+        MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_del_obj,
+    audiobusio_i2sout_del);
+
 static mp_obj_t audiobusio_i2sout_exit(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
     return audiobusio_i2sout_deinit(args[0]);
@@ -1082,7 +1100,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_sink_timeouts_obj,
     audiobusio_i2sout_sink_timeouts);
 
 static const mp_rom_map_elem_t audiobusio_i2sout_locals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&audiobusio_i2sout_deinit_obj) },
+    { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&audiobusio_i2sout_del_obj) },
     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&audiobusio_i2sout_deinit_obj) },
     { MP_ROM_QSTR(MP_QSTR___enter__), MP_ROM_PTR(&mp_identity_obj) },
     { MP_ROM_QSTR(MP_QSTR___exit__), MP_ROM_PTR(&audiobusio_i2sout_exit_obj) },

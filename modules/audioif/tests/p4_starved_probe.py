@@ -16,6 +16,13 @@ Every leg prints PASS or FAIL and the last line is the tally.
 `run_join_timeout()` and `run_deinit_timeout()` also test firmware that
 writes whole samples to I2S.
 
+A soft reset under a writer that is still writing takes two calls with a
+Ctrl-D between them, typed at the REPL while the writer still writes:
+
+    >>> import p4_starved_probe as p; p.arm_soft_reset()
+    (Ctrl-D)
+    >>> import p4_starved_probe as p; p.after_soft_reset()
+
 The planted fault is `audiopump.park()`: the pump stops handing the DMA
 anything for 200 ms while `I2SOut` still thinks it is playing, which is
 exactly a pump that fell behind. If `starved()` stays near 0 through that,
@@ -324,11 +331,13 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
             else:
                 refused = ""
             time.sleep_ms(100)
-            wire = _audioif.i2s_dma_bytes()
+            # What the writer handed the driver: the DMA's own count also
+            # grows while it clocks out zeros for an output that never wrote.
+            sink = _audioif.i2s_sink_bytes()
             time.sleep_ms(50)
             check("the next output takes the channel once it is done",
                   finished and left is not None and not refused and nxt.playing
-                  and _audioif.i2s_dma_bytes() > wire,
+                  and _audioif.i2s_sink_bytes() > sink,
                   "state %s -> %s %s" % (left, _audioif.i2s_state(), refused))
             nxt.deinit()
         else:
@@ -341,6 +350,74 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
         out.deinit()
         if nxt is not None:
             nxt.deinit()
+    return not FAILS
+
+
+_KEPT = []
+
+
+def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10):
+    # Leave a writer inside one long write and return, for a soft reset to
+    # land while it still writes. With `deinit`, deinit()'s join has timed
+    # out first, so the output is finished but still owns the channel.
+    FAILS.clear()
+    out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+    _KEPT.append(out)
+    out.play(tone(), loop=True)
+    time.sleep_ms(100)
+    samples = array.array("h", bytes(int(seconds * RATE) * FRAME))
+    parked = audiopump.park(200000)
+    out.retarget(audiocore.RawSample(samples, sample_rate=RATE, channel_count=2),
+                 loop=True)
+    time.sleep_ms(100)
+    audiopump.unpark()
+    time.sleep_ms(150)
+    elapsed = 0
+    if deinit:
+        start = time.ticks_ms()
+        out.deinit()
+        elapsed = time.ticks_diff(time.ticks_ms(), start)
+    check("a writer is still writing for the soft reset",
+          parked and audiopump.running() and _audioif.i2s_state() is not None
+          and (elapsed >= 4900 if deinit else out.playing),
+          "deinit=%s took %d ms" % (deinit, elapsed))
+    return not FAILS
+
+
+def after_soft_reset(bclk=12, ws=10, data=9, mclk=13, scrub_kb=4096):
+    # Run first after the soft reset that ended `arm_soft_reset()`. Zeroed
+    # blocks kept over the heap first make a freed output read as a live one,
+    # so an owner left behind by the reset refuses the new output.
+    FAILS.clear()
+    scrub = []
+    try:
+        for _ in range(scrub_kb // 16):
+            scrub.append(bytearray(16384))
+    except MemoryError:
+        pass
+    check("the soft reset closed the channel and the writer",
+          _audioif.i2s_state() is None and not audiopump.running(),
+          "state %s, scrubbed %d kB" % (_audioif.i2s_state(), 16 * len(scrub)))
+    out = None
+    try:
+        try:
+            out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+        except RuntimeError as exc:
+            check("a new output after the soft reset", False, str(exc))
+            return False
+        out.play(tone(), loop=True)
+        time.sleep_ms(100)
+        sink = _audioif.i2s_sink_bytes()
+        time.sleep_ms(200)
+        written = _audioif.i2s_sink_bytes() - sink
+        check("a new output plays after the soft reset",
+              out.playing and written > 0, "%d bytes written" % written)
+        out.deinit()
+        check("and its deinit() closes the channel",
+              _audioif.i2s_state() is None, "state %s" % (_audioif.i2s_state(),))
+    finally:
+        if out is not None:
+            out.deinit()
     return not FAILS
 
 

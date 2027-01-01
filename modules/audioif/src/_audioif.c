@@ -520,6 +520,7 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
+static void audiopump_i2s_end_write(TaskHandle_t handle);
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -1018,6 +1019,7 @@ static void audiopump_thread_release(void) {
     TaskHandle_t handle = audiopump_task_handle;
     audiopump_task_handle = NULL;
     if (handle != NULL) {
+        audiopump_i2s_end_write(handle);
         if (audiopump_task_psram) {
             // A WithCaps task must be freed with the matching call, and IDF's
             // own note says to do it from another task's context -- which this
@@ -1499,6 +1501,24 @@ static bool audiopump_sink_ready(void) {
     return audiopump_i2s_tx != NULL;
 }
 
+static volatile bool audiopump_i2s_in_write;
+
+// Called just before the pump's task is deleted. i2s_channel_write() holds
+// the channel's semaphore for the whole write, and a task deleted inside one
+// leaves it taken, so the close that follows waits for it forever: a soft
+// reset under one write longer than the teardown's wait hung the board.
+// Disabling the channel ends the write at the next DMA buffer, and the loop,
+// already told to stop, then parks.
+static void audiopump_i2s_end_write(TaskHandle_t handle) {
+    if (!audiopump_i2s_in_write || audiopump_i2s_tx == NULL) {
+        return;
+    }
+    (void)i2s_channel_disable(audiopump_i2s_tx);
+    for (int i = 0; i < 50 && eTaskGetState(handle) != eSuspended; i++) {
+        vTaskDelay(1);
+    }
+}
+
 static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     uint32_t timeout_ms, bool *timed_out) {
     if (audiopump_i2s_tx == NULL) {
@@ -1513,8 +1533,10 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     const bool settling = audiopump_settling;
     audiopump_write_in_flight = true;
     portEXIT_CRITICAL(&audiopump_starved_mux);
+    audiopump_i2s_in_write = true;
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
+    audiopump_i2s_in_write = false;
     *timed_out = (err == ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&audiopump_starved_mux);
     audiopump_sink_bytes += written;
