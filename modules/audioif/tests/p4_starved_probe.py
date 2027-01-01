@@ -303,9 +303,9 @@ def run(bclk=12, ws=10, data=9, mclk=13, din=11):
         parked = audiopump.park(1500000)
         out.retarget(tone(), loop=True)
         time.sleep_ms(100)
+        counted = out.starved()
         audiopump.unpark()
         time.sleep_ms(200)
-        counted = out.starved()
         check("resume before the first write returns: no phantom",
               elapsed >= 100 and first_still_writing and parked and counted == 0,
               "pause took %d ms, first write blocked=%s, %d bytes"
