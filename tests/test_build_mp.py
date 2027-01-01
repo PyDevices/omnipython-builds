@@ -2586,7 +2586,7 @@ settings:
 
         stock = settings(self.product)
         self.assertEqual(stock, [
-            f"{self.product.as_posix()}/stm32h747.ld {self.product.as_posix()}/cyw43_qspi.ld",
+            f"{self.product.as_posix()}/cyw43_qspi.ld {self.product.as_posix()}/stm32h747.ld",
             "0x08040000 0x90F00000", "1 1", (self.product / "manifest.py").as_posix(),
         ])
         self.assertIn("LENGTH = 1280K", (self.product / "stm32h747.ld").read_text())
@@ -2597,13 +2597,13 @@ settings:
             manifest = build_mp.frozen_manifest("stm32", self.board, self.variant)
             args = (f"BOARD_VARIANT={self.variant}", f"FROZEN_MANIFEST={manifest.as_posix()}")
             self.assertEqual(settings(gen, *args), [
-                f"{gen.as_posix()}/stm32h747.ld {gen.as_posix()}/cyw43_qspi.ld",
+                f"{gen.as_posix()}/cyw43_qspi.ld {gen.as_posix()}/stm32h747.ld",
                 "0x08040000 0x90F00000", "1 1", manifest.as_posix(),
             ])
             build_mp.stm32_m4_slot(build, gen, self.product, self.board, self.variant)
             grown = build / "stm32h747_m4_slot.ld"
             self.assertEqual(settings(gen, *args), [
-                f"{grown.as_posix()} {gen.as_posix()}/cyw43_qspi.ld",
+                f"{gen.as_posix()}/cyw43_qspi.ld {grown.as_posix()}",
                 "0x08040000 0x90F00000", "0 0", manifest.as_posix(),
             ])
             self.assertIn("LENGTH = 1792K", grown.read_text())
