@@ -94,6 +94,11 @@ a fresh start or the end of a sample:
   of audio (six descriptors, or twenty with `flash_buffered=True`) isn't
   counted.
 
+It can also count a little silence at the end of a one-shot. `starved()`
+never goes down, so a read taken after the DMA has played the last block but
+before the pump finds the sample empty keeps that gap in the total. A finished
+one-shot's count can differ by that gap depending on when you read it.
+
 `retarget` is here because a policy layer needs it and a program calling
 `audiobusio` directly does not. `audiodev` has a new tail for the same output
 every time a client arrives or leaves, and going through `play()` there is a

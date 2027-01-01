@@ -50,6 +50,20 @@ permissions:
   contents: read
 
 jobs:
+  esp32-starved-host:
+    name: ESP32 I2S starvation accounting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Simulated writer and DMA events
+        working-directory: modules/audioif
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          timeout 30 cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc -o "$work/test_starved" tests/test_starved.c
+          timeout 10 "$work/test_starved"
+
   unix-driver:
     runs-on: ubuntu-latest
     timeout-minutes: 45
