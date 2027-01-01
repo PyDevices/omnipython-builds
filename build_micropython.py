@@ -452,7 +452,11 @@ def stm32_flash_headroom(image, board, grown):
     say(f"{board} FLASH_TEXT ({capacity // 1024:,} KiB): {free:,} bytes free "
         f"({used:,} of {capacity:,} bytes used)")
     if free < STM32_FLASH_WARN_BYTES:
-        say(f"WARNING: {board} FLASH_TEXT is below {STM32_FLASH_WARN_BYTES // 1024} KiB of headroom.")
+        warning = f"{board} FLASH_TEXT is below {STM32_FLASH_WARN_BYTES // 1024} KiB of headroom: {free:,} bytes free."
+        say(f"WARNING: {warning}")
+        if os.environ.get("GITHUB_ACTIONS"):
+            # An annotation on the run's summary page, where a log line goes unread.
+            print(f"::warning title=Flash headroom::{warning}", flush=True)
 
 
 def stm32_m4_boot_words(image, text):
