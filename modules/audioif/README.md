@@ -77,6 +77,17 @@ with `audiobusio.I2SOut`, so close one before opening the other.
 Read `starved()` for bytes of silence caused by underruns and `sink_timeouts()`
 for blocks the sink refused.
 
+On an ESP32, `starved()` can miss a little real starvation around a pause:
+
+- For one lap of the DMA ring after `resume()`, a late write that leaves part
+  of a DMA descriptor unplayed isn't counted. The driver skips the same part
+  after a pause, and `starved()` can't tell the two apart. That is at most one
+  descriptor each time, about 5 ms for this output (`rate / 200` frames,
+  between 64 and 240). Whole missed descriptors still count.
+- If a pause times out inside a write and `resume()` comes before that write
+  returns, counting starts again at the next write, so an underrun inside
+  that window isn't counted.
+
 `retarget` is here because a policy layer needs it and a program calling
 `audiobusio` directly does not. `audiodev` has a new tail for the same output
 every time a client arrives or leaves, and going through `play()` there is a
