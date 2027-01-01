@@ -1641,6 +1641,35 @@ class Rp2Romfs(unittest.TestCase):
             build_mp.rp2_romfs_size(0x100001, 0x3B0000, 0x4B0000)
 
 
+class Rp2FlashHeadroom(unittest.TestCase):
+    def test_reports_only_app_space_and_annotates_below_64_kib(self):
+        # 2 MB flash with a 64 KiB ROMFS and 256 KiB writable filesystem.
+        capacity = 1728 * 1024
+        link_map = (
+            "Memory Configuration\n"
+            "FLASH            0x10000000         0x001b0000 xr\n"
+            "FLASH_ROMFS      0x101b0000         0x00010000 xr\n"
+            "FLASH_FS         0x101c0000         0x00040000 xr\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            (build / "firmware.elf.map").write_text(link_map)
+            for remaining, actions in ((65535, ""), (65535, "true"), (65536, "true")):
+                with self.subTest(remaining=remaining, actions=actions):
+                    used = capacity - remaining
+                    with (build / "firmware.bin").open("wb") as image:
+                        image.truncate(used)
+                    with (mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}),
+                          mock.patch("sys.stdout", new_callable=io.StringIO) as output):
+                        build_mp.rp2_flash_headroom(build, "RPI_PICO")
+                    log = output.getvalue()
+                    self.assertIn(f"{remaining:,} bytes free", log)
+                    self.assertIn(f"{used:,} of {capacity:,} bytes used", log)
+                    self.assertEqual("WARNING:" in log, remaining < 65536)
+                    self.assertEqual("::warning title=Flash headroom::" in log,
+                                     bool(actions) and remaining < 65536)
+
+
 class Rp2Speed(unittest.TestCase):
     """Every rp2 build runs its CPU at its chip's rated clock, and one that
     runs below it says so after it."""
