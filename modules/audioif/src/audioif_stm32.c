@@ -172,6 +172,11 @@ static void audioif_poll(void) {
         return;
     }
     mp_uint_t state = MICROPY_BEGIN_ATOMIC_SECTION();
+    if (audioif_starved_counting && !audiopump_is_running()) {
+        // The pump's loop has ended, and its last write was counted when it
+        // polled. The DAC idling after the queued audio isn't starvation.
+        audioif_starved_counting = false;
+    }
     uint32_t pos = AUDIOIF_RING_FRAMES - AUDIOIF_DMA_STREAM->NDTR;
     if (pos >= AUDIOIF_RING_FRAMES) {
         pos = 0;
