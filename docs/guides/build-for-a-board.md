@@ -34,8 +34,8 @@ make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP
 Open the UART console on the DEV-KIT or Touch-LCD-4B. The ESP32-P4X-EYE has
 no build of its own: flash the `ESP32_GENERIC_P4-C6_WIFI` image, then run
 `mcuctl omip esp32-p4x-eye` to add its board config. Back up your files
-before you switch images. Stock MicroPython starts the filesystem at `0x200000`. The OmniPython releases
-start it at `0x9c0000`.
+before you switch images. Stock MicroPython starts the filesystem at
+`0x200000`. The OmniPython releases start it at `0x9c0000`.
 
 ## Build stock MicroPython for an ESP32-S3 product
 
