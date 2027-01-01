@@ -150,11 +150,67 @@ static void dma_halt(void) {
     expect(&f, "DMA halt charges elapsed silence in whole frames", 20);
 }
 
+static void play_first_lap(void) {
+    fixture_t f = start();
+    send(&f, 3);
+    // play() on an idle channel: the driver's free queue is full of zeros.
+    audioif_starved_reset(&f.counter);
+    send(&f, 1);
+    write_audio(&f, 1, 8, 8);
+    write_audio(&f, 2, 4, 4);
+    expect(&f, "play subtracts the skipped tail", 0);
+    send(&f, 1);
+    write_audio(&f, 1, 4, 4);
+    expect(&f, "play still counts a whole missed buffer", 16);
+}
+
+// A one-shot with a 16-byte underrun two writes before its end.
+static fixture_t one_shot(void) {
+    fixture_t f = start();
+    send(&f, 3);
+    write_audio(&f, 0, 16, 16);
+    write_audio(&f, 1, 16, 16);
+    send(&f, 3);
+    write_audio(&f, 0, 16, 16);
+    write_audio(&f, 1, 16, 16);
+    expect(&f, "underrun before the end", 16);
+    return f;
+}
+
+static void one_shot_end(void) {
+    fixture_t f = one_shot();
+    audioif_starved_finish(&f.counter);
+    send(&f, 6);
+    expect(&f, "finished pump freezes the count", 16);
+    audioif_starved_hold(&f.counter, f.running);
+    expect(&f, "stop after the end keeps the total", 16);
+
+    // The loop ended but its task hasn't frozen the count yet.
+    f = one_shot();
+    f.running = false;
+    send(&f, 6);
+    expect(&f, "ended pump owes no more data", 16);
+    audioif_starved_hold(&f.counter, f.running);
+    audioif_starved_finish(&f.counter);
+    expect(&f, "hold after the loop ends folds no idle silence", 16);
+
+    // A read while the wire runs past the last block, before the pump's
+    // final pull comes back empty, latches that tail.
+    f = one_shot();
+    send(&f, 3);
+    expect(&f, "read before the final pull sees the end gap", 32);
+    audioif_starved_finish(&f.counter);
+    send(&f, 3);
+    expect(&f, "the latched end gap stays after the freeze", 32);
+}
+
 int main(void) {
     late_writer();
     pause_and_stop();
     play_timeouts();
     dma_halt();
+    play_first_lap();
+    one_shot_end();
     puts("ESP32 I2S starved accounting: all cases passed");
     return EXIT_SUCCESS;
 }

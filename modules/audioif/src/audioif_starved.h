@@ -183,6 +183,8 @@ static inline uint64_t audioif_starved_count(audioif_starved_t *s,
         n -= n % s->frame_bytes;
     }
     // A completed write can measure a smaller gap than the last read did.
+    // A read after the wire passes a one-shot's last block, before the
+    // pump's final pull comes back empty, keeps that end gap too.
     if (n < s->said) {
         n = s->said;
     }
