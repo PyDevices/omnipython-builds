@@ -617,8 +617,15 @@ def make_submodules(shell, make, mp):
     patches/lib-btstack/ taken off their submodules before it and put back
     on after."""
     apply_patches.unprepare_submodules(mp)
-    shell(make + ["submodules"])
+    submodules_fetched(shell(make + ["submodules"]))
     apply_patches.prepare_submodules(mp)
+
+
+def submodules_fetched(rc):
+    """Stop the build when a port's `make submodules` failed: building on
+    submodules it left half fetched fails later with a less useful error."""
+    if rc:
+        die(f"`make submodules` failed (exit {rc}); its output above says which submodule it could not fetch")
 
 
 def component_copy(mp, chip, name):
@@ -1349,7 +1356,7 @@ def build_micropython(args, make_extra, ws, msys2):
                     say(f"esp32 {board}{' ' + variant if variant else ''} ({chip}); our sdkconfig: {frag}")
                     for u in used:
                         say(f"  fragment: {u}")
-                    shell(make_esp + ["submodules"])
+                    submodules_fetched(shell(make_esp + ["submodules"]))
                 rc, out = shell(make_esp, log=True)
                 if romfs_list.is_file():
                     if attempt == 2 or (rc and "app partition is too small for binary" not in out):
