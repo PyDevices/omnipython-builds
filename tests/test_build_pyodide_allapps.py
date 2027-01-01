@@ -14,17 +14,20 @@ from unittest.mock import patch
 BUILDER = Path(__file__).resolve().parents[1] / "scripts" / "build_pyodide_allapps.py"
 sys.path.insert(0, str(BUILDER.parent))
 import build_pyodide_allapps as allapps
+import fill_locks
+import pins
+from test_move_locks import BUILDS, LATEST, LIBRARY, NEW_COMMIT, fake_newest
 
 
 class AppsPin(unittest.TestCase):
-    def build(self, applibs, apps_flag=None, lock_text=None):
-        tag = "v0.10.0rc35"
+    def build(self, applibs, apps_flag=None, lock_text=None, tag="v0.10.0rc35"):
         lock_url = allapps.OMNIPYTHON_RAW % (tag, "lib-lock.json")
         if lock_text is None:
             lock_text = json.dumps({"pinned": {"applibs": applibs}})
         files = {
             lock_url: lock_text,
             allapps.OMNIPYTHON_RAW % (tag, "packages/palettes/VERSION"): "1.0\n",
+            allapps.OMNIPYTHON_RAW % (tag, "GAMELIBS_REF"): "v0.11.0\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
             args = [str(BUILDER), "--omnipython-version", tag, "--out", tmp]
@@ -43,6 +46,14 @@ class AppsPin(unittest.TestCase):
         wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.2.1rc29"})
         self.assertEqual(wanted["omnipython-apps"], "0.2.1rc29")
         self.assertEqual(wanted["omnipython-applibs"], "0.2.1rc29")
+
+    def test_explicit_final_release_reads_apps_from_its_tag(self):
+        wanted = self.build({"repository": "PyDevices/apps", "ref": "v0.3.1"}, "v0.3.1", tag="v0.11.1")
+        self.assertEqual(wanted["omnipython"], "0.11.1")
+        self.assertEqual(wanted["omnipython-desktop"], "0.11.1")
+        self.assertEqual(wanted["omnipython-apps"], "0.3.1")
+        self.assertEqual(wanted["omnipython-applibs"], "0.3.1")
+        self.assertEqual(wanted["omnipython-gamelibs"], "0.11.0")
 
     def test_agreeing_flag_accepts_tag_and_package_version(self):
         for flag in ("v0.2.1rc29", "0.2.1rc29"):
@@ -67,6 +78,49 @@ class AppsPin(unittest.TestCase):
     def test_unreadable_lock_fails(self):
         with self.assertRaisesRegex(SystemExit, r"could not read .*lib-lock\.json"):
             self.build({}, lock_text="{")
+
+    def test_release_with_filled_lock_uses_the_same_apps_as_micropython(self):
+        release_tag = "v0.11.1rc1"
+        apps_tag = "v0.3.1rc1"
+        releases = {**LATEST, "PyDevices/omnipython": release_tag, "PyDevices/apps": apps_tag}
+        initial_library = LIBRARY.replace(LATEST["PyDevices/apps"], "v0.3.0")
+        release_library = initial_library.replace("v0.3.0", apps_tag)
+        library_at = {"v0.11.0": initial_library, release_tag: release_library, None: release_library}
+
+        def newest(repo, pyodide):
+            if repo in ("PyDevices/omnipython", "PyDevices/apps"):
+                return releases[repo], {}
+            return fake_newest(repo, pyodide)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            builds_lock = root / "DEPENDENCIES.lock"
+            builds_lock.write_text(BUILDS, encoding="utf-8")
+            out = root / "resolved-locks"
+            with patch.object(fill_locks.drift, "newest_release", newest), \
+                 patch.object(fill_locks.drift, "tag_commit", return_value=NEW_COMMIT):
+                fill_locks.fill(builds_lock, out, library_at.__getitem__)
+            lock = out / "lib-lock.json"
+            # The MicroPython workflow reads the Apps ref from this file.
+            native_apps_ref = json.loads(lock.read_text(encoding="utf-8"))["pinned"]["applibs"]["ref"]
+            resolved = pins.read(out)
+            native_omni_ref = resolved["omnipython-lib"].tag
+            self.assertEqual((native_omni_ref, native_apps_ref), (release_tag, apps_tag))
+            palettes = allapps.OMNIPYTHON_RAW % (native_omni_ref, "packages/palettes/VERSION")
+            games = allapps.OMNIPYTHON_RAW % (native_omni_ref, "GAMELIBS_REF")
+            args = [str(BUILDER), "--omnipython-version", native_omni_ref, "--apps-version", native_apps_ref,
+                    "--resolved-library-lock", str(lock), "--out", str(Path(tmp) / "page")]
+            with patch.object(sys, "argv", args), \
+                 patch.object(allapps, "read_lock", return_value=resolved), \
+                 patch.object(allapps, "fetch_text", side_effect={palettes: "1.0\n", games: "v0.11.0\n"}.__getitem__), \
+                 patch.object(allapps, "fetch_pyodide", return_value=(
+                     "1.0", {"python": "3.12.9", "abi_version": "2026_0"}, [])), \
+                 patch.object(allapps, "resolve", return_value=[]) as resolve:
+                allapps.main()
+            wanted = dict(resolve.call_args.args[0])
+            self.assertEqual(wanted["omnipython-apps"], "0.3.1rc1")
+            self.assertEqual(wanted["omnipython-applibs"], "0.3.1rc1")
+            self.assertEqual(resolve.call_args.args[3], {})
 
 
 class ResolveMarkers(unittest.TestCase):

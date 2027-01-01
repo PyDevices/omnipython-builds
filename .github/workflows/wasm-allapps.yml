@@ -190,8 +190,12 @@ jobs:
             OMNIPYTHON_REF=$(awk '$1 == "omnipython-lib" && $5 == "tag" {print $6}' DEPENDENCIES.lock)
             echo "::notice::The Pyodide page installs omnipython $OMNIPYTHON_REF from PyPI: it takes releases only"
           fi
+          lock=()
+          if [ -f resolved-locks/lib-lock.json ]; then
+            lock+=(--resolved-library-lock resolved-locks/lib-lock.json)
+          fi
           python3 scripts/build_pyodide_allapps.py --apps-version "$APPS_REF" --omnipython-version "$OMNIPYTHON_REF" \
-            --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide
+            --work "$RUNNER_TEMP/pyodide-allapps" --out builds/allapps-page/pyodide "${lock[@]}"
 
       - name: It starts and imports what Home needs
         run: |

@@ -225,7 +225,8 @@ PyPI releases the page installs with micropip: `omnipython-apps` and
 release's `lib-lock.json`, `omnipython` and
 `omnipython-desktop` at the omnipython release, `omnipython-lvgl` and
 `omnipython-audiodsp` at the tags the lock pins, and the packages that
-omnipython release's `lib-lock.json` pins. It checks each one on PyPI
+omnipython release's `lib-lock.json` pins, and `omnipython-gamelibs` at the
+Games release its `GAMELIBS_REF` names. It checks each one on PyPI
 first: the version is there, it has a wheel Pyodide installs, and everything
 it needs is in the list or left out on purpose, with the reason, in the
 script's `LEFT_OUT`.

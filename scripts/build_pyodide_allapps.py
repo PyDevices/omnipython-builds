@@ -23,7 +23,8 @@ folder this writes holds no Python of the apps' own:
   omnipython's lib-lock.json,
   omnipython and omnipython-desktop at the omnipython release, LVGL and
   audiodsp at the tags DEPENDENCIES.lock pins, and the packages that
-  omnipython release's ``lib-lock.json`` pins. It also records what went in.
+  omnipython release's ``lib-lock.json`` pins, and omnipython-gamelibs at
+  the Games release its ``GAMELIBS_REF`` names. It also records what went in.
 
 Every package is checked on PyPI here first: that the version exists, has a
 wheel this Pyodide can install, and needs nothing the page neither installs
@@ -136,14 +137,16 @@ def read_lock():
     return pins.read(REPO)
 
 
-def read_omnipython_pins(tag):
-    url = OMNIPYTHON_RAW % (tag, "lib-lock.json")
+def read_omnipython_pins(ref, resolved_lock=None):
+    url = OMNIPYTHON_RAW % (ref, "lib-lock.json")
+    source = resolved_lock or url
     try:
-        pinned = json.loads(fetch_text(url))["pinned"]
+        text = resolved_lock.read_text() if resolved_lock else fetch_text(url)
+        pinned = json.loads(text)["pinned"]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        die(f"could not read {url}: {e}")
+        die(f"could not read {source}: {e}")
     if not isinstance(pinned, dict):
-        die(f"{url} must contain a pinned object")
+        die(f"{source} must contain a pinned object")
     return pinned
 
 
@@ -210,6 +213,10 @@ def wanted_versions(lock, apps, tag, pinned):
     for name in OMNIPYTHON_PACKAGES:
         version = fetch_text(OMNIPYTHON_RAW % (tag, "packages/%s/VERSION" % name)).strip()
         got.append(("omnipython-" + name, version))
+    # omnipython-desktop needs Gamekit, at the Games release the omnipython
+    # release names.
+    games = fetch_text(OMNIPYTHON_RAW % (tag, "GAMELIBS_REF")).strip()
+    got.append(("omnipython-gamelibs", version_of(games, "PyDevices/games")))
     got += [("omnipython-applibs", apps), ("omnipython-apps", apps)]
     return got
 
@@ -301,6 +308,8 @@ def main():
                     help="check that the Apps release matches the pin in omnipython's lib-lock.json")
     ap.add_argument("--omnipython-version", required=True,
                     help="the omnipython release: omnipython, omnipython-desktop and its lib-lock.json pins")
+    ap.add_argument("--resolved-library-lock", type=Path,
+                    help="the filled lib-lock.json shared with the MicroPython page")
     ap.add_argument("--out", type=Path, required=True, help="the folder to write the page into (emptied first)")
     ap.add_argument("--files", type=Path, action="append", default=[], metavar="FILE",
                     help="a file to serve beside the page, as the MicroPython page does (repeatable)")
@@ -312,8 +321,8 @@ def main():
 
     omnipython = version_of(args.omnipython_version, "omnipython")
     tag = "v" + omnipython
-    pinned = read_omnipython_pins(tag)
-    lock_name = f"omnipython {tag}'s lib-lock.json"
+    pinned = read_omnipython_pins(tag, args.resolved_library_lock)
+    lock_name = str(args.resolved_library_lock) if args.resolved_library_lock else f"omnipython {tag}'s lib-lock.json"
     applibs = pinned.get("applibs")
     if not isinstance(applibs, dict) or applibs.get("repository") != "PyDevices/apps":
         die(f"{lock_name} must set pinned.applibs.repository to PyDevices/apps")

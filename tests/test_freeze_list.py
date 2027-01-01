@@ -250,10 +250,10 @@ class Evaluate(unittest.TestCase):
             lib = root / "library"
             manifests = {
                 "omnipython": ('metadata(version="1.0")\npackage("omnipython", files=("__init__.py",))\n'
-                               'include("boardweb.py.manifest", opt=options.opt)',
-                               ("omnipython/__init__.py", "boardweb.py")),
+                               'include("httpserver.py.manifest", opt=options.opt)',
+                               ("omnipython/__init__.py", "httpserver.py")),
                 "omnipython-web": ('metadata(version="2.0")\n'
-                                   'include("../omnipython/boardweb.py.manifest", opt=options.opt)\n'
+                                   'include("../omnipython/httpserver.py.manifest", opt=options.opt)\n'
                                    'package("omnipython", files=("ssdp.py",))', ("omnipython/ssdp.py",)),
                 "omnipython-mp4mux": ('metadata(version="3.0")\npackage("omnipython", files=("mp4mux/__init__.py",))',
                                       ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/unshipped.py")),
@@ -269,12 +269,12 @@ class Evaluate(unittest.TestCase):
                     source = folder / file
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text("x = 1\n")
-            (lib / "omnipython" / "boardweb.py.manifest").write_text(
-                'options.defaults(opt=None)\nmodule("boardweb.py", opt=options.opt)\n'
+            (lib / "omnipython" / "httpserver.py.manifest").write_text(
+                'options.defaults(opt=None)\nmodule("httpserver.py", opt=options.opt)\n'
             )
             (lib / "palettes" / "VERSION").write_text("4.0\n")
             listing = root / "list.txt"
-            listing.write_text("boardweb\nomnipython.mp4mux\npalettes.wheel\nboardweb\n")
+            listing.write_text("httpserver\nomnipython.mp4mux\npalettes.wheel\nhttpserver\n")
             manifest = root / "manifest.py"
             manifest.write_text(f"include({str(HERE / 'modules' / 'library_modules.py')!r}, listing={str(listing)!r})\n")
             env = {"OMNIPYTHON_LIBRARY": str(lib)}
@@ -284,24 +284,24 @@ class Evaluate(unittest.TestCase):
             self.assertEqual(stderr.getvalue(), "")
             self.assertEqual(doc["packages"], {"omnipython": "1.0", "omnipython-mp4mux": "3.0", "palettes": "4.0"})
             self.assertEqual(sorted(doc["files"]), [
-                "_omip_left_out.py", "boardweb.py", "omnipython/__init__.py",
+                "_omip_left_out.py", "httpserver.py", "omnipython/__init__.py",
                 "omnipython/mp4mux/__init__.py", "palettes/__init__.py", "palettes/wheel.py",
             ])
-            self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython")
-            self.assertEqual(doc["files"]["boardweb.py"]["from"], str(lib / "omnipython" / "boardweb.py"))
+            self.assertEqual(doc["files"]["httpserver.py"]["package"], "omnipython")
+            self.assertEqual(doc["files"]["httpserver.py"]["from"], str(lib / "omnipython" / "httpserver.py"))
             self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(), "MODULES = ('palettes',)\n")
 
             listing.write_text("omnipython.ssdp\n")
             doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
-            self.assertNotIn("boardweb.py", doc["files"])
+            self.assertNotIn("httpserver.py", doc["files"])
             self.assertEqual((root / "left-out" / "_omip_left_out.py").read_text(),
                              "MODULES = ('omnipython', 'omnipython-web')\n")
 
-            listing.write_text("boardweb\nomnipython.ssdp\n")
+            listing.write_text("httpserver\nomnipython.ssdp\n")
             with contextlib.redirect_stderr(stderr):
                 doc = freeze_list.evaluate(str(MICROPYTHON), str(root), None, None, env, str(manifest))
             self.assertEqual(stderr.getvalue(), "")
-            self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython")
+            self.assertEqual(doc["files"]["httpserver.py"]["package"], "omnipython")
             self.assertEqual(doc["files"]["omnipython/ssdp.py"]["package"], "omnipython-web")
             self.assertNotIn("_omip_left_out.py", doc["files"])
 
@@ -333,13 +333,13 @@ class EvaluateFamilies(unittest.TestCase):
         self.lib = self.root / "library"
         for name, version, needs, payload, files in (
             ("omnipython", "2.0", ("omnipython-core", "omnipython-mp4mux", "omnipython-web", "hmilink", "endpointkit"),
-             'include("boardweb.py.manifest", opt=options.opt)', ("boardweb.py",)),
+             'include("httpserver.py.manifest", opt=options.opt)', ("httpserver.py",)),
             ("omnipython-core", "2.1", ("endpointkit",), 'package("omnipython")',
              ("omnipython/__init__.py", "omnipython/events.py")),
             ("omnipython-mp4mux", "2.2", ("omnipython-core",), 'package("omnipython/mp4mux")',
              ("omnipython/mp4mux/__init__.py", "omnipython/mp4mux/box.py")),
             ("omnipython-web", "2.6", ("omnipython-core",),
-             'include("../omnipython/boardweb.py.manifest", opt=options.opt)\nmodule("omnipython/ssdp.py")',
+             'include("../omnipython/httpserver.py.manifest", opt=options.opt)\nmodule("omnipython/ssdp.py")',
              ("omnipython/ssdp.py",)),
             ("hmilink", "2.3", ("omnipython-core",), 'package("hmilink")', ("hmilink/__init__.py",)),
             ("bledev", "2.4", ("omnipython-core", "hmilink"), 'package("bledev")',
@@ -355,8 +355,8 @@ class EvaluateFamilies(unittest.TestCase):
                 path = folder / file
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("x = 1\n")
-        (self.lib / "omnipython" / "boardweb.py.manifest").write_text(
-            'options.defaults(opt=None)\nmodule("boardweb.py", opt=options.opt)\n'
+        (self.lib / "omnipython" / "httpserver.py.manifest").write_text(
+            'options.defaults(opt=None)\nmodule("httpserver.py", opt=options.opt)\n'
         )
 
     def evaluate(self, *leave_out, before="", after="", target="", board_dir=None):
@@ -452,31 +452,31 @@ class EvaluateFamilies(unittest.TestCase):
         self.assertNotIn("endpointkit/providers/lora.py", doc["files"])
         self.assertEqual(doc["files"]["endpointkit/providers/wifi.py"]["version"], "2.5")
 
-    def test_the_shared_boardweb_source_survives_excluding_the_ssdp_family(self):
+    def test_the_shared_httpserver_source_survives_excluding_the_ssdp_family(self):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             doc = self.evaluate(after='require("omnipython-web", library="omnipython-lib")\n')
         self.assertEqual(stderr.getvalue(), "")
-        self.assertEqual(doc["files"]["boardweb.py"]["from"], str(self.lib / "omnipython" / "boardweb.py"))
-        self.assertEqual(doc["files"]["boardweb.py"]["package"], "omnipython-web")
+        self.assertEqual(doc["files"]["httpserver.py"]["from"], str(self.lib / "omnipython" / "httpserver.py"))
+        self.assertEqual(doc["files"]["httpserver.py"]["package"], "omnipython-web")
         self.assertEqual(doc["files"]["omnipython/ssdp.py"]["package"], "omnipython-web")
         self.assertNotIn("omnipython/webserver.py", doc["files"])
 
         doc = self.evaluate("omnipython-web")
-        self.assertIn("boardweb.py", doc["files"])
+        self.assertIn("httpserver.py", doc["files"])
         self.assertNotIn("omnipython/ssdp.py", doc["files"])
         marker = self.root / "left-out" / "_omip_left_out.py"
         self.assertEqual(marker.read_text(), "MODULES = ('bledev', 'omnipython')\n")
 
-        doc = self.evaluate("boardweb")
-        self.assertNotIn("boardweb.py", doc["files"])
+        doc = self.evaluate("httpserver")
+        self.assertNotIn("httpserver.py", doc["files"])
         self.assertIn("omnipython/ssdp.py", doc["files"])
 
 
 @unittest.skipUnless((MICROPYTHON / "tools" / "manifestfile.py").is_file(), "needs a MicroPython checkout")
 class EvaluateTopLevelOmniPython(unittest.TestCase):
     modules = (
-        "avmp4mux", "backends", "boardssdp", "boardweb", "inputevents",
+        "avmp4mux", "backends", "boardssdp", "httpserver", "inputevents",
         "keycodes", "netsockets", "orientation",
     )
 
@@ -488,7 +488,7 @@ class EvaluateTopLevelOmniPython(unittest.TestCase):
         aliases = {
             "omnipython-core": ("backends", "inputevents", "keycodes", "netsockets", "orientation"),
             "omnipython-mp4mux": ("avmp4mux",),
-            "omnipython-web": ("boardssdp", "boardweb"),
+            "omnipython-web": ("boardssdp", "httpserver"),
         }
         for name, members in aliases.items():
             self.write(f"{name}/manifest.py", "".join(
@@ -525,7 +525,7 @@ class EvaluateTopLevelOmniPython(unittest.TestCase):
 
     def test_a_selective_listing_freezes_each_top_level_module_from_omnipython(self):
         listing = self.root / "library-modules.txt"
-        listing.write_text("\n".join(("omnipython", *self.modules, "boardweb")) + "\n")
+        listing.write_text("\n".join(("omnipython", *self.modules, "httpserver")) + "\n")
         include = 'include(%r, listing=%r)\n' % (str(HERE / "modules/library_modules.py"), str(listing))
         doc = self.evaluate(include)
         wanted = {"omnipython/__init__.py", *(f"{name}.py" for name in self.modules)}
