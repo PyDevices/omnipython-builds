@@ -1,0 +1,19 @@
+Subject: [PATCH] rp2: Pass the WLAN capability to frozen manifests
+
+The Python wifi wrapper needs a native network.WLAN implementation.
+Tell both manifest passes when the resolved board has no WLAN driver.
+
+diff --git a/ports/rp2/CMakeLists.txt b/ports/rp2/CMakeLists.txt
+--- a/ports/rp2/CMakeLists.txt
++++ b/ports/rp2/CMakeLists.txt
+@@ -116,6 +116,10 @@ pico_sdk_init()
+ if(NOT MICROPY_PY_BLUETOOTH AND NOT MICROPY_BLUETOOTH_BTSTACK)
+     set(MICROPY_MANIFEST_RP2_NO_BLUETOOTH 1)
+ endif()
++
++if(NOT MICROPY_PY_NETWORK_CYW43 AND NOT MICROPY_PY_NETWORK_NINAW10 AND NOT MICROPY_PY_NETWORK_ESP_HOSTED)
++    set(MICROPY_MANIFEST_RP2_NO_WLAN 1)
++endif()
+ 
+ include(${MICROPY_DIR}/py/usermod.cmake)
+ 

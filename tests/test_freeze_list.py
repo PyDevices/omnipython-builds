@@ -441,6 +441,23 @@ class EvaluateFamilies(unittest.TestCase):
                 self.assertIn("bledev/__init__.py", files)
                 self.assertIn("audiodev/__init__.py", files)
 
+    def test_rp2_without_wlan_omits_the_wifi_wrapper(self):
+        core = self.lib / "omnipython-core"
+        with (core / "manifest.py").open("a") as manifest:
+            manifest.write('module("wifi.py")\nmodule("wifi_manager.py")\n')
+        for name in ("wifi.py", "wifi_manager.py"):
+            (core / name).write_text("x = 1\n")
+
+        for target, before, has_wlan in (
+            ("rp2/RPI_PICO", 'module.__self__._path_vars["RP2_NO_WLAN"] = "1"\n', False),
+            ("rp2/RPI_PICO2_W", "", True),
+        ):
+            with self.subTest(target=target):
+                files = self.evaluate(target=target, before=before)["files"]
+                self.assertEqual("wifi.py" in files, has_wlan)
+                self.assertIn("wifi_manager.py", files)
+                self.assertIn("endpointkit/providers/wifi.py", files)
+
     def test_leaving_out_a_family_stays_in_effect_through_other_requires(self):
         doc = self.evaluate("hmilink", after='require("hmilink", library="omnipython-lib")\n')
         self.assertNotIn("hmilink/__init__.py", doc["files"])
