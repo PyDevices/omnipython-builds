@@ -1118,8 +1118,8 @@ static volatile uint32_t audiopump_frame_bytes;
 //   while a write is in progress: the writer is then blocked filling the
 //   ring with audio `audiopump_audio_end` doesn't yet include, so the wire
 //   is not ahead of it, and the write's own gap is counted when it returns.
-//   `audiopump_write_seq` is odd for the length of a write, and a reader
-//   takes the wire past the audio only if it didn't change while it read.
+//   The writer marks the write in flight before handing it to I2S. Readers
+//   use the wire past the audio only between writes.
 //   A pause that begins inside a write ends the count when that write has
 //   been counted, so silence from before the write isn't lost.
 //
@@ -1150,31 +1150,32 @@ static volatile uint32_t audiopump_frame_bytes;
 //   error, so a clean run charges nothing.
 //
 // Counting is off until the pump's first write after `play()` or `resume()`:
-// before that, the zeros the channel clocks are the start-up latency or a
-// pause somebody asked for, not starvation. Wire positions are 32-bit and
-// wrap; only differences are used, and the interrupt never reads a torn
-// 64-bit value.
+// before that, the zeros the channel clocks are start-up or pause latency.
+// Wire positions are 32-bit and wrap, so use only their differences.
 #define AUDIOPUMP_RING_MAX (32)
+// The task and DMA interrupt share one lock for the counter and its anchors.
+// The blocking I2S write runs with the lock released.
+static portMUX_TYPE audiopump_starved_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t audiopump_desc_bytes;     // one descriptor, in bytes
 static volatile uint32_t audiopump_desc_us;        // ... and in microseconds
-static volatile uint64_t audiopump_halted_us;      // DMA gaps beyond one descriptor
-static volatile int64_t audiopump_last_sent_us;    // last descriptor finished
-static volatile bool audiopump_starved_live;       // counting now
-static volatile bool audiopump_starved_pending;    // count from the next write
-static portMUX_TYPE audiopump_settling_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint64_t audiopump_halted_us;               // DMA gaps beyond one descriptor
+static int64_t audiopump_last_sent_us;             // last descriptor finished
+static bool audiopump_starved_live;                // counting now
+static bool audiopump_starved_pending;             // count from the next write
 static bool audiopump_settling;                    // refilling after a resume
 static uint32_t audiopump_resume_wire;             // start of the refill allowance
-static volatile uint32_t audiopump_wire;           // bytes the TX DMA has sent
+static uint32_t audiopump_wire;                    // bytes the TX DMA has sent
 static uint8_t **audiopump_ring;                   // the driver's TX buffers
 static uint32_t audiopump_ring_n;                  // ... how many
 static uint32_t audiopump_ring_bytes;              // ... bytes in each
-static volatile uint32_t audiopump_ring_done[AUDIOPUMP_RING_MAX]; // wire when each last finished
-static volatile uint32_t audiopump_audio_end;      // wire position the written audio ends at
+static uint32_t audiopump_ring_done[AUDIOPUMP_RING_MAX]; // wire when each last finished
+static uint32_t audiopump_audio_end;               // wire position the written audio ends at
 static uint32_t audiopump_audio_offset;            // offset in its DMA buffer
-static volatile uint32_t audiopump_write_seq;      // odd while a sink write is in flight
-static volatile bool audiopump_hold_deferred;      // a pause began inside a write
+static bool audiopump_write_in_flight;             // a write belongs to this count
+static bool audiopump_hold_deferred;               // a hold began inside a write
 static uint64_t audiopump_holes;                   // silence between writes, bytes
 static uint64_t audiopump_starved_said;            // what starved() last returned
+static void audiopump_starved_reset_locked(void);
 
 // Who holds the open channel (AUDIOPUMP_I2S_HOLD_*), and what it was opened
 // with. A second holder joins only if it asks for the same wire.
@@ -1183,8 +1184,10 @@ static audiopump_i2s_cfg_t audiopump_i2s_live;
 
 #if CONFIG_IDF_TARGET_ESP32
 void audioif_after_flash_erase(void) {
-    if (audiopump_i2s_tx != NULL && audiopump_starved_live
-        && audiopump_i2s_live.flash_buffered) {
+    portENTER_CRITICAL(&audiopump_starved_mux);
+    const bool live = audiopump_starved_live;
+    portEXIT_CRITICAL(&audiopump_starved_mux);
+    if (audiopump_i2s_tx != NULL && live && audiopump_i2s_live.flash_buffered) {
         // Two ticks give the pump at least one full tick to refill its DMA.
         vTaskDelay(2);
     }
@@ -1339,6 +1342,8 @@ static IRAM_ATTR bool audiopump_on_sent(i2s_chan_handle_t handle,
     i2s_event_data_t *event, void *user_ctx) {
     (void)handle;
     (void)user_ctx;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL_ISR(&audiopump_starved_mux);
     audiopump_dma_bytes += event->size;
     const uint32_t wire = audiopump_wire + (uint32_t)event->size;
     audiopump_wire = wire;
@@ -1350,7 +1355,6 @@ static IRAM_ATTR bool audiopump_on_sent(i2s_chan_handle_t handle,
     }
     // The DMA-stopped witness. Microseconds only: a 64-bit division here
     // would call into libgcc from an interrupt.
-    const int64_t now = esp_timer_get_time();
     const int64_t last = audiopump_last_sent_us;
     audiopump_last_sent_us = now;
     if (audiopump_starved_live && last != 0) {
@@ -1360,6 +1364,7 @@ static IRAM_ATTR bool audiopump_on_sent(i2s_chan_handle_t handle,
             audiopump_halted_us += (uint64_t)(gap - one);
         }
     }
+    portEXIT_CRITICAL_ISR(&audiopump_starved_mux);
     return false;
 }
 
@@ -1444,7 +1449,7 @@ static bool audiopump_writer_end(uint32_t *end, uint32_t *offset) {
     return false;
 }
 
-// After a write: the holes witness. On the writer's task.
+// After a write: the holes witness. On the writer's task, under the lock.
 static void audiopump_note_write(uint32_t written, bool settling) {
     uint32_t end, offset;
     if (!audiopump_writer_end(&end, &offset)) {
@@ -1478,34 +1483,16 @@ static void audiopump_note_write(uint32_t written, bool settling) {
     audiopump_audio_offset = offset;
 }
 
-// The wire past the written audio, if no write began, ended or was in flight
-// while it was read. On the reader's task or the writer's.
-static bool audiopump_past_now(int32_t *past) {
-    const uint32_t before = __atomic_load_n(&audiopump_write_seq, __ATOMIC_ACQUIRE);
-    if (before & 1u) {
-        return false;
-    }
-    const uint32_t wire = audiopump_wire;
-    const uint32_t end = audiopump_audio_end;
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&audiopump_write_seq, __ATOMIC_RELAXED) != before) {
-        return false;
-    }
-    *past = (int32_t)(wire - end);
-    return true;
+// The wire past the written audio. Read with the lock held.
+static uint32_t audiopump_starved_past(void) {
+    const int32_t past = (int32_t)(audiopump_wire - audiopump_audio_end);
+    return past > 0 ? (uint32_t)past : 0;
 }
 
-// A pause's end of the count: stop, then fold in the silence still growing.
-// Live goes first, and `audiopump_i2s_starved()` reads `holes` before `live`,
-// so a read between the two sees the old total with no past term, or the new
-// total with none: never the new total and the same past added again. It
-// leaves `pending` alone, so a resume that raced it keeps its restart.
-static void audiopump_starved_end_count(int32_t past) {
+// Fold the live gap once, in the same critical section that stops the count.
+static void audiopump_starved_end_count(void) {
     audiopump_starved_live = false;
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (past > 0) {
-        audiopump_holes += (uint64_t)past;
-    }
+    audiopump_holes += audiopump_starved_past();
 }
 
 static bool audiopump_sink_ready(void) {
@@ -1518,27 +1505,32 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
         return 0;
     }
     size_t written = 0;
-    portENTER_CRITICAL(&audiopump_settling_mux);
+    portENTER_CRITICAL(&audiopump_starved_mux);
     if (audiopump_settling && audiopump_wire - audiopump_resume_wire
         >= audiopump_ring_n * audiopump_ring_bytes) {
         audiopump_settling = false;
     }
     const bool settling = audiopump_settling;
-    portEXIT_CRITICAL(&audiopump_settling_mux);
-    __atomic_add_fetch(&audiopump_write_seq, 1u, __ATOMIC_SEQ_CST);
+    audiopump_write_in_flight = true;
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
     *timed_out = (err == ESP_ERR_TIMEOUT);
+    portENTER_CRITICAL(&audiopump_starved_mux);
     audiopump_sink_bytes += written;
-    if (written > 0) {
-        audiopump_note_write((uint32_t)written, settling);
+    // A reset can invalidate this write while the driver is still in it.
+    // The pump has one writer, so it cannot start another before this returns.
+    if (audiopump_write_in_flight) {
+        if (written > 0) {
+            audiopump_note_write((uint32_t)written, settling);
+        }
+        if (audiopump_hold_deferred) {
+            audiopump_hold_deferred = false;
+            audiopump_starved_end_count();
+        }
+        audiopump_write_in_flight = false;
     }
-    __atomic_add_fetch(&audiopump_write_seq, 1u, __ATOMIC_SEQ_CST);
-    if (__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
-        // A pause began while the write was in flight: its audio is counted
-        // now, so end the count here.
-        audiopump_starved_end_count((int32_t)(audiopump_wire - audiopump_audio_end));
-    }
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     return (uint32_t)written;
 }
 
@@ -2210,11 +2202,16 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
             NULL);
     }
     if (err == ESP_OK) {
+        uint8_t **bufs;
+        uint32_t count, bytes;
+        const bool have_ring = audioif_i2s_peek_ring(audiopump_i2s_tx,
+            &bufs, &count, &bytes) && count <= AUDIOPUMP_RING_MAX;
+        portENTER_CRITICAL(&audiopump_starved_mux);
         audiopump_dma_bytes = 0;
         if (!audiopump_i2s_rx_alone) {
             audiopump_rx_bytes = 0;
         }
-        audiopump_sink_bytes = 0;
+        audiopump_starved_reset_locked();
         const uint32_t frame_bytes = (uint32_t)(cfg->bits / 8)
             * (uint32_t)(cfg->channels == 1 ? 1 : 2);
         audiopump_dma_depth = (uint32_t)chan_config.dma_desc_num
@@ -2229,11 +2226,7 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
         // The ring, and where each buffer first plays: buffer i starts i
         // buffers from now, as if it had finished one lap earlier.
         audiopump_ring_n = 0;
-        uint8_t **bufs;
-        uint32_t count;
-        uint32_t bytes;
-        if (audioif_i2s_peek_ring(audiopump_i2s_tx, &bufs, &count, &bytes)
-            && count <= AUDIOPUMP_RING_MAX) {
+        if (have_ring) {
             const uint32_t wire = audiopump_wire;
             for (uint32_t i = 0; i < count; i++) {
                 audiopump_ring_done[i] = wire + (i + 1u) * bytes - count * bytes;
@@ -2242,7 +2235,7 @@ static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
             audiopump_ring_bytes = bytes;
             audiopump_ring_n = count;
         }
-        audiopump_i2s_starved_reset();
+        portEXIT_CRITICAL(&audiopump_starved_mux);
         // RX first: it is the half that must not miss the beginning of what
         // TX emits, and enabling it first makes any gap between the two an
         // over-estimate of the round trip rather than an under-estimate.
@@ -3630,10 +3623,9 @@ uint32_t audiopump_i2s_live_rate(void) {
 // **Silence that was asked for is not starvation.** A stopped output and a
 // paused one both leave the channel clocking zeros on purpose. The caller
 // says which: `audiopump_i2s_starved_reset()` where a performance begins
-// (`play()`, the channel opening), `audiopump_i2s_starved_hold()` where a
-// pause begins, and `audiopump_i2s_starved_resume()` where it ends. The count
-// survives a pause, because starved audio cannot un-happen; only a new
-// performance clears it.
+// (`play()`, the channel opening), `audiopump_i2s_starved_hold()` where
+// playback pauses or stops, and `audiopump_i2s_starved_resume()` where a
+// pause ends. Only a new performance clears the total.
 //
 // A file sink has no clock and cannot run ahead of what was written to it, so
 // zero there is the true answer rather than a stub: a desktop's pacing
@@ -3641,14 +3633,10 @@ uint32_t audiopump_i2s_live_rate(void) {
 // reported as one.
 uint64_t audiopump_i2s_starved(void) {
     #if AUDIOIF_DRV_ESP
+    portENTER_CRITICAL(&audiopump_starved_mux);
     uint64_t holes = audiopump_holes;
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);  // `holes` above, then `live`
-    int32_t past;
-    if (audiopump_starved_live && audiopump_past_now(&past)) {
-        // The wire past the written audio, not written to since.
-        if (past > 0) {
-            holes += (uint64_t)past;
-        }
+    if (audiopump_starved_live && !audiopump_write_in_flight) {
+        holes += audiopump_starved_past();
     }
     const uint64_t halted = (audiopump_halted_us
         * (uint64_t)audiopump_byte_rate) / 1000000ULL;
@@ -3664,70 +3652,69 @@ uint64_t audiopump_i2s_starved(void) {
         n = audiopump_starved_said;
     }
     audiopump_starved_said = n;
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     return n;
     #else
     return 0;
     #endif
 }
 
-// A new performance starts here: forget the old one's silence, and count
-// again from the pump's first write.
-void audiopump_i2s_starved_reset(void) {
-    #if AUDIOIF_DRV_ESP
+#if AUDIOIF_DRV_ESP
+static void audiopump_starved_reset_locked(void) {
+    audiopump_starved_said = 0;
     audiopump_sink_bytes = audiopump_dma_bytes;
     audiopump_starved_live = false;
+    audiopump_write_in_flight = false;
     audiopump_hold_deferred = false;
     audiopump_holes = 0;
-    audiopump_starved_said = 0;
     audiopump_halted_us = 0;
-    portENTER_CRITICAL(&audiopump_settling_mux);
     audiopump_settling = false;
-    portEXIT_CRITICAL(&audiopump_settling_mux);
     audiopump_starved_pending = true;
+}
+#endif
+
+void audiopump_i2s_starved_reset(void) {
+    #if AUDIOIF_DRV_ESP
+    portENTER_CRITICAL(&audiopump_starved_mux);
+    audiopump_starved_reset_locked();
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     #endif
 }
 
-// A pause begins: the zeros it clocks were asked for. Keep what was counted.
+// A pause or stop begins. Keep what was counted.
 void audiopump_i2s_starved_hold(void) {
     #if AUDIOIF_DRV_ESP
-    if (!audiopump_starved_live) {
-        audiopump_starved_pending = false;
-        return;
-    }
-    for (;;) {
-        // Ask the writer to end the count, then see whether it is in a write.
-        // Whoever takes the flag does it, once.
-        __atomic_store_n(&audiopump_hold_deferred, true, __ATOMIC_SEQ_CST);
-        if (__atomic_load_n(&audiopump_write_seq, __ATOMIC_SEQ_CST) & 1u) {
-            return;
-        }
-        if (!__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
-            return;
-        }
-        int32_t past;
-        if (audiopump_past_now(&past)) {
-            audiopump_starved_pending = false;
-            audiopump_starved_end_count(past);
-            return;
+    portENTER_CRITICAL(&audiopump_starved_mux);
+    audiopump_starved_pending = false;
+    if (audiopump_starved_live) {
+        if (audiopump_write_in_flight) {
+            audiopump_hold_deferred = true;
+        } else {
+            audiopump_starved_end_count();
         }
     }
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     #endif
 }
 
 // The pause ends: count again from the pump's next write, keeping the total.
 void audiopump_i2s_starved_resume(void) {
     #if AUDIOIF_DRV_ESP
-    if (__atomic_exchange_n(&audiopump_hold_deferred, false, __ATOMIC_SEQ_CST)) {
+    portENTER_CRITICAL(&audiopump_starved_mux);
+    if (audiopump_hold_deferred) {
         // The pause began inside a write that hasn't returned: it never took
         // effect, so the count it would have ended simply goes on.
-        return;
+        audiopump_hold_deferred = false;
+    } else {
+        // The previous first write may still be blocked after a park timeout.
+        // Only a write that starts after this resume can set the new anchor.
+        audiopump_write_in_flight = false;
+        audiopump_starved_live = false;
+        audiopump_resume_wire = audiopump_wire;
+        audiopump_settling = true;
+        audiopump_starved_pending = true;
     }
-    audiopump_starved_live = false;
-    portENTER_CRITICAL(&audiopump_settling_mux);
-    audiopump_resume_wire = audiopump_wire;
-    audiopump_settling = true;
-    portEXIT_CRITICAL(&audiopump_settling_mux);
-    audiopump_starved_pending = true;
+    portEXIT_CRITICAL(&audiopump_starved_mux);
     #endif
 }
 

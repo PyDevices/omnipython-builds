@@ -175,8 +175,7 @@ uint64_t audiopump_i2s_starved(void);
 // channel opens.
 void audiopump_i2s_starved_reset(void);
 
-// A pause begins: the zeros it clocks were asked for, so stop counting and
-// keep the total.
+// Freeze the total at a pause or stop.
 void audiopump_i2s_starved_hold(void);
 
 // The pause ends: count again from the pump's next write.
