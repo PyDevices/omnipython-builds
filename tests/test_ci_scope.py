@@ -402,7 +402,7 @@ class Nightly(unittest.TestCase):
 
 
 class Canary(unittest.TestCase):
-    """A module-release canary builds four cells from filled locks and never
+    """A module-release canary builds five cells from filled locks and never
     names, drafts, publishes or records anything."""
 
     def setUp(self):
@@ -416,9 +416,9 @@ class Canary(unittest.TestCase):
     def test_it_is_triggered_by_a_module_release(self):
         self.assertIn("repository_dispatch:\n    types: [module-release]", self.workflow)
 
-    def test_it_builds_only_its_four_cells(self):
+    def test_it_builds_only_its_five_cells(self):
         gate = self.job("gate", "build")
-        self.assertIn("'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-s3-16mb' || inputs.cells", gate)
+        self.assertIn("'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-pico,mp-s3-16mb' || inputs.cells", gate)
         for term in self.canary:
             self.assertIn(term, gate)
 
