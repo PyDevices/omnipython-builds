@@ -72,7 +72,7 @@ class LockDriftTests(unittest.TestCase):
         resolve.assert_called_once_with("org/repo", "module-v2.0")
         releases.assert_not_called()
         self.assertEqual((findings, behind, notices), ([], [], set()))
-        self.assertIn("Notice: Skipping org/repo@module-v2.0 in version comparison", stdout.getvalue())
+        self.assertIn("Notice: Skipping 1 org/repo tag(s) in version comparison without a standard v-prefixed version: module-v2.0", stdout.getvalue())
 
     def test_peels_an_annotated_tag(self):
         data = [{"object": {"type": "tag", "sha": "annotation"}},
@@ -296,10 +296,11 @@ class LockDriftTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             status, output = run()
         self.assertIn("::warning::DEPENDENCIES.lock audiodsp: newer eligible release", output)
-        for tag in ("package-v2.0.0rc1", "vnightly"):
-            line = f"Skipping {graphics}@{tag} in release selection"
-            self.assertEqual(output.count(f"Notice: {line}"), 1)
-            self.assertEqual(output.count(f"::notice::{line}"), 1)
+        line = f"Skipping 2 {graphics} tag(s) in release selection"
+        self.assertEqual(output.count(f"Notice: {line}"), 1)
+        self.assertEqual(output.count(f"::notice::{line}"), 1)
+        self.assertIn("package-v2.0.0rc1", output)
+        self.assertIn("vnightly", output)
         # A build of an OmniPython ref reads that ref's lock.
         status, output = run("--library-ref", old)
         self.assertEqual(status, 0, output)

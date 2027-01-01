@@ -81,8 +81,11 @@ def version(tag):
     return None
 
 
-def _report_skipped_tag(repo, tag, context):
-    message = f"Skipping {repo}@{tag} in {context} because it has no standard v-prefixed version."
+def _report_skipped_tags(repo, tags, context):
+    if not tags:
+        return
+    message = (f"Skipping {len(tags)} {repo} tag(s) in {context} without a standard v-prefixed "
+               f"version: {', '.join(tags)}")
     print(f"Notice: {message}")
     if os.environ.get("GITHUB_ACTIONS"):
         escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -93,16 +96,18 @@ def _report_skipped_tag(repo, tag, context):
 def published_releases(repo):
     releases = github(f"repos/{repo}/releases?per_page=100", paginate=True)
     eligible = []
+    skipped = []
     for release in releases:
         tag = release["tag_name"]
         parsed = version(tag)
         if parsed is None:
-            _report_skipped_tag(repo, tag, "release selection")
+            skipped.append(tag)
             continue
         if release["draft"] or not release["published_at"]:
             continue
         if release["prerelease"] == parsed.is_prerelease:
             eligible.append((parsed, release["published_at"], tag, release["id"]))
+    _report_skipped_tags(repo, skipped, "release selection")
     return {tag: release_id for _, _, tag, release_id in sorted(eligible, reverse=True)}
 
 
@@ -247,7 +252,7 @@ def check_pin(where, repo, pinned, findings, behind, notices, *, pyodide, channe
 
     old = version(pinned)
     if old is None:
-        _report_skipped_tag(repo, pinned, "version comparison")
+        _report_skipped_tags(repo, [pinned], "version comparison")
         return
     pinned_release = published_releases(repo).get(pinned)
     if pinned_release is None:
