@@ -2232,6 +2232,22 @@ class Stm32M4Slot(unittest.TestCase):
         "ulab moved 16 bytes, ran": ((0xF8030302, 0xBB4D1C01, 0x1E9C2130, 0x1C02F803), False),
     }
 
+    def test_flash_headroom_uses_the_linked_layout_and_image_size(self):
+        self.build.mkdir()
+        image = self.build / "firmware0.bin"
+        for grown, region in ((False, 1280), (True, 1792)):
+            for remaining in (65535, 65536):
+                with self.subTest(grown=grown, remaining=remaining):
+                    used = region * 1024 - remaining
+                    with image.open("wb") as out:
+                        out.truncate(used)
+                    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                        build_mp.stm32_flash_headroom(image, "ARDUINO_GIGA", grown)
+                    log = output.getvalue()
+                    self.assertIn(f"{remaining:,} bytes free", log)
+                    self.assertIn(f"{used:,} of {region * 1024:,} bytes used", log)
+                    self.assertEqual("WARNING" in log, remaining < 65536)
+
     def _image(self, words):
         image = self.build / "firmware0.bin"
         self.build.mkdir(parents=True, exist_ok=True)
