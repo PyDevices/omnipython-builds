@@ -34,6 +34,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "py/gc.h"
 #include "py/mperrno.h"
 #include "py/mphal.h"
 #include "py/obj.h"
@@ -660,11 +661,12 @@ static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_deinit_obj,
 // even when the writer is still inside a write: the next output would read a
 // freed object through it. The channel stays: the pump's guard is finalised
 // in the same sweep, stops the writer and then closes the channel, and
-// closing it here first would be closing it under that writer.
+// closing it here first would be closing it under that writer. Called
+// directly rather than by the collector, this is just deinit().
 static mp_obj_t audiobusio_i2sout_del(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
     audiobusio_i2sout_deinit(self_in);
-    if (audiobusio_owner() == self) {
+    if (gc_is_locked() && audiobusio_owner() == self) {
         self->opened = false;
         MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
     }

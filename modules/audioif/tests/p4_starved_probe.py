@@ -356,22 +356,33 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
 _KEPT = []
 
 
-def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10):
+def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10,
+                   fade=False):
     # Leave a writer inside one long write and return, for a soft reset to
     # land while it still writes. With `deinit`, deinit()'s join has timed
-    # out first, so the output is finished but still owns the channel.
+    # out first, so the output is finished but still owns the channel. With
+    # `fade`, the long block fades in, which the pump writes as many short
+    # writes with no stop check between them.
     FAILS.clear()
     out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     _KEPT.append(out)
     out.play(tone(), loop=True)
     time.sleep_ms(100)
     samples = array.array("h", bytes(int(seconds * RATE) * FRAME))
-    parked = audiopump.park(200000)
-    out.retarget(audiocore.RawSample(samples, sample_rate=RATE, channel_count=2),
-                 loop=True)
-    time.sleep_ms(100)
-    audiopump.unpark()
-    time.sleep_ms(150)
+    sample = audiocore.RawSample(samples, sample_rate=RATE, channel_count=2)
+    _KEPT.append(sample)
+    if fade:
+        fades = audiopump.fades()
+        parked = audiopump.retarget(sample, loop=True, fade=True,
+                                    timeout_us=500000)
+        time.sleep_ms(250)
+        parked = parked and audiopump.fades() > fades
+    else:
+        parked = audiopump.park(200000)
+        out.retarget(sample, loop=True)
+        time.sleep_ms(100)
+        audiopump.unpark()
+        time.sleep_ms(150)
     elapsed = 0
     if deinit:
         start = time.ticks_ms()
@@ -380,7 +391,7 @@ def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10):
     check("a writer is still writing for the soft reset",
           parked and audiopump.running() and _audioif.i2s_state() is not None
           and (elapsed >= 4900 if deinit else out.playing),
-          "deinit=%s took %d ms" % (deinit, elapsed))
+          "deinit=%s fade=%s took %d ms" % (deinit, fade, elapsed))
     return not FAILS
 
 
@@ -411,6 +422,16 @@ def after_soft_reset(bclk=12, ws=10, data=9, mclk=13, scrub_kb=4096):
         time.sleep_ms(200)
         written = _audioif.i2s_sink_bytes() - sink
         check("a new output plays after the soft reset",
+              out.playing and written > 0, "%d bytes written" % written)
+        # stop() releases the pump's task, which must leave this output's
+        # channel enabled for the next play().
+        out.stop()
+        out.play(tone(), loop=True)
+        time.sleep_ms(100)
+        sink = _audioif.i2s_sink_bytes()
+        time.sleep_ms(200)
+        written = _audioif.i2s_sink_bytes() - sink
+        check("and plays again after a stop()",
               out.playing and written > 0, "%d bytes written" % written)
         out.deinit()
         check("and its deinit() closes the channel",

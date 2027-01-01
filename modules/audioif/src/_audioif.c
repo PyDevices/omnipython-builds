@@ -520,7 +520,10 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
-static void audiopump_i2s_end_write(TaskHandle_t handle);
+// Set by the pump's task once the loop has returned, so it can no longer be
+// inside an I2S call; cleared when the next task is made.
+static bool audiopump_task_done;
+static void audiopump_i2s_stop_under_pump(void);
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -531,6 +534,7 @@ static int audiopump_default_core(void) {
 static void audiopump_task(void *arg) {
     (void)arg;
     audiopump_entry_fn(audiopump_entry_arg);
+    __atomic_store_n(&audiopump_task_done, true, __ATOMIC_RELEASE);
     // Never self-delete. A WithCaps task must be freed with
     // vTaskDeleteWithCaps, and IDF's own note says to do that from another
     // task's context; thread_release() does it. Suspending here also means the
@@ -940,6 +944,7 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     #else
     audiopump_task_psram = cfg->psram;
     #endif
+    audiopump_task_done = false;
     if (audiopump_task_psram) {
         ok = xTaskCreatePinnedToCoreWithCaps(audiopump_task, "audiopump",
             (configSTACK_DEPTH_TYPE)cfg->stack, NULL,
@@ -1019,7 +1024,24 @@ static void audiopump_thread_release(void) {
     TaskHandle_t handle = audiopump_task_handle;
     audiopump_task_handle = NULL;
     if (handle != NULL) {
-        audiopump_i2s_end_write(handle);
+        // After a join the loop has returned, or is a few instructions from
+        // it. After a teardown whose wait ran out it is still going, though
+        // told to stop, and may be inside an I2S call or about to start one.
+        // Deleting it inside one leaves the channel's semaphore taken, and
+        // the close that follows waits for it forever.
+        for (int i = 0; i < 2 && !__atomic_load_n(&audiopump_task_done,
+            __ATOMIC_ACQUIRE); i++) {
+            vTaskDelay(1);
+        }
+        if (!__atomic_load_n(&audiopump_task_done, __ATOMIC_ACQUIRE)) {
+            audiopump_i2s_stop_under_pump();
+            // Give the loop a moment to see `stop` and park. Once the
+            // channels are disabled, deleting it anywhere is safe.
+            for (int i = 0; i < 50 && !__atomic_load_n(&audiopump_task_done,
+                __ATOMIC_ACQUIRE); i++) {
+                vTaskDelay(1);
+            }
+        }
         if (audiopump_task_psram) {
             // A WithCaps task must be freed with the matching call, and IDF's
             // own note says to do it from another task's context -- which this
@@ -1386,18 +1408,43 @@ static IRAM_ATTR bool audiopump_on_recv(i2s_chan_handle_t handle,
     return false;
 }
 
+// Set when a pump that would not stop had the channels disabled under it; the
+// teardown's close follows and deletes them without disabling them again.
+static bool audiopump_i2s_stopped;
+
+// For a pump's task about to be deleted before its loop returned. Each of
+// i2s_channel_write() and i2s_channel_read() holds its channel's semaphore for
+// the whole call. i2s_channel_disable() ends the call at the next DMA buffer
+// and then keeps that semaphore until the channel is enabled again, so the
+// task can be neither inside a call nor able to start one, and is safe to
+// delete wherever it is. Only a teardown gets here, and it closes the
+// channels next.
+static void audiopump_i2s_stop_under_pump(void) {
+    if (audiopump_i2s_stopped) {
+        return;
+    }
+    if (audiopump_i2s_rx != NULL) {
+        (void)i2s_channel_disable(audiopump_i2s_rx);
+    }
+    if (audiopump_i2s_tx != NULL) {
+        (void)i2s_channel_disable(audiopump_i2s_tx);
+    }
+    audiopump_i2s_stopped = audiopump_i2s_rx != NULL || audiopump_i2s_tx != NULL;
+}
+
 static void audiopump_i2s_close(void) {
     // Everything goes, whoever was holding it: this is the teardown a soft
     // reset and `i2s_stop()` take. The ring first, so no interrupt is inside
     // it when the channel stops.
     audiopump_cap_release();
     audiopump_i2s_holds = 0;
-    if (audiopump_i2s_rx != NULL) {
+    if (audiopump_i2s_rx != NULL && !audiopump_i2s_stopped) {
         i2s_channel_disable(audiopump_i2s_rx);
     }
-    if (audiopump_i2s_tx != NULL) {
+    if (audiopump_i2s_tx != NULL && !audiopump_i2s_stopped) {
         i2s_channel_disable(audiopump_i2s_tx);
     }
+    audiopump_i2s_stopped = false;
     if (audiopump_i2s_rx != NULL) {
         i2s_del_channel(audiopump_i2s_rx);
         audiopump_i2s_rx = NULL;
@@ -1501,24 +1548,6 @@ static bool audiopump_sink_ready(void) {
     return audiopump_i2s_tx != NULL;
 }
 
-static volatile bool audiopump_i2s_in_write;
-
-// Called just before the pump's task is deleted. i2s_channel_write() holds
-// the channel's semaphore for the whole write, and a task deleted inside one
-// leaves it taken, so the close that follows waits for it forever: a soft
-// reset under one write longer than the teardown's wait hung the board.
-// Disabling the channel ends the write at the next DMA buffer, and the loop,
-// already told to stop, then parks.
-static void audiopump_i2s_end_write(TaskHandle_t handle) {
-    if (!audiopump_i2s_in_write || audiopump_i2s_tx == NULL) {
-        return;
-    }
-    (void)i2s_channel_disable(audiopump_i2s_tx);
-    for (int i = 0; i < 50 && eTaskGetState(handle) != eSuspended; i++) {
-        vTaskDelay(1);
-    }
-}
-
 static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     uint32_t timeout_ms, bool *timed_out) {
     if (audiopump_i2s_tx == NULL) {
@@ -1533,10 +1562,8 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     const bool settling = audiopump_settling;
     audiopump_write_in_flight = true;
     portEXIT_CRITICAL(&audiopump_starved_mux);
-    audiopump_i2s_in_write = true;
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
-    audiopump_i2s_in_write = false;
     *timed_out = (err == ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&audiopump_starved_mux);
     audiopump_sink_bytes += written;
@@ -2087,6 +2114,9 @@ static void audiopump_i2s_open_failed(void) {
 static uint32_t audiopump_i2s_open_raw(const audiopump_i2s_cfg_t *cfg) {
     if (audiopump_i2s_tx != NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("i2s already open"));
+    }
+    if (audiopump_i2s_rx == NULL) {
+        audiopump_i2s_stopped = false;
     }
     #if !defined(I2S_HAS_CACHE_SAFE_TX) && !defined(CONFIG_IDF_TARGET_ESP32S3)
     if (cfg->flash_buffered) {
