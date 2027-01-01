@@ -353,7 +353,7 @@ class Nightly(unittest.TestCase):
         self.assertNotIn("--cleanup-tag", job)
         self.assertEqual(workflow.count("contents: write"), 4)    # this job, draft, name and promote
         name = workflow.split("\n  name:\n")[1].split("\n  gate:\n")[0]
-        self.assertIn("if: ${{ github.event_name != 'pull_request' }}", name)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' && ", name)
 
     def test_promote_skips_builds_and_hands_firmware_artifact_to_draft(self):
         workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
@@ -389,10 +389,52 @@ class Nightly(unittest.TestCase):
         self.assertFalse(ci_scope.built_already(self.artifacts("a-branch", "abc"), "abc"))
         self.assertFalse(ci_scope.built_already({"artifacts": []}, "abc"))
 
-    def test_the_workflow_asks_and_only_monday_fills_the_locks(self):
+    def test_the_workflow_asks_and_the_nightly_never_fills_the_locks(self):
         workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
         self.assertIn('--nightly "$GITHUB_SHA"', workflow)
-        self.assertIn("fill_locks: ${{ github.event.schedule == '17 5 * * 1' ||", workflow)
+        self.assertIn("--paginate \"repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks", workflow)
+        monday, nightly, canary = re.findall(r"- cron: '([^']+)'", workflow)
+        fill = re.search(r"fill_locks: \$\{\{(.*)\}\}", workflow)[1]
+        self.assertIn(f"github.event.schedule == '{monday}'", fill)
+        self.assertIn(f"github.event.schedule == '{canary}'", fill)
+        self.assertIn("github.event_name == 'repository_dispatch'", fill)
+        self.assertNotIn(nightly, fill)
+
+
+class Canary(unittest.TestCase):
+    """A module-release canary builds four cells from filled locks and never
+    names, drafts, publishes or records anything."""
+
+    def setUp(self):
+        self.workflow = (HERE / ci_scope.FIRMWARE_WORKFLOW).read_text()
+        self.cron = re.findall(r"- cron: '([^']+)'", self.workflow)[2]
+        self.canary = ("github.event_name == 'repository_dispatch'", f"github.event.schedule == '{self.cron}'")
+
+    def job(self, name, following):
+        return self.workflow.split(f"\n  {name}:\n")[1].split(f"\n  {following}:\n")[0]
+
+    def test_it_is_triggered_by_a_module_release(self):
+        self.assertIn("repository_dispatch:\n    types: [module-release]", self.workflow)
+
+    def test_it_builds_only_its_four_cells(self):
+        gate = self.job("gate", "build")
+        self.assertIn("'cp-p4-panel,cp-s3-lcd7,mp-giga-shield,mp-s3-16mb' || inputs.cells", gate)
+        for term in self.canary:
+            self.assertIn(term, gate)
+
+    def test_it_names_and_records_nothing(self):
+        name = self.job("name", "gate").splitlines()[0]
+        record = self.workflow.split("\n  record:\n")[1]    # the last job
+        record_if = next(line for line in record.splitlines() if line.strip().startswith("if:"))
+        self.assertIn("github.event_name != 'repository_dispatch'", name)
+        self.assertIn(f"github.event.schedule != '{self.cron}'", name)
+        self.assertIn("github.event_name != 'repository_dispatch'", record_if)
+        self.assertIn(f"github.event.schedule != '{self.cron}'", record_if)
+
+    def test_it_never_drafts_promotes_or_publishes_a_nightly(self):
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.draft_release", self.job("draft", "nightly"))
+        self.assertIn("github.event_name == 'workflow_dispatch' && (inputs.from_run", self.job("promote", "draft"))
+        self.assertIn("github.event.schedule == '17 8 * * 0,2-6'", self.job("nightly", "record"))
 
 
 if __name__ == "__main__":

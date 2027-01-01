@@ -89,12 +89,12 @@ on:
   repository_dispatch:
     types: [module-release]
   schedule:
-    # The module-release backstop, from the newest releases.
-    - cron: '47 11 * * *'
     # Mondays, from the newest releases.
     - cron: '17 5 * * 1'
     # Every other night, main as recorded.
     - cron: '17 8 * * 0,2-6'
+    # The module-release canary's daily backstop, from the newest releases.
+    - cron: '47 11 * * *'
   # Every pull request but a docs-only one: the gate job decides what it builds.
   pull_request:
     paths-ignore:
@@ -192,7 +192,10 @@ jobs:
             { echo "build=true"; echo "full=false"; echo "only=$CELLS"; } | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = schedule ] && [ "$SCHEDULE" != '17 5 * * 1' ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=firmware&per_page=100" > "$RUNNER_TEMP/artifacts.json"
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" > "$RUNNER_TEMP/filled.json"
+            # Every page: each daily canary keeps a resolved-locks artifact too,
+            # and a Monday set's must not fall out of the first hundred.
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=resolved-locks&per_page=100" \
+              --jq '.artifacts[]' | jq -s '{artifacts: .}' > "$RUNNER_TEMP/filled.json"
             python3 scripts/ci_scope.py firmware --nightly "$GITHUB_SHA" --artifacts "$RUNNER_TEMP/artifacts.json" --filled "$RUNNER_TEMP/filled.json"
           else
             python3 scripts/ci_scope.py firmware --event "$EVENT" --base "$BASE"
