@@ -116,6 +116,11 @@ jobs:
           run i2sin_probe.py
           run i2sin_play_probe.py "$TMP"
 
+      # The sink is a FIFO nobody reads, so the pump can't park. A build that
+      # calls that a pause fails here.
+      - name: A pause the pump never reached raises and leaves paused False
+        run: timeout 60 python3 modules/audioif/tests/pause_park_probe.py ./builds/unix/standard/micropython "${RUNNER_TEMP:-/tmp}"
+
       - name: CircuitPython's example with a file sink
         run: |
           OUT="${RUNNER_TEMP:-/tmp}/cp_example.raw"
