@@ -12,9 +12,9 @@ MCU_SERIES = h7
 CMSIS_MCU = STM32H747xx
 MICROPY_FLOAT_IMPL = single
 AF_FILE = boards/stm32h743_af.csv
-LD_FILES = $(BOARD_DIR)/stm32h747.ld $(BOARD_DIR)/cyw43_qspi.ld
+LD_FILES = $(BOARD_DIR)/cyw43_qspi.ld $(BOARD_DIR)/stm32h747.ld
 TEXT0_ADDR = 0x08040000
-# Keep the radio firmware in the last megabyte of QSPI flash.
+# Keep the radio firmware and graphics data in the last megabyte of QSPI flash.
 TEXT1_ADDR = 0x90F00000
 TEXT0_SECTIONS = .isr_vector .isr_extratext .text .gc.blocks.table .data .ARM
 TEXT1_SECTIONS = .cyw43_fw .qspi_rodata

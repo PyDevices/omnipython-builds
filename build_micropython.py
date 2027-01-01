@@ -436,6 +436,29 @@ def stm32_overflow(log_text):
     return int(m.group(1)) if m else None
 
 
+# Warn while there is still room for several dependency updates. A 3 KB
+# increase was enough to overflow a GIGA build already using the M4 slot.
+STM32_FLASH_WARN_BYTES = 64 * 1024
+
+
+def stm32_flash_headroom(image, board, grown):
+    """Report the internal flash span after the final link and M4 padding."""
+    _, start, m4, end = STM32_M4_SLOT[board]
+    capacity = (end if grown else m4) - start
+    # The internal binary includes loadable data and gaps between sections.
+    # On split builds the QSPI image is a separate binary.
+    used = image.stat().st_size
+    free = capacity - used
+    say(f"{board} FLASH_TEXT ({capacity // 1024:,} KiB): {free:,} bytes free "
+        f"({used:,} of {capacity:,} bytes used)")
+    if free < STM32_FLASH_WARN_BYTES:
+        warning = f"{board} FLASH_TEXT is below {STM32_FLASH_WARN_BYTES // 1024} KiB of headroom: {free:,} bytes free."
+        say(f"WARNING: {warning}")
+        if os.environ.get("GITHUB_ACTIONS"):
+            # An annotation on the run's summary page, where a log line goes unread.
+            print(f"::warning title=Flash headroom::{warning}", flush=True)
+
+
 def stm32_m4_boot_words(image, text):
     """The vector table the M4 would start from at STM32_M4_BOOT_DEFAULT if
     this image covers it: (stack pointer, reset, NMI, HardFault), else None."""
@@ -1571,6 +1594,7 @@ def build_micropython(args, make_extra, ws, msys2):
                         f"{build / 'firmware.map'} puts there, or turn BCM4 off on your board: the flash guide says how.")
                 else:
                     stm32_m4_pad = pad
+                    stm32_flash_headroom(image, board, grown)
                     if refused:
                         say(f"m4 pad: {pad} bytes of padding added before 0x{STM32_M4_BOOT_DEFAULT:08X}: without it "
                             f"the M4's vector table there (stack {hex(refused[0])}, reset {hex(refused[1])}, "

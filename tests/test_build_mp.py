@@ -2232,6 +2232,22 @@ class Stm32M4Slot(unittest.TestCase):
         "ulab moved 16 bytes, ran": ((0xF8030302, 0xBB4D1C01, 0x1E9C2130, 0x1C02F803), False),
     }
 
+    def test_flash_headroom_uses_the_linked_layout_and_image_size(self):
+        self.build.mkdir()
+        image = self.build / "firmware0.bin"
+        for grown, region in ((False, 1280), (True, 1792)):
+            for remaining in (65535, 65536):
+                with self.subTest(grown=grown, remaining=remaining):
+                    used = region * 1024 - remaining
+                    with image.open("wb") as out:
+                        out.truncate(used)
+                    with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                        build_mp.stm32_flash_headroom(image, "ARDUINO_GIGA", grown)
+                    log = output.getvalue()
+                    self.assertIn(f"{remaining:,} bytes free", log)
+                    self.assertIn(f"{used:,} of {region * 1024:,} bytes used", log)
+                    self.assertEqual("WARNING" in log, remaining < 65536)
+
     def _image(self, words):
         image = self.build / "firmware0.bin"
         self.build.mkdir(parents=True, exist_ok=True)
@@ -2570,7 +2586,7 @@ settings:
 
         stock = settings(self.product)
         self.assertEqual(stock, [
-            f"{self.product.as_posix()}/stm32h747.ld {self.product.as_posix()}/cyw43_qspi.ld",
+            f"{self.product.as_posix()}/cyw43_qspi.ld {self.product.as_posix()}/stm32h747.ld",
             "0x08040000 0x90F00000", "1 1", (self.product / "manifest.py").as_posix(),
         ])
         self.assertIn("LENGTH = 1280K", (self.product / "stm32h747.ld").read_text())
@@ -2581,13 +2597,13 @@ settings:
             manifest = build_mp.frozen_manifest("stm32", self.board, self.variant)
             args = (f"BOARD_VARIANT={self.variant}", f"FROZEN_MANIFEST={manifest.as_posix()}")
             self.assertEqual(settings(gen, *args), [
-                f"{gen.as_posix()}/stm32h747.ld {gen.as_posix()}/cyw43_qspi.ld",
+                f"{gen.as_posix()}/cyw43_qspi.ld {gen.as_posix()}/stm32h747.ld",
                 "0x08040000 0x90F00000", "1 1", manifest.as_posix(),
             ])
             build_mp.stm32_m4_slot(build, gen, self.product, self.board, self.variant)
             grown = build / "stm32h747_m4_slot.ld"
             self.assertEqual(settings(gen, *args), [
-                f"{grown.as_posix()} {gen.as_posix()}/cyw43_qspi.ld",
+                f"{gen.as_posix()}/cyw43_qspi.ld {grown.as_posix()}",
                 "0x08040000 0x90F00000", "0 0", manifest.as_posix(),
             ])
             self.assertIn("LENGTH = 1792K", grown.read_text())
