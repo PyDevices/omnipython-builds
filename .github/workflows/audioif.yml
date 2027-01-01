@@ -77,10 +77,13 @@ jobs:
       # as its sibling in modules/.
       # btclassic is here for its half of the function table test.
       - name: Build the unix port with audiodsp and audioif
-        run: python3 build_mp.py --port unix --modules audiodsp,audioif,btclassic,$PWD/tests/module_api
+        run: python3 build_mp.py --port unix --modules "audiodsp,audioif,btclassic,$PWD/tests/module_api,$PWD/modules/audioif/tests/retarget_stub"
 
       - name: The function table audiopump publishes for other C modules
         run: ./builds/unix/standard/micropython tests/module_api/test_audiopump.py
+
+      - name: Retarget reports a one-shot that just stopped
+        run: timeout 15 ./builds/unix/standard/micropython modules/audioif/tests/retarget_stopped_probe.py
 
       - name: The takeover test catches a missing microphone pull
         run: |
@@ -111,7 +114,7 @@ jobs:
         run: |
           MP=./builds/unix/standard/micropython
           TMP="${RUNNER_TEMP:-/tmp}"
-          run () { "$MP" -X heapsize=256M "modules/audioif/tests/$@"; }
+          run () { "$MP" -X heapsize=256M "modules/audioif/tests/$1" "${@:2}"; }
           for planted in "busio_probe.py $TMP --fault deaf" \
                          "busio_probe.py $TMP --fault frame" \
                          "sink_probe.py $TMP --fault flip" \

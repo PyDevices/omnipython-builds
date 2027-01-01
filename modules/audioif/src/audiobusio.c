@@ -37,6 +37,7 @@
 #include "py/gc.h"
 #include "py/mperrno.h"
 #include "py/mphal.h"
+#include "py/nlr.h"
 #include "py/obj.h"
 #include "py/objarray.h"
 #include "py/objstr.h"
@@ -414,6 +415,18 @@ static void audiobusio_arm(audiobusio_i2sout_obj_t *self) {
 
 // --- the lifecycle --------------------------------------------------------
 
+static void audiobusio_reap_stopped(audiobusio_i2sout_obj_t *self) {
+    (void)audiopump_c_join(2000);
+    self->playing = false;
+    self->paused = false;
+    self->sample = MP_OBJ_NULL;
+    self->ring = MP_OBJ_NULL;
+    self->ring_write = MP_OBJ_NULL;
+    self->ring_space = MP_OBJ_NULL;
+    self->ring_level = MP_OBJ_NULL;
+    self->feed_buf = MP_OBJ_NULL;
+}
+
 // The pump has ended on its own -- the sample ran out -- so give the thread
 // back and let a later play() have the pump. Called from every read of
 // `playing`, which is what `while i2s.playing: pass` polls.
@@ -438,15 +451,7 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     if (!self->playing || audiopump_is_running()) {
         return;
     }
-    (void)audiopump_c_join(2000);
-    self->playing = false;
-    self->paused = false;
-    self->sample = MP_OBJ_NULL;
-    self->ring = MP_OBJ_NULL;
-    self->ring_write = MP_OBJ_NULL;
-    self->ring_space = MP_OBJ_NULL;
-    self->ring_level = MP_OBJ_NULL;
-    self->feed_buf = MP_OBJ_NULL;
+    audiobusio_reap_stopped(self);
 }
 
 static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
@@ -940,7 +945,18 @@ static mp_obj_t audiobusio_i2sout_retarget(size_t n_args,
             "retarget: this sample's block is too big for the conversion "
             "buffer; call play() instead"));
     }
-    audiopump_c_retarget(sample, args[ARG_loop].u_bool ? 1 : 0);
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        audiopump_c_retarget(sample, args[ARG_loop].u_bool ? 1 : 0);
+        nlr_pop();
+    } else {
+        if (!mp_obj_is_exact_type(MP_OBJ_FROM_PTR(nlr.ret_val), &mp_type_RuntimeError)
+            || audiopump_is_running()) {
+            nlr_jump(nlr.ret_val);
+        }
+        audiobusio_reap_stopped(self);
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Not playing"));
+    }
     self->sample = sample;
     self->loop = args[ARG_loop].u_bool;
     // Whatever was feeding the old tail is not feeding this one. Dropping the
