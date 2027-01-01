@@ -30,3 +30,12 @@ void audioif_i2s_peek_writer(i2s_chan_handle_t tx, void **buf,
     *buf = tx->dma.curr_ptr;
     *offset = tx->dma.rw_pos;
 }
+
+// True when `i2s_channel_write()` will start its next call on a fresh buffer
+// whatever the current one holds: the driver does that whenever its queue of
+// free buffers is nearly full, leaving the rest of a partly filled buffer
+// unwritten.
+bool audioif_i2s_peek_queue_full(i2s_chan_handle_t tx) {
+    return uxQueueSpacesAvailable(tx->msg_queue)
+        <= (tx->dma.desc_num > 2 ? 1u : 0u);
+}

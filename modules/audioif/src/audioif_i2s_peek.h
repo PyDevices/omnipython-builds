@@ -15,3 +15,7 @@ bool audioif_i2s_peek_ring(i2s_chan_handle_t tx, uint8_t ***bufs,
 // The buffer the writer is filling and how far into it it has written.
 void audioif_i2s_peek_writer(i2s_chan_handle_t tx, void **buf,
     uint32_t *offset);
+
+// True when the driver's queue of free buffers is nearly full, so its next
+// write starts on a fresh buffer.
+bool audioif_i2s_peek_queue_full(i2s_chan_handle_t tx);
