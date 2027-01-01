@@ -1122,6 +1122,9 @@ static volatile uint32_t audiopump_frame_bytes;
 //   use the wire past the audio only between writes.
 //   A pause that begins inside a write ends the count when that write has
 //   been counted, so silence from before the write isn't lost.
+//   If that pause times out and resume() comes before the write returns,
+//   counting starts again at the next write, so an underrun inside that
+//   window isn't counted.
 //
 //   A pause can leave the driver's queue of free buffers full, so the first
 //   writes after resume can skip the tail of a partially filled buffer.
