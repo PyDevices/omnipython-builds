@@ -161,14 +161,27 @@ def apply_lib(lib, patches, where=LIB):
         sys.exit(f"apply_patches: {where} does not carry the whole series after applying it")
 
 
+def restore_submodule(sub):
+    """Put a submodule's working tree back to the commit it has checked out:
+    every tracked file restored and every untracked file removed, ignored
+    build output kept.
+
+    Restoring only the files today's series names would keep the edit of a
+    patch since dropped from it (a fix that went upstream), and the next
+    prepare would build on that. Nothing else writes inside these submodules,
+    and their trees are never edited by hand, so there is nothing of anyone's
+    to lose."""
+    git(sub, "checkout", "--quiet", "--", ".")
+    git(sub, "clean", "--quiet", "-d", "--force")
+
+
 def unprepare_submodules(mp):
     """Take our patches off lib/tinyusb and lib/btstack, so `make submodules`
     can move them."""
-    for overlay, where in SUBMODULE_OVERLAYS:
+    for _overlay, where in SUBMODULE_OVERLAYS:
         sub = Path(mp) / where
-        patches = submodule_series(overlay)
-        if patches and (sub / ".git").exists():
-            git(sub, "checkout", "--quiet", "--", *lib_files(patches), check=False)
+        if (sub / ".git").exists():
+            restore_submodule(sub)
 
 
 def prepare_submodules(mp):
@@ -271,8 +284,8 @@ def prepare(mp, upstream, patches, refresh=False):
     # go back on after.
     lib = Path(mp) / LIB
     lib_patches = lib_series()
-    if lib_patches and (lib / ".git").exists():
-        git(lib, "checkout", "--quiet", "--", *lib_files(lib_patches), check=False)
+    if (lib / ".git").exists():
+        restore_submodule(lib)
     git(mp, "submodule", "update", "--init", "--quiet", str(LIB))
     apply_lib(lib, lib_patches)
 

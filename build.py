@@ -418,6 +418,7 @@ def ensure_micropython(ws):
     if MP.exists():
         if source and MP.is_dir() and not MP.is_symlink():
             use_local_submodules(MP, source)
+        fetch_pin(MP, pin(pins.MICROPYTHON))
     elif ws and MP != MP_S31:
         link(MP, ws / "micropython")
     else:
@@ -426,6 +427,25 @@ def ensure_micropython(ws):
         clone_at(mp.url, mp.tag or mp.ref, MP, commit=mp.ref, source=source)
         fetch_history(MP)
     say(f"MicroPython checkout: {MP.resolve()}")
+
+
+def fetch_pin(mp, p):
+    """Fetch p's commit into an existing checkout that lacks it, so preparing
+    can move the checkout to a new pin. A pin with a tag is fetched by its tag,
+    which `git describe` then names. A shallow checkout stays shallow, and a
+    full one full."""
+    want = (f"refs/tags/{p.tag}" if p.tag else p.ref) + "^{commit}"
+    if git_out(mp, "rev-parse", "-q", "--verify", want) == p.ref:
+        return
+    # + moves a tag of that name the checkout has at another commit.
+    spec = f"+refs/tags/{p.tag}:refs/tags/{p.tag}" if p.tag else p.ref
+    depth = ["--depth", "1"] if git_out(mp, "rev-parse", "--is-shallow-repository") == "true" else []
+    say(f"fetching MicroPython {p.tag or p.ref} from {p.url}, the commit {pins.LOCK} pins")
+    if subprocess.run(["git", "-C", str(mp), "fetch", "-q", *depth, p.url, spec]).returncode != 0:
+        die(f"could not fetch {p.tag or p.ref} from {p.url} into {mp}")
+    have = git_out(mp, "rev-parse", "-q", "--verify", want)
+    if have != p.ref:
+        die(f"{p.url} {p.tag or p.ref} is {have or 'missing'} after fetching it, but {pins.LOCK} pins {p.ref}")
 
 
 def fetch_history(mp):

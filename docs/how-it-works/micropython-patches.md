@@ -46,6 +46,11 @@ Four had their context brought up to date: 0089 and 0123
 0096 ([e0f6c0111](https://github.com/micropython/micropython/commit/e0f6c0111))
 and 0112 ([4acf0d5d9](https://github.com/micropython/micropython/commit/4acf0d5d9)).
 
+A checkout you already have follows the pin on your next build. The build
+fetches the new commit into it, by its tag for a release. Before the patches
+go back on, it resets lib/tinyusb, lib/btstack and lib/micropython-lib to their
+commits, so a patch that has left the series leaves no edit behind.
+
 Two patches carry the number 0049. They apply in name order, and touch
 different files.
 
