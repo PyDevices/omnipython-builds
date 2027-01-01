@@ -1,0 +1,21 @@
+Subject: [PATCH] rp2: Pass the Bluetooth capability to frozen manifests
+
+Frozen backends can require the built-in Bluetooth module or BTstack.
+Pass the resolved board and variant setting to both manifest passes so
+the build can skip backends it cannot load.
+
+diff --git a/ports/rp2/CMakeLists.txt b/ports/rp2/CMakeLists.txt
+--- a/ports/rp2/CMakeLists.txt
++++ b/ports/rp2/CMakeLists.txt
+@@ -112,6 +112,11 @@ project(${MICROPY_TARGET})
+
+ pico_sdk_init()
+
++# Python manifests may omit native radio backends that cannot load.
++if(NOT MICROPY_PY_BLUETOOTH AND NOT MICROPY_BLUETOOTH_BTSTACK)
++    set(MICROPY_MANIFEST_RP2_NO_BLUETOOTH 1)
++endif()
++
+ include(${MICROPY_DIR}/py/usermod.cmake)
+
+ add_executable(${MICROPY_TARGET})

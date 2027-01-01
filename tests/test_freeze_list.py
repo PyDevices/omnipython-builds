@@ -419,6 +419,28 @@ class EvaluateFamilies(unittest.TestCase):
                 self.assertEqual("canbus.py" in doc["files"], expected)
                 self.assertEqual("canio.py" in doc["files"], expected)
 
+    def test_rp2_without_bluetooth_omits_its_radio_backends(self):
+        (self.lib / "bledev" / "bledev" / "mpble.py").write_text("x = 1\n")
+        audio = self.lib / "audiodev"
+        (audio / "audiodev").mkdir(parents=True)
+        (audio / "manifest.py").write_text('package("audiodev")\n')
+        for name in ("__init__.py", "bt_audio.py"):
+            (audio / "audiodev" / name).write_text("x = 1\n")
+        umbrella = self.lib / "omnipython" / "manifest.py"
+        with umbrella.open("a") as manifest:
+            manifest.write('require("audiodev", library="omnipython-lib")\n')
+
+        for target, before, has_backends in (
+            ("rp2/RPI_PICO", 'module.__self__._path_vars["RP2_NO_BLUETOOTH"] = "1"\n', False),
+            ("rp2/RPI_PICO2_W", "", True),
+        ):
+            with self.subTest(target=target):
+                files = self.evaluate(target=target, before=before)["files"]
+                self.assertEqual("bledev/mpble.py" in files, has_backends)
+                self.assertEqual("audiodev/bt_audio.py" in files, has_backends)
+                self.assertIn("bledev/__init__.py", files)
+                self.assertIn("audiodev/__init__.py", files)
+
     def test_leaving_out_a_family_stays_in_effect_through_other_requires(self):
         doc = self.evaluate("hmilink", after='require("hmilink", library="omnipython-lib")\n')
         self.assertNotIn("hmilink/__init__.py", doc["files"])

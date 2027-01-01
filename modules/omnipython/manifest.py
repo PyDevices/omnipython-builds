@@ -81,6 +81,11 @@ if _can_board and not _has_can and os.path.isfile(os.path.join(_tree, "canio", "
 if os.environ.get("OMNIPYTHON_PLATFORM") == "board" and os.environ.get("OMNIPYTHON_INTERPRETER") != "circuitpython":
     _gone |= {"bledev.cpble", "bledev.fake"}
 _split_library = os.path.isfile(os.path.join(_tree, "omnipython-core", "manifest.py"))
+# These backends import bluetooth or btclassic when loaded. On an RP2
+# build without their C support, the rest of bledev and audiodev still work.
+if _split_library and module.__self__._path_vars.get("RP2_NO_BLUETOOTH") == "1":
+    _gone |= {"bledev.mpble", "audiodev.bt_audio"}
+
 _libraries = {}  # library package -> the names left out of it
 if _gone and not _split_library:
     for _name in _gone:
