@@ -291,6 +291,15 @@ class Table(unittest.TestCase):
             if not big and c["id"] != "mp-pico-plus2-w":
                 self.assertNotIn("picotts", c["modules"].split(","), c["id"])
 
+    def test_canary_freezes_the_packages_from_the_native_audiodsp_checkout(self):
+        cell = rf.cell("mp-giga-shield")
+        args = rf.build_args(cell, canary=True)
+        source = rf.REPO / "modules" / "audiodsp"
+        self.assertEqual(args, rf.build_args(cell) + [
+            "--library-source", f"audiocomponent={source}",
+            "--library-source", f"audiovorbis={source}",
+        ])
+
     def test_the_pico_plus_2_w_carries_picotts(self):
         # 16 MB of flash and 8 MB of PSRAM: room for the engine and its voice.
         args = rf.build_args(rf.cell("mp-pico-plus2-w"))

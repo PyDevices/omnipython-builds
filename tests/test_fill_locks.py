@@ -16,7 +16,7 @@ import check_lock_drift as drift
 import fill_locks
 import pins
 import test_move_locks
-from test_move_locks import BUILDS, LATEST, NEW_COMMIT, fake_newest
+from test_move_locks import BUILDS, LATEST, NEW_COMMIT, OLD_COMMIT, fake_newest
 
 # The apps row trails in the library lock the omnipython release carries.
 LIBRARY = test_move_locks.LIBRARY.replace("v0.2.1rc36", "v0.2.1rc35")
@@ -75,6 +75,27 @@ class FillLocksTests(unittest.TestCase):
         advanced = pins.parse((out / "DEPENDENCIES.lock").read_text())["audiodsp"]
         self.assertEqual((advanced.tag, advanced.ref), ("v0.6.21rc13", NEW_COMMIT))
         self.assertEqual(fill_locks.carried_audiodsp((out / "lib-lock.json").read_text()), advanced.tag)
+
+    def test_canary_moves_standalone_modules_and_audiodsp_without_recording(self):
+        builds = BUILDS + (
+            f"gifio https://github.com/PyDevices/gifio.git {OLD_COMMIT}  # tag v0.2.0\n"
+            f"ulab https://github.com/v923z/micropython-ulab.git {OLD_COMMIT}\n"
+            f"esp-idf https://github.com/espressif/esp-idf.git {OLD_COMMIT}  # tag v5.5.6\n"
+        )
+        self.builds.write_text(builds, encoding="utf-8")
+        out = self.root / "canary"
+        with patch.dict(LATEST, {"PyDevices/gifio": "v0.2.1"}):
+            moves = fill_locks.fill(self.builds, out, self.fetch, canary=True)
+        resolved = pins.parse((out / "DEPENDENCIES.lock").read_text())
+        self.assertEqual((resolved["gifio"].tag, resolved["gifio"].ref), ("v0.2.1", NEW_COMMIT))
+        self.assertEqual(resolved["audiodsp"].tag, LATEST["PyDevices/audiodsp"])
+        self.assertEqual(fill_locks.carried_audiodsp((out / "lib-lock.json").read_text()), resolved["audiodsp"].tag)
+        self.assertIn(("DEPENDENCIES.lock", "gifio", "PyDevices/gifio", "v0.2.0", "v0.2.1"), moves)
+        self.assertEqual(resolved["ulab"], pins.parse(builds)["ulab"])
+        self.assertEqual(resolved["esp-idf"], pins.parse(builds)["esp-idf"])
+        self.assertEqual(self.asked, [LATEST["PyDevices/omnipython"]])
+        self.assertEqual(set(p.name for p in out.iterdir()), {"DEPENDENCIES.lock", "lib-lock.json"})
+        self.assertEqual(self.builds.read_text(), builds)
 
     def test_an_eligible_final_cannot_downgrade_carried_audiodsp(self):
         original = BUILDS.replace("v0.6.21rc13", "v0.6.21rc14")

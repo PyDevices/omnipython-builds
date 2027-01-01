@@ -140,6 +140,29 @@ class LockDriftTests(unittest.TestCase):
         self.assertEqual(leads, [])
         self.assertEqual(len(strict), 2)
 
+    def test_canary_audits_the_resolved_audio_pins(self):
+        repository = "PyDevices/audiodsp"
+        builds = {
+            "audiodsp": drift.pins.Pin("audiodsp", f"https://github.com/{repository}", "new", "v1.1.0"),
+            drift.PYODIDE: drift.pins.Pin(drift.PYODIDE, "url", "314.0.8"),
+            "omnipython-lib": drift.pins.Pin("omnipython-lib", "url", "lib", "v2.0.0"),
+        }
+        released = {name: {"repository": repository, "ref": "v1.0.0"} for name in drift.AUDIO_ROWS}
+        resolved = {name: {"repository": repository, "ref": "v1.1.0"} for name in drift.AUDIO_ROWS}
+
+        def commit(repo, tag):
+            return {"v1.0.0": "old", "v1.1.0": "new", "v2.0.0": "lib"}[tag]
+
+        with (patch.object(drift, "tag_commit", side_effect=commit),
+              patch.object(drift, "contents", return_value={"pinned": released}) as contents):
+            canary, *_ = drift.audit(builds, resolved, "resolved", agreement_only=True, canary=True)
+            mismatch, *_ = drift.audit(builds, released, "resolved", agreement_only=True, canary=True)
+            contents.assert_not_called()
+            strict, *_ = drift.audit(builds, resolved, "resolved", agreement_only=True)
+        self.assertEqual(canary, [])
+        self.assertEqual(len(mismatch), 2)
+        self.assertEqual(len(strict), 2)
+
     def test_older_pins_only_drift_after_native_and_pypi_uploads_finish(self):
         old, new = "v1.2.0rc9", "v1.2.0rc10"
         audio = "PyDevices/audiodsp"

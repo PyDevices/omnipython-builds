@@ -64,7 +64,7 @@ def set_audiodsp(text, pin, tag):
     return text
 
 
-def fill(builds_path, out, fetch=library_text, *, channel="all"):
+def fill(builds_path, out, fetch=library_text, *, channel="all", canary=False):
     """Write the resolved locks and their patches into `out`; return the moves as (lock, row, repo, old, new).
 
     The Builds lock follows the newest published releases in the selected channel. An OmniPython
@@ -75,16 +75,38 @@ def fill(builds_path, out, fetch=library_text, *, channel="all"):
     the fill before it writes output. The default branch's lib-lock moves
     every row, audiodsp included (as a patch to record), so the next OmniPython
     release carries the newer tags and the Builds lock's audiodsp follows it then.
+    A canary also follows standalone native module releases and builds the
+    frozen audiodsp packages from the same new tag as the C modules. It writes
+    only the two locks used by the build.
     """
     old_builds = builds_path.read_text(encoding="utf-8")
     builds = pins.parse(old_builds, builds_path)
-    names = [name for name in drift.BUILDS_ROWS if name != "audiodsp"]
+    if canary:
+        names = list(drift.BUILDS_ROWS)
+        names += [pin.name for pin in builds.values()
+                  if pin.group == "modules" and pin.tag and pin.name not in names
+                  and pin.url.startswith("https://github.com/PyDevices/")]
+    else:
+        names = [name for name in drift.BUILDS_ROWS if name != "audiodsp"]
     new_builds, moves = move_locks.move_builds(old_builds, builds, names, channel=channel)
     moves = [(pins.LOCK, *move) for move in moves]
     resolved = pins.parse(new_builds, builds_path)
     pyodide = resolved[drift.PYODIDE].ref
     release_tag = resolved["omnipython-lib"].tag
     released = fetch(release_tag)
+    if canary:
+        library = json.loads(released)
+        audiodsp = resolved["audiodsp"]
+        for name in drift.AUDIO_ROWS:
+            row = library["pinned"][name]
+            if row["ref"] != audiodsp.tag:
+                moves.append((drift.LIB_LOCK, name, row["repository"], row["ref"], audiodsp.tag))
+                row["ref"] = audiodsp.tag
+        out.mkdir(parents=True, exist_ok=True)
+        (out / pins.LOCK).write_text(new_builds, encoding="utf-8")
+        (out / drift.LIB_LOCK).write_text(json.dumps(library, indent=2) + "\n", encoding="utf-8")
+        return moves
+
     carried = carried_audiodsp(released)
     audiodsp = resolved["audiodsp"]
     if audiodsp.tag != carried:
@@ -125,9 +147,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="folder for the resolved locks and their patches")
     parser.add_argument("--builds-lock", type=Path, default=pins.REPO / pins.LOCK)
     parser.add_argument("--channel", choices=drift.CHANNELS, default="all")
+    parser.add_argument("--canary", action="store_true", help="fill a module canary without patches to record")
     args = parser.parse_args()
     try:
-        moves = fill(args.builds_lock, args.out, channel=args.channel)
+        moves = fill(args.builds_lock, args.out, channel=args.channel, canary=args.canary)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired, drift.AuditError) as error:
         print(f"Lock fill could not complete: {error}", file=sys.stderr)
         return 1
