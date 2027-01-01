@@ -26,3 +26,13 @@ include("../../../modules", base=False)
 # still wins.
 # The board config comes from omnipython-lib, so this build assembles it.
 include("../../desktop-board.py")
+
+# Both browser runtimes carry the same pinned Gamekit and game files.
+import os
+
+_browser_games = os.environ.get("OMNIPYTHON_BROWSER_GAMES")
+if _browser_games:
+    add_library("browser-games", _browser_games)
+    require("gamelibs", library="browser-games")
+    require("games", library="browser-games")
+    module("_wasm_games.py", opt=3)

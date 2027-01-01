@@ -1287,6 +1287,17 @@ def build_micropython(args, make_extra, ws, msys2):
         env["MICROPY_GIT_TAG"], env["MICROPY_GIT_HASH"] = version
     if library.tree:
         env["OMNIPYTHON_LIBRARY"] = library.tree.as_posix()
+    if port == "webassembly" and variant in ("omnipython", "allapps") and library.source:
+        import runpy
+
+        version_pin = library.source / "GAMELIBS_REF"
+        if version_pin.is_file():
+            helper = VARIANTS_DIR / "webassembly" / "omnipython" / "prepare_games.py"
+            prepare = runpy.run_path(str(helper))
+            browser_games = build / "browser-games"
+            index = env.get("OMNIPYTHON_GAMELIBS_INDEX", prepare["INDEX"])
+            prepare["prepare_games"](library.source, browser_games, DEPS / "browser-game-files", index)
+            env["OMNIPYTHON_BROWSER_GAMES"] = browser_games.as_posix()
     if lvgl_root:
         # modules/all/manifest.py takes LVGL's port from here.
         env["OMNIPYTHON_LVGL"] = lvgl_port(lvgl_root, "micropython").as_posix()

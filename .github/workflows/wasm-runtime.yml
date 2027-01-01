@@ -85,6 +85,12 @@ jobs:
 
       # Without --no-concurrent-recompilation, Node can hang as it exits: V8's
       # compiler thread waits for a collection on a main thread that is joining it.
+      - name: Its games unpack offline
+        run: |
+          node --no-concurrent-recompilation builds/webassembly/omnipython/micropython.mjs \
+            variants/webassembly/tests/games.py | tee /tmp/check-games.out
+          grep -qx "offline games: ok" /tmp/check-games.out
+
       - name: Its clock
         run: node --no-concurrent-recompilation variants/webassembly/tests/clock.mjs builds/webassembly/omnipython
 
