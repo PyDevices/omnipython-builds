@@ -379,6 +379,15 @@
   },
   "0130-micropython-esp32-cap-psram-split-heap-growth-under-xip.patch": {
    "sha256": "d552e2dc8778ffb4e914073c89b06812605ad308d13457647f7ff8e50f05ec68"
+  },
+  "0131-micropython-rp2-pass-the-bluetooth-capability-to-manifests.patch": {
+   "sha256": "7d4139fa388dde02b9c8b77e10ecbc350056ae0f27e4a5a25510e291f69b9d45"
+  },
+  "0132-micropython-rp2-pass-the-wlan-capability-to-manifests.patch": {
+   "sha256": "3827ad6c38c84c4bb00cc0d04bfafa996b09b3464994a294bec7aee5c5ada596"
+  },
+  "0133-micropython-rp2-optimize-lvgl-at-link-time-on-pico.patch": {
+   "sha256": "c407b68ef4ffe830418b4526ac3a97de70fdca49a9020ebe05c50c44ce7e5378"
   }
  },
  "tinyusb_patches": {
