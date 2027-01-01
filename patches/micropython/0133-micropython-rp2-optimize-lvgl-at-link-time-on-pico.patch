@@ -1,0 +1,27 @@
+Subject: [PATCH] rp2: Optimize LVGL at link time on Pico
+
+Apply GCC LTO to LVGL and its bindings in the Pico size build. Keep the
+port, SDK and other modules at their normal optimization settings.
+
+diff --git a/ports/rp2/CMakeLists.txt b/ports/rp2/CMakeLists.txt
+--- a/ports/rp2/CMakeLists.txt
++++ b/ports/rp2/CMakeLists.txt
+@@ -122,6 +122,18 @@ include(${MICROPY_DIR}/py/usermod.cmake)
+
+ add_executable(${MICROPY_TARGET})
+
++if(MICROPY_BOARD STREQUAL "RPI_PICO" AND CMAKE_C_COMPILER_ID STREQUAL "GNU"
++   AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 10 AND TARGET lvgl AND TARGET lv_micropython)
++    # The LVGL interface libraries contribute their sources to firmware.
++    # Apply LTO to those files without changing how the SDK is compiled.
++    get_target_property(lvgl_sources lvgl INTERFACE_SOURCES)
++    get_target_property(lvgl_binding_sources lv_micropython INTERFACE_SOURCES)
++    set_property(SOURCE ${lvgl_sources} ${lvgl_binding_sources} APPEND PROPERTY COMPILE_OPTIONS
++        "$<$<CONFIG:MinSizeRel>:-flto=auto;-fno-fat-lto-objects>"
++    )
++    target_link_options(${MICROPY_TARGET} PRIVATE "$<$<CONFIG:MinSizeRel>:-flto=auto>")
++endif()
++
+ # Provide a C-level definitions of PICO_ARM.
+ # (The pico-sdk already defines PICO_RISCV when it's enabled.)
+ if(PICO_ARM)
