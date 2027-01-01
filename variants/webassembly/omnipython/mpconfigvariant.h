@@ -5,6 +5,7 @@
 #define MICROPY_GC_SPLIT_HEAP                   (1)
 #define MICROPY_GC_SPLIT_HEAP_AUTO              (1)
 #define MICROPY_PY_WEAKREF                      (1)
+#define MICROPY_PY_BUILTINS_HELP_TEXT            omnipython_help_text
 
 void omnipython_timer_deliver_queued(void);
 #define MICROPY_INTERNAL_EVENT_HOOK             omnipython_timer_deliver_queued()

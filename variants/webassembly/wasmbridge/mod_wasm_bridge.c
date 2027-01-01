@@ -14,6 +14,28 @@
 #include "py/objlist.h"
 #include "proxy_c.h"
 
+const char omnipython_help_text[] =
+    "Welcome to OmniPython!\n"
+    "\n"
+    "To fill the display, enter these lines:\n"
+    "  from board_config import display_drv\n"
+    "  from palettes import get_palette\n"
+    "  display_drv.fill(get_palette().BLUE)\n"
+    "\n"
+    "pygraphics draws shapes and text, lvgl builds interfaces,\n"
+    "and appdev handles touch and timers.\n"
+    "To install a package, enter import omip, then omip.install(\"name\").\n"
+    "Documentation: https://docs.omnipython.org/\n"
+    "\n"
+    "Control commands:\n"
+    "  Ctrl-A  Enter raw REPL mode on a blank line\n"
+    "  Ctrl-B  Return to the standard REPL on a blank line\n"
+    "  Ctrl-C  Interrupt a running program\n"
+    "  Ctrl-D  Exit or soft reset on a blank line\n"
+    "  Ctrl-E  Enter paste mode on a blank line\n"
+    "\n"
+    "For help on an object, type help(obj). To list modules, type help('modules').\n";
+
 typedef struct {
     int32_t type;
     int32_t x;

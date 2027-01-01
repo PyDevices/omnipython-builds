@@ -78,6 +78,13 @@ mp.replInit();
 await mp.replProcessCharWithAsyncify(0x01); // Ctrl-A: enter raw REPL
 check("entered raw REPL", rawOut.includes("raw REPL; CTRL-B to exit") && rawOut.endsWith(">"));
 
+{
+    const res = await execRaw("help()\n");
+    check("help() shows how to start with OmniPython", res.stderr === "" &&
+        res.stdout.includes("from board_config import display_drv") &&
+        res.stdout.includes('omip.install("name")') && res.stdout.includes("Ctrl-C"));
+}
+
 // 1. Ctrl-C ends a loop on time.sleep_ms, and try/finally sees the interrupt.
 {
     let ticks = 0;
