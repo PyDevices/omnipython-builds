@@ -106,7 +106,7 @@ class FirmwareCells(unittest.TestCase):
 
     def test_the_cells_parse(self):
         cells, rest = ci_scope.cells_of(SOURCE)
-        self.assertEqual(len(cells), 36)
+        self.assertEqual(len(cells), 34)
         self.assertIn("cp-twatch", cells)
         self.assertTrue(rest)
         self.assertEqual(set(ci_scope.SMOKE_CELLS) - set(cells), set())
@@ -120,7 +120,7 @@ class FirmwareCells(unittest.TestCase):
         self.assertEqual(self.scope(["scripts/stage_firmware_page.py", "tests/test_release_firmware.py",
                                      "README.md", "modules/castio/tests/test_a.py", "natmod/natmod.mk",
                                      "variants/unix/omnipython/manifest.py", ".github/workflows/castio.yml",
-                                     "boards/micropython/esp32/LILYGO_T_EMBED_S3/README.md"]), (False, False, []))
+                                     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/README.md"]), (False, False, []))
 
     def test_the_workflow_and_the_pin_reader_build_the_whole_set(self):
         for path in (ci_scope.FIRMWARE_WORKFLOW, "scripts/pins.py"):
@@ -246,7 +246,7 @@ class FirmwareCells(unittest.TestCase):
             expected = ("mp-s31-zero",) if "ZERO" in path else s31
             self.assert_cells([path], *expected)
         reach = ci_scope.firmware_reach("patches/esp-idf/bt/0001-x.patch", cells, str)
-        self.assertIn("mp-s3-tembed", reach)
+        self.assertIn("mp-s3-octal", reach)
         self.assertFalse(reach & set(s31))
 
     def test_board_and_variant_files_build_their_cells(self):
@@ -255,7 +255,7 @@ class FirmwareCells(unittest.TestCase):
             ("boards/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43/sdkconfig", "cp-s3-lcd43"),
             ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
             ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
-            ("variants/esp32/ESP32_GENERIC_S3/T_EMBED/mpconfigvariant.cmake", "mp-s3-tembed"),
+            ("variants/esp32/ESP32_GENERIC_S3/LCD_7/mpconfigvariant.cmake", "mp-s3-lcd7"),
             ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),
         ):
             with self.subTest(path=path):
@@ -264,10 +264,10 @@ class FirmwareCells(unittest.TestCase):
             self.assert_cells([directory + "mpconfigboard.cmake"], cell)
 
     def test_one_cells_row_builds_that_cell(self):
-        head = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
-        self.assert_cells([ci_scope.FIRMWARE], "mp-s3-lcd43", head=head)
+        head = with_cell(SOURCE, "mp-s3-octal-8mb", 'flash="8MB"', 'flash="16MB"')
+        self.assert_cells([ci_scope.FIRMWARE], "mp-s3-octal-8mb", head=head)
         head = with_cell(head, "cp-twatch", 'flash="16MB"', 'flash="8MB"')
-        self.assert_cells([ci_scope.FIRMWARE, "build.py"], "cp-twatch", "mp-s3-lcd43", head=head)
+        self.assert_cells([ci_scope.FIRMWARE, "build.py"], "cp-twatch", "mp-s3-octal-8mb", head=head)
 
     def test_code_outside_cells_builds_the_whole_set(self):
         self.whole([ci_scope.FIRMWARE],
@@ -329,10 +329,10 @@ class PinMoves(unittest.TestCase):
         self.assertEqual(self.scope(self.LOCK, base=""), (True, True, []))
 
     def test_a_cells_row_in_the_same_change_is_built_too(self):
-        script = with_cell(SOURCE, "mp-s3-lcd43", 'flash="8MB"', 'flash="16MB"')
+        script = with_cell(SOURCE, "mp-s3-octal-8mb", 'flash="8MB"', 'flash="16MB"')
         result = self.scope(self.moved("ulab"), files=["DEPENDENCIES.lock", ci_scope.FIRMWARE], script=script)
         self.assertEqual(result[:2], (True, False))
-        self.assertEqual(set(result[2]), set(self.cells("ulab")[2]) | {"mp-s3-lcd43"})
+        self.assertEqual(set(result[2]), set(self.cells("ulab")[2]) | {"mp-s3-octal-8mb"})
 
     def test_the_table_names_real_pins_and_cells(self):
         self.assertEqual(set(ci_scope.PIN_CELLS) - set(ci_scope.pins.parse(self.LOCK)), set())

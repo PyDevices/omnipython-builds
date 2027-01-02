@@ -1,6 +1,4 @@
-# Every ESP32-S3 build. These were the shared lines of the T-Embed's and the
-# 4.3" board's old sdkconfig.board; every S3 we build for has PSRAM, which the
-# mbedTLS and Wi-Fi/lwIP allocations below lean on.
+# Shared ESP32-S3 settings. The mbedTLS and Wi-Fi/lwIP allocations below use PSRAM.
 
 # mbedTLS allocates from PSRAM. MicroPython's default is "Default alloc mode",
 # which with SPIRAM_MALLOC_ALWAYSINTERNAL=8192 puts every TLS allocation under

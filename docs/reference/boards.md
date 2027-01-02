@@ -10,8 +10,8 @@ choose which modules to build:
 | Waveshare ESP32-S31-Touch-LCD-4.3C | `--port esp32 --board ESP32_GENERIC_S31 --variant LCD_4_3C --flash 16MB`; [built on ESP-IDF 6.1](#the-esp32-s31), with no USB device yet |
 | Waveshare ESP32-S31-Zero | `--port esp32 --board ESP32_GENERIC_S31 --variant ZERO --flash 32MB`; [built on ESP-IDF 6.1](#the-esp32-s31), REPL on its USB-C through the chip's USB Serial/JTAG |
 | Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
-| Waveshare ESP32-S3-Touch-LCD-4.3 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_4_3 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
-| LilyGO T-Embed S3 | `--port esp32 --board ESP32_GENERIC_S3 --variant T_EMBED --flash 16MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
+| Waveshare ESP32-S3-Touch-LCD-4.3 | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 8MB` ([flash and install the board config](#generic-esp32-s3-with-octal-psram)) |
+| LilyGO T-Embed S3 | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 16MB` ([flash and install the board config](#generic-esp32-s3-with-octal-psram)) |
 | Ai-Thinker ESP32-Audio-Kit (ESP32-A1S), CPU at 240 MHz, flash and PSRAM at 80 MHz | `--port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB` (write the merged image), or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-audio-kit-or-qt-py-esp32-pico) |
 | Adafruit Qualia ESP32-S3, LilyGO T-Display-S3, T-HMI, T-RGB and T-Watch S3: S3 boards with octal PSRAM | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 16MB`; every release carries this image |
 | WT32-SC01 Plus, Unexpected Maker FeatherS3 and other S3 boards with quad PSRAM and 16 MB of flash | `--port esp32 --board ESP32_GENERIC_S3 --flash 16MB`; every release carries this image |
@@ -56,6 +56,18 @@ quad-PSRAM image boots on a board with none, but the board can't join a WPA2
 network.
 
 For a board that isn't listed, see [Build for a board](../guides/build-for-a-board.md#a-board-that-isnt-in-the-table).
+
+## Generic ESP32-S3 with octal PSRAM
+
+Flash the merged `.bin` for your board from the
+[firmware page](https://omnipython.org/firmware/). Then run the install command
+to add the board's pins and peripherals. These ROMFS images leave
+`board_peripherals` to the board config package.
+
+| Board | Firmware asset stem | Install command |
+|---|---|---|
+| LilyGO T-Embed S3 | `esp32_generic_s3-spiram_oct` (16 MB flash) | `mcuctl omip t-embed` |
+| Waveshare ESP32-S3-Touch-LCD-4.3 | `esp32_generic_s3-spiram_oct-8mb` (8 MB flash) | `mcuctl omip esp32-s3-touch-lcd-4_3` |
 
 ## Generic ESP32-P4
 
@@ -131,7 +143,7 @@ Our variants, in [`variants/`](https://github.com/PyDevices/omnipython-builds/tr
 | webassembly | `omnipython` | The browser runtime, with the `wasmbridge` module and a Fetch-backed `requests`. |
 | esp32 | `ESP32_GENERIC` `AUDIO_KIT` | The ESP32 Audio Kit: upstream's PSRAM variant with flash and PSRAM at 80 MHz, which keeps Bluetooth call audio whole while a program is busy, and the CPU at 240 MHz, which lets a 48 kHz synth run with its reverb. Its Python libraries run [from ROMFS](../guides/run-packages-from-romfs.md), with only the boot files frozen, and the merged `firmware.bin` writes both. It is the one build that carries app libraries: the parts of applibs and spectrum that Home and Bluetooth Receiver import, because as files they and the app don't fit on its filesystem. Its release image carries `jpegio`'s decoder, which Bluetooth Receiver decodes the phone's cover art with, and leaves `JpegEncoder` out (`JPEGIO_ENCODER` off in the variant's CMake). It leaves `ttfio` and `icons` out, so Bluetooth Receiver and Home draw LVGL's own symbols; name `ttfio,icons` in `--modules` for the icons font, about 58 KB more. To make room it also leaves out svgio, hmilink, medialink, avmp4mux, usb_hid and LVGL's 24, 32 and 40 px fonts. The app and ROMFS share 3,880 KB, divided to fit each build, and the filesystem is the last 152 KB. [Some older images](../guides/run-packages-from-romfs.md) put it elsewhere, and a board that ran one starts with an empty filesystem. It has no Ethernet MAC, whose RMII pins are the codec's; `network.LAN` drives SPI Ethernet chips. |
 | esp32 | `ESP32_GENERIC_S3` `NO_PSRAM` | An S3 with no PSRAM: upstream's generic build without its PSRAM settings, TLS in internal RAM, and the caches and Wi-Fi buffers at sizes internal RAM can spare. |
-| esp32 | `ESP32_GENERIC_S3` `LCD_4_3`, `LCD_7`, `T_EMBED` | The S3 boards in the table above. |
+| esp32 | `ESP32_GENERIC_S3` `LCD_7` | The Waveshare ESP32-S3-Touch-LCD-7. |
 | esp32 | `ESP32_GENERIC_S31` `LCD_4_3C`, `ZERO` | The S31 boards in the table above. `ZERO` puts the REPL on the chip's USB Serial/JTAG and reads 32 MB of flash. |
 | esp32 | `ESP32_GENERIC_P4` `WIFI6_DEV_KIT`, `WIFI6_DEV_KIT_H2` | The P4 DEV-KIT, with the USB device on the two different connectors in the table above. The Pico-sized ESP32-P4-WIFI6 has the same C6 wiring, and `WIFI6_DEV_KIT_H2` puts its USB device on header pins 19 and 20. |
 | esp32 | `ESP32_GENERIC` `QTPY_PICO` | The QT Py ESP32 Pico: upstream's PSRAM variant with flash and PSRAM at 80 MHz, which keeps Bluetooth audio from falling behind, and the CPU at 240 MHz. |

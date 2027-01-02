@@ -1888,60 +1888,6 @@ class Esp32Lcd7Board(unittest.TestCase):
             self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"', hook.read_text())
 
 
-class Esp32S3ProductBoards(unittest.TestCase):
-    """The legacy T-Embed and LCD-4.3 builds wrap their stock board folders."""
-
-    def test_legacy_variants_keep_their_release_settings(self):
-        for cell, variant, folder, flash in (
-            ("mp-s3-tembed", "T_EMBED", "LILYGO_T_EMBED_S3", "16MB"),
-            ("mp-s3-lcd43", "LCD_4_3", "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3", "8MB"),
-        ):
-            with self.subTest(cell=cell), tempfile.TemporaryDirectory() as tmp:
-                c = rf.cell(cell)
-                board = "ESP32_GENERIC_S3"
-                self.assertEqual((c["board"], c["variant"], c["flash"]), (board, variant, flash))
-                self.assertEqual(rf.asset_stem(c), f"esp32_generic_s3-{variant.lower()}")
-                self.assertIn(variant, build_mp.variants("esp32", board))
-                self.assertIsNone(build_mp.esp32_product_board("ESP32_GENERIC_S31", variant))
-                product = build_mp.esp32_product_board(board, variant)
-                self.assertEqual(product.name, folder)
-                self.assertEqual(build_mp.esp32_chip(product), "esp32s3")
-                self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
-                                 build_mp.MODULES_DIR / "manifest.py")
-                self.assertIn(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash}=y",
-                              (product / "sdkconfig.flash").read_text())
-                root = Path(tmp)
-                module = root / "module"
-                module.mkdir()
-                module_config = module / "sdkconfig"
-                module_config.write_text("CONFIG_SPI_FLASH_AUTO_SUSPEND=n\n")
-                table = build_mp.esp32_table(c["chip"], board, variant)
-                fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, flash, table)
-                self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
-                self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
-                if variant == "T_EMBED":
-                    self.assertEqual(sources[-2:], [module_config, product / "sdkconfig.board"])
-                    self.assertTrue(fragment.strip().endswith(
-                        "CONFIG_SPI_FLASH_AUTO_SUSPEND=y\nCONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y"))
-                else:
-                    self.assertEqual(sources[-1], module_config)
-                no_flash, _ = build_mp.esp32_fragment(c["chip"], [], board, variant, None, table)
-                self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE", no_flash)
-
-                sdkconfig = root / "sdkconfig.pydevices"
-                sdkconfig.write_text(fragment)
-                gen = root / board
-                build_mp.esp32_board_dir(gen, product, board, variant, sdkconfig, [module], romfs=True)
-                self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
-                              (gen / "mpconfigboard.cmake").read_text())
-                self.assertIn(str(product / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
-                hook = build_mp.board_variant_dir("esp32", board, variant) / "mpconfigvariant.cmake"
-                variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
-                self.assertIn(f"include({hook})", variant_cmake)
-                self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
-                self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"', hook.read_text())
-
-
 class Esp32S3DebugBoard(unittest.TestCase):
     BOARD = "ESP32_GENERIC_S3"
     VARIANT = "SPIRAM_OCT_DEBUG"
@@ -2150,12 +2096,10 @@ class Esp32ReleaseRomfs(unittest.TestCase):
         "mp-s31-box": (0x810000, 8323072),
         "mp-s31-zero": (0x810000, 25100288),
         "mp-s3-lcd7": (0x5C0000, 2359296),
-        "mp-s3-lcd43": (0x5C0000, 2359296),
         "mp-s3-octal": (0x8A0000, 7733248),
         "mp-s3-octal-8mb": (0x5C0000, 2359296),
         "mp-s3-16mb": (0x8A0000, 7733248),
         "mp-s3": (0x5C0000, 2359296),
-        "mp-s3-tembed": (0x8A0000, 7733248),
         "mp-xiao-c5": (0x5D0000, 2293760),
         "mp-esp32-pico": (0x610000, 2031616),
         "mp-esp32-audiokit": (0x3DA000, 155648),
