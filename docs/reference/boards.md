@@ -110,12 +110,11 @@ The dedicated DEV-KIT MicroPython image is retired. Flash the 16 MB
 `esp32_generic_p4-c6_wifi` image at `0x2000`. It keeps the 6,400 KiB
 filesystem at `0x9c0000` used by the previous 16 MB DEV-KIT image.
 
-With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG, the main
-task stack drops from 32 to 16 KiB, and microSD uses the default drive
-strength with card power cycling disabled.
+With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG and the main
+task stack drops from 32 to 16 KiB.
 
-Open the REPL through the USB-C marked **USB TO UART** (H1). Run this to
-restore H2's TinyUSB device, the 32 KiB stack, and the microSD settings:
+Open the REPL through the USB-C marked **USB TO UART** (H1) and run the
+following to restore H2's TinyUSB device and the 32 KiB stack.
 
 ```python
 import esp32
@@ -124,8 +123,6 @@ import machine
 nvs = esp32.NVS("omnipython")
 nvs.set_i32("usb_mode", 2)
 nvs.set_i32("task_stack_kb", 32)
-nvs.set_i32("sdmmc_power_pin", 45)
-nvs.set_i32("sdmmc_drive", 1)
 nvs.commit()
 machine.reset()
 ```
@@ -133,6 +130,9 @@ machine.reset()
 After the reset, H1 still provides the UART REPL and H2 provides the
 TinyUSB CDC REPL when CDC is enabled. Use H1 to reapply the settings after
 a flash write that clears NVS.
+
+Use `sdcard()` from the `esp32-p4-wifi6-dev-kit` board config to open the
+microSD slot with drive strength 1 and GPIO45 for card power cycling.
 
 ### ESP32-P4X-EYE
 

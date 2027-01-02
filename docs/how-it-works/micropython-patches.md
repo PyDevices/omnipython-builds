@@ -189,4 +189,4 @@ Kind is `fix`, `build` (the build or its tools), `config` (a setting),
 | 0128 | esp32 | SD card: drive strength and power pin are set for each ESP32-P4 slot | fix | upstream |
 | 0129 | esp32 | ESP-Hosted's SDIO pins can be set at run time, kept in NVS | feature | here |
 | 0130 | esp32, py | On an ESP32-P4 running code from PSRAM, the GC heap grows at most 512 KB at a time, leaving room for other PSRAM users | config | here |
-| 0134 | esp32 | Generic P4 firmware loads the main task stack and SD card defaults from NVS at boot | feature | here |
+| 0134 | esp32 | Generic P4 firmware loads the main task stack size from NVS at boot | feature | here |

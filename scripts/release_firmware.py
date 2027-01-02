@@ -1248,14 +1248,16 @@ def notes(doc, previous=None):
                 "Flash the 16 MB `esp32_generic_p4-c6_wifi` image at `0x2000`. Your 6,400 KiB "
                 "filesystem stays at `0x9c0000` when updating from the previous 16 MB DEV-KIT image.",
                 "",
-                "With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG, the main task "
-                "stack drops from 32 to 16 KiB, and microSD uses the default drive strength with "
-                "card power cycling disabled.",
+                "With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG and the main task "
+                "stack drops from 32 to 16 KiB.",
                 "",
                 "Open the UART REPL on **USB TO UART** (H1). In `esp32.NVS(\"omnipython\")`, use "
-                "`set_i32` to save `usb_mode=2`, `task_stack_kb=32`, `sdmmc_power_pin=45` and "
-                "`sdmmc_drive=1`. Call `commit()` on the NVS object, then run `machine.reset()`. "
+                "`set_i32` to save `usb_mode=2` and `task_stack_kb=32`. "
+                "Call `commit()` on the NVS object, then run `machine.reset()`. "
                 "Reapply these keys through H1 after a flash that clears NVS.",
+                "",
+                "Use the DEV-KIT board config's `sdcard()` to open the microSD slot with "
+                "drive strength 1 and GPIO45 for card power cycling.",
                 "",
             ]
     shifted = moved(doc, previous)

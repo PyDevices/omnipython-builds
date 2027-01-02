@@ -1169,12 +1169,13 @@ class DraftRelease(unittest.TestCase):
         text = rf.notes(self.doc, previous)
         for detail in ("dedicated MicroPython image is retired", "esp32_generic_p4-c6_wifi",
                        "H2 switches from TinyUSB CDC to USB Serial/JTAG",
-                       "stack drops from 32 to 16 KiB", "default drive strength",
-                       "card power cycling disabled", "**USB TO UART** (H1)",
-                       "usb_mode=2", "task_stack_kb=32", "sdmmc_power_pin=45",
-                       "sdmmc_drive=1", "commit()", "machine.reset()",
+                       "stack drops from 32 to 16 KiB", "**USB TO UART** (H1)",
+                       "usb_mode=2", "task_stack_kb=32", "commit()", "machine.reset()",
+                       "DEV-KIT board config's `sdcard()`", "drive strength 1 and GPIO45",
                        "Reapply these keys through H1 after a flash that clears NVS"):
             self.assertIn(detail, text)
+        self.assertNotIn("sdmmc_power_pin", text)
+        self.assertNotIn("sdmmc_drive", text)
         self.assertNotIn("dedicated MicroPython image is retired", rf.notes(self.doc, self.doc))
         self.assertNotIn("dedicated MicroPython image is retired", rf.notes(previous, previous))
         self.assertNotIn("dedicated MicroPython image is retired", rf.notes(self.doc))
