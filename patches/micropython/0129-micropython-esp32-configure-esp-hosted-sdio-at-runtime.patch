@@ -213,8 +213,8 @@ index 16e1def..f1f60ca 100644
 +    esp_err_t err = ESP_OK;
 +    #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +    if (esp_hosted_sdio_init_needs_reset()) {
-+        // The RX worker may finish the handshake after the connect timeout.
-+        if (esp_hosted_is_transport_up()) {
++        // The link-up event can be posted before the driver enables TX.
++        if (esp_hosted_is_transport_ready()) {
 +            hosted_init_done = true;
 +            __atomic_store_n(&hosted_sdio_init_failed, false, __ATOMIC_RELAXED);
 +        } else {
@@ -244,7 +244,7 @@ index 16e1def..f1f60ca 100644
 +            #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +            if (err == ESP_OK) {
 +                err = esp_hosted_connect_to_slave();
-+                if (err != ESP_OK && esp_hosted_is_transport_up()) {
++                if (err != ESP_OK && esp_hosted_is_transport_ready()) {
 +                    err = ESP_OK;
 +                }
 +            }

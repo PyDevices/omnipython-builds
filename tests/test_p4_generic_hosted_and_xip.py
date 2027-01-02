@@ -106,6 +106,7 @@ class PatchSeriesTests(unittest.TestCase):
                 '#include "port_esp_hosted_host_config.h"\n#include "esp_hosted_os_abstraction.h"\n'
             ),
             "port_esp_hosted_host_config.h": "#define H_USE_MEMPOOL 1\n",
+            "transport_drv.h": "uint8_t is_transport_tx_ready(void);\n",
         }
         for name in headers | stubs.keys():
             path = harness / name
@@ -116,11 +117,13 @@ class PatchSeriesTests(unittest.TestCase):
 
         callback = re.search(r"static void transport_active_cb\(void\)\n\{.*?\n\}", api, re.S)
         self.assertIsNotNone(callback)
+        queries = re.findall(r"uint8_t esp_hosted_is_transport_\w+\(void\)\n\{.*?\n\}", api, re.S)
+        self.assertEqual(len(queries), 2)
         (harness / "api.c").write_text(
             "".join(f'#include "{name}"\n' for name in api_headers)
             + '#define ESP_LOGI(...) ((void)0)\n#define HOSTED_BLOCK_MAX UINT32_MAX\n'
             + "static uint8_t esp_hosted_transport_up;\n"
-            + callback[0] + "\n"
+            + "\n".join([*queries, callback[0]]) + "\n"
             + "void (*init_callback)(void) = transport_active_cb;\n"
             + "size_t api_event_offset(void) { return offsetof(hosted_osi_funcs_t, _h_event_post); }\n"
         )
@@ -128,14 +131,21 @@ class PatchSeriesTests(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include "port_esp_hosted_host_os.h"
-#include "esp_hosted_event.h"
+#include "esp_hosted.h"
 
 extern void (*init_callback)(void);
 size_t api_event_offset(void);
 static int posted;
+static uint8_t tx_ready;
+
+uint8_t is_transport_tx_ready(void) {
+    return tx_ready;
+}
+
 static int event_post(esp_event_base_t base, int32_t id, void *data, size_t size, uint32_t wait) {
     assert(strcmp(base, ESP_HOSTED_EVENT) == 0 && id == ESP_HOSTED_EVENT_TRANSPORT_UP);
     assert(data == NULL && size == 0 && wait == UINT32_MAX);
+    assert(esp_hosted_is_transport_up() && !esp_hosted_is_transport_ready());
     posted++;
     return 0;
 }
@@ -146,6 +156,8 @@ int main(void) {
     assert(api_event_offset() == offsetof(hosted_osi_funcs_t, _h_event_post));
     init_callback();
     assert(posted == 1);
+    tx_ready = 1;
+    assert(esp_hosted_is_transport_ready());
 }
 ''')
         command = [cc, "-Wall", "-Wextra", "-Werror", "api.c", "driver.c", "-o", "handshake"]
@@ -564,9 +576,14 @@ static esp_err_t esp_hosted_init(void) {
 static int stub_hosted_connect_calls;
 static esp_err_t stub_hosted_connect_err;
 static bool stub_hosted_transport_up;
+static bool stub_hosted_transport_tx_ready;
 
 static inline uint8_t esp_hosted_is_transport_up(void) {
     return stub_hosted_transport_up;
+}
+
+static inline uint8_t esp_hosted_is_transport_ready(void) {
+    return esp_hosted_is_transport_up() && stub_hosted_transport_tx_ready;
 }
 
 static esp_err_t esp_hosted_connect_to_slave(void) {
@@ -639,6 +656,7 @@ static void reset_state(void) {
     stub_hosted_connect_calls = 0;
     stub_hosted_connect_err = ESP_OK;
     stub_hosted_transport_up = false;
+    stub_hosted_transport_tx_ready = false;
     stub_nvs_open_err = ESP_ERR_NVS_NOT_FOUND;
     stub_nvs_get_err = ESP_OK;
     memset(stub_nvs_blob, 0, sizeof(stub_nvs_blob));
@@ -1236,18 +1254,26 @@ int main(void) {
     set_nvs_blob(eye_map, sizeof(eye_map));
     stub_hosted_connect_err = ESP_FAIL;
     stub_hosted_transport_up = true;
+    stub_hosted_transport_tx_ready = true;
     assert(!call_esp_initialise_wifi_catching());
     assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
     assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
     assert(stub_set_config_calls == 1 && wifi_init == 1);
 
-    /* INIT arrives after the timeout has been reported to the first caller. */
+    /* INIT raises link-up before the driver finishes its TX-ready transition. */
     reset_wlan_test();
     set_nvs_blob(eye_map, sizeof(eye_map));
     stub_hosted_connect_err = ESP_FAIL;
+    stub_hosted_transport_up = true;
     assert(call_esp_initialise_wifi_catching());
     assert(!hosted_init_done && esp_hosted_sdio_init_needs_reset());
-    stub_hosted_transport_up = true;
+    assert(call_esp_initialise_wifi_catching());
+    assert(!hosted_init_done && esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0 && wifi_init == 0);
+
+    /* A later call can reuse the existing link once TX is ready. */
+    stub_hosted_transport_tx_ready = true;
     assert(!call_esp_initialise_wifi_catching());
     assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
     assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);

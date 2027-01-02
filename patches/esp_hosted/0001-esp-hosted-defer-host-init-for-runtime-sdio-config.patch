@@ -6,8 +6,8 @@ public esp_hosted_init() and esp_hosted_deinit() APIs remain exported and
 callable once runtime transport configuration has been applied.
 
 Return link setup errors from esp_hosted_connect_to_slave() so callers can
-stop startup before allocating radio resources. Share the Wi-Fi link-up
-check with callers that need to detect a late INIT event. Include the
+stop startup before allocating radio resources. For late INIT recovery,
+check both the link-up flag and the driver's TX-ready state. Include the
 public header after the OS configuration so both translation units use
 the same hosted_osi_funcs_t layout.
 
@@ -55,13 +55,18 @@ diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
              ESP_LOGE(TAG, "ESP-Hosted link not yet up");                        \
              return ESP_FAIL;                                                    \
          }                                                                       \
-@@ -57,10 +58,15 @@
+@@ -57,10 +58,20 @@
  /** Inline functions **/
  
  /** Exported Functions **/
 +uint8_t esp_hosted_is_transport_up(void)
 +{
 +	return __atomic_load_n(&esp_hosted_transport_up, __ATOMIC_ACQUIRE);
++}
++
++uint8_t esp_hosted_is_transport_ready(void)
++{
++	return esp_hosted_is_transport_up() && is_transport_tx_ready();
 +}
 +
  static void transport_active_cb(void)
@@ -72,7 +77,7 @@ diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
  	g_h.funcs->_h_event_post(ESP_HOSTED_EVENT,
  			ESP_HOSTED_EVENT_TRANSPORT_UP,
  			NULL, 0, HOSTED_BLOCK_MAX);
-@@ -167,7 +173,7 @@
+@@ -167,7 +178,7 @@
  	ESP_ERROR_CHECK(remove_esp_wifi_remote_channels());
  	ESP_ERROR_CHECK(teardown_transport());
  	esp_hosted_init_done = 0;
@@ -81,7 +86,7 @@ diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
  	g_h.funcs->_h_event_post(ESP_HOSTED_EVENT,
  			ESP_HOSTED_EVENT_TRANSPORT_DOWN,
  			NULL, 0, HOSTED_BLOCK_MAX);
-@@ -181,8 +187,7 @@
+@@ -181,8 +192,7 @@
  		return ESP_FAIL;
  	}
  
@@ -94,11 +99,12 @@ diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
 diff --git a/host/esp_hosted.h b/host/esp_hosted.h
 --- a/host/esp_hosted.h
 +++ b/host/esp_hosted.h
-@@ -27,6 +27,7 @@
+@@ -27,6 +27,8 @@
  int esp_hosted_deinit(void);
  
  int esp_hosted_connect_to_slave(void);
 +uint8_t esp_hosted_is_transport_up(void);
++uint8_t esp_hosted_is_transport_ready(void);
  int esp_hosted_get_coprocessor_fwversion(esp_hosted_coprocessor_fwver_t *ver_info);
  int esp_hosted_get_cp_info(uint32_t *cp_chip_id, char *cp_target_name, size_t cp_target_name_len);
  
