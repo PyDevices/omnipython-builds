@@ -26,6 +26,11 @@ def run():
         nonlocal inner_opened
         if phase != 1:
             return
+        dma = _audioif.i2s_dma_bytes()
+        time.sleep_ms(12)
+        if _audioif.i2s_dma_bytes() != dma or not audiopump.running():
+            return
+        print("FIXTURE: nested callback saw stopped DMA and a live writer")
         try:
             open_capture(2 * RATE)
             inner_opened = True

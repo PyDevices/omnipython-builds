@@ -31,9 +31,10 @@ def start_writer(out, seconds):
     # Build the P4 firmware with AUDIOIF_TEARDOWN_PROBE=1. The probe-only
     # negative argument extends the next write without replacing the pump.
     _audioif.task_exit_delay(-seconds)
+    out.play(sample(RATE // 100, RATE), loop=True)
+    # play() rebases the sink counter to the current DMA count.
     sink = _audioif.i2s_sink_bytes()
     wire = _audioif.i2s_dma_bytes()
-    out.play(sample(RATE // 100, RATE), loop=True)
     time.sleep_ms(150)
     clocked = _audioif.i2s_dma_bytes() - wire
     written = _audioif.i2s_sink_bytes() - sink
