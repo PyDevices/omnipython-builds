@@ -96,12 +96,12 @@ def check(doc, release):
     check_release(release)
     if doc.get("tag") != release["tag_name"]:
         raise Failed(f"firmware.json names {doc.get('tag')}, but the release is {release['tag_name']}")
-    if release.get("prerelease") and not doc.get("preview"):
-        raise Failed(f"{release['tag_name']} is a pre-release without preview interpreters.")
+    if release.get("prerelease") and not (doc.get("prerelease") is True and doc.get("preview") is True):
+        raise Failed(f"{release['tag_name']} is a pre-release, but firmware.json must have prerelease and preview "
+                     "set to true. Draft the set again with prerelease or correct firmware.json.")
     if not release.get("prerelease") and (doc.get("preview") or doc.get("prerelease")):
-        raise Failed(f"{release['tag_name']} is published as a final, but its firmware.json says it is a "
-                     "pre-release (preview true), so mcuctl would ask for --preview. Draft the set again "
-                     "with final_release, or replace firmware.json with one that says preview false.")
+        raise Failed(f"{release['tag_name']} is published as a final, but its firmware.json marks it as a "
+                     "pre-release. Draft the set again with final_release or correct firmware.json.")
     assets = {a["name"]: a for a in release.get("assets", [])}
     for b in doc["builds"]:
         for f in b["files"]:
@@ -222,6 +222,9 @@ def render(doc, release, assets, interp=None, interp_rel=None):
                         + (")" if not doc.get("preview") else
                            "), so mcuctl counts the set as a preview and takes it with <code>--preview</code>")
                         + ".</p>")
+    elif doc.get("preview"):
+        preview_html = ("\n      <p>This set is marked as a pre-release. "
+                        "Use <code>--preview</code> to download it with mcuctl.</p>")
     rows = "\n".join(board_row(b, assets) for b in doc["builds"])
     steps = "\n".join(board_steps(b, assets) for b in doc["builds"])
     notes = []
