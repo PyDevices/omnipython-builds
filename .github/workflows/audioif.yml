@@ -85,6 +85,12 @@ jobs:
       - name: Retarget reports a one-shot that just stopped
         run: timeout 15 ./builds/unix/standard/micropython modules/audioif/tests/retarget_stopped_probe.py
 
+      - name: I2SOut preserves pump ownership across join callbacks
+        run: |
+          for case in free stop deinit exception; do
+            timeout 15 ./builds/unix/standard/micropython modules/audioif/tests/i2sout_ownership_probe.py "$case"
+          done
+
       - name: The takeover test catches a missing microphone pull
         run: |
           if ./builds/unix/standard/micropython tests/module_api/test_audiopump.py --no-pull > no-pull.log 2>&1; then

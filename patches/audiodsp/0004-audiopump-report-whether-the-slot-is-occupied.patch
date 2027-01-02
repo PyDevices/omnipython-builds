@@ -1,0 +1,26 @@
+diff --git a/src/audiopump/audiopump.c b/src/audiopump/audiopump.c
+--- a/src/audiopump/audiopump.c
++++ b/src/audiopump/audiopump.c
+@@ -2248,6 +2248,10 @@ uint32_t audiopump_c_generation(void) {
+     return audiopump_generation;
+ }
+
++bool audiopump_c_spawned(void) {
++    return audiopump_live;
++}
++
+ bool audiopump_is_running(void) {
+     return audiopump_live && !audiopump_ctx.finished && !audiopump_ctx.ended;
+ }
+diff --git a/src/audiopump/audiopump.h b/src/audiopump/audiopump.h
+--- a/src/audiopump/audiopump.h
++++ b/src/audiopump/audiopump.h
+@@ -78,6 +78,8 @@ void audiopump_c_stop(void);
+ bool audiopump_c_join(uint32_t timeout_ms);
+ // Changes on each successful spawn, including service mode.
+ uint32_t audiopump_c_generation(void);
++// True until the current spawn is joined or shut down, even after playback ends.
++bool audiopump_c_spawned(void);
+ // True when the requested spawn has been reaped, including by another
+ // caller. Never releases a replacement that started during the wait.
+ bool audiopump_c_join_generation(uint32_t generation, uint32_t timeout_ms);

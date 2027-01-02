@@ -57,8 +57,8 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool opened;              // a channel is open (esp32) / the object is live
     bool playing;             // play() has been called and stop() has not
     bool halting;             // a wait can run other Python callers
-    bool join_pending;        // the stopped writer still holds the pump slot
-    uint32_t join_generation;
+    bool join_pending;        // this output still has a stopped writer to join
+    uint32_t pump_generation; // the spawn started by the last play()
     // Remember an acknowledged pause. unpark() wakes the pump, which clears
     // its own parked flag later. Reading that flag would make
     // `i2s.resume(); i2s.paused` intermittently True.
@@ -419,24 +419,11 @@ static void audiobusio_arm(audiobusio_i2sout_obj_t *self) {
 
 // --- the lifecycle --------------------------------------------------------
 
-static bool audiobusio_wait(audiobusio_i2sout_obj_t *self, uint32_t timeout_ms) {
-    self->join_generation = audiopump_c_generation();
-    self->halting = true;
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) != 0) {
-        self->halting = false;
-        nlr_jump(nlr.ret_val);
-    }
-    const bool joined = audiopump_c_join_generation(self->join_generation, timeout_ms);
-    nlr_pop();
-    self->halting = false;
-    // A replacement still owns the global pump slot, even if it finished.
-    self->join_pending = !joined || self->join_generation != audiopump_c_generation();
-    return !self->join_pending;
+static bool audiobusio_owns_pump(const audiobusio_i2sout_obj_t *self) {
+    return audiopump_c_spawned() && self->pump_generation == audiopump_c_generation();
 }
 
-static void audiobusio_reap_stopped(audiobusio_i2sout_obj_t *self) {
-    (void)audiobusio_wait(self, 2000);
+static void audiobusio_clear_playback(audiobusio_i2sout_obj_t *self) {
     self->playing = false;
     self->paused = false;
     self->sample = MP_OBJ_NULL;
@@ -445,6 +432,31 @@ static void audiobusio_reap_stopped(audiobusio_i2sout_obj_t *self) {
     self->ring_space = MP_OBJ_NULL;
     self->ring_level = MP_OBJ_NULL;
     self->feed_buf = MP_OBJ_NULL;
+    self->feed_done = false;
+    self->feed_at = 0;
+    self->src = NULL;
+    self->src_left = 0;
+}
+
+static bool audiobusio_wait(audiobusio_i2sout_obj_t *self, uint32_t timeout_ms) {
+    // The pump holds its own references. Retire the playback state before
+    // the wait so a callback or a pending exception cannot leave it playing.
+    audiobusio_clear_playback(self);
+    self->halting = true;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) != 0) {
+        self->join_pending = audiobusio_owns_pump(self);
+        self->halting = false;
+        nlr_jump(nlr.ret_val);
+    }
+    self->join_pending = !audiopump_c_join_generation(self->pump_generation, timeout_ms);
+    nlr_pop();
+    self->halting = false;
+    return !audiopump_c_spawned();
+}
+
+static void audiobusio_reap_stopped(audiobusio_i2sout_obj_t *self) {
+    (void)audiobusio_wait(self, 2000);
 }
 
 // The pump has ended on its own -- the sample ran out -- so give the thread
@@ -474,60 +486,49 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     audiobusio_reap_stopped(self);
 }
 
-static bool audiobusio_join_pending(audiobusio_i2sout_obj_t *self) {
-    // A new live pump may still use the open sink. Keep the channel until
-    // it stops, but leave its join to its own caller.
-    self->join_pending = self->join_generation == audiopump_c_generation()
-        ? !audiopump_c_join_generation(self->join_generation, 0) : audiopump_is_running();
-    return !self->join_pending;
+static void audiobusio_join_pending(audiobusio_i2sout_obj_t *self) {
+    if (self->join_pending) {
+        self->join_pending = !audiopump_c_join_generation(self->pump_generation, 0);
+    }
 }
 
 static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     if (!self->playing) {
-        if (self->join_pending) {
-            return audiobusio_join_pending(self);
-        }
-        return !audiopump_is_running();
+        audiobusio_join_pending(self);
+        return !audiopump_c_spawned();
+    }
+    if (!audiobusio_owns_pump(self)) {
+        audiobusio_clear_playback(self);
+        self->join_pending = false;
+        return !audiopump_c_spawned();
     }
     audiopump_i2s_starved_hold();
     // Stop wakes the pump after setting the flag, so a paused write
     // discards the rest of its block.
     audiopump_c_stop();
-    // With no thread (the stm32 port, WebAssembly) the loop only sees `stop`
-    // inside service(), and join() waits for it to have seen it. Without this
-    // the pump stays live, and the next play() raises that one is already
-    // spawned.
+    // With no thread (the stm32 port, WebAssembly), service() lets the
+    // loop see the stop request.
     if (audiopump_c_service_mode()) {
-        for (int i = 0; i < 8 && !audiopump_c_join(0); i++) {
+        for (int i = 0; i < 8 && !audiopump_c_join_generation(self->pump_generation, 0); i++) {
             audiopump_c_service(1);
         }
     }
-    const bool joined = audiobusio_wait(self, 5000);
-    self->playing = false;
-    self->paused = false;
-    self->sample = MP_OBJ_NULL;
-    self->ring = MP_OBJ_NULL;
-    self->ring_write = MP_OBJ_NULL;
-    self->ring_space = MP_OBJ_NULL;
-    self->ring_level = MP_OBJ_NULL;
-    self->feed_buf = MP_OBJ_NULL;
-    self->feed_done = false;
-    self->feed_at = 0;
-    self->src = NULL;
-    self->src_left = 0;
-    return joined;
+    return audiobusio_wait(self, 5000);
 }
 
-// Give the channel and the peripheral back. A writer we could not join may
-// still be inside an I2S write, and closing the channel under it can crash,
-// so while it runs this leaves both alone and returns false. With no thread
-// nothing is inside a write.
+// Give the channel and the peripheral back once the output's writer has
+// been joined. A replacement can use the same hardware channel, so keep
+// that channel open while a replacement holds the slot.
 static bool audiobusio_release(audiobusio_i2sout_obj_t *self) {
-    if (self->join_pending && !audiopump_c_service_mode()
-        && !audiobusio_join_pending(self)) {
+    audiobusio_join_pending(self);
+    if (self->join_pending) {
         return false;
     }
     if (self->opened && audiopump_i2s_have()) {
+        // A replacement might still use this channel. Its caller must join it.
+        if (audiopump_c_spawned()) {
+            return false;
+        }
         audiopump_i2s_shutdown();
     }
     self->opened = false;
@@ -543,8 +544,8 @@ void audiobusio_release_for_capture(void) {
     if (old == NULL || !old->deinited || audiobusio_release(old)) {
         return;
     }
-    const uint32_t generation = old->join_generation;
-    if (generation != audiopump_c_generation()) {
+    const uint32_t generation = old->pump_generation;
+    if (!old->join_pending || generation != audiopump_c_generation()) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Peripheral in use"));
     }
     // RX begin has established there's no live capture holder. Disabling
@@ -914,6 +915,7 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
     }
     // The status counts the direct, converted or fed frames the sink sees.
     self->pump_frame_bytes = want_channels * sizeof(int16_t);
+    self->pump_generation = audiopump_c_generation();
     self->playing = true;
     #if MICROPY_ENABLE_SCHEDULER
     audiobusio_arm(self);
@@ -1067,6 +1069,9 @@ MP_PROPERTY_GETTER(audiobusio_i2sout_pump_frame_bytes_obj,
 static mp_obj_t audiobusio_i2sout_get_playing(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
     audiobusio_check(self);
+    if (self->playing && !audiobusio_owns_pump(self)) {
+        audiobusio_clear_playback(self);
+    }
     // `while i2s.playing: pass` is the CircuitPython idiom, so this is the
     // one call a player is guaranteed to make often. Both housekeeping jobs
     // ride on it: top the ring up, and give the thread back once the sample
