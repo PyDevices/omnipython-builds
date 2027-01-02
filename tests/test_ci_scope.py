@@ -221,6 +221,9 @@ class FirmwareCells(unittest.TestCase):
 
     def test_component_patches_build_their_cells(self):
         for path, cells in (
+            ("patches/audiodsp/0001-x.patch", ("cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb",
+                                                "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit",
+                                                "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5")),
             ("patches/esp_h264/0001-x.patch", ("mp-p4-devkit",)),
             ("patches/esp_hosted/0001-x.patch", ("mp-p4-devkit",)),
             ("patches/tinyusb/0001-x.patch", ("mp-p4-devkit", "mp-s3")),

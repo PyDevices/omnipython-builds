@@ -1,0 +1,48 @@
+--- a/src/audiopump/audiopump.c
++++ b/src/audiopump/audiopump.c
+@@ -2076,6 +2076,11 @@
+         if (port->thread_wake != NULL) {
+             port->thread_wake();
+         }
++        #if defined(ESP_PLATFORM)
++        if (port->thread_unblock_sink != NULL) {
++            port->thread_unblock_sink();
++        }
++        #endif
+         // The loop checks `stop` at the block boundary and again between the
+         // pull and the sink write, so the longest it can be away is one pull.
+         // The driver's sleep, not mp_hal_delay_ms: this runs inside a
+--- a/src/shared/audiodsp_port.h
++++ b/src/shared/audiodsp_port.h
+@@ -221,6 +221,10 @@
+     // Join or delete the worker. Called only after `entry` has returned (or
+     // the engine has given up waiting for it), and safe when none started.
+     void (*worker_release)(void);
++
++    // ESP32 shutdown only, after stop is set and before waiting for the loop.
++    // Interrupt a hardware sink that would otherwise hold up the join.
++    void (*thread_unblock_sink)(void);
+ } audiodsp_port_ops_t;
+
+ // This header has render_kick.
+--- a/tests/pump/decode_worker_test.c
++++ b/tests/pump/decode_worker_test.c
+@@ -97,13 +97,15 @@
+ static void t_free(void *p) { note_alloc(); free(p); }
+
+ // The table is part of the native-module ABI, so it only grows at the end: the
+-// worker trio is the newest, and nothing follows it.
++// shutdown hook follows the worker trio.
+ _Static_assert(offsetof(audiodsp_port_ops_t, worker_start) > offsetof(audiodsp_port_ops_t, render_kick),
+     "worker_start sits after render_kick");
+ _Static_assert(offsetof(audiodsp_port_ops_t, worker_wake) > offsetof(audiodsp_port_ops_t, worker_start),
+     "worker_wake follows worker_start");
+-_Static_assert(sizeof(audiodsp_port_ops_t) == offsetof(audiodsp_port_ops_t, worker_release) + sizeof(void (*)(void)),
+-    "worker_release is the last member");
++_Static_assert(offsetof(audiodsp_port_ops_t, thread_unblock_sink) == offsetof(audiodsp_port_ops_t, worker_release) + sizeof(void (*)(void)),
++    "the shutdown hook follows the worker hooks");
++_Static_assert(sizeof(audiodsp_port_ops_t) == offsetof(audiodsp_port_ops_t, thread_unblock_sink) + sizeof(void (*)(void)),
++    "thread_unblock_sink is the last member");
+
+ static audiodsp_port_ops_t ops = {
+     .name = "pthread-test",

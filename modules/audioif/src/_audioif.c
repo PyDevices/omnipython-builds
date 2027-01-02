@@ -62,6 +62,7 @@ typedef int i2s_port_t;
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -525,10 +526,12 @@ static volatile bool audiopump_thread_live;
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
 static void audiopump_starved_finish(void);
-static void audiopump_i2s_stop_under_pump(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
 static uint32_t audiopump_task_exit_delay_ms;
+#if defined(AUDIOIF_TEARDOWN_PROBE)
+static uint32_t audiopump_probe_write_seconds;
+#endif
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -928,6 +931,8 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     audiopump_entry_fn = entry;
     audiopump_entry_arg = arg;
     #if AUDIOIF_DRV_ESP
+    // Teardown may run before the new task has taken its first pull lock.
+    audiopump_lock_ensure();
     int core = cfg->core;
     if (core < 0) {
         core = audiopump_default_core();
@@ -1041,10 +1046,30 @@ static void audiopump_thread_release(void) {
         // inside one leaves the channel's semaphore taken, and the close
         // that follows waits for it forever, so the channels go first.
         if (audiopump_is_running()) {
-            audiopump_i2s_stop_under_pump();
-            // Give the loop a moment to see `stop` and end. Once the
-            // channels are disabled, deleting it anywhere is safe.
+            audiopump_i2s_unblock_writer();
+            // Give the loop a moment to see stop and end.
             for (int i = 0; i < 50 && audiopump_is_running(); i++) {
+                vTaskDelay(1);
+            }
+        }
+        // A finished loop has released the pull mutex. A forced teardown
+        // must acquire it before suspending the task, so we never delete its
+        // owner. Suspend also removes the task from the ready list. Wait for
+        // the scheduler to switch away before returning its state to the
+        // engine. Check every core, including for tasks without affinity.
+        // If the task is wedged, restart the chip rather than freeing
+        // the MicroPython heap under a pull or orphaning the mutex.
+        const TickType_t limit = pdMS_TO_TICKS(100);
+        if (xSemaphoreTakeRecursive(audiopump_mutex, limit) != pdTRUE) {
+            esp_restart();
+        }
+        vTaskSuspend(handle);
+        const TickType_t start = xTaskGetTickCount();
+        for (BaseType_t core = 0; core < configNUMBER_OF_CORES; core++) {
+            while (xTaskGetCurrentTaskHandleForCore(core) == handle) {
+                if (xTaskGetTickCount() - start >= limit) {
+                    esp_restart();
+                }
                 vTaskDelay(1);
             }
         }
@@ -1056,6 +1081,7 @@ static void audiopump_thread_release(void) {
         } else {
             vTaskDelete(handle);
         }
+        audiopump_lock_give();
     }
     #if defined(AUDIOIF_DECODE_WORKER)
     audiopump_worker_set_pump_priority(-1);
@@ -1382,16 +1408,28 @@ static IRAM_ATTR bool audiopump_on_recv(i2s_chan_handle_t handle,
 // teardown's close follows and deletes them without disabling them again.
 static bool audiopump_i2s_stopped;
 
+static void audiopump_i2s_drain_expired(void *arg) {
+    (void)arg;
+    esp_restart();
+}
+
 // For a pump's task about to be deleted before its loop returned. Each of
 // i2s_channel_write() and i2s_channel_read() holds its channel's semaphore for
 // the whole call. i2s_channel_disable() ends the call at the next DMA buffer
 // and then keeps that semaphore until the channel is enabled again, so the
-// task can be neither inside a call nor able to start one, and is safe to
-// delete wherever it is. Only a teardown gets here, and it closes the
-// channels next.
-static void audiopump_i2s_stop_under_pump(void) {
-    if (audiopump_i2s_stopped) {
+// task releases the driver's semaphore before teardown proceeds. The
+// caller has already requested stop and will close the disabled channels.
+void audiopump_i2s_unblock_writer(void) {
+    if (audiopump_i2s_stopped || (audiopump_i2s_rx == NULL && audiopump_i2s_tx == NULL)) {
         return;
+    }
+    // ESP-IDF waits indefinitely for both driver locks. Use an ESP timer
+    // so a stuck owner triggers a restart before the join or heap sweep.
+    esp_timer_handle_t deadline;
+    const esp_timer_create_args_t timer = { .callback = audiopump_i2s_drain_expired };
+    if (esp_timer_create(&timer, &deadline) != ESP_OK ||
+        esp_timer_start_once(deadline, 500000) != ESP_OK) {
+        esp_restart();
     }
     if (audiopump_i2s_rx != NULL) {
         (void)i2s_channel_disable(audiopump_i2s_rx);
@@ -1399,7 +1437,9 @@ static void audiopump_i2s_stop_under_pump(void) {
     if (audiopump_i2s_tx != NULL) {
         (void)i2s_channel_disable(audiopump_i2s_tx);
     }
-    audiopump_i2s_stopped = audiopump_i2s_rx != NULL || audiopump_i2s_tx != NULL;
+    (void)esp_timer_stop(deadline);
+    (void)esp_timer_delete(deadline);
+    audiopump_i2s_stopped = true;
 }
 
 static void audiopump_i2s_close(void) {
@@ -1472,8 +1512,26 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     portENTER_CRITICAL(&audiopump_starved_mux);
     const bool settling = audioif_starved_write_begin(&audiopump_starved);
     portEXIT_CRITICAL(&audiopump_starved_mux);
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    // Consume the fixture once. The PCM is native PSRAM, apart from the VM
+    // heap, and 96,000 bytes is one second at the probe's 24 kHz stereo rate.
+    const uint32_t seconds = __atomic_exchange_n(&audiopump_probe_write_seconds, 0, __ATOMIC_RELAXED);
+    const uint32_t probe_length = seconds * 96000;
+    uint8_t *probe = seconds ? heap_caps_calloc(1, probe_length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (probe != NULL) {
+        buffer = probe;
+        length = probe_length;
+    }
+    #endif
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    if (probe != NULL) {
+        heap_caps_free(probe);
+        // Give a scheduled recorder a chance to run inside the capture join.
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+    #endif
     *timed_out = (err == ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&audiopump_starved_mux);
     audiopump_sink_bytes += written;
@@ -1894,6 +1952,9 @@ static const audiodsp_port_ops_t audiopump_driver_ops = {
     .thread_start = audiopump_thread_start,
     .thread_wake = audiopump_thread_wake,
     .thread_release = audiopump_thread_release,
+    #if AUDIOIF_DRV_ESP
+    .thread_unblock_sink = audiopump_i2s_unblock_writer,
+    #endif
     .self_id = audiopump_self_id,
     .status_tid = audiopump_status_tid,
     .stack_free = audiopump_stack_free,
@@ -2334,6 +2395,12 @@ static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_i2s_sink_bytes_obj,
 // parks, so a test can release it in that gap.
 static mp_obj_t audiopump_task_exit_delay(mp_obj_t ms_in) {
     const mp_int_t ms = mp_obj_get_int(ms_in);
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    if (ms < 0 && ms >= -10) {
+        __atomic_store_n(&audiopump_probe_write_seconds, (uint32_t)-ms, __ATOMIC_RELAXED);
+        return mp_const_none;
+    }
+    #endif
     audiopump_task_exit_delay_ms = ms > 0 ? (uint32_t)ms : 0;
     return mp_const_none;
 }
@@ -2483,6 +2550,15 @@ uint32_t audiopump_i2s_rx_begin(const audiopump_i2s_cfg_t *cfg, uint32_t ring,
     }
     if (cfg->din < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("a recorder needs its data pin"));
+    }
+    // A deinitialized output with a timed-out writer no longer owns this
+    // duplex clock. Release the pair before deciding whether capture joins.
+    if (audiopump_i2s_tx != NULL && audiopump_i2s_rx != NULL && !audiopump_i2s_rx_alone) {
+        audiobusio_release_for_capture();
+        // A nested capture may have claimed the input while join waited.
+        if (audiopump_i2s_holds & AUDIOPUMP_I2S_HOLD_IN) {
+            mp_raise_ValueError(MP_ERROR_TEXT("capture already open"));
+        }
     }
     // An output holding a TX/RX pair: join it. An output holding TX alone:
     // a recorder on its clocks has nothing to join, and one on other pins
@@ -2909,6 +2985,9 @@ static mp_obj_t audiopump_rt_probe(size_t n_args, const mp_obj_t *pos_args,
 
     if (audiopump_i2s_tx == NULL || audiopump_i2s_rx == NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("open i2s with din= first"));
+    }
+    if (audiopump_i2s_stopped) {
+        mp_raise_ValueError(MP_ERROR_TEXT("I2S teardown in progress"));
     }
     if (audiopump_is_running()) {
         mp_raise_ValueError(MP_ERROR_TEXT("stop the pump first"));
