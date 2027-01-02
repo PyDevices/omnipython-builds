@@ -220,7 +220,7 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
         self.assertIn("esp_err_t hosted_err = esp_hosted_ensure_init();", nimble_diff)
         self.assertIn(
             "mp_bluetooth_deinit();\n"
-            "+            mp_raise_msg(&mp_type_RuntimeError, ESP_HOSTED_SDIO_RESET_MESSAGE);",
+            "+            mp_raise_msg(&mp_type_OSError, ESP_HOSTED_SDIO_RESET_MESSAGE);",
             nimble_diff,
         )
         self.assertIn("return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;", text)

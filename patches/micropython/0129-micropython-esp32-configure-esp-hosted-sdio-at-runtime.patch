@@ -312,7 +312,7 @@ index e1d2a86..a08517c 100644
 +        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +        if (esp_hosted_sdio_init_needs_reset()) {
 +            mp_bluetooth_deinit();
-+            mp_raise_msg(&mp_type_RuntimeError, ESP_HOSTED_SDIO_RESET_MESSAGE);
++            mp_raise_msg(&mp_type_OSError, ESP_HOSTED_SDIO_RESET_MESSAGE);
 +        }
 +        #endif
 +        return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;
