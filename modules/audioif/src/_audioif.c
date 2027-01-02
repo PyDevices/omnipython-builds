@@ -1579,7 +1579,16 @@ static bool audiopump_sink_open(const char *path) {
     audiopump_sink_fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY,
         _S_IREAD | _S_IWRITE);
     #else
-    audiopump_sink_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK, 0644);
+    // Open blocking, as a FIFO with no reader yet refuses a nonblocking open,
+    // then switch: the write below waits with poll() and its own deadline.
+    audiopump_sink_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (audiopump_sink_fd >= 0) {
+        const int flags = fcntl(audiopump_sink_fd, F_GETFL);
+        if (flags < 0 || fcntl(audiopump_sink_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            close(audiopump_sink_fd);
+            audiopump_sink_fd = -1;
+        }
+    }
     #endif
     return audiopump_sink_fd >= 0;
 }
