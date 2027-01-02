@@ -30,9 +30,9 @@ or missing for you, open an
   and PSRAM at their rated clocks.
 - **Dev Kit and Pico on the generic C6 image.** Move the 32 KB task stack,
   SD power pin and drive strength into settings the image takes at run time.
-- **Ogg Vorbis playback in ESP32 firmware.** `audiovorbis`, and with it
-  `audiopump.Decode`, is left out of ESP32 images today; ship it where flash
-  allows, so `.ogg` files play without a custom build.
+- **Ogg Vorbis playback in ESP32 firmware.** ESP32 images leave out
+  `audiovorbis` today; ship it where flash allows, so `.ogg` files play
+  without building it in or installing it first.
 - **Builds that stay.** The Pico Plus 2 W and Giga keep builds of their own.
 - **Board folders in MicroPython's shape.** Each product gets a folder you can
   pass to stock `make BOARD_DIR=`. Board ids and firmware file names change.
