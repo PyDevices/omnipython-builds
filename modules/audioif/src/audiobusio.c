@@ -520,6 +520,25 @@ static bool audiobusio_release(audiobusio_i2sout_obj_t *self) {
     return true;
 }
 
+#if defined(AUDIOIF_DRIVER_ESP32) || defined(ESP_PLATFORM)
+void audiobusio_release_for_capture(void) {
+    audiobusio_i2sout_obj_t *old = audiobusio_owner();
+    if (old == NULL || !old->deinited || audiobusio_release(old)) {
+        return;
+    }
+    if (old->join_generation != audiopump_c_generation()) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Peripheral in use"));
+    }
+    // RX begin has established there's no live capture holder. Disabling
+    // this pair lets the stopped writer return from its current DMA write.
+    audiopump_i2s_unblock_writer();
+    if (!audiopump_c_join(500)) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("I2S writer did not stop"));
+    }
+    (void)audiobusio_release(old);
+}
+#endif
+
 extern const mp_obj_type_t audioif_i2sout_type;
 
 static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
@@ -665,15 +684,18 @@ static mp_obj_t audiobusio_i2sout_deinit(mp_obj_t self_in) {
 static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_deinit_obj,
     audiobusio_i2sout_deinit);
 
-// The owner is rooted, so only a soft reset's gc_sweep_all() finalises it.
-// The heap is about to be re-inited, so the owner slot must not outlive this
-// even when the writer is still inside a write: the next output would read a
-// freed object through it. The channel stays: the pump's guard is finalised
-// in the same sweep, stops the writer and then closes the channel, and
-// closing it here first would be closing it under that writer. Called
-// directly rather than by the collector, this is just deinit().
+// A rooted output is finalised during the soft-reset sweep. On ESP32 the
+// pump guard owns shutdown there, including interrupting a blocked write.
 static mp_obj_t audiobusio_i2sout_del(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    #if defined(AUDIOIF_DRIVER_ESP32) || defined(ESP_PLATFORM)
+    if (gc_is_locked() && audiobusio_owner() == self) {
+        self->deinited = true;
+        self->opened = false;
+        MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
+        return mp_const_none;
+    }
+    #endif
     audiobusio_i2sout_deinit(self_in);
     if (gc_is_locked() && audiobusio_owner() == self) {
         self->opened = false;

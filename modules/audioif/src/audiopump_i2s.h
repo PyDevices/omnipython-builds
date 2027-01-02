@@ -88,6 +88,12 @@ static inline int audiopump_i2s_dma_frame(int rate) {
 // change the recording's rate under it.
 bool audiopump_i2s_input_held(void);
 
+#if defined(AUDIOIF_DRIVER_ESP32) || defined(ESP_PLATFORM)
+// Capture can take the clock once the deinitialized output's writer exits.
+void audiobusio_release_for_capture(void);
+void audiopump_i2s_unblock_writer(void);
+#endif
+
 // The rate the open channel is clocked at, or 0 when nothing is open.
 uint32_t audiopump_i2s_live_rate(void);
 

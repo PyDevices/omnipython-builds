@@ -521,8 +521,8 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
+static int audiopump_task_core;
 static void audiopump_starved_finish(void);
-static void audiopump_i2s_stop_under_pump(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
 static uint32_t audiopump_task_exit_delay_ms;
@@ -966,6 +966,7 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
         #endif
         return false;
     }
+    audiopump_task_core = core;
     *where = core;
     #elif AUDIOIF_DRV_WIN
     (void)cfg;
@@ -1038,12 +1039,20 @@ static void audiopump_thread_release(void) {
         // inside one leaves the channel's semaphore taken, and the close
         // that follows waits for it forever, so the channels go first.
         if (audiopump_is_running()) {
-            audiopump_i2s_stop_under_pump();
-            // Give the loop a moment to see `stop` and end. Once the
-            // channels are disabled, deleting it anywhere is safe.
+            audiopump_i2s_unblock_writer();
+            // Give the loop a moment to see stop and end.
             for (int i = 0; i < 50 && audiopump_is_running(); i++) {
                 vTaskDelay(1);
             }
+        }
+        // A finished loop has released the pull mutex. A forced teardown
+        // must acquire it before suspending the task, so we never delete its
+        // owner. Suspend also removes the task from the ready list. Wait for
+        // its core to switch away before returning its state to the engine.
+        audiopump_lock_take();
+        vTaskSuspend(handle);
+        while (xTaskGetCurrentTaskHandleForCore(audiopump_task_core) == handle) {
+            vTaskDelay(1);
         }
         if (audiopump_task_psram) {
             // A WithCaps task must be freed with the matching call, and IDF's
@@ -1053,6 +1062,7 @@ static void audiopump_thread_release(void) {
         } else {
             vTaskDelete(handle);
         }
+        audiopump_lock_give();
     }
     #if defined(AUDIOIF_DECODE_WORKER)
     audiopump_worker_set_pump_priority(-1);
@@ -1383,10 +1393,9 @@ static bool audiopump_i2s_stopped;
 // i2s_channel_write() and i2s_channel_read() holds its channel's semaphore for
 // the whole call. i2s_channel_disable() ends the call at the next DMA buffer
 // and then keeps that semaphore until the channel is enabled again, so the
-// task can be neither inside a call nor able to start one, and is safe to
-// delete wherever it is. Only a teardown gets here, and it closes the
-// channels next.
-static void audiopump_i2s_stop_under_pump(void) {
+// task releases the driver's semaphore before teardown proceeds. The
+// caller has already requested stop and will close the disabled channels.
+void audiopump_i2s_unblock_writer(void) {
     if (audiopump_i2s_stopped) {
         return;
     }
@@ -1849,6 +1858,9 @@ static const audiodsp_port_ops_t audiopump_driver_ops = {
     .thread_start = audiopump_thread_start,
     .thread_wake = audiopump_thread_wake,
     .thread_release = audiopump_thread_release,
+    #if AUDIOIF_DRV_ESP
+    .thread_unblock_sink = audiopump_i2s_unblock_writer,
+    #endif
     .self_id = audiopump_self_id,
     .status_tid = audiopump_status_tid,
     .stack_free = audiopump_stack_free,
@@ -2438,6 +2450,11 @@ uint32_t audiopump_i2s_rx_begin(const audiopump_i2s_cfg_t *cfg, uint32_t ring,
     }
     if (cfg->din < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("a recorder needs its data pin"));
+    }
+    // A deinitialized output with a timed-out writer no longer owns this
+    // duplex clock. Release the pair before deciding whether capture joins.
+    if (audiopump_i2s_tx != NULL && audiopump_i2s_rx != NULL && !audiopump_i2s_rx_alone) {
+        audiobusio_release_for_capture();
     }
     // An output holding a TX/RX pair: join it. An output holding TX alone:
     // a recorder on its clocks has nothing to join, and one on other pins
