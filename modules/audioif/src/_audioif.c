@@ -524,7 +524,6 @@ static volatile bool audiopump_thread_live;
 #if AUDIOIF_DRV_ESP
 static TaskHandle_t audiopump_task_handle;
 static bool audiopump_task_psram;
-static int audiopump_task_core;
 static void audiopump_starved_finish(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
@@ -969,7 +968,6 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
         #endif
         return false;
     }
-    audiopump_task_core = core;
     *where = core;
     #elif AUDIOIF_DRV_WIN
     (void)cfg;
@@ -1051,11 +1049,14 @@ static void audiopump_thread_release(void) {
         // A finished loop has released the pull mutex. A forced teardown
         // must acquire it before suspending the task, so we never delete its
         // owner. Suspend also removes the task from the ready list. Wait for
-        // its core to switch away before returning its state to the engine.
+        // the scheduler to switch away before returning its state to the
+        // engine. Check every core, including for tasks without affinity.
         audiopump_lock_take();
         vTaskSuspend(handle);
-        while (xTaskGetCurrentTaskHandleForCore(audiopump_task_core) == handle) {
-            vTaskDelay(1);
+        for (BaseType_t core = 0; core < configNUMBER_OF_CORES; core++) {
+            while (xTaskGetCurrentTaskHandleForCore(core) == handle) {
+                vTaskDelay(1);
+            }
         }
         if (audiopump_task_psram) {
             // A WithCaps task must be freed with the matching call, and IDF's
