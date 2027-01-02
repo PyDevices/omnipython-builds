@@ -390,7 +390,7 @@
    "sha256": "c407b68ef4ffe830418b4526ac3a97de70fdca49a9020ebe05c50c44ce7e5378"
   },
   "0134-micropython-esp32-load-p4-board-settings-at-boot.patch": {
-   "sha256": "22d3d8b1d7bccaa8a23d59dc91b7f1b3a3021a015b9624948f68c62d94fa0f8d"
+   "sha256": "1b3afb82d926452ff311467239ba140a23c2042a41700957adaa3a720461ffe9"
   }
  },
  "tinyusb_patches": {

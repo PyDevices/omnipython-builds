@@ -1163,6 +1163,22 @@ class DraftRelease(unittest.TestCase):
         self.assertIn(" | 22,784 KB at 0x9c0000 |", text)
         self.assertNotIn("This release moves the filesystem", text)
 
+    def test_the_first_release_with_generic_devkit_firmware_explains_the_switch(self):
+        generic = next(b for b in self.doc["builds"] if b["id"] == "mp-p4-c6")
+        previous = dict(self.doc, builds=[*self.doc["builds"], dict(generic, id="mp-p4-devkit")])
+        text = rf.notes(self.doc, previous)
+        for detail in ("dedicated MicroPython image is retired", "esp32_generic_p4-c6_wifi",
+                       "H2 switches from TinyUSB CDC to USB Serial/JTAG",
+                       "stack drops from 32 to 16 KiB", "default drive strength",
+                       "card power cycling disabled", "**USB TO UART** (H1)",
+                       "usb_mode=2", "task_stack_kb=32", "sdmmc_power_pin=45",
+                       "sdmmc_drive=1", "commit()", "machine.reset()",
+                       "Reapply these keys through H1 after a flash that clears NVS"):
+            self.assertIn(detail, text)
+        self.assertNotIn("dedicated MicroPython image is retired", rf.notes(self.doc, self.doc))
+        self.assertNotIn("dedicated MicroPython image is retired", rf.notes(previous, previous))
+        self.assertNotIn("dedicated MicroPython image is retired", rf.notes(self.doc))
+
     def test_a_release_that_moves_a_filesystem_says_which_board(self):
         previous = json.loads(json.dumps(self.doc))
         previous["tag"] = "v1.30.0-20261101"

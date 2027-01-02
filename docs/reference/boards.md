@@ -106,13 +106,16 @@ catalog also lists the older product-specific name as an alias.
 
 ### Waveshare ESP32-P4-WIFI6-DEV-KIT
 
-Flash the 16 MB `esp32_generic_p4-c6_wifi` image at `0x2000`. It keeps the
-6,400 KiB filesystem at `0x9c0000` used by the previous 16 MB DEV-KIT image.
+The dedicated DEV-KIT MicroPython image is retired. Flash the 16 MB
+`esp32_generic_p4-c6_wifi` image at `0x2000`. It keeps the 6,400 KiB
+filesystem at `0x9c0000` used by the previous 16 MB DEV-KIT image.
 
-Open the REPL through the USB-C marked **USB TO UART** (H1). On the first
-boot with blank NVS, H2 still runs USB Serial/JTAG. To put the TinyUSB device
-on H2, give LVGL callbacks a 32 KiB main task stack, and restore the microSD
-card's electrical settings, run this at the H1 REPL:
+With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG, the main
+task stack drops from 32 to 16 KiB, and microSD uses the default drive
+strength with card power cycling disabled.
+
+Open the REPL through the USB-C marked **USB TO UART** (H1). Run this to
+restore H2's TinyUSB device, the 32 KiB stack, and the microSD settings:
 
 ```python
 import esp32

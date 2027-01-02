@@ -3,9 +3,10 @@ Subject: [PATCH] esp32: load P4 main task and SD card defaults from NVS
 Read optional signed 32-bit settings after board startup initializes NVS.
 Use the selected stack for the task allocation, thread and C stack tracking.
 Apply the SD defaults through the existing per-card electrical settings.
+Ignore a stored power pin that conflicts with the active slot wiring.
 
 diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
-index f452f160f..d8cb0b26e 100644
+index f452f160f..69c7c7da8 100644
 --- a/ports/esp32/machine_sdcard.c
 +++ b/ports/esp32/machine_sdcard.c
 @@ -182,6 +182,26 @@ static const sdspi_device_config_t spi_dev_defaults[NUM_SD_SPI_BUS] = {
@@ -35,7 +36,46 @@ index f452f160f..d8cb0b26e 100644
  // The pins an SDMMC slot uses, CLK, CMD and then the data lines, into pins[10].
  // Returns how many there are.
  static size_t sdcard_slot_pins(int slot, const sdmmc_slot_config_t *config, gpio_num_t *pins) {
-@@ -519,9 +539,9 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+@@ -215,6 +235,38 @@ static size_t sdcard_slot_pins(int slot, const sdmmc_slot_config_t *config, gpio
+     return count;
+ }
+
++#if CONFIG_IDF_TARGET_ESP32P4
++static gpio_num_t sdcard_checked_power_pin(int slot, const sdmmc_slot_config_t *config, gpio_num_t pin, bool explicit_pin) {
++    if (pin == GPIO_NUM_NC) {
++        return pin;
++    }
++    bool control_pin = pin == config->gpio_cd || pin == config->gpio_wp;
++    gpio_num_t pins[10];
++    size_t count = sdcard_slot_pins(slot, config, pins);
++    bool bus_pin = false;
++    for (size_t i = 0; i < count; ++i) {
++        if (pin == pins[i]) {
++            bus_pin = true;
++            break;
++        }
++    }
++    if (!control_pin && !bus_pin) {
++        return pin;
++    }
++    if (explicit_pin) {
++        mp_raise_ValueError(control_pin ? MP_ERROR_TEXT("SDMMC power pin is a slot control pin")
++            : MP_ERROR_TEXT("SDMMC power pin is a bus pin"));
++    }
++    // The constructor holds the GIL. Warn once even if the unresponsive card is reopened.
++    static bool warned;
++    if (!warned) {
++        warned = true;
++        ESP_LOGW("modsdcard", "Ignoring SDMMC power GPIO %d already used by slot %d", pin, slot);
++    }
++    return GPIO_NUM_NC;
++}
++#endif
++
+ // ESP-IDF drives the pins it routes through the IO MUX at full strength. On
+ // some boards that makes the bus ring enough to corrupt a write now and then,
+ // so a board can choose a weaker drive (0 to 3) for its SDMMC slot.
+@@ -519,9 +571,9 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
      }
 
      #if SOC_SDMMC_HOST_SUPPORTED
@@ -47,6 +87,26 @@ index f452f160f..d8cb0b26e 100644
      #if CONFIG_IDF_TARGET_ESP32P4
      mp_obj_t drive_arg = arg_vals[ARG_drive_strength].u_obj;
      mp_obj_t power_arg = arg_vals[ARG_power_pin].u_obj;
+@@ -744,18 +796,7 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+         #endif
+
+         #if CONFIG_IDF_TARGET_ESP32P4
+-        if (arg_vals[ARG_power_pin].u_obj != mp_const_none) {
+-            if (power_pin == slot_config.gpio_cd || power_pin == slot_config.gpio_wp) {
+-                mp_raise_ValueError(MP_ERROR_TEXT("SDMMC power pin is a slot control pin"));
+-            }
+-            gpio_num_t pins[10];
+-            size_t count = sdcard_slot_pins(self->host.slot, &slot_config, pins);
+-            for (size_t i = 0; i < count; ++i) {
+-                if (power_pin == pins[i]) {
+-                    mp_raise_ValueError(MP_ERROR_TEXT("SDMMC power pin is a bus pin"));
+-                }
+-            }
+-        }
++        power_pin = sdcard_checked_power_pin(self->host.slot, &slot_config, power_pin, power_arg != mp_const_none);
+         #endif
+         self->drive_strength = drive_strength;
+         self->power_pin = power_pin;
 diff --git a/ports/esp32/machine_sdcard.h b/ports/esp32/machine_sdcard.h
 index 9cdf7a038..6a261eb89 100644
 --- a/ports/esp32/machine_sdcard.h
