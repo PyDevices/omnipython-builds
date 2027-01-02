@@ -133,12 +133,12 @@ CELLS = [
     dict(id="mp-p4-c5", label="ESP32_GENERIC_P4-C5_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
-    # The ESP32-P4X-EYE has no image of its own: this one runs on it, with the board config from
-    # `mcuctl omip esp32-p4x-eye`. The aliases are the names its old image went by.
+    # The ESP32-P4X-EYE and the Waveshare P4 WIFI6 DEV-KIT use this image with their board configs.
     dict(id="mp-p4-c6", label="ESP32_GENERIC_P4-C6_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C6_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True,
-         asset_aliases=["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye"]),
+         id_aliases=["mp-p4-eye", "mp-p4-devkit"], asset_aliases=["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye",
+                        "waveshare_esp32_p4_wifi6_dev_kit", "esp32_generic_p4-wifi6_dev_kit_h2"]),
     dict(id="mp-p4-pre-rev3", label="ESP32_GENERIC_P4-PRE_REV3",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3",
          flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -146,11 +146,6 @@ CELLS = [
     dict(id="mp-p4-pre-rev3-c5", label="ESP32_GENERIC_P4-PRE_REV3_C5_WIFI",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3_C5_WIFI",
          flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
-    # The H2 compatibility image uses the 16 MB layout.
-    # Its 32 MB chip can boot the 16 MB image, with the files starting at the same offset.
-    dict(id="mp-p4-devkit", label="ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2", interpreter="micropython", port="esp32",
-         board="ESP32_GENERIC_P4", variant="WIFI6_DEV_KIT_H2", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.
@@ -174,7 +169,7 @@ CELLS = [
     dict(id="mp-s3-octal", label="ESP32-S3 with octal PSRAM (Qualia ESP32-S3, T-Display-S3, T-Embed S3, T-HMI, T-RGB, T-Watch S3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="16MB",
          modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True,
-         asset_aliases=["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"]),
+         id_aliases=["mp-s3-tembed"], asset_aliases=["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"]),
     # Quad PSRAM (or none found), 16 MB flash. The octal image finds no PSRAM on these, and the
     # FeatherS3 boot-loops on it.
     dict(id="mp-s3-16mb", label="ESP32-S3 with quad PSRAM, 16 MB flash (WT32-SC01 Plus, Unexpected Maker FeatherS3)",
@@ -205,14 +200,14 @@ CELLS = [
     dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3, Waveshare ESP32-S3-Touch-LCD-4.3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="8MB",
          modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True,
-         stem="esp32_generic_s3-spiram_oct-8mb", asset_aliases=["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"]),
+         stem="esp32_generic_s3-spiram_oct-8mb", id_aliases=["mp-s3-lcd43"], asset_aliases=["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"]),
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
          chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
     dict(id="mp-esp32-spiram-8mb", label="ESP32 with PSRAM, 8 MB flash (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="SPIRAM_8MB", flash="8MB",
          modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True,
-         stem="esp32_generic-spiram-8mb", asset_aliases=["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"]),
+         stem="esp32_generic-spiram-8mb", id_aliases=["mp-esp32-pico"], asset_aliases=["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"]),
     # The app and Python ROMFS share the space before the kit's 152 KB filesystem.
     # The module list and AUDIODSP_MODULES carry what Bluetooth Receiver uses.
     # ttfio and icons stay out to save room: applibs draws its controls with LVGL's symbols without them.
@@ -620,6 +615,8 @@ def build(cell_id, out):
     meta = {k: c[k] for k in ("id", "label", "interpreter", "port", "board", "variant", "chip", "flash", "modules")}
     if c.get("asset_aliases"):
         meta["asset_aliases"] = list(c["asset_aliases"])
+    if c.get("id_aliases"):
+        meta["id_aliases"] = list(c["id_aliases"])
     meta["flash_offset"] = None if c["offset"] is None else hex(c["offset"])
     if c["kind"] == "stm32":
         meta["flash_offset"], meta["wifi_offset"] = hex8(c["offset"]), hex8(WIFI_OFFSET)
@@ -1063,6 +1060,8 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False, *, force_pr
                                    "module_revisions")}
         if m.get("asset_aliases"):
             entry["asset_aliases"] = m["asset_aliases"]
+        if m.get("id_aliases"):
+            entry["id_aliases"] = m["id_aliases"]
         if m.get("app_offset"):
             entry["app_offset"] = m["app_offset"]
         if m.get("wifi_offset"):
@@ -1245,6 +1244,26 @@ def notes(doc, previous=None):
         lines += ["### What's inside", "", "| Component | Version |", "|---|---|"]
         lines += [f"| {label} | {ver} |" for label, ver in inside]
         lines += [""]
+    if any(b["id"] == "mp-p4-devkit" for b in (previous or {}).get("builds", [])):
+        current = {b["id"] for b in doc["builds"]}
+        if "mp-p4-devkit" not in current and "mp-p4-c6" in current:
+            lines += [
+                "**Waveshare ESP32-P4-WIFI6-DEV-KIT.** The dedicated MicroPython image is retired. "
+                "Flash the 16 MB `esp32_generic_p4-c6_wifi` image at `0x2000`. Your 6,400 KiB "
+                "filesystem stays at `0x9c0000` when updating from the previous 16 MB DEV-KIT image.",
+                "",
+                "With fresh NVS, H2 switches from TinyUSB CDC to USB Serial/JTAG and the main task "
+                "stack drops from 32 to 16 KiB.",
+                "",
+                "Open the UART REPL on **USB TO UART** (H1). In `esp32.NVS(\"omnipython\")`, use "
+                "`set_i32` to save `usb_mode=2` and `task_stack_kb=32`. "
+                "Call `commit()` on the NVS object, then run `machine.reset()`. "
+                "Reapply these keys through H1 after a flash that clears NVS.",
+                "",
+                "Use the DEV-KIT board config's `sdcard()` to open the microSD slot with "
+                "drive strength 1 and GPIO45 for card power cycling.",
+                "",
+            ]
     shifted = moved(doc, previous)
     if shifted:
         lines += [f"**This release moves the filesystem** on the boards below. Updating one from {previous['tag']} "

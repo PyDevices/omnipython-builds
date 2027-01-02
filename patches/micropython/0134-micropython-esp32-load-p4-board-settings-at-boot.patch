@@ -1,0 +1,78 @@
+Subject: [PATCH] esp32: load the P4 main task stack size from NVS
+
+Read an optional signed 32-bit stack size after board startup initializes NVS.
+Use the selected stack for the task allocation, thread and C stack tracking.
+
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 1c3441c76..9942f7466 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -78,6 +78,9 @@
+ #include "usb.h"
+ #include "usb_serial_jtag.h"
+ #include "modesp32.h"
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++#include "nvs.h"
++#endif
+ #include "modmachine.h"
+ #if MICROPY_PY_NETWORK
+ #include "modnetwork.h"
+@@ -320,13 +323,34 @@ esp_err_t esp_hosted_ensure_init(void) {
+ }
+ #endif
+
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++static size_t mp_task_stack_size = MICROPY_TASK_STACK_SIZE;
++
++static void p4_load_task_stack_size(void) {
++    nvs_handle_t nvs;
++    if (nvs_open("omnipython", NVS_READONLY, &nvs) == ESP_OK) {
++        int32_t stack_kb;
++        if (nvs_get_i32(nvs, "task_stack_kb", &stack_kb) == ESP_OK) {
++            if (stack_kb >= 16 && stack_kb <= 32) {
++                mp_task_stack_size = stack_kb * 1024;
++            } else {
++                ESP_LOGE("esp_init", "Ignoring task_stack_kb=%ld, expected 16 to 32 KiB", (long)stack_kb);
++            }
++        }
++        nvs_close(nvs);
++    }
++}
++#else
++#define mp_task_stack_size MICROPY_TASK_STACK_SIZE
++#endif
++
+ void mp_task(void *pvParameter) {
+     volatile uint32_t sp = (uint32_t)esp_cpu_get_sp();
+     #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
+     esp_hosted_release_reset_hold();
+     #endif
+     #if MICROPY_PY_THREAD
+-    mp_thread_init(pxTaskGetStackStart(NULL), MICROPY_TASK_STACK_SIZE / sizeof(uintptr_t));
++    mp_thread_init(pxTaskGetStackStart(NULL), mp_task_stack_size / sizeof(uintptr_t));
+     #endif
+     #if MICROPY_HW_ESP_USB_SERIAL_JTAG
+     usb_serial_jtag_init();
+@@ -373,7 +397,7 @@ void mp_task(void *pvParameter) {
+
+ soft_reset:
+     // initialise the stack pointer for the main thread
+-    mp_cstack_init_with_top((void *)sp, MICROPY_TASK_STACK_SIZE);
++    mp_cstack_init_with_top((void *)sp, mp_task_stack_size);
+     gc_init(mp_task_heap, mp_task_heap + MICROPY_GC_INITIAL_HEAP_SIZE);
+     mp_init();
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_lib));
+@@ -548,8 +572,12 @@ void MICROPY_ESP_IDF_ENTRY(void) {
+     usb_load_mode();
+     #endif
+
++    #if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++    p4_load_task_stack_size();
++    #endif
++
+     // Create and transfer control to the MicroPython task.
+-    xTaskCreatePinnedToCore(mp_task, "mp_task", MICROPY_TASK_STACK_SIZE / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
++    xTaskCreatePinnedToCore(mp_task, "mp_task", mp_task_stack_size / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
+ }
+
+ MP_WEAK void nlr_jump_fail(void *val) {

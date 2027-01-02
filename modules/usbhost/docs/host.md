@@ -231,17 +231,12 @@ disconnects. The firmware may still see the device as configured after
 the cable is pulled, in which case you need to restart the board to use
 that port as a host.
 
-On the Waveshare ESP32-P4-WIFI6-DEV-KIT, the `WIFI6_DEV_KIT_H2` variant puts
-the device on the USB-C marked "USB1.1 Type-C", which is wired to GPIO24 and
-GPIO25, and the host on the USB-A sockets. Out of reset the full-speed
-controller gets the PHY on GPIO26 and GPIO27, and USB Serial/JTAG gets GPIO24
-and GPIO25. The variant swaps them at boot by setting `sw_hw_usb_phy_sel` and
-`sw_usb_phy_sel` in `LP_SYS`'s USB control register (the `USB_PHY_SEL` eFuse
-is unburnt, so it doesn't swap them first). The `WIFI6_DEV_KIT` variant keeps
-the default, with the device on GPIO26 and GPIO27. On another P4 board, wire
-the device's USB-C to the pair your build gives the full-speed controller.
+On the Waveshare ESP32-P4-WIFI6-DEV-KIT, set `usb_mode=2` in NVS to put the
+TinyUSB device on H2, wired to GPIO24 and GPIO25. The USB-A sockets then
+remain available for the high-speed host. See the
+[DEV-KIT setup](../../../docs/reference/boards.md#waveshare-esp32-p4-wifi6-dev-kit).
 
-On the DEV-KIT's `WIFI6_DEV_KIT_H2` build, the device ran as a MIDI port
+In a test with the DEV-KIT's device on H2, it ran as a MIDI port
 beside the REPL's serial port, with two MIDI devices behind the host's hub: a
 keyboard, and a second board sending 20 notes a second. For ten minutes the
 board echoed each of 24,900 messages from the computer back to it and wrote
