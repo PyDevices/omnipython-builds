@@ -21,7 +21,7 @@ micropython       https://github.com/micropython/micropython          f96cd97824
 # repository. gifio, jpegio, picotts, pixelops, pngio, pymunk, qrio, svgio,
 # tsmux and ttfio are each their own repository, pinned at a release tag.
 audiodsp          https://github.com/PyDevices/audiodsp.git           01f9eaf767a16c1e862793cbc77c4b200b574885  # tag v0.7.1.dev6
-pygraphics        https://github.com/PyDevices/pygraphics.git         0e8fc854251356c797c178449eacf316a519367b  # tag v0.4.0
+pygraphics        https://github.com/PyDevices/pygraphics.git         32965a1820d16ff12ebfb5ab394ff82cb17a74af  # tag v0.5.1rc2
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 gifio             https://github.com/PyDevices/gifio.git              8aa80f7f8310841d36bfb2acab7f1da0d24a24ac  # tag v0.2.0
 picotts           https://github.com/PyDevices/picotts.git            ef88c5c465412cce9d2f0b39f4534b77fe796e9a  # tag v0.2.0
@@ -40,7 +40,7 @@ tsmux             https://github.com/PyDevices/tsmux.git              963c2b083d
 # sibling checkout is linked there instead) and compiles the port for its
 # interpreter. Move the commit here to move every LVGL build, MicroPython's and
 # CircuitPython's.
-omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    4e54885ecf36e2f57c8dfd17ad0c477841842aff  # tag v9.6.4
+omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    b688bec6fc7517b426d719cc48dfcf0fa437ebf4  # tag v9.6.5.dev1
 
 # omnipython-lib is not a module either: it is the repository of our
 # Python-only packages (omnipython, palettes, pdwidgets, audioinstruments,
