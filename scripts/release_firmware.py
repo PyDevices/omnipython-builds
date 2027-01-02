@@ -194,10 +194,11 @@ CELLS = [
     # megabytes of heap, and the audio modules take about 8 KB of the heap at boot and more
     # at import. This set is C modules that run from flash and take no heap to import (pygraphics
     # takes 48 bytes), which is what runs in a few hundred KB.
+    # Keep Python frozen to save RAM and publish its module files for app image builders.
     dict(id="mp-s3-8mb", label="ESP32-S3 with no PSRAM, 8 MB flash (QT Py ESP32-S3 with no PSRAM)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="NO_PSRAM", flash="8MB",
          modules="omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,gifio,ulab",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True, frozen_files=True),
     # Octal PSRAM, 8 MB flash: the XIAO ESP32-S3 (and Sense) and Waveshare Touch-LCD-4.3.
     # The 8 MB quad image finds no octal PSRAM, which leaves Home about 56 KB of heap.
     dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3, Waveshare ESP32-S3-Touch-LCD-4.3)",
@@ -326,6 +327,8 @@ def cell_files(c):
         if c["kind"] == "rp2":
             files = [("uf2", "firmware-romfs.uf2", True), *files[1:]]
         files = files + [("romfs", "romfs.img", True), ("romfs-files", "romfs.zip", True)]
+    elif c.get("frozen_files"):
+        files = files + [("romfs-files", "frozen-files.zip", True)]
     return files
 
 
@@ -353,7 +356,7 @@ def asset_extension(c, role):
         return f".romfs-at-{hex8(ROMFS_OFFSET)}.img"
     if c.get("romfs") and role == "romfs":
         return ".romfs.img"
-    if (c["kind"] == "stm32" or c.get("romfs")) and role == "romfs-files":
+    if role == "romfs-files":
         return ".romfs-files.zip"
     return EXTENSION[role]
 
@@ -545,6 +548,24 @@ def build_args(c):
     return args
 
 
+def zip_frozen_files(src):
+    """Archive the bytecode inputs listed in MicroPython's generated frozen module table."""
+    generated = src / "frozen_content.c"
+    if not generated.is_file():
+        raise Failed(f"the build left no {generated}")
+    table = re.search(r"^const char mp_frozen_names\[\] = \{\n(.*?)^\};", generated.read_text(), re.M | re.S)
+    names = re.findall(r'^[ \t]*"([^"\n]+)\\0"$', table[1], re.M) if table else []
+    if not names or any(not name.endswith(".py") for name in names):
+        raise Failed(f"{generated}: expected a frozen module table of Python files")
+    paths = [Path(name).with_suffix(".mpy") for name in sorted(names)]
+    for path in paths:
+        if not (src / "frozen_mpy" / path).is_file():
+            raise Failed(f"the build left no frozen bytecode for {path.as_posix()}")
+    with zipfile.ZipFile(src / "frozen-files.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in paths:
+            archive.write(src / "frozen_mpy" / path, path.as_posix())
+
+
 def build(cell_id, out):
     c = cell(cell_id)
     out = Path(out) / c["id"]
@@ -568,7 +589,9 @@ def build(cell_id, out):
     if not record.get("complete"):
         raise Failed(f"{src / 'omnipython-build.json'} says the build is not complete")
 
-    if (src / "romfs").is_dir():
+    if c.get("frozen_files"):
+        zip_frozen_files(src)
+    elif (src / "romfs").is_dir():
         # The modules in romfs.img as files, for anyone who deploys a ROMFS of their own.
         (src / "romfs.zip").unlink(missing_ok=True)
         shutil.make_archive(str(src / "romfs"), "zip", src / "romfs")
@@ -1256,16 +1279,20 @@ def notes(doc, previous=None):
                   "because a deploy replaces the whole partition: "
                   f"[the flash guide](https://github.com/{REPO_SLUG}/blob/main/docs/guides/flash-a-board.md"
                   "#stm32-arduino-giga-r1-wifi) has the steps."]
-    if any(b["id"] == "mp-s3-8mb" for b in doc["builds"]):
+    no_psram = next((b for b in doc["builds"] if b["id"] == "mp-s3-8mb"), None)
+    if no_psram:
         lines += ["",
                   "Some QT Py ESP32-S3 boards have no PSRAM, and they need the no-PSRAM image: on the quad-PSRAM one "
                   "they boot but can't join a WPA2 network. Run `esptool chip-id` with the board plugged in. A board "
                   "with PSRAM has an `Embedded PSRAM` entry on its Features line (take the quad-PSRAM image); one "
-                  "without it has none (take the no-PSRAM image)."]
+                  "without it has none (take the no-PSRAM image). The no-PSRAM image freezes Python into the app "
+                  "to save RAM and has no ROMFS partition."]
+        if any(f["role"] == "romfs-files" for f in no_psram["files"]):
+            lines += ["", "Use its `.romfs-files.zip` to see which Python modules are already frozen into the app."]
     if any(b["chip"].startswith("esp32") and b.get("romfs_offset") for b in doc["builds"]):
         lines += ["",
-                  "Use the merged MicroPython ESP32 image for updates. It writes the app, partition table and matching "
-                  "Python libraries in ROMFS together. The `.app.bin` file alone leaves out those libraries."]
+                  "Use the merged MicroPython ESP32 image for updates. For builds with ROMFS, it writes the app, "
+                  "partition table and matching Python libraries together."]
     if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
         lines += ["",
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
