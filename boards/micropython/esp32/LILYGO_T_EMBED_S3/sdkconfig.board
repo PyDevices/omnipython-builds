@@ -1,3 +1,0 @@
-# Suspend flash erases so reads can continue on the GD25Q128.
-CONFIG_SPI_FLASH_AUTO_SUSPEND=y
-CONFIG_SPI_FLASH_AUTO_CHECK_SUSPEND_STATUS=y

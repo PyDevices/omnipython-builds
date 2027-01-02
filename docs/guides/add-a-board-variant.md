@@ -22,8 +22,8 @@ this order:
 
 A variant directory holds an `mpconfigvariant.cmake`. It can include an
 upstream variant, as `WIFI6_DEV_KIT` does for `ESP32_GENERIC_P4`. The
-`LCD_4_3`, `LCD_7` and `T_EMBED` variants use the S3 product board folders
-and retain the board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
+`LCD_7` variant uses the Touch-LCD-7 product board folder and retains the
+board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
 `AUDIO_KIT` and `QTPY_PICO` use their product board folders and retain
 `ESP32_GENERIC`'s SPIRAM board name.
 

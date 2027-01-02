@@ -21,9 +21,8 @@ or missing for you, open an
 - **Generic ESP32-P4 firmware.** Pick the upstream variant for your chip
   revision and companion radio. Install a board config for your display and
   peripherals, and check its README for firmware compatibility.
-- **One octal-PSRAM ESP32-S3 image per flash size.** The S3 Touch-LCD-4.3,
-  Touch-LCD-7 and T-Embed builds give way to generic octal S3 images, with
-  each board's parts in its board config.
+- **Generic firmware for the ESP32-S3-Touch-LCD-7.** Use the 8 MB octal-PSRAM
+  ESP32-S3 image and install the board config for the panel and peripherals.
 - **One classic ESP32 image with PSRAM, at rated clocks.** It replaces the
   QT Py ESP32 Pico and Audio Kit builds.
 - **Dev Kit and Pico on the generic C6 image.** Move the 32 KB task stack,

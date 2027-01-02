@@ -45,16 +45,14 @@ Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
 ```bash
 # Waveshare ESP32-S3-Touch-LCD-7
 make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7
-# Waveshare ESP32-S3-Touch-LCD-4.3
-make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_4_3
-# LilyGO T-Embed S3
-make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/LILYGO_T_EMBED_S3
 ```
 
 Back up your files before switching from an OmniPython release image.
-Stock MicroPython puts the filesystem at `0x200000` on all three boards.
-The OmniPython releases put it at `0x5c0000` on the Waveshare boards (earlier
-releases put it at `0x5e0000`) and `0x8a0000` on the T-Embed S3.
+Stock MicroPython puts the Touch-LCD-7 filesystem at `0x200000`.
+The OmniPython releases put it at `0x5c0000` (earlier releases used `0x5e0000`).
+
+For the LilyGO T-Embed S3 and Waveshare ESP32-S3-Touch-LCD-4.3, use the
+[generic octal-PSRAM images](../reference/boards.md#generic-esp32-s3-with-octal-psram).
 
 ## Build stock MicroPython for the Audio Kit or QT Py ESP32 Pico
 

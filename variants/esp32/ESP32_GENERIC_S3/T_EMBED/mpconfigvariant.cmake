@@ -1,3 +1,0 @@
-list(APPEND MICROPY_DEF_BOARD
-    MICROPY_HW_BOARD_NAME="Generic ESP32S3 module with Octal-SPIRAM"
-)

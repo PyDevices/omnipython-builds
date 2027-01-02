@@ -167,16 +167,13 @@ CELLS = [
     dict(id="mp-s3-lcd7", label="ESP32-S3-Touch-LCD-7", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S3", variant="LCD_7", flash="8MB", modules="all",
          chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True),
-    dict(id="mp-s3-lcd43", label="ESP32-S3-Touch-LCD-4.3", interpreter="micropython", port="esp32",
-         board="ESP32_GENERIC_S3", variant="LCD_4_3", flash="8MB", modules="all",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True),
     # The generic S3 images, for the boards that have no cell of their own. Each is a plain
     # upstream board with our S3 settings and no board variant of its own.
-    # Octal PSRAM, 16 MB flash: Adafruit Qualia ESP32-S3, LilyGO T-Display-S3, T-HMI, T-RGB,
-    # T-Watch S3 and other octal-PSRAM S3 boards.
-    dict(id="mp-s3-octal", label="ESP32-S3 with octal PSRAM (Qualia ESP32-S3, T-Display-S3, T-HMI, T-RGB, T-Watch S3)",
+    # Octal PSRAM, 16 MB flash: Qualia ESP32-S3, LilyGO T-Embed S3 and other S3 boards.
+    dict(id="mp-s3-octal", label="ESP32-S3 with octal PSRAM (Qualia ESP32-S3, T-Display-S3, T-Embed S3, T-HMI, T-RGB, T-Watch S3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="16MB",
-         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True),
+         modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True,
+         asset_aliases=["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"]),
     # Quad PSRAM (or none found), 16 MB flash. The octal image finds no PSRAM on these, and the
     # FeatherS3 boot-loops on it.
     dict(id="mp-s3-16mb", label="ESP32-S3 with quad PSRAM, 16 MB flash (WT32-SC01 Plus, Unexpected Maker FeatherS3)",
@@ -201,16 +198,12 @@ CELLS = [
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="NO_PSRAM", flash="8MB",
          modules="omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,gifio,ulab",
          chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
-    # Octal PSRAM, 8 MB flash: the Seeed Studio XIAO ESP32-S3 (and Sense) and other 8 MB boards with
-    # octal PSRAM. The 16 MB octal image above won't boot on an 8 MB board, and the 8 MB quad image
-    # below finds no octal PSRAM, which leaves Home about 56 KB of heap.
-    dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3)",
+    # Octal PSRAM, 8 MB flash: the XIAO ESP32-S3 (and Sense) and Waveshare Touch-LCD-4.3.
+    # The 8 MB quad image finds no octal PSRAM, which leaves Home about 56 KB of heap.
+    dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3, Waveshare ESP32-S3-Touch-LCD-4.3)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="SPIRAM_OCT", flash="8MB",
          modules="all", chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="2304K", romfs=True,
-         stem="esp32_generic_s3-spiram_oct-8mb"),
-    dict(id="mp-s3-tembed", label="LilyGO T-Embed S3", interpreter="micropython", port="esp32",
-         board="ESP32_GENERIC_S3", variant="T_EMBED", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", fs="7552K", romfs=True),
+         stem="esp32_generic_s3-spiram_oct-8mb", asset_aliases=["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"]),
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
          chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
