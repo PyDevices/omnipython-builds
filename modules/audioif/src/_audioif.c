@@ -1636,35 +1636,41 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
         (unsigned int)length);
     return written > 0 ? (uint32_t)written : 0;
     #else
-    // POLLOUT can mean there is room for only part of this buffer. The fd
-    // must stay nonblocking because a write of the whole buffer could wait.
+    // Write first and wait only when the pipe is full: POLLOUT can stay
+    // clear while a write would still fit into the last page. Keep going
+    // until the whole buffer is out, as a blocking write would, or the
+    // deadline passes; then report the timeout and what did go out.
     struct pollfd fd = { .fd = audiopump_sink_fd, .events = POLLOUT };
     const uint64_t deadline = audiopump_now_us() + (uint64_t)timeout_ms * 1000;
-    uint64_t now = audiopump_now_us();
-    for (;;) {
-        const uint64_t remaining_ms = now < deadline ? (deadline - now + 999) / 1000 : 0;
-        const int wait_ms = remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms;
-        const int ready = poll(&fd, 1, wait_ms);
-        if (ready > 0) {
-            if (!(fd.revents & POLLOUT) || (fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
-                return 0;
-            }
-            const ssize_t written = write(fd.fd, buffer, length);
-            if (written >= 0) {
-                return (uint32_t)written;
-            }
-            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                return 0;
-            }
-        } else if (ready < 0 && errno != EINTR) {
-            return 0;
+    uint32_t done = 0;
+    while (done < length) {
+        const ssize_t written = write(fd.fd, buffer + done, length - done);
+        if (written > 0) {
+            done += (uint32_t)written;
+            continue;
         }
-        now = audiopump_now_us();
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            break;
+        }
+        const uint64_t now = audiopump_now_us();
         if (now >= deadline) {
             *timed_out = true;
-            return 0;
+            break;
+        }
+        const uint64_t remaining_ms = (deadline - now + 999) / 1000;
+        const int wait_ms = remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms;
+        const int ready = poll(&fd, 1, wait_ms);
+        if (ready < 0 && errno != EINTR) {
+            break;
+        }
+        if (ready > 0 && (fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            break;
         }
     }
+    return done;
     #endif
 }
 
