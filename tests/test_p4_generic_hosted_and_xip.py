@@ -78,6 +78,94 @@ class PatchSeriesTests(unittest.TestCase):
             res = subprocess.run(["git", "-C", str(work), "apply", str(PATCH_HOSTED)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, res.stderr)
 
+            self._check_hosted_init_callback(work)
+
+    def _check_hosted_init_callback(self, work):
+        cc = os.environ.get("CC", "gcc")
+        if shutil.which(cc) is None:
+            if os.environ.get("CI") == "true":
+                self.fail(f"C compiler {cc!r} not found")
+            self.skipTest(f"C compiler {cc!r} not found")
+
+        host = work / "host"
+        api = (host / "api/src/esp_hosted_api.c").read_text()
+        api_headers = re.findall(r'^#include "([^"]+)"', api.split("#if H_DPP_SUPPORT", 1)[0], re.M)
+        public_headers = (host / "esp_hosted.h").read_text()
+        headers = set(api_headers) | set(re.findall(r'^#include "([^"]+)"', public_headers, re.M))
+        harness = work / "init-callback"
+        harness.mkdir()
+
+        # Keep the actual headers that define the table, and emulate only their
+        # ESP-IDF dependencies and the headers that load the host configuration.
+        stubs = {
+            "esp_event_base.h": "typedef const char *esp_event_base_t;\n",
+            "esp_hosted_api_types.h": "typedef int esp_hosted_coprocessor_fwver_t;\n",
+            "esp_hosted_event.h": '#define ESP_HOSTED_EVENT "hosted"\n#define ESP_HOSTED_EVENT_TRANSPORT_UP 3\n',
+            "esp_hosted_api_priv.h": '#include "port_esp_hosted_host_config.h"\n',
+            "port_esp_hosted_host_os.h": (
+                '#include "port_esp_hosted_host_config.h"\n#include "esp_hosted_os_abstraction.h"\n'
+            ),
+            "port_esp_hosted_host_config.h": "#define H_USE_MEMPOOL 1\n",
+            "transport_drv.h": "uint8_t is_transport_tx_ready(void);\n",
+        }
+        for name in headers | stubs.keys():
+            path = harness / name
+            if name in ("esp_hosted.h", "esp_hosted_os_abstraction.h"):
+                shutil.copyfile(host / name, path)
+            else:
+                path.write_text(stubs.get(name, ""))
+
+        callback = re.search(r"static void transport_active_cb\(void\)\n\{.*?\n\}", api, re.S)
+        self.assertIsNotNone(callback)
+        queries = re.findall(r"uint8_t esp_hosted_is_transport_\w+\(void\)\n\{.*?\n\}", api, re.S)
+        self.assertEqual(len(queries), 2)
+        (harness / "api.c").write_text(
+            "".join(f'#include "{name}"\n' for name in api_headers)
+            + '#define ESP_LOGI(...) ((void)0)\n#define HOSTED_BLOCK_MAX UINT32_MAX\n'
+            + "static uint8_t esp_hosted_transport_up;\n"
+            + "\n".join([*queries, callback[0]]) + "\n"
+            + "void (*init_callback)(void) = transport_active_cb;\n"
+            + "size_t api_event_offset(void) { return offsetof(hosted_osi_funcs_t, _h_event_post); }\n"
+        )
+        (harness / "driver.c").write_text(r'''
+#include <assert.h>
+#include <string.h>
+#include "port_esp_hosted_host_os.h"
+#include "esp_hosted.h"
+
+extern void (*init_callback)(void);
+size_t api_event_offset(void);
+static int posted;
+static uint8_t tx_ready;
+
+uint8_t is_transport_tx_ready(void) {
+    return tx_ready;
+}
+
+static int event_post(esp_event_base_t base, int32_t id, void *data, size_t size, uint32_t wait) {
+    assert(strcmp(base, ESP_HOSTED_EVENT) == 0 && id == ESP_HOSTED_EVENT_TRANSPORT_UP);
+    assert(data == NULL && size == 0 && wait == UINT32_MAX);
+    assert(esp_hosted_is_transport_up() && !esp_hosted_is_transport_ready());
+    posted++;
+    return 0;
+}
+hosted_osi_funcs_t g_hosted_osi_funcs = { ._h_event_post = event_post };
+struct hosted_config_t g_h = HOSTED_CONFIG_INIT_DEFAULT();
+
+int main(void) {
+    assert(api_event_offset() == offsetof(hosted_osi_funcs_t, _h_event_post));
+    init_callback();
+    assert(posted == 1);
+    tx_ready = 1;
+    assert(esp_hosted_is_transport_ready());
+}
+''')
+        command = [cc, "-Wall", "-Wextra", "-Werror", "api.c", "driver.c", "-o", "handshake"]
+        build = subprocess.run(command, cwd=harness, capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        result = subprocess.run(["./handshake"], cwd=harness, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class RuntimeHostedConfigPatchTests(unittest.TestCase):
     def test_the_p4_eye_is_served_by_the_generic_c6_selector(self):
@@ -118,21 +206,23 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
         self.assertIn("HP_SYSTEM.gpio_o_hold_ctrl1", text)
         # Both Wi-Fi and NimBLE call esp_hosted_ensure_init() before starting.
         self.assertIn("diff --git a/ports/esp32/network_wlan.c b/ports/esp32/network_wlan.c", text)
-        self.assertIn("esp_exceptions(esp_hosted_ensure_init());", text)
         wlan_diff = self._extract_patch_file_diff(PATCH_0129, "ports/esp32/network_wlan.c")
         self.assertIn(
             " void esp_initialise_wifi(void) {\n"
             "     static int wifi_initialized = 0;\n"
             "     if (!wifi_initialized) {\n"
             "+        #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED\n"
-            "+        esp_exceptions(esp_hosted_ensure_init());\n"
-            "+        #endif\n"
-            "         esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT,",
+            "+        esp_err_t hosted_err = esp_hosted_ensure_init();\n",
             wlan_diff,
         )
         self.assertEqual(wlan_diff.count("esp_hosted_ensure_init"), 1)
-        self.assertIn("diff --git a/ports/esp32/mpnimbleport.c b/ports/esp32/mpnimbleport.c", text)
-        self.assertIn("esp_err_t hosted_err = esp_hosted_ensure_init();", text)
+        nimble_diff = self._extract_patch_file_diff(PATCH_0129, "ports/esp32/mpnimbleport.c")
+        self.assertIn("esp_err_t hosted_err = esp_hosted_ensure_init();", nimble_diff)
+        self.assertIn(
+            "mp_bluetooth_deinit();\n"
+            "+            mp_raise_msg(&mp_type_OSError, ESP_HOSTED_SDIO_RESET_MESSAGE);",
+            nimble_diff,
+        )
         self.assertIn("return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;", text)
 
     def _extract_patch_file_diff(self, patch_path, rel_path):
@@ -308,6 +398,7 @@ class RuntimeHostedConfigPatchTests(unittest.TestCase):
 
 typedef int esp_err_t;
 #define ESP_OK 0
+#define ESP_FAIL (-1)
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_INVALID_ARG 0x102
 #define ESP_ERR_INVALID_STATE 0x103
@@ -481,6 +572,26 @@ static esp_err_t esp_hosted_init(void) {
     return stub_hosted_init_err;
 }
 
+#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
+static int stub_hosted_connect_calls;
+static esp_err_t stub_hosted_connect_err;
+static bool stub_hosted_transport_up;
+static bool stub_hosted_transport_tx_ready;
+
+static inline uint8_t esp_hosted_is_transport_up(void) {
+    return stub_hosted_transport_up;
+}
+
+static inline uint8_t esp_hosted_is_transport_ready(void) {
+    return esp_hosted_is_transport_up() && stub_hosted_transport_tx_ready;
+}
+
+static esp_err_t esp_hosted_connect_to_slave(void) {
+    stub_hosted_connect_calls++;
+    return stub_hosted_connect_err;
+}
+#endif
+
 static esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level) {
     stub_gpio_level_calls++;
     stub_last_level_pin = pin;
@@ -541,6 +652,11 @@ static void reset_state(void) {
     clear_hold_regs();
     stub_reset_reason = ESP_RST_DEEPSLEEP;
 #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
+    hosted_sdio_init_failed = false;
+    stub_hosted_connect_calls = 0;
+    stub_hosted_connect_err = ESP_OK;
+    stub_hosted_transport_up = false;
+    stub_hosted_transport_tx_ready = false;
     stub_nvs_open_err = ESP_ERR_NVS_NOT_FOUND;
     stub_nvs_get_err = ESP_OK;
     memset(stub_nvs_blob, 0, sizeof(stub_nvs_blob));
@@ -834,6 +950,9 @@ int main(void) {
     assert(esp_hosted_ensure_init() == ESP_ERR_NO_MEM);
     assert(stub_hosted_init_calls == 1);
     assert(hosted_init_done == false);
+    assert(esp_hosted_sdio_init_needs_reset());
+    assert(esp_hosted_ensure_init() == ESP_ERR_INVALID_STATE);
+    assert(stub_hosted_init_calls == 1 && stub_hosted_connect_calls == 0);
 #else
     /* Non-SDIO hosted target still releases held default reset pin and initializes hosted. */
     reset_state();
@@ -883,8 +1002,8 @@ int main(void) {
 
         init_fn = self._patched_esp_initialise_wifi()
         # Static ordering check on the patched esp_initialise_wifi() body.
-        self.assertLess(init_fn.index("if (!wifi_initialized)"), init_fn.index("esp_exceptions(esp_hosted_ensure_init());"))
-        self.assertLess(init_fn.index("esp_exceptions(esp_hosted_ensure_init());"), init_fn.index("esp_event_handler_instance_register"))
+        self.assertLess(init_fn.index("if (!wifi_initialized)"), init_fn.index("esp_hosted_ensure_init()"))
+        self.assertLess(init_fn.index("esp_hosted_ensure_init()"), init_fn.index("esp_event_handler_instance_register"))
         self.assertLess(init_fn.index("esp_event_handler_instance_register"), init_fn.index("esp_netif_create_default_wifi_sta"))
         self.assertLess(init_fn.index("esp_netif_create_default_wifi_sta"), init_fn.index("esp_wifi_init(&cfg)"))
 
@@ -895,7 +1014,13 @@ int main(void) {
         init_fn_exposed = "static int wifi_initialized = 0;\n" + init_fn.replace(decl, "", 1)
 
         hosted_block = self._extract_0129_hosted_c_block()
-        harness = self._hosted_c_harness_prefix(hosted_block) + r'''
+        reset_message = next(
+            line[1:] for line in PATCH_0129.read_text().splitlines()
+            if line.startswith("+#define ESP_HOSTED_SDIO_RESET_MESSAGE ")
+        )
+        harness = self._hosted_c_harness_prefix(hosted_block) + reset_message + r'''
+
+#define MP_ERROR_TEXT(msg) msg
 #define CONFIG_SPIRAM_IGNORE_NOTFOUND 0
 #define ESP_EVENT_ANY_ID (-1)
 #define ESP_IF_WIFI_STA 0
@@ -927,6 +1052,8 @@ static esp_netif_t stub_ap_netif_storage;
 static jmp_buf stub_exc_jmp;
 static bool stub_exc_armed = false;
 static esp_err_t stub_last_exc_err = ESP_OK;
+static const char *stub_runtime_error;
+static const mp_obj_type_t mp_type_RuntimeError = { 0 };
 
 static int events = 0;
 static int sta_creates = 0;
@@ -943,6 +1070,13 @@ static void esp_exceptions(esp_err_t err) {
         assert(stub_exc_armed);
         longjmp(stub_exc_jmp, 1);
     }
+}
+
+static void mp_raise_msg(const mp_obj_type_t *type, const char *message) {
+    assert(type == &mp_type_RuntimeError);
+    assert(stub_exc_armed);
+    stub_runtime_error = message;
+    longjmp(stub_exc_jmp, 1);
 }
 
 static void network_wlan_wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data) {
@@ -1015,6 +1149,7 @@ static void reset_wlan_test(void) {
 }
 
 static bool call_esp_initialise_wifi_catching(void) {
+    stub_runtime_error = NULL;
     stub_last_exc_err = ESP_OK;
     stub_exc_armed = true;
     if (setjmp(stub_exc_jmp) != 0) {
@@ -1064,12 +1199,13 @@ int main(void) {
     assert(wifi_initialized == 1);
     assert(hosted_init_done == true);
 
-    /* Subsequent WLAN() call in same boot is a no-op. */
+    /* Subsequent WLAN() call in same boot reuses the working link. */
     assert(call_esp_initialise_wifi_catching() == false);
     assert(events == 2);
     assert(sta_creates == 1);
     assert(ap_creates == 1);
     assert(stub_hosted_init_calls == 1);
+    assert(stub_hosted_connect_calls == 1);
     assert(wifi_init == 1);
     assert(wifi_initialized == 1);
 
@@ -1091,6 +1227,57 @@ int main(void) {
     assert(events == 2 && sta_creates == 1 && ap_creates == 1);
     assert(stub_set_config_calls == 1 && stub_last_cfg.pin_reset.pin == 9);
     assert(stub_hosted_init_calls == 1 && wifi_init == 1 && wifi_initialized == 1);
+
+    /* Wrong default pins fail during link setup, after esp_hosted_init succeeds. */
+    reset_wlan_test();
+    stub_hosted_connect_err = ESP_FAIL;
+    assert(call_esp_initialise_wifi_catching());
+    assert(stub_runtime_error != NULL);
+    assert(strcmp(stub_runtime_error, "ESP-Hosted SDIO startup failed. Reset the board to retry.") == 0);
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0 && wifi_init == 0);
+    {
+        const uint8_t eye_map[8] = {1, 28, 27, 29, 30, 31, 32, 9};
+        set_nvs_blob(eye_map, sizeof(eye_map));
+    }
+    stub_hosted_connect_err = ESP_OK;
+    assert(call_esp_initialise_wifi_catching());
+    assert(stub_runtime_error != NULL);
+    assert(strcmp(stub_runtime_error, "ESP-Hosted SDIO startup failed. Reset the board to retry.") == 0);
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(stub_set_config_calls == 0);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0 && wifi_init == 0);
+
+    /* INIT arrives after the connect timeout, just before WLAN checks the link. */
+    reset_wlan_test();
+    const uint8_t eye_map[8] = {1, 28, 27, 29, 30, 31, 32, 9};
+    set_nvs_blob(eye_map, sizeof(eye_map));
+    stub_hosted_connect_err = ESP_FAIL;
+    stub_hosted_transport_up = true;
+    stub_hosted_transport_tx_ready = true;
+    assert(!call_esp_initialise_wifi_catching());
+    assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(stub_set_config_calls == 1 && wifi_init == 1);
+
+    /* INIT raises link-up before the driver finishes its TX-ready transition. */
+    reset_wlan_test();
+    set_nvs_blob(eye_map, sizeof(eye_map));
+    stub_hosted_connect_err = ESP_FAIL;
+    stub_hosted_transport_up = true;
+    assert(call_esp_initialise_wifi_catching());
+    assert(!hosted_init_done && esp_hosted_sdio_init_needs_reset());
+    assert(call_esp_initialise_wifi_catching());
+    assert(!hosted_init_done && esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(events == 0 && sta_creates == 0 && ap_creates == 0 && wifi_init == 0);
+
+    /* A later call can reuse the existing link once TX is ready. */
+    stub_hosted_transport_tx_ready = true;
+    assert(!call_esp_initialise_wifi_catching());
+    assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(stub_set_config_calls == 1 && wifi_init == 1);
 
     /* 3. esp_hosted_sdio_set_config() failure on attempt 1, then recovery on attempt 2. */
     reset_wlan_test();

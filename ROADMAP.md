@@ -21,6 +21,9 @@ or missing for you, open an
 - **Generic ESP32-P4 firmware.** Pick the upstream variant for your chip
   revision and companion radio. Install a board config for your display and
   peripherals, and check its README for firmware compatibility.
+- **Wi-Fi that recovers from a failed first start on the ESP32-P4.** When the
+  coprocessor link fails once with the right pins, try it again in the same
+  boot instead of asking for a reset.
 - **Generic firmware for the ESP32-S3-Touch-LCD-7.** Use the 8 MB octal-PSRAM
   ESP32-S3 image and install the board config for the panel and peripherals.
 - **A generic classic ESP32 image for the Audio Kit.** Run the CPU, flash
