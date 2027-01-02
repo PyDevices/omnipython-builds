@@ -197,7 +197,6 @@ FIRMWARE_SHARED = BUILD_ENTRY_POINTS + (
 FIRMWARE_BOARD_CELLS = {
     "boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/": "mp-esp32-audiokit",
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT/": "mp-p4-devkit",
-    "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/": "mp-p4-panel",
     "boards/micropython/esp32/WAVESHARE_ESP32_S3_TOUCH_LCD_7/": "mp-s3-lcd7",
     "boards/micropython/rp2/PIMORONI_PICO_PLUS2_W/": "mp-pico-plus2-w",
     "boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/": "mp-giga-shield",

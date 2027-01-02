@@ -154,9 +154,10 @@ CELLS = [
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.
-    dict(id="mp-p4-panel", label="ESP32_GENERIC_P4-PRE_REV3_C6_WIFI", interpreter="micropython", port="esp32",
+    dict(id="mp-p4-panel", label="ESP32-P4 before revision 3 with C6 Wi-Fi, 32 MB flash (Waveshare ESP32-P4-WIFI6-Touch-LCD-4B)", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="PRE_REV3_C6_WIFI", flash="32MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True),
+         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="22784K", romfs=True,
+         asset_aliases=["waveshare_esp32_p4_wifi6_touch_lcd_4b_pre_rev3"]),
     # The ESP32-S31 builds on ESP-IDF 6.1, from a tree of its own (see build_mp.py).
     dict(id="mp-s31-box", label="ESP32-S31-Touch-LCD-4.3C", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_S31", variant="LCD_4_3C", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",

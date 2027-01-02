@@ -255,6 +255,7 @@ class FirmwareCells(unittest.TestCase):
             ("boards/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43/sdkconfig", "cp-s3-lcd43"),
             ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
             ("variants/esp32/ESP32_GENERIC/SPIRAM_8MB/sdkconfig", "mp-esp32-spiram-8mb"),
+            ("variants/esp32/ESP32_GENERIC_P4/PRE_REV3_C6_WIFI/sdkconfig", "mp-p4-panel"),
             ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
             ("variants/esp32/ESP32_GENERIC_S3/LCD_7/mpconfigvariant.cmake", "mp-s3-lcd7"),
             ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),
