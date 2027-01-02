@@ -1,7 +1,7 @@
 diff --git a/src/audiopump/audiopump.c b/src/audiopump/audiopump.c
 --- a/src/audiopump/audiopump.c
 +++ b/src/audiopump/audiopump.c
-@@ -2248,6 +2248,10 @@ uint32_t audiopump_c_generation(void) {
+@@ -2248,4 +2248,8 @@ uint32_t audiopump_c_generation(void) {
      return audiopump_generation;
  }
 
@@ -10,8 +10,6 @@ diff --git a/src/audiopump/audiopump.c b/src/audiopump/audiopump.c
 +}
 +
  bool audiopump_is_running(void) {
-     return audiopump_live && !audiopump_ctx.finished && !audiopump_ctx.ended;
- }
 diff --git a/src/audiopump/audiopump.h b/src/audiopump/audiopump.h
 --- a/src/audiopump/audiopump.h
 +++ b/src/audiopump/audiopump.h

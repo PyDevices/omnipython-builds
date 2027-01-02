@@ -68,7 +68,7 @@ diff --git a/src/shared/audiodsp_port.h b/src/shared/audiodsp_port.h
 index 5da0cf9..97451c1 100644
 --- a/src/shared/audiodsp_port.h
 +++ b/src/shared/audiodsp_port.h
-@@ -222,7 +222,9 @@ typedef struct {
+@@ -222,7 +222,11 @@ typedef struct {
      // the engine has given up waiting for it), and safe when none started.
      void (*worker_release)(void);
 
@@ -77,6 +77,7 @@ index 5da0cf9..97451c1 100644
 +    // Optional. Called after requesting stop and before waiting for the pump.
 +    // Unblock an in-flight write. A write that starts after the hook returns
 +    // must return within its sink timeout. Keep this interruption in effect
-+    // until sink_close or teardown releases the sink.
++    // until sink_close or teardown releases the sink. Bound any driver wait
++    // inside the hook itself.
      void (*thread_unblock_sink)(void);
  } audiodsp_port_ops_t;

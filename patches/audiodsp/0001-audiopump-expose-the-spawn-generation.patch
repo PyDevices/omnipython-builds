@@ -1,6 +1,8 @@
 --- a/src/audiopump/audiopump.c
 +++ b/src/audiopump/audiopump.c
-@@ -2159,3 +2159,9 @@
+@@ -2157,3 +2157,9 @@
+ }
+
 +static uint32_t audiopump_generation;
 +
 +uint32_t audiopump_c_generation(void) {
@@ -8,8 +10,6 @@
 +}
 +
  bool audiopump_is_running(void) {
-     return audiopump_live && !audiopump_ctx.finished && !audiopump_ctx.ended;
- }
 @@ -2336,6 +2342,7 @@
          // first render must find the loop begun.
          audiodsp_pump_lock_acquire();
