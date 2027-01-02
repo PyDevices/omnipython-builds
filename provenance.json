@@ -412,7 +412,7 @@
  },
  "esp_hosted_patches": {
   "0001-esp-hosted-defer-host-init-for-runtime-sdio-config.patch": {
-   "sha256": "0dbdb13db07407e5d4c31d9636040f61d147929a85a7fba664ed4718b16103f0"
+   "sha256": "17d1a9bc81842af83b3d5db4c88402ee4d18e7015aba0892f2f2be3d7024133c"
   }
  }
 }

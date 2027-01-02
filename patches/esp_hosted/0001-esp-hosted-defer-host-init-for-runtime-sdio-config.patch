@@ -7,7 +7,9 @@ callable once runtime transport configuration has been applied.
 
 Return link setup errors from esp_hosted_connect_to_slave() so callers can
 stop startup before allocating radio resources. Share the Wi-Fi link-up
-check with callers that need to detect a late INIT event.
+check with callers that need to detect a late INIT event. Include the
+public header after the OS configuration so both translation units use
+the same hosted_osi_funcs_t layout.
 
 Based-on: espressif/esp-hosted-mcu 0e8d0e3f0 (v2.13.1)
 
@@ -36,14 +38,14 @@ index c0d3921..1acd64c 100644
 diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
 --- a/host/api/src/esp_hosted_api.c
 +++ b/host/api/src/esp_hosted_api.c
-@@ -11,6 +11,7 @@
- #endif
- 
- /** Includes **/
+@@ -15,6 +15,7 @@
+ #include "port_esp_hosted_host_wifi_config.h"
+ #include "port_esp_hosted_host_openthread.h"
+ #include "port_esp_hosted_host_os.h"
 +#include "esp_hosted.h"
- #include "esp_hosted_transport_config.h"
- #include "esp_hosted_api_priv.h"
- #include "esp_hosted_wifi_remote_glue.h"
+ #include "esp_hosted_misc.h"
+ #include "esp_check.h"
+ #include "transport_drv.h"
 @@ -39,7 +40,7 @@
  
  #define check_transport_up()                                                    \

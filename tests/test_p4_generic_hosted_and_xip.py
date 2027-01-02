@@ -78,6 +78,82 @@ class PatchSeriesTests(unittest.TestCase):
             res = subprocess.run(["git", "-C", str(work), "apply", str(PATCH_HOSTED)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, res.stderr)
 
+            self._check_hosted_init_callback(work)
+
+    def _check_hosted_init_callback(self, work):
+        cc = os.environ.get("CC", "gcc")
+        if shutil.which(cc) is None:
+            if os.environ.get("CI") == "true":
+                self.fail(f"C compiler {cc!r} not found")
+            self.skipTest(f"C compiler {cc!r} not found")
+
+        host = work / "host"
+        api = (host / "api/src/esp_hosted_api.c").read_text()
+        api_headers = re.findall(r'^#include "([^"]+)"', api.split("#if H_DPP_SUPPORT", 1)[0], re.M)
+        public_headers = (host / "esp_hosted.h").read_text()
+        headers = set(api_headers) | set(re.findall(r'^#include "([^"]+)"', public_headers, re.M))
+        harness = work / "init-callback"
+        harness.mkdir()
+
+        # Keep the actual headers that define the table, and emulate only their
+        # ESP-IDF dependencies and the headers that load the host configuration.
+        stubs = {
+            "esp_event_base.h": "typedef const char *esp_event_base_t;\n",
+            "esp_hosted_api_types.h": "typedef int esp_hosted_coprocessor_fwver_t;\n",
+            "esp_hosted_event.h": '#define ESP_HOSTED_EVENT "hosted"\n#define ESP_HOSTED_EVENT_TRANSPORT_UP 3\n',
+            "esp_hosted_api_priv.h": '#include "port_esp_hosted_host_config.h"\n',
+            "port_esp_hosted_host_os.h": (
+                '#include "port_esp_hosted_host_config.h"\n#include "esp_hosted_os_abstraction.h"\n'
+            ),
+            "port_esp_hosted_host_config.h": "#define H_USE_MEMPOOL 1\n",
+        }
+        for name in headers | stubs.keys():
+            path = harness / name
+            if name in ("esp_hosted.h", "esp_hosted_os_abstraction.h"):
+                shutil.copyfile(host / name, path)
+            else:
+                path.write_text(stubs.get(name, ""))
+
+        callback = re.search(r"static void transport_active_cb\(void\)\n\{.*?\n\}", api, re.S)
+        self.assertIsNotNone(callback)
+        (harness / "api.c").write_text(
+            "".join(f'#include "{name}"\n' for name in api_headers)
+            + '#define ESP_LOGI(...) ((void)0)\n#define HOSTED_BLOCK_MAX UINT32_MAX\n'
+            + "static uint8_t esp_hosted_transport_up;\n"
+            + callback[0] + "\n"
+            + "void (*init_callback)(void) = transport_active_cb;\n"
+            + "size_t api_event_offset(void) { return offsetof(hosted_osi_funcs_t, _h_event_post); }\n"
+        )
+        (harness / "driver.c").write_text(r'''
+#include <assert.h>
+#include <string.h>
+#include "port_esp_hosted_host_os.h"
+#include "esp_hosted_event.h"
+
+extern void (*init_callback)(void);
+size_t api_event_offset(void);
+static int posted;
+static int event_post(esp_event_base_t base, int32_t id, void *data, size_t size, uint32_t wait) {
+    assert(strcmp(base, ESP_HOSTED_EVENT) == 0 && id == ESP_HOSTED_EVENT_TRANSPORT_UP);
+    assert(data == NULL && size == 0 && wait == UINT32_MAX);
+    posted++;
+    return 0;
+}
+hosted_osi_funcs_t g_hosted_osi_funcs = { ._h_event_post = event_post };
+struct hosted_config_t g_h = HOSTED_CONFIG_INIT_DEFAULT();
+
+int main(void) {
+    assert(api_event_offset() == offsetof(hosted_osi_funcs_t, _h_event_post));
+    init_callback();
+    assert(posted == 1);
+}
+''')
+        command = [cc, "-Wall", "-Wextra", "-Werror", "api.c", "driver.c", "-o", "handshake"]
+        build = subprocess.run(command, cwd=harness, capture_output=True, text=True)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        result = subprocess.run(["./handshake"], cwd=harness, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class RuntimeHostedConfigPatchTests(unittest.TestCase):
     def test_the_p4_eye_is_served_by_the_generic_c6_selector(self):
