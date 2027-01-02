@@ -301,6 +301,14 @@ class Table(unittest.TestCase):
             if not big and c["id"] != "mp-pico-plus2-w":
                 self.assertNotIn("picotts", c["modules"].split(","), c["id"])
 
+    def test_the_pico_uses_the_compact_variant_with_the_same_release_name(self):
+        pico = rf.cell("mp-pico")
+        self.assertEqual(pico["variant"], "COMPACT")
+        args = rf.build_args(pico)
+        self.assertEqual(args[args.index("--variant") + 1], "COMPACT")
+        self.assertEqual(rf.versioned_stem("2027.01.02.2", pico), "omnipython-2027.01.02.2-rpi_pico")
+        self.assertEqual(args[args.index("--keep-fs") + 1], "256K")
+
     def test_the_pico_plus_2_w_carries_picotts(self):
         # 16 MB of flash and 8 MB of PSRAM: room for the engine and its voice.
         args = rf.build_args(rf.cell("mp-pico-plus2-w"))

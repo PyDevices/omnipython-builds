@@ -290,10 +290,10 @@ CELLS = [
          modules="displayif,lvgl,pygraphics,omnipython,svgio,pngio,jpegio,gifio,ttfio,icons,palettes",
          chip="rp2040", offset=None, kind="rp2", deps="none", fs="1984K"),
     # 2 MB RP2040 boards with no board definition of their own, such as the Waveshare
-    # RP2040-Touch-LCD-1.28. The filesystem gives up 32K whenever the frozen omnipython library
-    # outgrows the firmware's part of the flash: 320K to 288K in 0.9.1rc1, 256K in 0.10.0rc9.
+    # RP2040-Touch-LCD-1.28. Leave out LVGL's built-in Montserrat 40 to keep the
+    # 256K filesystem in place and give the frozen libraries room to grow.
     dict(id="mp-pico", label="Raspberry Pi Pico and other 2 MB RP2040 boards (Waveshare RP2040-Touch-LCD-1.28)",
-         interpreter="micropython", port="rp2", board="RPI_PICO", variant=None, flash="2MB",
+         interpreter="micropython", port="rp2", board="RPI_PICO", variant="COMPACT", stem="rpi_pico", flash="2MB",
          modules="displayif,lvgl,pygraphics,omnipython", chip="rp2040", offset=None, kind="rp2", deps="none",
          fs="256K"),
 ]
