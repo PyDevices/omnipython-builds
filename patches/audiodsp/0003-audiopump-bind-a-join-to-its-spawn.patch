@@ -68,7 +68,7 @@ diff --git a/src/shared/audiodsp_port.h b/src/shared/audiodsp_port.h
 index 5da0cf9..97451c1 100644
 --- a/src/shared/audiodsp_port.h
 +++ b/src/shared/audiodsp_port.h
-@@ -222,7 +222,11 @@ typedef struct {
+@@ -222,7 +222,10 @@ typedef struct {
      // the engine has given up waiting for it), and safe when none started.
      void (*worker_release)(void);
 

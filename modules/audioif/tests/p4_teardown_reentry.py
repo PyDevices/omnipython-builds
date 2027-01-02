@@ -21,9 +21,10 @@ def run():
     out = output(duplex=True)
     phase = 0
     inner_opened = False
+    probe_error = None
 
     def nested(_):
-        nonlocal inner_opened
+        nonlocal inner_opened, probe_error
         if phase != 1:
             return
         dma = _audioif.i2s_dma_bytes()
@@ -31,6 +32,17 @@ def run():
         if _audioif.i2s_dma_bytes() != dma or not audiopump.running():
             return
         print("FIXTURE: nested callback saw stopped DMA and a live writer")
+        deadline = time.ticks_add(time.ticks_ms(), 120)
+        while audiopump.running() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
+            time.sleep_ms(1)
+        if audiopump.running():
+            return
+        # An invalid buffer tests the guard without changing channel state
+        # even when this probe runs against firmware without the fix.
+        try:
+            _audioif.rt_probe(None)
+        except (TypeError, ValueError) as exc:
+            probe_error = exc
         try:
             open_capture(2 * RATE)
             inner_opened = True
@@ -46,6 +58,8 @@ def run():
         try:
             open_capture(2 * RATE)
         except ValueError as exc:
+            assert str(probe_error) == "I2S teardown in progress", repr(probe_error)
+            print("PASS: round-trip probe refused during teardown")
             assert inner_opened and "capture already open" in str(exc), exc
             time.sleep_ms(40)
             frames, dropped, waiting = _audioif.rx_stats()
@@ -54,7 +68,7 @@ def run():
             print("PASS: nested capture kept its ring and returned frames at 48000 Hz")
         else:
             assert not inner_opened, "both capture calls returned successfully"
-            print("INCONCLUSIVE: nested capture did not claim the ring during the wait")
+            raise AssertionError("nested capture did not claim the ring during the wait")
         finally:
             phase = 2
     finally:

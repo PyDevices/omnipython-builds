@@ -1408,6 +1408,11 @@ static IRAM_ATTR bool audiopump_on_recv(i2s_chan_handle_t handle,
 // teardown's close follows and deletes them without disabling them again.
 static bool audiopump_i2s_stopped;
 
+static void audiopump_i2s_drain_expired(void *arg) {
+    (void)arg;
+    esp_restart();
+}
+
 // For a pump's task about to be deleted before its loop returned. Each of
 // i2s_channel_write() and i2s_channel_read() holds its channel's semaphore for
 // the whole call. i2s_channel_disable() ends the call at the next DMA buffer
@@ -1415,8 +1420,16 @@ static bool audiopump_i2s_stopped;
 // task releases the driver's semaphore before teardown proceeds. The
 // caller has already requested stop and will close the disabled channels.
 void audiopump_i2s_unblock_writer(void) {
-    if (audiopump_i2s_stopped) {
+    if (audiopump_i2s_stopped || (audiopump_i2s_rx == NULL && audiopump_i2s_tx == NULL)) {
         return;
+    }
+    // ESP-IDF waits indefinitely for both driver locks. Use an ESP timer
+    // so a stuck owner triggers a restart before the join or heap sweep.
+    esp_timer_handle_t deadline;
+    const esp_timer_create_args_t timer = { .callback = audiopump_i2s_drain_expired };
+    if (esp_timer_create(&timer, &deadline) != ESP_OK ||
+        esp_timer_start_once(deadline, 500000) != ESP_OK) {
+        esp_restart();
     }
     if (audiopump_i2s_rx != NULL) {
         (void)i2s_channel_disable(audiopump_i2s_rx);
@@ -1424,7 +1437,9 @@ void audiopump_i2s_unblock_writer(void) {
     if (audiopump_i2s_tx != NULL) {
         (void)i2s_channel_disable(audiopump_i2s_tx);
     }
-    audiopump_i2s_stopped = audiopump_i2s_rx != NULL || audiopump_i2s_tx != NULL;
+    (void)esp_timer_stop(deadline);
+    (void)esp_timer_delete(deadline);
+    audiopump_i2s_stopped = true;
 }
 
 static void audiopump_i2s_close(void) {
@@ -2970,6 +2985,9 @@ static mp_obj_t audiopump_rt_probe(size_t n_args, const mp_obj_t *pos_args,
 
     if (audiopump_i2s_tx == NULL || audiopump_i2s_rx == NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("open i2s with din= first"));
+    }
+    if (audiopump_i2s_stopped) {
+        mp_raise_ValueError(MP_ERROR_TEXT("I2S teardown in progress"));
     }
     if (audiopump_is_running()) {
         mp_raise_ValueError(MP_ERROR_TEXT("stop the pump first"));

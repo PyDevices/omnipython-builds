@@ -553,8 +553,8 @@ void audiobusio_release_for_capture(void) {
     }
     // RX begin has established there's no live capture holder. Disabling
     // this pair lets the stopped writer return from its current DMA write.
-    // ESP-IDF's semaphore drain has no separate deadline. The join after
-    // it allows for a late write's full timeout plus scheduler time.
+    // The disable has its own restart deadline. The join after it allows
+    // for a late write's full timeout plus scheduler time.
     audiopump_i2s_unblock_writer();
     if (!audiopump_c_join_generation(generation, 500 + AUDIOBUSIO_WRITE_TIMEOUT_MS)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("I2S writer did not stop"));
