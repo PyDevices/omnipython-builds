@@ -27,7 +27,8 @@ namespace "omnipython", key "hosted_sdio", on demand:
 For SDIO, bring up the link before registering Wi-Fi handlers and netifs
 or starting the NimBLE controller. Once hosted initialization has started, a failure leaves the
 transport config locked and driver resources owned until a hardware reset.
-Latch the failure across Python soft resets and report it to both radios.
+Keep the failure across Python soft resets. If the RX worker reports
+a late link-up, use the existing transport.
 
 Guard all code with CONFIG_ESP_HOSTED_ENABLED (and
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE for SDIO config) so non-hosted and
@@ -56,7 +57,7 @@ index 16e1def..f1f60ca 100644
  
  #include "py/cstack.h"
  #include "py/nlr.h"
-@@ -112,27 +122,197 @@ static time_t platform_mbedtls_time(time_t *timer) {
+@@ -112,27 +122,207 @@ static time_t platform_mbedtls_time(time_t *timer) {
  }
  #endif
  
@@ -68,13 +69,13 @@ index 16e1def..f1f60ca 100644
 +static bool hosted_init_done;
 +
 +#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
-+// Read and validate an 8-byte runtime SDIO pin map
 +static bool hosted_sdio_init_failed;
 +
 +bool esp_hosted_sdio_init_needs_reset(void) {
 +    return __atomic_load_n(&hosted_sdio_init_failed, __ATOMIC_RELAXED);
 +}
 +
++// Read and validate an 8-byte runtime SDIO pin map
 +// {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS ("omnipython"/"hosted_sdio").
 +// Returns ESP_OK when a valid override is loaded into *out_cfg,
 +// ESP_ERR_NVS_NOT_FOUND when no override is stored, or another esp_err_t on
@@ -212,8 +213,15 @@ index 16e1def..f1f60ca 100644
 +    esp_err_t err = ESP_OK;
 +    #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +    if (esp_hosted_sdio_init_needs_reset()) {
++        // The RX worker may finish the handshake after the connect timeout.
++        if (esp_hosted_is_transport_up()) {
++            hosted_init_done = true;
++            __atomic_store_n(&hosted_sdio_init_failed, false, __ATOMIC_RELAXED);
++        } else {
++            err = ESP_ERR_INVALID_STATE;
++        }
 +        xSemaphoreGive(hosted_init_mutex);
-+        return ESP_ERR_INVALID_STATE;
++        return err;
 +    }
 +    #endif
 +    if (!hosted_init_done) {
@@ -236,6 +244,9 @@ index 16e1def..f1f60ca 100644
 +            #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +            if (err == ESP_OK) {
 +                err = esp_hosted_connect_to_slave();
++                if (err != ESP_OK && esp_hosted_is_transport_up()) {
++                    err = ESP_OK;
++                }
 +            }
 +            if (err != ESP_OK) {
 +                // Deinit is unsafe while transport workers may still be using the bus.

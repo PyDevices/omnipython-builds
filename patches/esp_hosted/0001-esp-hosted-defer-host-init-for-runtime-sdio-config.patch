@@ -6,7 +6,8 @@ public esp_hosted_init() and esp_hosted_deinit() APIs remain exported and
 callable once runtime transport configuration has been applied.
 
 Return link setup errors from esp_hosted_connect_to_slave() so callers can
-stop startup before allocating radio resources.
+stop startup before allocating radio resources. Share the Wi-Fi link-up
+check with callers that need to detect a late INIT event.
 
 Based-on: espressif/esp-hosted-mcu 0e8d0e3f0 (v2.13.1)
 
@@ -35,8 +36,67 @@ index c0d3921..1acd64c 100644
 diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
 --- a/host/api/src/esp_hosted_api.c
 +++ b/host/api/src/esp_hosted_api.c
-@@ -184,3 +184,2 @@ static inline esp_err_t esp_hosted_reconfigure(void)
+@@ -11,6 +11,7 @@
+ #endif
+ 
+ /** Includes **/
++#include "esp_hosted.h"
+ #include "esp_hosted_transport_config.h"
+ #include "esp_hosted_api_priv.h"
+ #include "esp_hosted_wifi_remote_glue.h"
+@@ -39,7 +40,7 @@
+ 
+ #define check_transport_up()                                                    \
+     do {                                                                        \
+-        if (!(esp_hosted_transport_up)) {                                       \
++        if (!esp_hosted_is_transport_up()) {                                    \
+             ESP_LOGE(TAG, "ESP-Hosted link not yet up");                        \
+             return ESP_FAIL;                                                    \
+         }                                                                       \
+@@ -57,10 +58,15 @@
+ /** Inline functions **/
+ 
+ /** Exported Functions **/
++uint8_t esp_hosted_is_transport_up(void)
++{
++	return __atomic_load_n(&esp_hosted_transport_up, __ATOMIC_ACQUIRE);
++}
++
+ static void transport_active_cb(void)
+ {
+ 	ESP_LOGI(TAG, "Transport active");
+-	esp_hosted_transport_up = 1;
++	__atomic_store_n(&esp_hosted_transport_up, 1, __ATOMIC_RELEASE);
+ 	g_h.funcs->_h_event_post(ESP_HOSTED_EVENT,
+ 			ESP_HOSTED_EVENT_TRANSPORT_UP,
+ 			NULL, 0, HOSTED_BLOCK_MAX);
+@@ -167,7 +173,7 @@
+ 	ESP_ERROR_CHECK(remove_esp_wifi_remote_channels());
+ 	ESP_ERROR_CHECK(teardown_transport());
+ 	esp_hosted_init_done = 0;
+-	esp_hosted_transport_up = 0;
++	__atomic_store_n(&esp_hosted_transport_up, 0, __ATOMIC_RELEASE);
+ 	g_h.funcs->_h_event_post(ESP_HOSTED_EVENT,
+ 			ESP_HOSTED_EVENT_TRANSPORT_DOWN,
+ 			NULL, 0, HOSTED_BLOCK_MAX);
+@@ -181,8 +187,7 @@
+ 		return ESP_FAIL;
+ 	}
+ 
 -	ESP_ERROR_CHECK_WITHOUT_ABORT(transport_drv_reconfigure());
 -	return ESP_OK;
 +	return transport_drv_reconfigure();
  }
+ 
+ int esp_hosted_connect_to_slave(void)
+diff --git a/host/esp_hosted.h b/host/esp_hosted.h
+--- a/host/esp_hosted.h
++++ b/host/esp_hosted.h
+@@ -27,6 +27,7 @@
+ int esp_hosted_deinit(void);
+ 
+ int esp_hosted_connect_to_slave(void);
++uint8_t esp_hosted_is_transport_up(void);
+ int esp_hosted_get_coprocessor_fwversion(esp_hosted_coprocessor_fwver_t *ver_info);
+ int esp_hosted_get_cp_info(uint32_t *cp_chip_id, char *cp_target_name, size_t cp_target_name_len);
+ 

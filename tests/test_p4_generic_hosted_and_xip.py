@@ -487,6 +487,11 @@ static esp_err_t esp_hosted_init(void) {
 #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 static int stub_hosted_connect_calls;
 static esp_err_t stub_hosted_connect_err;
+static bool stub_hosted_transport_up;
+
+static inline uint8_t esp_hosted_is_transport_up(void) {
+    return stub_hosted_transport_up;
+}
 
 static esp_err_t esp_hosted_connect_to_slave(void) {
     stub_hosted_connect_calls++;
@@ -557,6 +562,7 @@ static void reset_state(void) {
     hosted_sdio_init_failed = false;
     stub_hosted_connect_calls = 0;
     stub_hosted_connect_err = ESP_OK;
+    stub_hosted_transport_up = false;
     stub_nvs_open_err = ESP_ERR_NVS_NOT_FOUND;
     stub_nvs_get_err = ESP_OK;
     memset(stub_nvs_blob, 0, sizeof(stub_nvs_blob));
@@ -1147,6 +1153,29 @@ int main(void) {
     assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
     assert(stub_set_config_calls == 0);
     assert(events == 0 && sta_creates == 0 && ap_creates == 0 && wifi_init == 0);
+
+    /* INIT arrives after the connect timeout, just before WLAN checks the link. */
+    reset_wlan_test();
+    const uint8_t eye_map[8] = {1, 28, 27, 29, 30, 31, 32, 9};
+    set_nvs_blob(eye_map, sizeof(eye_map));
+    stub_hosted_connect_err = ESP_FAIL;
+    stub_hosted_transport_up = true;
+    assert(!call_esp_initialise_wifi_catching());
+    assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(stub_set_config_calls == 1 && wifi_init == 1);
+
+    /* INIT arrives after the timeout has been reported to the first caller. */
+    reset_wlan_test();
+    set_nvs_blob(eye_map, sizeof(eye_map));
+    stub_hosted_connect_err = ESP_FAIL;
+    assert(call_esp_initialise_wifi_catching());
+    assert(!hosted_init_done && esp_hosted_sdio_init_needs_reset());
+    stub_hosted_transport_up = true;
+    assert(!call_esp_initialise_wifi_catching());
+    assert(hosted_init_done && !esp_hosted_sdio_init_needs_reset());
+    assert(stub_hosted_connect_calls == 1 && stub_hosted_init_calls == 1);
+    assert(stub_set_config_calls == 1 && wifi_init == 1);
 
     /* 3. esp_hosted_sdio_set_config() failure on attempt 1, then recovery on attempt 2. */
     reset_wlan_test();
