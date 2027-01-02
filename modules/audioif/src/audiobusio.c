@@ -57,7 +57,8 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool deinited;
     bool opened;              // a channel is open (esp32) / the object is live
     bool playing;             // play() has been called and stop() has not
-    bool join_pending;        // our stopped writer still holds the pump slot
+    bool join_pending;        // the stopped writer still holds the pump slot
+    uint32_t join_generation;
     // Remember an acknowledged pause. unpark() wakes the pump, which clears
     // its own parked flag later. Reading that flag would make
     // `i2s.resume(); i2s.paused` intermittently True.
@@ -454,11 +455,18 @@ static void audiobusio_reap(audiobusio_i2sout_obj_t *self) {
     audiobusio_reap_stopped(self);
 }
 
+static bool audiobusio_join_pending(audiobusio_i2sout_obj_t *self) {
+    // A new live pump may still use the open sink. Keep the channel until
+    // it stops, but leave its join to its own caller.
+    self->join_pending = self->join_generation == audiopump_c_generation()
+        ? !audiopump_c_join(0) : audiopump_is_running();
+    return !self->join_pending;
+}
+
 static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
     if (!self->playing) {
         if (self->join_pending) {
-            self->join_pending = !audiopump_c_join(0);
-            return !self->join_pending;
+            return audiobusio_join_pending(self);
         }
         return !audiopump_is_running();
     }
@@ -475,6 +483,7 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
             audiopump_c_service(1);
         }
     }
+    self->join_generation = audiopump_c_generation();
     const bool joined = audiopump_c_join(5000);
     self->join_pending = !joined;
     self->playing = false;
@@ -497,11 +506,9 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
 // so while it runs this leaves both alone and returns false. With no thread
 // nothing is inside a write.
 static bool audiobusio_release(audiobusio_i2sout_obj_t *self) {
-    if (self->join_pending && !audiopump_c_service_mode()) {
-        self->join_pending = !audiopump_c_join(0);
-        if (self->join_pending) {
-            return false;
-        }
+    if (self->join_pending && !audiopump_c_service_mode()
+        && !audiobusio_join_pending(self)) {
+        return false;
     }
     if (self->opened && audiopump_i2s_have()) {
         audiopump_i2s_shutdown();

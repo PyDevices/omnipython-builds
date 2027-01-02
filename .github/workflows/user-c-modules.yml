@@ -56,6 +56,9 @@ jobs:
           git clone --depth 1 --branch "$MPY_TAG" https://github.com/micropython/micropython.git mpy
           git clone "$(python3 scripts/pins.py audiodsp url)" deps/audiodsp
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
+          for patch in patches/audiodsp/*.patch; do
+            test ! -f "$patch" || git -C deps/audiodsp apply "$PWD/$patch"
+          done
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
           for name in gifio jpegio picotts pixelops pngio svgio tsmux ttfio; do
@@ -106,6 +109,9 @@ jobs:
           idf/install.sh esp32p4
           git clone "$(python3 scripts/pins.py audiodsp url)" deps/audiodsp
           git -C deps/audiodsp checkout --detach "$(python3 scripts/pins.py audiodsp commit)"
+          for patch in patches/audiodsp/*.patch; do
+            test ! -f "$patch" || git -C deps/audiodsp apply "$PWD/$patch"
+          done
           git clone "$(python3 scripts/pins.py ulab url)" modules/ulab
           git -C modules/ulab checkout --detach "$(python3 scripts/pins.py ulab commit)"
           for name in gifio jpegio picotts pixelops pngio svgio tsmux ttfio; do
