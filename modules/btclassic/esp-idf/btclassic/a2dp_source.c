@@ -192,11 +192,16 @@ static void a2d_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
                 memcpy(a, s.pending, sizeof(a));
                 BTC_UNLOCK();
                 if (pending) {
-                    btc_radio_hold_linking(a);
+                    // connect() has returned by now, so a refusal is logged.
+                    btc_hold_claim_t claim = {0};
+                    if (btc_radio_hold_linking(a, &claim) != BTC_OK) {
+                        ESP_LOGW(TAG, "source: not calling: the scans couldn't be turned off");
+                        break;
+                    }
                     esp_err_t err = esp_a2d_source_connect(a);
                     if (err != ESP_OK) {
                         ESP_LOGW(TAG, "source: connect refused: %s", esp_err_to_name(err));
-                        btc_radio_end_linking(a);
+                        btc_radio_undo_linking(&claim);
                     }
                 }
             }
@@ -625,12 +630,16 @@ int btc_source_connect(const uint8_t *addr) {
     // board already connected has no page to protect, and no event to end
     // the hold.
     bool hold = !s.connected;
+    btc_hold_claim_t claim = {0};
     if (hold) {
-        btc_radio_hold_linking(a);
+        int held = btc_radio_hold_linking(a, &claim);
+        if (held != BTC_OK) {
+            return held;
+        }
     }
     int err = btc_err(esp_a2d_source_connect(a));
     if (err != BTC_OK && hold) {
-        btc_radio_end_linking(a);
+        btc_radio_undo_linking(&claim);
     }
     return err;
 }

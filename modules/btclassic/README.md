@@ -333,11 +333,16 @@ plays a tone and prints the receiver's keys, and
 [`examples/btclassic_transmitter.py`](examples/btclassic_transmitter.py)
 sends the board's line in.
 
-On an ESP32-S31, `connect()` turns the board's inquiry and page scans off
-until the link is up or has failed, then restores what `config()` says. Its
-closed Bluetooth controller can assert, and the board reset, if those scans
-are on while it is calling a receiver. A device that calls the board in that moment
-doesn't get through, and tries again.
+On an ESP32-S31, `AudioSource.connect()` turns the board's inquiry and page
+scans off before it calls the receiver, and restores what `config()` says when
+it hears that the link to that address is up or has failed. If it hears
+nothing, it restores them the page timeout plus 30 seconds after `connect()`.
+A later `connect()` moves both to its own address.
+Its closed Bluetooth controller can assert, and the board reset, if those
+scans are on while it is calling a receiver. While they are off the board
+isn't found and doesn't accept a link; whether a device that tried calls again
+is up to that device. If the scans can't be turned off, `connect()` raises
+`OSError` without calling.
 
 The receiver's display gets the title, artist, album, play status and
 position through AVRCP. ESP-IDF's Bluetooth stack has no public call for

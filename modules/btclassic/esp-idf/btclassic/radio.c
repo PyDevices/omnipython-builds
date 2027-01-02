@@ -9,7 +9,6 @@
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "esp_bt.h"
@@ -48,7 +47,11 @@ static struct {
     bool connectable;
     bool hidden;        // a profile is stopping: no new links at all
     bool unlisted;      // a profile holds its one device: out of searches
+    uint32_t scan_change;       // moves with every change to the flags above
+#if CONFIG_IDF_TARGET_ESP32S31
     btc_link_hold_t link_hold;  // the board is setting up a link of its own
+    bool scans_unsent;          // turning them back on didn't go out
+#endif
     char name[BT_NAME_MAX + 1];
     char pin[BT_PIN_MAX + 1];
     uint32_t changes;
@@ -144,124 +147,196 @@ void btc_radio_mark(uint32_t bits) {
     mark(bits);
 }
 
+// The scans are worked out from flags that several tasks change (the
+// program's, Bluedroid's and the esp_timer task), and set by a message to
+// Bluedroid's task. The flags change under btc_lock, each change moving
+// scan_change, and the message goes with no lock held: posting waits when
+// Bluedroid's queue is full, and Bluedroid's task, which empties it, changes
+// these flags too. btc_scan_send() posts again if they moved meanwhile.
+
+// With btc_lock held.
 static btc_scan_in_t scan_in(void) {
     return (btc_scan_in_t){
         .discoverable = r.discoverable,
         .connectable = r.connectable,
         .hidden = r.hidden,
         .unlisted = r.unlisted,
+#if CONFIG_IDF_TARGET_ESP32S31
         .linking = r.link_hold.on,
+#endif
     };
 }
 
-// The scan mode is worked out from flags that three tasks change (the
-// program's, Bluedroid's and the timer's), and set by a message to
-// Bluedroid's task. Both happen under this lock, so the messages arrive in
-// the order the flags changed. The first caller is the program's task,
-// before any callback or timer exists.
-static StaticSemaphore_t scan_mutex_buf;
-static SemaphoreHandle_t scan_mutex;
-
-static void scan_lock(void) {
-    if (scan_mutex == NULL) {
-        scan_mutex = xSemaphoreCreateMutexStatic(&scan_mutex_buf);
-    }
-    xSemaphoreTake(scan_mutex, portMAX_DELAY);
+static btc_scan_now_t scan_read(void *ctx) {
+    (void)ctx;
+    BTC_LOCK();
+    btc_scan_now_t now = {.on = r.on, .change = r.scan_change, .in = scan_in()};
+    BTC_UNLOCK();
+    return now;
 }
 
-static void scan_unlock(void) {
-    xSemaphoreGive(scan_mutex);
+static bool scan_post(void *ctx, bool connectable, bool discoverable) {
+    (void)ctx;
+    return esp_bt_gap_set_scan_mode(connectable ? ESP_BT_CONNECTABLE : ESP_BT_NON_CONNECTABLE,
+        discoverable ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE) == ESP_OK;
 }
 
-// With the lock held.
-static void apply_scan_mode(void) {
-    if (!r.on) {
-        return;
-    }
-    btc_scan_in_t in = scan_in();
-    bool connectable, discoverable;
-    btc_scan_wanted(&in, &connectable, &discoverable);
-    esp_bt_gap_set_scan_mode(connectable ? ESP_BT_CONNECTABLE : ESP_BT_NON_CONNECTABLE,
-        discoverable ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE);
+static bool apply_scan_mode(void) {
+    static const btc_scan_io_t io = {.read = scan_read, .post = scan_post};
+    return btc_scan_send(&io);
+}
+
+static void set_hold(bool *flag, bool value) {
+    BTC_LOCK();
+    *flag = value;
+    r.scan_change++;
+    BTC_UNLOCK();
+    apply_scan_mode();
 }
 
 void btc_radio_hold_hidden(bool hidden) {
-    scan_lock();
-    r.hidden = hidden;
-    apply_scan_mode();
-    scan_unlock();
+    set_hold(&r.hidden, hidden);
 }
 
 void btc_radio_hold_unlisted(bool unlisted) {
-    scan_lock();
-    r.unlisted = unlisted;
-    apply_scan_mode();
-    scan_unlock();
+    set_hold(&r.unlisted, unlisted);
 }
-
-// A link the board starts keeps both scans off until it is up or has
-// failed. The ESP32-S31's controller can assert while it pages with its scans
-// on. Holding them off also keeps the Class of Device restart (apply_class)
-// from switching them a moment after a profile starts, which is when a first
-// connect() is paging. A profile that hears nothing back can't leave the
-// scans off for good, so a timer ends the hold the page timeout plus 10 s
-// after the call: 15.12 s by default. The page is over by then. The service
-// search that follows it may run longer (Bluedroid allows it 30 s), with
-// the scans back on.
-
-static esp_timer_handle_t linking_timer;
 
 #if CONFIG_IDF_TARGET_ESP32S31
 
-#define LINKING_SLACK_US 10000000
+// A link the board starts keeps both scans off until it is up or has failed:
+// the controller can assert while it pages with its scans on. That also keeps
+// the Class of Device restart (apply_class) from switching them a moment
+// after a profile starts, which is when a first connect() is paging.
+//
+// A result that never comes must not leave the scans off for good, so a timer
+// ends the hold the page timeout plus 30 s after connect(): 35.12 s by
+// default. It is a net for a lost result, not a bound on paging: it starts at
+// connect(), and Bluedroid queues the call before it pages.
+
+#define LINKING_SLACK_US 30000000
+#define LINKING_RETRY_US 1000000
+
+// Made by the first connect() and kept: it may be running while the radio
+// stops.
+static esp_timer_handle_t linking_timer;
+
+// Set the timer for what the hold needs now, or stop it.
+static esp_err_t linking_arm(void) {
+    esp_err_t err = ESP_OK;
+    // Another task may arm it between the stop and the start, or change the
+    // hold: go round again.
+    for (int tries = 0; tries < 8; tries++) {
+        BTC_LOCK();
+        uint32_t change = r.scan_change;
+        int64_t wait = btc_hold_wake(&r.link_hold, r.scans_unsent, esp_timer_get_time(), LINKING_RETRY_US);
+        BTC_UNLOCK();
+        esp_timer_stop(linking_timer);
+        err = wait ? esp_timer_start_once(linking_timer, (uint64_t)wait) : ESP_OK;
+        BTC_LOCK();
+        bool moved = change != r.scan_change;
+        BTC_UNLOCK();
+        if (!moved && err != ESP_ERR_INVALID_STATE) {
+            break;
+        }
+    }
+    return err;
+}
+
+// The hold changed: send the scans it leaves, and keep trying if they can't
+// be sent.
+static void linking_settle(void) {
+    bool sent = apply_scan_mode();
+    BTC_LOCK();
+    r.scans_unsent = !sent;
+    r.scan_change++;
+    BTC_UNLOCK();
+    esp_err_t err = linking_arm();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "link timer didn't start: %s", esp_err_to_name(err));
+    }
+}
 
 static void linking_expired(void *arg) {
     (void)arg;
-    scan_lock();
-    if (btc_hold_expire(&r.link_hold, esp_timer_get_time())) {
-        ESP_LOGW(TAG, "link setup took too long: scans back on");
-        apply_scan_mode();
+    BTC_LOCK();
+    bool expired = btc_hold_expire(&r.link_hold, esp_timer_get_time());
+    bool due = expired || r.scans_unsent;
+    if (expired) {
+        r.scan_change++;
     }
-    scan_unlock();
+    BTC_UNLOCK();
+    if (expired) {
+        ESP_LOGW(TAG, "no word on the link: scans back on");
+    }
+    if (due) {
+        linking_settle();
+    } else {
+        linking_arm();    // an earlier call's time: wait out the newer one
+    }
 }
 
-void btc_radio_hold_linking(const uint8_t *addr) {
-    scan_lock();
+int btc_radio_hold_linking(const uint8_t *addr, btc_hold_claim_t *claim) {
     if (linking_timer == NULL) {
         const esp_timer_create_args_t args = {.callback = linking_expired, .name = "btclassic_link"};
-        if (esp_timer_create(&args, &linking_timer) != ESP_OK) {
+        esp_err_t err = esp_timer_create(&args, &linking_timer);
+        if (err != ESP_OK) {
             linking_timer = NULL;
+            return btc_err(err);
         }
     }
-    // Without the timer, leave the scans: a hold with no way out is worse.
-    if (linking_timer != NULL) {
-        bool was = r.link_hold.on;
-        int64_t window = (int64_t)r.page_timeout_ms * 1000 + LINKING_SLACK_US;
-        if (btc_hold_take(&r.link_hold, addr, esp_timer_get_time(), window)) {
-            esp_timer_stop(linking_timer);
-            esp_timer_start_once(linking_timer, (uint64_t)window);
-            if (!was) {
-                apply_scan_mode();
-            }
-        }
+    BTC_LOCK();
+    int64_t window = (int64_t)r.page_timeout_ms * 1000 + LINKING_SLACK_US;
+    *claim = btc_hold_take(&r.link_hold, addr, esp_timer_get_time(), window);
+    r.scan_change++;
+    BTC_UNLOCK();
+    // The way out first, then the scans.
+    esp_err_t err = linking_arm();
+    if (err == ESP_OK && !apply_scan_mode()) {
+        err = ESP_FAIL;
     }
-    scan_unlock();
+    if (err != ESP_OK) {
+        btc_radio_undo_linking(claim);
+    }
+    // Not btc_err's "state", which reads as "not connected" to the program.
+    return err == ESP_ERR_INVALID_STATE ? BTC_ERR_FAIL : btc_err(err);
+}
+
+void btc_radio_undo_linking(const btc_hold_claim_t *claim) {
+    BTC_LOCK();
+    bool changed = btc_hold_undo(&r.link_hold, claim);
+    if (changed) {
+        r.scan_change++;
+    }
+    BTC_UNLOCK();
+    if (changed) {
+        linking_settle();
+    }
 }
 
 void btc_radio_end_linking(const uint8_t *addr) {
-    scan_lock();
-    if (btc_hold_end(&r.link_hold, addr)) {
-        esp_timer_stop(linking_timer);
-        apply_scan_mode();
+    BTC_LOCK();
+    bool ended = btc_hold_end(&r.link_hold, addr);
+    if (ended) {
+        r.scan_change++;
     }
-    scan_unlock();
+    BTC_UNLOCK();
+    if (ended) {
+        linking_settle();
+    }
 }
 
 #else
 
 // The other chips page with their scans on.
-void btc_radio_hold_linking(const uint8_t *addr) {
+int btc_radio_hold_linking(const uint8_t *addr, btc_hold_claim_t *claim) {
     (void)addr;
+    (void)claim;
+    return BTC_OK;
+}
+
+void btc_radio_undo_linking(const btc_hold_claim_t *claim) {
+    (void)claim;
 }
 
 void btc_radio_end_linking(const uint8_t *addr) {
@@ -575,16 +650,15 @@ static void apply_class(void *arg) {
     // scan was last turned on, so a new class reaches a scanning phone only
     // once scanning restarts. Restart it here, while the board is found.
     // Not while a link is being set up: the scans are off then, and turn
-    // on again, with the class current, when it is done.
-    scan_lock();
-    btc_scan_in_t in = scan_in();
+    // on again, with the class current, when it is done. A hold taken just
+    // as this runs is put right by apply_scan_mode(), which sends last.
+    btc_scan_now_t now = scan_read(NULL);
     bool connectable, discoverable;
-    btc_scan_wanted(&in, &connectable, &discoverable);
+    btc_scan_wanted(&now.in, &connectable, &discoverable);
     if (connectable && discoverable) {
         esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
         apply_scan_mode();
     }
-    scan_unlock();
 }
 
 static void schedule_class(void) {
@@ -879,13 +953,13 @@ int btc_radio_start(void) {
     apply_io();
     // Legacy pairing, for devices without SSP.
     apply_pin();
-    scan_lock();
+    BTC_LOCK();
     r.on = true;
     r.hidden = false;
     r.unlisted = false;
-    r.link_hold.on = false;
+    r.scan_change++;
+    BTC_UNLOCK();
     apply_scan_mode();
-    scan_unlock();
     schedule_class();
     // Settings made before start, where they differ from the stack's own.
     if (r.page_timeout_ms != 5120) {
@@ -931,15 +1005,19 @@ void btc_radio_stop(void) {
 #if BTC_JOIN_TURNS
     turns_stop();
 #endif
-    scan_lock();
+    BTC_LOCK();
+#if CONFIG_IDF_TARGET_ESP32S31
+    r.link_hold.on = false;
+    r.scans_unsent = false;
+#endif
+    r.on = false;
+    r.scan_change++;
+    BTC_UNLOCK();
+#if CONFIG_IDF_TARGET_ESP32S31
     if (linking_timer) {
         esp_timer_stop(linking_timer);
-        esp_timer_delete(linking_timer);
-        linking_timer = NULL;
     }
-    r.link_hold.on = false;
-    r.on = false;
-    scan_unlock();
+#endif
     users &= ~USER_CLASSIC;
     if (!users) {
         stack_down();
@@ -977,11 +1055,12 @@ size_t btc_radio_name(char *dst, size_t size) {
 }
 
 int btc_radio_set_visibility(bool discoverable, bool connectable) {
-    scan_lock();
+    BTC_LOCK();
     r.discoverable = discoverable;
     r.connectable = connectable;
+    r.scan_change++;
+    BTC_UNLOCK();
     apply_scan_mode();
-    scan_unlock();
     return BTC_OK;
 }
 

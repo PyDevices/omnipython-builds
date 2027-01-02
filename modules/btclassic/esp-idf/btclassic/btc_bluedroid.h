@@ -15,6 +15,7 @@
 
 #include "btclassic.h"
 #include "ring.h"
+#include "scan_policy.h"
 
 #if CONFIG_BT_HFP_CLIENT_ENABLE
 #define BTC_HFP 1
@@ -84,11 +85,14 @@ size_t btc_get_text(const char *field, char *dst, size_t size);
 // hides the board completely, so no link starts while it goes.
 void btc_radio_hold_hidden(bool hidden);
 void btc_radio_hold_unlisted(bool unlisted);
-// On the ESP32-S31, a link the board starts to `addr` keeps the board out of
-// searches and not connectable until that link is up or has failed (end it
-// with the same address, or NULL for any), or a timer ends the hold. Nothing
-// happens on the other chips.
-void btc_radio_hold_linking(const uint8_t *addr);
+// On the ESP32-S31, an outgoing link to `addr` keeps the board out of
+// searches and not connectable, from the hold until the link to that address
+// is up or has failed (end it with the same address, or NULL for any), or a
+// timer ends the hold. The hold follows the latest call. An error means the
+// scans couldn't be held off, and the call must not be made; a call that
+// then fails undoes its own `claim`. Nothing happens on the other chips.
+int btc_radio_hold_linking(const uint8_t *addr, btc_hold_claim_t *claim);
+void btc_radio_undo_linking(const btc_hold_claim_t *claim);
 void btc_radio_end_linking(const uint8_t *addr);
 
 // The profiles running, for the Class of Device. Each profile says when it
