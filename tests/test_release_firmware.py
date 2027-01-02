@@ -655,6 +655,23 @@ class Assemble(unittest.TestCase):
         self.assertFalse(doc["preview"])
         self.assertFalse(doc["prerelease"])
 
+    def test_prerelease_can_be_selected_with_final_interpreters(self):
+        shutil.rmtree(self.indir)
+        fake_set(self.indir, version="v1.30.0", cp_version="11.0.0")
+        promoted = self.root / "promoted"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["assemble", str(self.indir), str(self.out),
+                                      "--tag", "firmware-2026.12.28", "--prerelease"]), 0)
+            self.assertEqual(rf.main(["rename", str(self.out), str(promoted),
+                                      "--tag", "firmware-2026.12.28.2", "--prerelease"]), 0)
+        for out in (self.out, promoted):
+            with self.subTest(out=out):
+                doc = json.loads((out / "firmware.json").read_text())
+                self.assertIs(doc["prerelease"], True)
+                self.assertIs(doc["preview"], True)
+                self.assertEqual(doc["preview_reasons"], [])
+                self.assertIn("**Pre-release.**", rf.notes(doc))
+
     def test_a_date_set_marked_final_is_not_a_preview_for_mcuctl(self):
         # Built on v1.30.0-preview, published as a final: mcuctl reads firmware.json's
         # "preview" to decide it needs --preview, so it must be false.

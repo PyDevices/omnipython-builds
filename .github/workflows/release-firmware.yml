@@ -27,8 +27,8 @@
 # see. Nothing here publishes it, makes a public tag, or touches a site: a
 # draft creates no tag until someone presses Publish on the Release page.
 # A set built from preview pins is drafted as a pre-release unless
-# "final_release" is set. A final is chosen here, at draft time: unticking
-# pre-release on the Release page leaves firmware.json saying preview. Only four
+# "final_release" is set. "prerelease" also allows pre-releases on final
+# pins. Choose the status here so the draft and firmware.json agree. Only four
 # jobs hold a write token: name and promote, which only read, because GitHub
 # lists and serves drafts only to tokens that can push; draft, on a manual run;
 # and nightly, on the nightly run on main.
@@ -53,6 +53,10 @@ on:
         type: boolean
       final_release:
         description: Draft a date set built on preview interpreters as a final, not a pre-release (needs draft_release; the notes still name the interpreters)
+        default: false
+        type: boolean
+      prerelease:
+        description: Mark a date set as a pre-release even with final interpreters
         default: false
         type: boolean
       pico2:
@@ -149,8 +153,13 @@ jobs:
         id: name
         env:
           VERSION: ${{ inputs.version }}
+          FINAL: ${{ inputs.final_release }}
+          PRERELEASE: ${{ inputs.prerelease }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$FINAL" == true && "$PRERELEASE" == true ]]; then
+            echo "::error::Choose either final_release or prerelease."; exit 1
+          fi
           if [[ -z "$VERSION" ]]; then
             VERSION=$(python3 scripts/release_firmware.py name --repo "$GITHUB_REPOSITORY")
           fi
@@ -386,11 +395,14 @@ jobs:
         env:
           PICO2: ${{ inputs.pico2 }}
           FINAL: ${{ inputs.final_release }}
+          PRERELEASE: ${{ inputs.prerelease }}
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           args=()
           if [[ "$FINAL" == true ]]; then
             args+=(--final)
+          elif [[ "$PRERELEASE" == true ]]; then
+            args+=(--prerelease)
           fi
           if [[ "$PICO2" == true ]]; then
             args+=(--pico2)
@@ -486,10 +498,13 @@ jobs:
         env:
           VERSION: ${{ needs.name.outputs.name }}
           FINAL: ${{ inputs.final_release }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           args=()
           if [[ "$FINAL" == true ]]; then
             args+=(--final)
+          elif [[ "$PRERELEASE" == true ]]; then
+            args+=(--prerelease)
           fi
           python3 scripts/release_firmware.py rename in firmware --tag "firmware-$VERSION" "${args[@]}"
           ls -l firmware
@@ -586,9 +601,13 @@ jobs:
           fi
           gh release view "$TAG" --json isDraft,url,assets --jq '"draft=\(.isDraft) \(.url) assets=\(.assets|length)"'
 
-      - name: It is still a draft and no tag was made
+      - name: The draft matches firmware.json and no tag was made
         run: |
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          draft=$(gh release view "$TAG" --json isDraft,isPrerelease)
+          [[ "$(jq -r .isDraft <<< "$draft")" == true ]]
+          if [[ "$(jq -r .isPrerelease <<< "$draft")" != "$PRERELEASE" ]]; then
+            echo "::error::The draft's pre-release status does not match firmware.json."; exit 1
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG exists after a draft"; exit 1
           fi

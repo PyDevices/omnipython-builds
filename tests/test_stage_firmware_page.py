@@ -121,11 +121,26 @@ class Stage(unittest.TestCase):
                     sp.stage(dict(self.doc, **{key: True}), self.release, self.page)
                 self.assertFalse(self.page.exists())
 
-    def test_a_prerelease_without_preview_interpreters_is_refused(self):
+    def test_a_prerelease_with_both_manifest_flags_false_is_refused(self):
         self.release["prerelease"] = True
-        with self.assertRaisesRegex(sp.Failed, "pre-release without preview"):
+        with self.assertRaisesRegex(sp.Failed, "firmware.json.*prerelease and preview"):
             sp.stage(self.doc, self.release, self.page)
         self.assertFalse(self.page.exists())
+
+    def test_a_prerelease_whose_manifest_says_final_is_refused(self):
+        self.release["prerelease"] = True
+        self.doc["preview"] = True
+        with self.assertRaisesRegex(sp.Failed, "firmware.json.*prerelease and preview"):
+            sp.stage(self.doc, self.release, self.page)
+        self.assertFalse(self.page.exists())
+
+    def test_a_prerelease_with_final_interpreters_stages_with_preview_command(self):
+        self.release["prerelease"] = True
+        self.doc.update(prerelease=True, preview=True)
+        text = html.unescape(sp.stage(self.doc, self.release, self.page))
+        self.assertIn("marked as a pre-release", text)
+        self.assertIn("--preview", text)
+        self.assertNotIn("The interpreters underneath are previews", text)
 
     def test_a_preview_prerelease_and_numbered_date_tag_stage_with_banner(self):
         indir = self.root / "in-pre"

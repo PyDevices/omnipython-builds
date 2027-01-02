@@ -27,17 +27,17 @@ on Linux or WSL.
         Print the firmware tag for a set name such as 2026.12.26 or 2026.12.26.2.
 
     release_firmware.py assemble <in-dir> <out-dir> --tag TAG [--pico2]
-                                 [--run-url URL] [--final]
+                                 [--run-url URL] [--final | --prerelease]
         Check every cell in <in-dir> (one directory per cell, as `build`
         wrote them), name the files for the set and write firmware.json
         beside them in <out-dir>. Exits 1 if any check fails. It never
         uploads or publishes anything.
 
-    A final is chosen at draft time with --final (the workflow's final_release),
-    not by unticking pre-release on the Release page: firmware.json would still
-    say preview.
+    Choose the status when drafting. Use --prerelease to mark a set built on
+    final interpreters as a pre-release, or --final to release a set built on
+    preview interpreters as a final.
 
-    release_firmware.py rename <in-dir> <out-dir> --tag TAG [--final]
+    release_firmware.py rename <in-dir> <out-dir> --tag TAG [--final | --prerelease]
         Check every file in an assembled set (<in-dir>, holding firmware.json
         or nightly-firmware.json) against its recorded size and sha256, rename
         its files to TAG's date name and write firmware.json beside them in
@@ -1003,8 +1003,16 @@ def _pin_version(pins, key):
     return p["tag"].lstrip("v") if p.get("tag") else p.get("version") or (p["commit"][:12] if p.get("commit") else None)
 
 
-def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
+def _date_prerelease(reasons, final, force_prerelease):
+    if final and force_prerelease:
+        raise Failed("Choose either --final or --prerelease.")
+    return (force_prerelease or bool(reasons)) and not final
+
+
+def assemble(indir, out, pico2, tag, run_url, now=None, final=False, *, force_prerelease=False):
     version, suffix_pre = parse_firmware_tag(tag)
+    if force_prerelease and not FINAL_TAG.fullmatch(tag):
+        raise Failed("--prerelease requires a firmware date tag.")
     check_cells()
     indir, out = Path(indir), Path(out)
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -1033,10 +1041,7 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
     cp_version = next(iter(cp_versions)) if len(cp_versions) == 1 else None
     reasons = preview_reasons(mp_version, cp_versions)
     if FINAL_TAG.fullmatch(tag):
-        # A date set built on preview interpreters is drafted as a pre-release
-        # unless the draft says it is a final: then it is one, and the reasons
-        # stay as a note.
-        prerelease = bool(reasons) and not final
+        prerelease = _date_prerelease(reasons, final, force_prerelease)
     else:
         prerelease = suffix_pre
         check_preview_pins(tag, prerelease, reasons)
@@ -1085,7 +1090,7 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
     return doc
 
 
-def rename(indir, out, tag, final=False):
+def rename(indir, out, tag, final=False, *, force_prerelease=False):
     """Check every file of an assembled set against its manifest and write it under a date tag."""
     if not FINAL_TAG.fullmatch(tag):
         raise Failed(f"{tag!r} must be a firmware date tag in the form firmware-YYYY.MM.DD (or .N, N>=2)")
@@ -1132,8 +1137,9 @@ def rename(indir, out, tag, final=False):
 
     doc = json.loads(json.dumps(src))
     reasons = list(doc.get("preview_reasons") or [])
+    prerelease = _date_prerelease(reasons, final, force_prerelease)
     doc.update(tag=tag, version=new_version, renamed_from=old_tag,
-               preview=bool(reasons) and not final, prerelease=bool(reasons) and not final, builds=new_builds)
+               preview=prerelease, prerelease=prerelease, builds=new_builds)
     if not doc.get("omnipython") and (ov := _pin_version(doc.get("pins"), "omnipython-lib")):
         doc["omnipython"] = ov
 
@@ -1219,6 +1225,8 @@ def notes(doc, previous=None):
         lines += ["> **Built on preview interpreters.** " + "; ".join(doc["preview_reasons"]) +
                   (", so mcuctl counts this set as a preview and takes it with `--preview`." if doc["preview"]
                    else "."), ""]
+    elif doc["preview"]:
+        lines += ["> **Pre-release.** Download this set with `mcuctl firmware download --source omnipython --preview`.", ""]
     lines += [f"OmniPython firmware {tag.removeprefix('firmware-')}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
@@ -1340,8 +1348,11 @@ def main(argv=None):
     rn.add_argument("out")
     rn.add_argument("--tag", required=True)
     for sp_ in (a, rn):
-        sp_.add_argument("--final", action="store_true",
-                         help="a date set built on preview interpreters goes out as a final, not a pre-release")
+        status = sp_.add_mutually_exclusive_group()
+        status.add_argument("--final", action="store_true",
+                            help="release a date set as a final even with preview interpreters")
+        status.add_argument("--prerelease", action="store_true",
+                            help="release a date set as a pre-release even with final interpreters")
     n = sub.add_parser("notes")
     n.add_argument("firmware_json")
     n.add_argument("--previous", help="the firmware.json of the last set people could download")
@@ -1396,8 +1407,11 @@ def main(argv=None):
         elif args.cmd == "build":
             build(args.cell, args.out)
         elif args.cmd in ("assemble", "rename"):
-            doc = (assemble(args.indir, args.out, args.pico2, args.tag, args.run_url, final=args.final)
-                   if args.cmd == "assemble" else rename(args.indir, args.out, args.tag, final=args.final))
+            if args.cmd == "assemble":
+                doc = assemble(args.indir, args.out, args.pico2, args.tag, args.run_url,
+                               final=args.final, force_prerelease=args.prerelease)
+            else:
+                doc = rename(args.indir, args.out, args.tag, final=args.final, force_prerelease=args.prerelease)
             text = summary(doc)
             print(text)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
