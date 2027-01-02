@@ -20,7 +20,7 @@ micropython       https://github.com/micropython/micropython          f96cd97824
 # and wins. castio is not here: it lives in modules/castio, tracked in this
 # repository. gifio, jpegio, picotts, pixelops, pngio, pymunk, qrio, svgio,
 # tsmux and ttfio are each their own repository, pinned at a release tag.
-audiodsp          https://github.com/PyDevices/audiodsp.git           4a87a732fa437e4810e152c705ab68574814365e  # tag v0.7.1.dev7
+audiodsp          https://github.com/PyDevices/audiodsp.git           cbfd533b992d5968fa75cd881f0ff0c098748719  # tag v0.7.1.dev8
 pygraphics        https://github.com/PyDevices/pygraphics.git         32965a1820d16ff12ebfb5ab394ff82cb17a74af  # tag v0.5.1rc2
 ulab              https://github.com/v923z/micropython-ulab.git       15e999747079205b2415e71a6aa2840b8f85f9dc
 gifio             https://github.com/PyDevices/gifio.git              8aa80f7f8310841d36bfb2acab7f1da0d24a24ac  # tag v0.2.0
@@ -50,7 +50,7 @@ omnipython-lvgl   https://github.com/PyDevices/omnipython-lvgl.git    b688bec6fc
 # repository. The packages the library builds from other
 # repositories (audiocomponents' two) are pinned by tag in its lib-lock.json,
 # not here.
-omnipython-lib    https://github.com/PyDevices/omnipython.git          3c7b6ddd39827483fb9b631b2cee3918d5d3c7ab  # tag v0.11.1.dev7
+omnipython-lib    https://github.com/PyDevices/omnipython.git          2ab550406df6745b4ff1ccb65ffbeabb416fbc63  # tag v0.11.1.dev8
 
 # micropython-natmod, the native-module kit, is not a module either. Its
 # natmod/include holds module_api.h and module_api_head.h, the headers a C
