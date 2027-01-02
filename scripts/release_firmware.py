@@ -208,11 +208,10 @@ CELLS = [
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
          chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
-    # The ESP32-PICO-V3-02 system in package: the QT Py ESP32 Pico, and the Feather ESP32 V2, whose
-    # ESP32-PICO-MINI-02 module carries the same one. 8 MB flash, 2 MB PSRAM.
-    dict(id="mp-esp32-pico", label="ESP32-PICO-V3-02 boards (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
-         interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="QTPY_PICO", flash="8MB",
-         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True),
+    dict(id="mp-esp32-spiram-8mb", label="ESP32 with PSRAM, 8 MB flash (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="SPIRAM_8MB", flash="8MB",
+         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True,
+         stem="esp32_generic-spiram-8mb", asset_aliases=["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"]),
     # The app and Python ROMFS share the space before the kit's 152 KB filesystem.
     # The module list and AUDIODSP_MODULES carry what Bluetooth Receiver uses.
     # ttfio and icons stay out to save room: applibs draws its controls with LVGL's symbols without them.

@@ -9,7 +9,6 @@ def esp32_product_board(board, variant):
     folders = {
         "ESP32_GENERIC": {
             "AUDIO_KIT": "AI_THINKER_ESP32_AUDIO_KIT",
-            "QTPY_PICO": "ADAFRUIT_QTPY_ESP32_PICO",
         },
         "ESP32_GENERIC_P4": {
             "WIFI6_DEV_KIT": "WAVESHARE_ESP32_P4_WIFI6_DEV_KIT",
@@ -154,7 +153,7 @@ def esp32_speed_note(sdk, where="the board's variant sdkconfig"):
         say("  classic ESP32 can fall behind in Bluetooth audio. Check the chips'")
         say("  datasheets (esptool's flash-id reads the flash's JEDEC ID), then set")
         say("  CONFIG_ESPTOOLPY_FLASHFREQ_80M=y and CONFIG_SPIRAM_SPEED_80M=y, as")
-        say("  boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/sdkconfig.board does.")
+        say("  variants/esp32/ESP32_GENERIC/SPIRAM_8MB/sdkconfig does.")
         say("  The flash clock lives in the bootloader: flash it with the app.")
     say("!" * 72 + "\n")
 

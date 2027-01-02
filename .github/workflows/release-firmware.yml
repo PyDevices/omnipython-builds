@@ -73,7 +73,7 @@ on:
         default: false
         type: boolean
       cells:
-        description: Build only these cells, as a comma list of ids such as mp-esp32-pico,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
+        description: Build only these cells, as a comma list of ids such as mp-esp32-spiram-8mb,mp-s31-zero (left empty, it builds the whole set; a partial set can't make a draft)
         default: ''
         type: string
       from_run:
