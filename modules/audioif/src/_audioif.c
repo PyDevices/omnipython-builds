@@ -62,6 +62,7 @@ typedef int i2s_port_t;
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -927,6 +928,8 @@ static bool audiopump_thread_start(void (*entry)(void *), void *arg,
     audiopump_entry_fn = entry;
     audiopump_entry_arg = arg;
     #if AUDIOIF_DRV_ESP
+    // Teardown may run before the new task has taken its first pull lock.
+    audiopump_lock_ensure();
     int core = cfg->core;
     if (core < 0) {
         core = audiopump_default_core();
@@ -1051,10 +1054,19 @@ static void audiopump_thread_release(void) {
         // owner. Suspend also removes the task from the ready list. Wait for
         // the scheduler to switch away before returning its state to the
         // engine. Check every core, including for tasks without affinity.
-        audiopump_lock_take();
+        // If the task is wedged, restart the chip rather than freeing
+        // the MicroPython heap under a pull or orphaning the mutex.
+        const TickType_t limit = pdMS_TO_TICKS(100);
+        if (xSemaphoreTakeRecursive(audiopump_mutex, limit) != pdTRUE) {
+            esp_restart();
+        }
         vTaskSuspend(handle);
+        const TickType_t start = xTaskGetTickCount();
         for (BaseType_t core = 0; core < configNUMBER_OF_CORES; core++) {
             while (xTaskGetCurrentTaskHandleForCore(core) == handle) {
+                if (xTaskGetTickCount() - start >= limit) {
+                    esp_restart();
+                }
                 vTaskDelay(1);
             }
         }
@@ -2501,6 +2513,10 @@ uint32_t audiopump_i2s_rx_begin(const audiopump_i2s_cfg_t *cfg, uint32_t ring,
     // duplex clock. Release the pair before deciding whether capture joins.
     if (audiopump_i2s_tx != NULL && audiopump_i2s_rx != NULL && !audiopump_i2s_rx_alone) {
         audiobusio_release_for_capture();
+        // A nested capture may have claimed the input while join waited.
+        if (audiopump_i2s_holds & AUDIOPUMP_I2S_HOLD_IN) {
+            mp_raise_ValueError(MP_ERROR_TEXT("capture already open"));
+        }
     }
     // An output holding a TX/RX pair: join it. An output holding TX alone:
     // a recorder on its clocks has nothing to join, and one on other pins

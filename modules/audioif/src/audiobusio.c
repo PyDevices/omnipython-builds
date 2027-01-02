@@ -34,7 +34,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "py/gc.h"
 #include "py/mperrno.h"
 #include "py/mphal.h"
 #include "py/nlr.h"
@@ -57,6 +56,7 @@ typedef struct _audiobusio_i2sout_obj_t {
     bool deinited;
     bool opened;              // a channel is open (esp32) / the object is live
     bool playing;             // play() has been called and stop() has not
+    bool halting;             // a wait can run other Python callers
     bool join_pending;        // the stopped writer still holds the pump slot
     uint32_t join_generation;
     // Remember an acknowledged pause. unpark() wakes the pump, which clears
@@ -196,6 +196,9 @@ static audiobusio_i2sout_obj_t *audiobusio_owner(void) {
 }
 
 static void audiobusio_check(audiobusio_i2sout_obj_t *self) {
+    if (self->halting) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("I2S output is stopping"));
+    }
     if (self->deinited) {
         mp_raise_ValueError(MP_ERROR_TEXT(
             "Object has been deinitialized and can no longer be used. "
@@ -416,8 +419,24 @@ static void audiobusio_arm(audiobusio_i2sout_obj_t *self) {
 
 // --- the lifecycle --------------------------------------------------------
 
+static bool audiobusio_wait(audiobusio_i2sout_obj_t *self, uint32_t timeout_ms) {
+    self->join_generation = audiopump_c_generation();
+    self->halting = true;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) != 0) {
+        self->halting = false;
+        nlr_jump(nlr.ret_val);
+    }
+    const bool joined = audiopump_c_join_generation(self->join_generation, timeout_ms);
+    nlr_pop();
+    self->halting = false;
+    // A replacement still owns the global pump slot, even if it finished.
+    self->join_pending = !joined || self->join_generation != audiopump_c_generation();
+    return !self->join_pending;
+}
+
 static void audiobusio_reap_stopped(audiobusio_i2sout_obj_t *self) {
-    (void)audiopump_c_join(2000);
+    (void)audiobusio_wait(self, 2000);
     self->playing = false;
     self->paused = false;
     self->sample = MP_OBJ_NULL;
@@ -459,7 +478,7 @@ static bool audiobusio_join_pending(audiobusio_i2sout_obj_t *self) {
     // A new live pump may still use the open sink. Keep the channel until
     // it stops, but leave its join to its own caller.
     self->join_pending = self->join_generation == audiopump_c_generation()
-        ? !audiopump_c_join(0) : audiopump_is_running();
+        ? !audiopump_c_join_generation(self->join_generation, 0) : audiopump_is_running();
     return !self->join_pending;
 }
 
@@ -483,9 +502,7 @@ static bool audiobusio_halt(audiobusio_i2sout_obj_t *self) {
             audiopump_c_service(1);
         }
     }
-    self->join_generation = audiopump_c_generation();
-    const bool joined = audiopump_c_join(5000);
-    self->join_pending = !joined;
+    const bool joined = audiobusio_wait(self, 5000);
     self->playing = false;
     self->paused = false;
     self->sample = MP_OBJ_NULL;
@@ -526,16 +543,23 @@ void audiobusio_release_for_capture(void) {
     if (old == NULL || !old->deinited || audiobusio_release(old)) {
         return;
     }
-    if (old->join_generation != audiopump_c_generation()) {
+    const uint32_t generation = old->join_generation;
+    if (generation != audiopump_c_generation()) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Peripheral in use"));
     }
     // RX begin has established there's no live capture holder. Disabling
     // this pair lets the stopped writer return from its current DMA write.
+    // ESP-IDF's semaphore drain has no separate deadline. The 500 ms
+    // below bounds only the subsequent engine join.
     audiopump_i2s_unblock_writer();
-    if (!audiopump_c_join(500)) {
+    if (!audiopump_c_join_generation(generation, 500)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("I2S writer did not stop"));
     }
-    (void)audiobusio_release(old);
+    // A nested caller may already have closed this output and opened a
+    // new channel while the join was servicing pending callbacks.
+    if (audiobusio_owner() == old && !audiobusio_release(old)) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("Peripheral in use"));
+    }
 }
 #endif
 
@@ -674,6 +698,7 @@ static mp_obj_t audiobusio_i2sout_make_new(const mp_obj_type_t *type,
 static mp_obj_t audiobusio_i2sout_deinit(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
     if (!self->deinited) {
+        audiobusio_check(self);
         audiobusio_halt(self);
         self->deinited = true;
         self->status = MP_OBJ_NULL;
@@ -688,8 +713,10 @@ static MP_DEFINE_CONST_FUN_OBJ_1(audiobusio_i2sout_deinit_obj,
 // pump guard owns shutdown there, including interrupting a blocked write.
 static mp_obj_t audiobusio_i2sout_del(mp_obj_t self_in) {
     audiobusio_i2sout_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    // Heap locking by Python alone must take the ordinary deinit path.
+    const bool collecting = MP_STATE_THREAD(gc_lock_depth) & GC_COLLECT_FLAG;
     #if defined(AUDIOIF_DRIVER_ESP32) || defined(ESP_PLATFORM)
-    if (gc_is_locked() && audiobusio_owner() == self) {
+    if (collecting && audiobusio_owner() == self) {
         self->deinited = true;
         self->opened = false;
         MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
@@ -697,7 +724,7 @@ static mp_obj_t audiobusio_i2sout_del(mp_obj_t self_in) {
     }
     #endif
     audiobusio_i2sout_deinit(self_in);
-    if (gc_is_locked() && audiobusio_owner() == self) {
+    if (collecting && audiobusio_owner() == self) {
         self->opened = false;
         MP_STATE_VM(audiobusio_live) = MP_OBJ_NULL;
     }
@@ -814,6 +841,16 @@ static void audiobusio_start_fed(audiobusio_i2sout_obj_t *self,
     audiobusio_start_direct(self, self->ring, false);
 }
 
+static void audiobusio_check_capture_rate(audiobusio_i2sout_obj_t *self, uint32_t rate) {
+    if (audiopump_i2s_have() && audiopump_i2s_input_held()
+        && rate != self->rate) {
+        mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT(
+            "a microphone is recording at %u Hz on this I2S channel; a "
+            "%u Hz sample would change its rate"),
+            (unsigned)self->rate, (unsigned)rate);
+    }
+}
+
 static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
     mp_map_t *kw_args) {
     enum { ARG_sample, ARG_loop };
@@ -832,13 +869,7 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
     audiosample_base_t *base = audiosample_check(sample);   // raises TypeError
 
     // Before anything stops: a refusal must leave what is playing playing.
-    if (audiopump_i2s_have() && audiopump_i2s_input_held()
-        && base->sample_rate != self->rate) {
-        mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT(
-            "a microphone is recording at %u Hz on this I2S channel; a "
-            "%u Hz sample would change its rate"),
-            (unsigned)self->rate, (unsigned)base->sample_rate);
-    }
+    audiobusio_check_capture_rate(self, base->sample_rate);
 
     // CircuitPython stops whatever was playing. So do we, and the join is
     // what makes the pump free for the new graph.
@@ -846,6 +877,9 @@ static mp_obj_t audiobusio_i2sout_play(size_t n_args, const mp_obj_t *pos_args,
         mp_raise_ValueError(MP_ERROR_TEXT(
             "a pump is already spawned; call audiopump.shutdown() first"));
     }
+
+    // Capture may have opened while halt ran pending callbacks.
+    audiobusio_check_capture_rate(self, base->sample_rate);
 
     // Retune the wire to the sample's rate and slot count.
     const bool direct = audiobusio_direct(sample, base)
