@@ -1,0 +1,39 @@
+--- a/src/audiopump/audiopump.c
++++ b/src/audiopump/audiopump.c
+@@ -2157,3 +2157,9 @@
+ }
+
++static uint32_t audiopump_generation;
++
++uint32_t audiopump_c_generation(void) {
++    return audiopump_generation;
++}
++
+ bool audiopump_is_running(void) {
+@@ -2336,6 +2342,7 @@
+         // first render must find the loop begun.
+         audiodsp_pump_lock_acquire();
+         audiopump_ctx.service_mode = true;
++        ++audiopump_generation;
+         audiopump_live = true;
+         audiopump_run_begin(&audiopump_ctx);
+         audiodsp_pump_lock_release();
+@@ -2353,6 +2360,7 @@
+         audiodsp_pump_set_active(false);
+         mp_raise_OSError(MP_ENOMEM);
+     }
++    ++audiopump_generation;
+     audiopump_live = true;
+     return where;
+ }
+--- a/src/audiopump/audiopump.h
++++ b/src/audiopump/audiopump.h
+@@ -76,6 +76,8 @@
+ void audiopump_c_retarget(mp_obj_t sample, int loop);
+ void audiopump_c_stop(void);
+ bool audiopump_c_join(uint32_t timeout_ms);
++// Changes on each successful spawn, including service mode.
++uint32_t audiopump_c_generation(void);
+ bool audiopump_c_park(uint32_t timeout_us);
+ // As audiopump_c_park(), but the pump may stop between the chunks of a block
+ // it is writing. The caller leaves the graph alone until audiopump_c_unpark(),

@@ -332,6 +332,8 @@ def firmware_reach(path, cells, read):
         if len(parts) == 2:
             return set(SMOKE_CELLS)
         return module_cells(parts[1], cells)
+    if path.startswith("patches/audiodsp/"):
+        return module_cells("audiodsp", cells)
     if path.startswith(("patches/micropython-s31/", "patches/esp-idf6/")):
         return pick(deps="idf6") | set(SMOKE_CELLS)
     if path.startswith("patches/esp-idf/"):
