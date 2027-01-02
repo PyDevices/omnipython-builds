@@ -84,9 +84,12 @@ size_t btc_get_text(const char *field, char *dst, size_t size);
 // hides the board completely, so no link starts while it goes.
 void btc_radio_hold_hidden(bool hidden);
 void btc_radio_hold_unlisted(bool unlisted);
-// A link the board starts keeps the board out of searches and not
-// connectable until the link is up, has failed, or a timer ends the hold.
-void btc_radio_hold_linking(bool linking);
+// On the ESP32-S31, a link the board starts to `addr` keeps the board out of
+// searches and not connectable until that link is up or has failed (end it
+// with the same address, or NULL for any), or a timer ends the hold. Nothing
+// happens on the other chips.
+void btc_radio_hold_linking(const uint8_t *addr);
+void btc_radio_end_linking(const uint8_t *addr);
 
 // The profiles running, for the Class of Device. Each profile says when it
 // starts and stops; the HID device also gives its subclass.

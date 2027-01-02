@@ -14,6 +14,8 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
 
 typedef struct {
     bool discoverable;  // the program's setting
@@ -27,4 +29,46 @@ static inline void btc_scan_wanted(const btc_scan_in_t *in, bool *connectable, b
     bool c = in->connectable && !in->hidden && !in->linking;
     *connectable = c;
     *discoverable = c && in->discoverable && !in->unlisted;
+}
+
+// The hold a link the board starts keeps on its scans: which device it is
+// calling, and when to give up waiting to hear how that went.
+typedef struct {
+    bool on;
+    uint8_t addr[6];
+    int64_t until_us;
+} btc_link_hold_t;
+
+// Hold for a call to `addr`, until `for_us` from now. A hold already on for
+// another device stays as it is: that device is still the one being called,
+// and Bluedroid drops or refuses a second call meanwhile. True if the hold
+// was taken or renewed, so the caller's timer starts again.
+static inline bool btc_hold_take(btc_link_hold_t *h, const uint8_t *addr, int64_t now_us, int64_t for_us) {
+    if (h->on && memcmp(h->addr, addr, sizeof(h->addr)) != 0) {
+        return false;
+    }
+    h->on = true;
+    memcpy(h->addr, addr, sizeof(h->addr));
+    h->until_us = now_us + for_us;
+    return true;
+}
+
+// The call to `addr` is over, or every call with NULL. True if that ended
+// the hold: news of another device leaves it.
+static inline bool btc_hold_end(btc_link_hold_t *h, const uint8_t *addr) {
+    if (!h->on || (addr != NULL && memcmp(h->addr, addr, sizeof(h->addr)) != 0)) {
+        return false;
+    }
+    h->on = false;
+    return true;
+}
+
+// The timer fired. True if that ended the hold: a timer left over from an
+// earlier call, which fires before the newer hold's time, does not.
+static inline bool btc_hold_expire(btc_link_hold_t *h, int64_t now_us) {
+    if (!h->on || now_us < h->until_us) {
+        return false;
+    }
+    h->on = false;
+    return true;
 }
