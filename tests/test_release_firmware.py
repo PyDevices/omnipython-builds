@@ -130,6 +130,8 @@ def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dir
     meta = {k: c[k] for k in ("id", "label", "interpreter", "port", "board", "variant", "chip", "flash", "modules")}
     if c.get("asset_aliases"):
         meta["asset_aliases"] = c["asset_aliases"]
+    if c.get("id_aliases"):
+        meta["id_aliases"] = c["id_aliases"]
     if c["kind"] == "stm32":
         meta["wifi_offset"] = rf.hex8(rf.WIFI_OFFSET)
         meta["romfs_offset"], meta["romfs_modules"] = rf.hex8(rf.ROMFS_OFFSET), ROMFS_MODULES
@@ -596,6 +598,16 @@ class Assemble(unittest.TestCase):
             "mp-s3-octal": ["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"],
             "mp-s3-octal-8mb": ["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"],
             "mp-esp32-spiram-8mb": ["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"],
+        })
+
+    def test_the_firmware_catalog_lists_retired_build_ids(self):
+        doc = self.run_assemble()
+        aliases = {b["id"]: b["id_aliases"] for b in doc["builds"] if "id_aliases" in b}
+        self.assertEqual(aliases, {
+            "mp-p4-c6": ["mp-p4-eye", "mp-p4-devkit"],
+            "mp-s3-octal": ["mp-s3-tembed"],
+            "mp-s3-octal-8mb": ["mp-s3-lcd43"],
+            "mp-esp32-spiram-8mb": ["mp-esp32-pico"],
         })
 
     def test_classic_esp32_catalog_publishes_the_generic_name_and_old_aliases(self):
