@@ -57,18 +57,22 @@ def kept_table(c, rom_at=None):
     return table_bin(rows)
 
 
-# What a GIGA build moves to its ROMFS, cut down.
+# Python libraries that can be frozen or moved to ROMFS.
 ROMFS_MODULES = ["asyncio/core.mpy", "webrepl.mpy"]
 
 
-def romfs_files(d):
-    image = rf.ROMFS_HEADER + b"\x80\x01" + b"core.mpy webrepl.mpy" + b"r" * 30000
+def modules_zip():
     zipped = io.BytesIO()
     with zipfile.ZipFile(zipped, "w") as z:
         for name in ROMFS_MODULES:
             z.writestr(name, b"M")
+    return zipped.getvalue()
+
+
+def romfs_files(d):
+    image = rf.ROMFS_HEADER + b"\x80\x01" + b"core.mpy webrepl.mpy" + b"r" * 30000
     return {"romfs": put(d, "romfs.img", image),
-            "romfs-files": put(d, "romfs-files.zip", zipped.getvalue())}
+            "romfs-files": put(d, "romfs-files.zip", modules_zip())}
 
 
 def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dirty"):
@@ -94,6 +98,8 @@ def fake_cell(root, c, version="v1.30.0-preview", cp_version="11.0.0-alpha.1-dir
             files["flash"] = put(d, "flash.bin", flash + (d / "romfs.img").read_bytes())
         elif c["kind"] == "esp32":
             files["partitions"] = put(d, "partitions.bin", kept_table(c))
+        if c.get("frozen_files"):
+            files["romfs-files"] = put(d, "romfs-files.zip", modules_zip())
     elif c["kind"] == "stm32":
         # A vector table at the image's start: a stack in RAM, then a Thumb reset address inside it.
         head = struct.pack("<II", 0x24080000, c["offset"] + 0x2001)
@@ -441,6 +447,45 @@ class BuildTheGiga(unittest.TestCase):
         self.assertEqual((meta["romfs_offset"], meta["romfs_modules"]), ("0x90B00000", ROMFS_MODULES))
 
 
+class BuildNoPsram(unittest.TestCase):
+    def test_the_zip_contains_only_modules_frozen_into_the_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            (src / "frozen_mpy" / "asyncio").mkdir(parents=True)
+            (src / "partition_table").mkdir()
+            for name, data in (("firmware.bin", b"flash"), ("micropython.bin", b"app"),
+                               ("micropython.elf", b"\x7fELF v1.30.0-preview"), ("micropython.map", b"map"),
+                               ("partition_table/partition-table.bin", b"table"),
+                               ("frozen_mpy/asyncio/core.mpy", b"M1"), ("frozen_mpy/webrepl.mpy", b"M2"),
+                               ("frozen_mpy/removed.mpy", b"stale")):
+                (src / name).write_bytes(data)
+            (src / "frozen_content.c").write_text(
+                'const char mp_frozen_names[] = {\n'
+                '    #ifdef MP_FROZEN_STR_NAMES\n'
+                '    MP_FROZEN_STR_NAMES\n'
+                '    #endif\n'
+                '    "asyncio/core.py\\0"\n'
+                '    "webrepl.py\\0"\n'
+                '    "\\0"\n'
+                '};\n')
+            (src / "omnipython-build.json").write_text(json.dumps(
+                {"complete": True, "micropython_version": "v1.30.0-preview"}))
+            (src / "flasher_args.json").write_text("{}")
+            with mock.patch.object(rf, "build_dir", return_value=src), \
+                    mock.patch.object(rf.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rf.build("mp-s3-8mb", root / "out")
+            out = root / "out" / "mp-s3-8mb"
+            meta = json.loads((out / "cell.json").read_text())
+            self.assertIn("romfs-files", meta["files"])
+            self.assertNotIn("romfs", meta["files"])
+            with zipfile.ZipFile(out / "romfs-files.zip") as z:
+                self.assertEqual(sorted(z.namelist()), ROMFS_MODULES)
+                self.assertEqual(z.read("asyncio/core.mpy"), b"M1")
+                self.assertEqual(z.read("webrepl.mpy"), b"M2")
+
+
 class Assemble(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -467,6 +512,25 @@ class Assemble(unittest.TestCase):
         self.assertTrue(doc["preview"])
         self.assertTrue(doc["prerelease"])
         self.assertEqual(doc["version"], "0.9.1rc15")
+
+    def test_the_no_psram_cell_publishes_its_frozen_modules_zip(self):
+        doc = self.run_assemble()
+        s3 = next(b for b in doc["builds"] if b["id"] == "mp-s3-8mb")
+        names = {f["role"]: f["name"] for f in s3["files"]}
+        self.assertEqual(names["romfs-files"], "omnipython-0.9.1rc15-esp32_generic_s3-no_psram.romfs-files.zip")
+        self.assertNotIn("romfs", names)
+        with zipfile.ZipFile(self.out / names["romfs-files"]) as z:
+            self.assertEqual(sorted(z.namelist()), ROMFS_MODULES)
+        notes = rf.notes(doc)
+        self.assertIn("freezes Python into the app to save RAM and has no ROMFS partition", notes)
+        self.assertIn("Use its `.romfs-files.zip` to see which Python modules", notes)
+
+    def test_the_no_psram_cell_requires_its_frozen_modules_zip(self):
+        path = self.indir / "mp-s3-8mb" / "cell.json"
+        meta = json.loads(path.read_text())
+        del meta["files"]["romfs-files"]
+        path.write_text(json.dumps(meta))
+        self.fails_with("mp-s3-8mb: no romfs-files file")
 
     def test_firmware_json_records_the_pins_and_the_run(self):
         doc = json.loads((self.out / "firmware.json").read_text()) if self.run_assemble() else None
