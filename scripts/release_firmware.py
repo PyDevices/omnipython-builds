@@ -1292,7 +1292,8 @@ def notes(doc, previous=None):
     if any(b["chip"].startswith("esp32") and b.get("romfs_offset") for b in doc["builds"]):
         lines += ["",
                   "Use the merged MicroPython ESP32 image for updates. For builds with ROMFS, it writes the app, "
-                  "partition table and matching Python libraries together."]
+                  "partition table and matching Python libraries together. The `.app.bin` file alone leaves out those "
+                  "libraries."]
     if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
         lines += ["",
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
