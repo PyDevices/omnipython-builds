@@ -375,7 +375,7 @@
    "sha256": "4715e30e9307bc9e1fd5e830fb38177531e213cb53aadbbcb46d65a33b5f0f70"
   },
   "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch": {
-   "sha256": "d8b23db38334333618ca24df7188d6c43611c16e4c60bac9d95ebeb77fbd33fa"
+   "sha256": "29dfb98b307f8658cf9669841dc5648bfcb70d3875b123e14a474bfeddcf798c"
   },
   "0130-micropython-esp32-cap-psram-split-heap-growth-under-xip.patch": {
    "sha256": "d552e2dc8778ffb4e914073c89b06812605ad308d13457647f7ff8e50f05ec68"
@@ -412,7 +412,7 @@
  },
  "esp_hosted_patches": {
   "0001-esp-hosted-defer-host-init-for-runtime-sdio-config.patch": {
-   "sha256": "e6528c4d254dbc8ecdc2cbd15492d118d6a405340a0d1bd816cc78209d331cf8"
+   "sha256": "0dbdb13db07407e5d4c31d9636040f61d147929a85a7fba664ed4718b16103f0"
   }
  }
 }
