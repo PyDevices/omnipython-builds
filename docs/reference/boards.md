@@ -96,8 +96,15 @@ full firmware names.
 
 The two C5 variants and `PRE_REV3` have no matching bench hardware.
 The pre-revision-3 C6 release image uses a 32 MB flash layout. The
-other generic release images use 16 MB. The existing
-`ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` compatibility image remains available.
+other generic release images use 16 MB.
+
+For the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B, download the
+`esp32_generic_p4-pre_rev3_c6_wifi` image. It keeps the 22,784 KiB
+filesystem at `0x9c0000` used by recent OmniPython releases. To build it
+yourself, use `--variant PRE_REV3_C6_WIFI --flash 32MB`. The firmware
+catalog also lists the older product-specific name as an alias.
+
+The `ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` compatibility image remains available.
 The ESP32-P4X-EYE runs `ESP32_GENERIC_P4-C6_WIFI`: flash it, then run
 `mcuctl omip esp32-p4x-eye` for the board's pins and peripherals. Tools that
 pick an image by the EYE's old names get that image.

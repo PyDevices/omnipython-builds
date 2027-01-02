@@ -2058,8 +2058,7 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 self.assertEqual((c["board"], c["variant"], c["flash"]), (board, variant, flash))
                 self.assertEqual(rf.asset_stem(c), f"esp32_generic_p4-{variant.lower()}")
                 product = build_mp.esp32_product_board(board, variant)
-                generic_panel = cell_id == "mp-p4-panel"
-                if generic_panel:
+                if cell_id == "mp-p4-panel":
                     self.assertIsNone(product)
                     self.assertEqual(rf.product(c), "esp32_generic_p4-pre_rev3_c6_wifi")
                 base = product or build_mp.board_dir("esp32", board)
@@ -2073,10 +2072,10 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 self.assertEqual(table.name, seed)
                 fragment, sources = build_mp.esp32_fragment(c["chip"], [root], board, variant, flash, table)
                 self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
+                self.assertIn(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash}=y", fragment)
                 self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{table}"', fragment)
                 if override:
-                    tuning = (build_mp.VARIANTS_DIR / "esp32" / board / variant / "sdkconfig"
-                              if generic_panel else product / "sdkconfig.board")
+                    tuning = build_mp.VARIANTS_DIR / "esp32" / board / variant / "sdkconfig"
                     self.assertEqual(sources[-2:], [module_config, tuning])
                     self.assertIn(override, fragment[fragment.index(f"# from {tuning}"):])
                 else:

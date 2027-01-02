@@ -569,21 +569,20 @@ class Assemble(unittest.TestCase):
             with self.subTest(cell=cell_id):
                 build = builds[cell_id]
                 self.assertEqual(build["variant"], variant)
-                label = f"ESP32_GENERIC_P4-{variant}" if variant else "ESP32_GENERIC_P4"
+                selector = f"ESP32_GENERIC_P4-{variant}" if variant else "ESP32_GENERIC_P4"
+                label = ("ESP32-P4 before revision 3 with C6 Wi-Fi, 32 MB flash (Waveshare ESP32-P4-WIFI6-Touch-LCD-4B)"
+                         if cell_id == "mp-p4-panel" else selector)
                 self.assertEqual(build["label"], label)
                 self.assertNotIn("board_configs", build)
-                if cell_id == "mp-p4-c6":
-                    self.assertEqual(build["asset_aliases"], ["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye"])
-                else:
-                    self.assertNotIn("asset_aliases", build)
                 flash = next(file["name"] for file in build["files"] if file["role"] == "flash")
-                self.assertEqual(flash, f"omnipython-0.9.1rc15-{label.lower()}.bin")
+                self.assertEqual(flash, f"omnipython-0.9.1rc15-{selector.lower()}.bin")
 
     def test_the_firmware_catalog_lists_aliases_for_retired_images(self):
         doc = self.run_assemble()
         aliases = {b["id"]: b["asset_aliases"] for b in doc["builds"] if "asset_aliases" in b}
         self.assertEqual(aliases, {
             "mp-p4-c6": ["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye"],
+            "mp-p4-panel": ["waveshare_esp32_p4_wifi6_touch_lcd_4b_pre_rev3"],
             "mp-s3-octal": ["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"],
             "mp-s3-octal-8mb": ["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"],
             "mp-esp32-spiram-8mb": ["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"],
@@ -1198,7 +1197,7 @@ class DraftRelease(unittest.TestCase):
         self.assertEqual(rf.main(["notes", str(j), "--previous", str(p), "--out", str(out)]), 0)
         text = out.read_text()
         self.assertIn("### Firmware file names", text)
-        self.assertIn("- ESP32_GENERIC_P4-PRE_REV3_C6_WIFI, MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
+        self.assertIn("- ESP32-P4 before revision 3 with C6 Wi-Fi, 32 MB flash (Waveshare ESP32-P4-WIFI6-Touch-LCD-4B), MicroPython: 22,784 KB at 0x9c0000, was 0 KB at 0x9c0000",
                       text)
 
     def test_a_set_on_final_pins_has_no_preview_banner(self):
