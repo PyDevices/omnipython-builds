@@ -911,7 +911,20 @@ class AudioSource:
     def connect(self, addr: bytes | None = None) -> None:
         """Connect to a receiver, or the last one with no argument. Pairing
         happens then if it's needed. The link comes up later; watch for
-        `CONNECTION`. The stream starts by itself once it does."""
+        `CONNECTION`. The stream starts by itself once it does.
+
+        On the ESP32-S31, the board stops answering searches and connection
+        attempts from the moment you call this, and is found again, as
+        `config(discoverable=, connectable=)` says, when it hears that the
+        link to this address is up or has failed. If it hears nothing, that
+        happens the page timeout plus 30 seconds after the call. Its Bluetooth
+        controller can assert if those scans are on while it is calling a
+        receiver. Whether a device that tried to reach the board meanwhile
+        tries again is up to that device.
+
+        Raises:
+            OSError: the stack refused the call, or on the ESP32-S31 the scans
+                couldn't be turned off, so the receiver wasn't called."""
     def disconnect(self) -> None: ...
     def start(self) -> None:
         """Start the stream again after `suspend`."""
