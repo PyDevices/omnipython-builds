@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-#ifndef MICROPY_HW_BOARD_NAME
-#define MICROPY_HW_BOARD_NAME "Adafruit QT Py ESP32 Pico"
-#endif
-
-#ifndef MICROPY_HW_MCU_NAME
-#define MICROPY_HW_MCU_NAME "ESP32"
-#endif
-
-// Leave 384 KB of PSRAM free for ESP-IDF on this 2 MB board (the port default
+// Leave 384 KB of PSRAM free for ESP-IDF on boards with 2 MB (the port default
 // is 256 KB). Starting Bluetooth audio under Home with Wi-Fi and a browser display
 // uses about 285 KB of PSRAM for Bluedroid, the 1 s A2DP sink buffer (192 KB),
 // HandsFree and Messages; leaving only 256 KB runs PSRAM down to single digits

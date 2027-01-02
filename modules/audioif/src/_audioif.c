@@ -124,7 +124,10 @@ typedef int i2s_port_t;
 #define AUDIOIF_DRV_NONE (0)
 #define AUDIOIF_DRV_NAME "win32"
 #else
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <time.h>
@@ -1511,7 +1514,7 @@ static uint64_t audiopump_sink_rx_bytes(void) {
 // the CRT turns every 0x0A byte of PCM into 0x0D 0x0A on the way out, so the
 // file is longer than the audio, every frame after the first newline-valued
 // sample is shifted, and the byte-identity proof compares a mangled file
-// against a good one. It is the one difference between the two opens.
+// against a good one.
 static int audiopump_sink_fd = -1;
 
 #if AUDIOIF_DRV_WIN
@@ -1585,7 +1588,16 @@ static bool audiopump_sink_open(const char *path) {
     audiopump_sink_fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY,
         _S_IREAD | _S_IWRITE);
     #else
+    // Open blocking, as a FIFO with no reader yet refuses a nonblocking open,
+    // then switch: the write below waits with poll() and its own deadline.
     audiopump_sink_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (audiopump_sink_fd >= 0) {
+        const int flags = fcntl(audiopump_sink_fd, F_GETFL);
+        if (flags < 0 || fcntl(audiopump_sink_fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            close(audiopump_sink_fd);
+            audiopump_sink_fd = -1;
+        }
+    }
     #endif
     return audiopump_sink_fd >= 0;
 }
@@ -1624,7 +1636,6 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
             timeout_ms, timed_out);
     }
     #endif
-    (void)timeout_ms;
     *timed_out = false;
     if (audiopump_sink_fd < 0) {
         return 0;
@@ -1632,10 +1643,44 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     #if AUDIOIF_DRV_WIN
     const int written = _write(audiopump_sink_fd, buffer,
         (unsigned int)length);
-    #else
-    const ssize_t written = write(audiopump_sink_fd, buffer, length);
-    #endif
     return written > 0 ? (uint32_t)written : 0;
+    #else
+    // Write first and wait only when the pipe is full: POLLOUT can stay
+    // clear while a write would still fit into the last page. Keep going
+    // until the whole buffer is out, as a blocking write would, or the
+    // deadline passes; then report the timeout and what did go out.
+    struct pollfd fd = { .fd = audiopump_sink_fd, .events = POLLOUT };
+    const uint64_t deadline = audiopump_now_us() + (uint64_t)timeout_ms * 1000;
+    uint32_t done = 0;
+    while (done < length) {
+        const ssize_t written = write(fd.fd, buffer + done, length - done);
+        if (written > 0) {
+            done += (uint32_t)written;
+            continue;
+        }
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            break;
+        }
+        const uint64_t now = audiopump_now_us();
+        if (now >= deadline) {
+            *timed_out = true;
+            break;
+        }
+        const uint64_t remaining_ms = (deadline - now + 999) / 1000;
+        const int wait_ms = remaining_ms > INT_MAX ? INT_MAX : (int)remaining_ms;
+        const int ready = poll(&fd, 1, wait_ms);
+        if (ready < 0 && errno != EINTR) {
+            break;
+        }
+        if (ready > 0 && (fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            break;
+        }
+    }
+    return done;
+    #endif
 }
 
 #endif

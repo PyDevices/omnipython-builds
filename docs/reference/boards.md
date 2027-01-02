@@ -12,12 +12,12 @@ choose which modules to build:
 | Waveshare ESP32-S3-Touch-LCD-7 | `--port esp32 --board ESP32_GENERIC_S3 --variant LCD_7 --flash 8MB`, or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-an-esp32-s3-product) |
 | Waveshare ESP32-S3-Touch-LCD-4.3 | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 8MB` ([flash and install the board config](#generic-esp32-s3-with-octal-psram)) |
 | LilyGO T-Embed S3 | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 16MB` ([flash and install the board config](#generic-esp32-s3-with-octal-psram)) |
-| Ai-Thinker ESP32-Audio-Kit (ESP32-A1S), CPU at 240 MHz, flash and PSRAM at 80 MHz | `--port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB` (write the merged image), or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-audio-kit-or-qt-py-esp32-pico) |
+| Ai-Thinker ESP32-Audio-Kit (ESP32-A1S), CPU at 240 MHz, flash and PSRAM at 80 MHz | `--port esp32 --board ESP32_GENERIC --variant AUDIO_KIT --flash 4MB` (write the merged image), or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-audio-kit) |
 | Adafruit Qualia ESP32-S3, LilyGO T-Display-S3, T-HMI, T-RGB and T-Watch S3: S3 boards with octal PSRAM | `--port esp32 --board ESP32_GENERIC_S3 --variant SPIRAM_OCT --flash 16MB`; every release carries this image |
 | WT32-SC01 Plus, Unexpected Maker FeatherS3 and other S3 boards with quad PSRAM and 16 MB of flash | `--port esp32 --board ESP32_GENERIC_S3 --flash 16MB`; every release carries this image |
 | Adafruit QT Py ESP32-S3 that has 2 MB of PSRAM and other S3 boards with quad PSRAM and 8 MB of flash | `--port esp32 --board ESP32_GENERIC_S3 --flash 8MB`; every release carries this image, and a board with more flash runs it too |
 | An S3 board with no PSRAM, such as the QT Py ESP32-S3 that has none | `--port esp32 --board ESP32_GENERIC_S3 --variant NO_PSRAM --flash 8MB --modules omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,gifio,ulab`; every release carries this image |
-| Adafruit QT Py ESP32 Pico (8 MB flash, 2 MB PSRAM), CPU at 240 MHz, flash and PSRAM at 80 MHz | `--port esp32 --board ESP32_GENERIC --variant QTPY_PICO --flash 8MB` (write the merged image), or [build stock MicroPython](../guides/build-for-a-board.md#build-stock-micropython-for-the-audio-kit-or-qt-py-esp32-pico) |
+| Adafruit QT Py ESP32 Pico and Feather ESP32 V2 (8 MB flash, 2 MB PSRAM) | `--port esp32 --board ESP32_GENERIC --variant SPIRAM_8MB --flash 8MB`. See [which image to flash](#generic-esp32-with-psram-and-8-mb-flash). |
 | Seeed Studio XIAO ESP32C5 (8 MB flash, 8 MB PSRAM) | `--port esp32 --board SEEED_XIAO_ESP32C5 --flash 8MB`; the app and ROMFS share 5,888 KB and leave a 2,240 KB filesystem at 0x5d0000. Write `firmware.bin` at 0x2000, where the C5's bootloader goes |
 | Raspberry Pi Pico (RP2040) | `--port rp2 --board RPI_PICO` (not `--modules all`: [it doesn't fit](../guides/fit-firmware-on-a-small-flash.md)) |
 | Raspberry Pi Pico 2 (RP2350) | `--port rp2 --board RPI_PICO2` |
@@ -68,6 +68,19 @@ to add the board's pins and peripherals. These ROMFS images leave
 |---|---|---|
 | LilyGO T-Embed S3 | `esp32_generic_s3-spiram_oct` (16 MB flash) | `mcuctl omip t-embed` |
 | Waveshare ESP32-S3-Touch-LCD-4.3 | `esp32_generic_s3-spiram_oct-8mb` (8 MB flash) | `mcuctl omip esp32-s3-touch-lcd-4_3` |
+
+## Generic ESP32 with PSRAM and 8 MB flash
+
+On the Adafruit QT Py ESP32 Pico or Feather ESP32 V2, download the merged
+`omnipython-<version>-esp32_generic-spiram-8mb.bin` from the
+[firmware page](https://omnipython.org/firmware/) and
+[flash it at `0x1000`](../guides/flash-a-board.md#esp32).
+Then install the board config for your pins and peripherals.
+
+| Board | Install its config |
+|---|---|
+| Adafruit QT Py ESP32 Pico | `mcuctl omip qtpy_esp32_pico` |
+| Adafruit Feather ESP32 V2 | `mcuctl omip adafruit_feather_esp32_v2` |
 
 ## Generic ESP32-P4
 
@@ -146,7 +159,7 @@ Our variants, in [`variants/`](https://github.com/PyDevices/omnipython-builds/tr
 | esp32 | `ESP32_GENERIC_S3` `LCD_7` | The Waveshare ESP32-S3-Touch-LCD-7. |
 | esp32 | `ESP32_GENERIC_S31` `LCD_4_3C`, `ZERO` | The S31 boards in the table above. `ZERO` puts the REPL on the chip's USB Serial/JTAG and reads 32 MB of flash. |
 | esp32 | `ESP32_GENERIC_P4` `WIFI6_DEV_KIT`, `WIFI6_DEV_KIT_H2` | The P4 DEV-KIT, with the USB device on the two different connectors in the table above. The Pico-sized ESP32-P4-WIFI6 has the same C6 wiring, and `WIFI6_DEV_KIT_H2` puts its USB device on header pins 19 and 20. |
-| esp32 | `ESP32_GENERIC` `QTPY_PICO` | The QT Py ESP32 Pico: upstream's PSRAM variant with flash and PSRAM at 80 MHz, which keeps Bluetooth audio from falling behind, and the CPU at 240 MHz. |
+| esp32 | `ESP32_GENERIC` `SPIRAM_8MB` | ESP32 with PSRAM and 8 MB flash. The CPU runs at 240 MHz, and flash and PSRAM run at 80 MHz to keep up with Bluetooth audio. |
 | rp2 | `RPI_PICO2_W` `PIMORONI_PICO_PLUS2_W` | The Pimoroni Pico Plus 2 W. |
 | stm32 | `ARDUINO_GIGA` `DISPLAY_SHIELD` | The GIGA R1 WiFi with room for LVGL and the shield's MIPI DSI panel: the Wi-Fi and Bluetooth firmware moved to QSPI flash as a second image, its Python modules in a ROMFS image instead of frozen, Bluetooth LE through NimBLE, a one-dimensional ulab with numpy's array core and elementwise maths only ([what's out](https://github.com/PyDevices/omnipython-builds/blob/main/variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/ulab_config.h)), LVGL's 40 px font left out, and USB through TinyUSB: `machine.USBDevice` on the USB-C port and a USB host on the USB-A port, where bus-powered devices that draw more than about 500 mA may not run; use a powered hub. |
 

@@ -119,38 +119,38 @@ FIRMWARE_PINS_READER = "scripts/pins.py"
 # The nightly whole set catches what these cells miss.
 _S31 = ["mp-s31-zero", "mp-s31-box"]
 PIN_CELLS = {
-    "micropython": ["mp-s3", "mp-p4-devkit", "mp-esp32-pico", "mp-s31-zero", "mp-pico", "mp-pico-plus2-w",
+    "micropython": ["mp-s3", "mp-p4-devkit", "mp-esp32-spiram-8mb", "mp-s31-zero", "mp-pico", "mp-pico-plus2-w",
                     "mp-giga-shield"],
     "circuitpython": ["cp-s3-lcd7", "cp-feather-rp2040"],
-    "esp-idf": ["mp-s3", "mp-p4-devkit", "mp-esp32-pico", "mp-xiao-c5"],
+    "esp-idf": ["mp-s3", "mp-p4-devkit", "mp-esp32-spiram-8mb", "mp-xiao-c5"],
     "esp-idf6": _S31,
     "micropython-s31": _S31,
     "omnipython-lvgl": ["mp-s3", "mp-s31-zero", "mp-pico", "mp-giga-shield", "cp-s3-lcd7", "cp-feather-rp2040"],
     # Frozen into every cell: the risk is size, so the tightest ones.
-    "omnipython-lib": ["mp-pico", "mp-rp2040-plus", "mp-s3-8mb", "mp-s3", "mp-esp32-pico", "cp-feather-rp2040"],
+    "omnipython-lib": ["mp-pico", "mp-rp2040-plus", "mp-s3-8mb", "mp-s3", "mp-esp32-spiram-8mb", "cp-feather-rp2040"],
     "pygraphics": ["mp-s3", "mp-pico", "mp-giga-shield", "cp-s3-lcd7", "cp-feather-rp2040"],
     "audiodsp": ["mp-s3", "mp-pico-plus2-w", "mp-giga-shield", "cp-s3-lcd7"],
     "ulab": ["mp-s3", "mp-giga-shield"],
     # The modules in repositories of their own: the cells whose module lists
     # take each one, one for each chip that compiles it.
-    "gifio": ["mp-esp32-pico", "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3",
+    "gifio": ["mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3",
               "mp-s31-box", "mp-xiao-c5"],
-    "jpegio": ["cp-p4-devkit", "mp-esp32-pico", "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit",
+    "jpegio": ["cp-p4-devkit", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit",
                "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
     "picotts": ["mp-p4-devkit", "mp-pico-plus2-w", "mp-s3-16mb", "mp-s31-box"],
-    "pixelops": ["cp-p4-devkit", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3",
+    "pixelops": ["cp-p4-devkit", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3",
                  "mp-s31-box", "mp-xiao-c5"],
-    "pngio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit",
+    "pngio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit",
               "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
-    "pymunk": ["mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
+    "pymunk": ["mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
                "mp-xiao-c5"],
-    "qrio": ["mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
+    "qrio": ["mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box",
              "mp-xiao-c5"],
-    "svgio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit",
+    "svgio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit",
               "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
-    "tsmux": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit",
+    "tsmux": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit",
               "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
-    "ttfio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-pico", "mp-feather-rp2040", "mp-giga-shield",
+    "ttfio": ["cp-feather-rp2040", "cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-giga-shield",
               "mp-p4-devkit", "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5"],
     "espressif__tinyusb": ["mp-s3", "mp-p4-devkit"],
     "espressif__esp_hosted": ["mp-p4-devkit", "mp-p4-panel", "mp-p4-c5", "mp-p4-c6", "mp-p4-pre-rev3-c5"],
@@ -171,7 +171,7 @@ PIN_CELLS = {
 # One cheap cell for each port, built beside whatever a change reaches, so a
 # change to shared code compiles on every port before it merges.
 SMOKE_CELLS = (
-    "mp-esp32-pico", "mp-s3", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-giga-shield",
+    "mp-esp32-spiram-8mb", "mp-s3", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-giga-shield",
     "cp-s3-lcd7", "cp-feather-rp2040",
 )
 # Files no release cell is built from.
@@ -195,7 +195,6 @@ FIRMWARE_SHARED = BUILD_ENTRY_POINTS + (
     "patches/apply_patches.py", "patches/micropython-lib/**", "patches/ulab/**",
 )
 FIRMWARE_BOARD_CELLS = {
-    "boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/": "mp-esp32-pico",
     "boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT/": "mp-esp32-audiokit",
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT/": "mp-p4-devkit",
     "boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B_PRE_REV3/": "mp-p4-panel",

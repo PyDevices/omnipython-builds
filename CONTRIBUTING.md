@@ -280,10 +280,11 @@ marked as such and leave **Set as latest** unticked. You can download it with
 `mcuctl firmware download --source omnipython --preview`. Read the notes before
 publishing. They become the release description.
 
-Decide whether a set is a final when you draft it, with **final_release**. Don't
-untick pre-release on the Release page instead: `firmware.json` would still say
-`"preview": true`, mcuctl would keep asking for `--preview`, and
-`stage_firmware_page.py` refuses to put that set on the download page.
+Choose the release status when you start the run. Tick **prerelease** to draft a
+pre-release even with final interpreters, or **final_release** to draft a final
+even with preview interpreters. GitHub takes the draft's status from
+`firmware.json`. Keep that status when you publish. If you need to change it,
+draft the set again with the desired input so the manifest matches.
 
 ### Publish a burned-in set
 
@@ -291,22 +292,20 @@ To draft a set that has already been built and tested without rebuilding it,
 open Actions > Release firmware > Run workflow, set either **from_draft** (the
 tag of an existing draft or release, such as `firmware-2026.12.26.4`) or
 **from_run** (the run id of an earlier Release firmware run whose `firmware`
-artifact is still kept, nightly runs included), and tick **draft_release**. Tick
-**final_release** as well to draft a set on preview interpreters as a final. The
-run checks every file's sha256 against the source manifest, renames the files
+artifact is still kept, nightly runs included), and tick **draft_release**.
+The same **prerelease** and **final_release** inputs apply. The run checks
+every file's sha256 against the source manifest, renames the files
 and `firmware.json` under the new date name, attests them, and creates the draft
 Release. Check the draft's notes and publish it on the Releases page.
 
 ### The download page
 
 [`scripts/stage_firmware_page.py`](scripts/stage_firmware_page.py) writes the
-site's `firmware/` page for a published set tagged `firmware-<name>`. A set marked pre-release
-because its interpreters are previews goes on the page with a line saying so,
-and the command it shows adds `--preview`. A final built on preview
-interpreters gets the same line, but its command has no `--preview`. It
-links each board's image, shows the command that writes it and lists the
-desktop interpreters from the newest OmniPython final. It checks that each
-release asset named in `firmware.json` exists and matches its recorded size.
+site's `firmware/` page for a published set tagged `firmware-<name>`. The page
+labels pre-releases and adds `--preview` to their download command. It also
+names any preview interpreters used in the build, including for final sets.
+The script checks that the pre-release status matches `firmware.json` and
+that each asset the manifest names exists and matches its recorded size.
 
 ```bash
 python3 scripts/stage_firmware_page.py <tag> <site checkout>/firmware \

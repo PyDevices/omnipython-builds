@@ -54,22 +54,18 @@ The OmniPython releases put it at `0x5c0000` (earlier releases used `0x5e0000`).
 For the LilyGO T-Embed S3 and Waveshare ESP32-S3-Touch-LCD-4.3, use the
 [generic octal-PSRAM images](../reference/boards.md#generic-esp32-s3-with-octal-psram).
 
-## Build stock MicroPython for the Audio Kit or QT Py ESP32 Pico
+## Build stock MicroPython for the Audio Kit
 
 Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
-`ports/esp32` directory, run the command for your board:
+`ports/esp32` directory, run
 
 ```bash
-# Ai-Thinker ESP32-Audio-Kit
 make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/AI_THINKER_ESP32_AUDIO_KIT
-# Adafruit QT Py ESP32 Pico
-make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO
 ```
 
 Write the merged `firmware.bin` at `0x1000`. Back up your files before switching
-from an OmniPython release image. Stock MicroPython starts its filesystem at
-`0x200000` on both boards. The OmniPython releases start it at `0x3da000` on the
-Audio Kit and `0x610000` on the QT Py ESP32 Pico.
+from an OmniPython release image. Stock MicroPython starts the Audio Kit's
+filesystem at `0x200000`. The OmniPython release starts it at `0x3da000`.
 
 The Audio Kit's codec uses the RMII pins. The OmniPython variant disables the
 Ethernet MAC, while stock MicroPython needs it enabled to build `network.LAN`.

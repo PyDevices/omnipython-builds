@@ -1945,65 +1945,102 @@ class Esp32S3DebugBoard(unittest.TestCase):
                       build_mp.esp32_table_rows(table))
 
 
-class Esp32ClassicProductBoards(unittest.TestCase):
-    """The classic product folders supply static settings to the legacy builds."""
+class Esp32ClassicBoards(unittest.TestCase):
+    """Check the settings for the classic ESP32 release images."""
 
-    def test_legacy_variants_keep_their_release_settings(self):
-        board = "ESP32_GENERIC"
-        for cell, variant, folder, flash, manifest in (
-            ("mp-esp32-audiokit", "AUDIO_KIT", "AI_THINKER_ESP32_AUDIO_KIT", "4MB",
-             "variants/esp32/ESP32_GENERIC/AUDIO_KIT/manifest.py"),
-            ("mp-esp32-pico", "QTPY_PICO", "ADAFRUIT_QTPY_ESP32_PICO", "8MB", "modules/manifest.py"),
-        ):
-            with self.subTest(cell=cell), tempfile.TemporaryDirectory() as tmp:
-                c = rf.cell(cell)
-                self.assertEqual((c["board"], c["variant"], c["flash"], c["offset"]), (board, variant, flash, 0x1000))
-                self.assertEqual(rf.asset_stem(c), f"esp32_generic-{variant.lower()}")
-                self.assertIn(variant, build_mp.variants("esp32", board))
-                self.assertIsNone(build_mp.esp32_product_board("ESP32_GENERIC_S3", variant))
-                product = build_mp.esp32_product_board(board, variant)
-                self.assertEqual(product.name, folder)
-                self.assertEqual(build_mp.esp32_chip(product), "esp32")
-                self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), build_mp.REPO / manifest)
-                self.assertIn(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash}=y", (product / "sdkconfig.flash").read_text())
-                self.assertIn('include("$(PORT_DIR)/boards/manifest.py")', (product / "manifest.py").read_text())
+    def test_the_audio_kit_keeps_its_release_settings(self):
+        board, variant, flash = "ESP32_GENERIC", "AUDIO_KIT", "4MB"
+        folder = "AI_THINKER_ESP32_AUDIO_KIT"
+        manifest = "variants/esp32/ESP32_GENERIC/AUDIO_KIT/manifest.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            c = rf.cell("mp-esp32-audiokit")
+            self.assertEqual((c["board"], c["variant"], c["flash"], c["offset"]), (board, variant, flash, 0x1000))
+            self.assertEqual(rf.asset_stem(c), f"esp32_generic-{variant.lower()}")
+            self.assertIn(variant, build_mp.variants("esp32", board))
+            self.assertIsNone(build_mp.esp32_product_board("ESP32_GENERIC_S3", variant))
+            product = build_mp.esp32_product_board(board, variant)
+            self.assertEqual(product.name, folder)
+            self.assertEqual(build_mp.esp32_chip(product), "esp32")
+            self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), build_mp.REPO / manifest)
+            self.assertIn(f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash}=y", (product / "sdkconfig.flash").read_text())
+            self.assertIn('include("$(PORT_DIR)/boards/manifest.py")', (product / "manifest.py").read_text())
 
-                root = Path(tmp)
-                module = root / "module"
-                module.mkdir()
-                module_config = module / "sdkconfig"
-                module_config.write_text("CONFIG_SPIRAM_SPEED_40M=y\n")
-                table = build_mp.esp32_table(c["chip"], board, variant)
-                fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, flash, table)
-                stock_config = product / "sdkconfig.board"
-                self.assertLess(sources.index(module_config), sources.index(stock_config))
-                self.assertIn("CONFIG_SPIRAM_SPEED_40M=n", stock_config.read_text())
-                self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
-                no_flash, _ = build_mp.esp32_fragment(c["chip"], [], board, variant, None, table)
-                self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE", no_flash)
+            root = Path(tmp)
+            module = root / "module"
+            module.mkdir()
+            module_config = module / "sdkconfig"
+            module_config.write_text("CONFIG_SPIRAM_SPEED_40M=y\n")
+            table = build_mp.esp32_table(c["chip"], board, variant)
+            fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, flash, table)
+            stock_config = product / "sdkconfig.board"
+            self.assertLess(sources.index(module_config), sources.index(stock_config))
+            self.assertIn("CONFIG_SPIRAM_SPEED_40M=n", stock_config.read_text())
+            self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"', fragment)
+            no_flash, _ = build_mp.esp32_fragment(c["chip"], [], board, variant, None, table)
+            self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE", no_flash)
 
-                gen = root / board
-                sdkconfig = root / "sdkconfig.pydevices"
-                sdkconfig.write_text(fragment)
-                build_mp.esp32_board_dir(gen, product, board, variant, sdkconfig, [module], romfs=table is None)
-                self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
-                              (gen / "mpconfigboard.cmake").read_text())
-                legacy = build_mp.board_variant_dir("esp32", board, variant)
-                hook = legacy / "mpconfigvariant.cmake"
-                variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
-                self.assertIn(f"include({hook})", variant_cmake)
-                self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32 module with SPIRAM"', hook.read_text())
-                if variant == "AUDIO_KIT":
-                    self.assertEqual(table, legacy / "partitions.csv")
-                    self.assertEqual(sources[-2:], [stock_config, legacy / "sdkconfig"])
-                    self.assertNotIn("CONFIG_ETH_USE_ESP32_EMAC", stock_config.read_text())
-                    self.assertIn("CONFIG_ETH_USE_ESP32_EMAC=n", fragment)
-                    self.assertIn("MICROPY_VFS_ROM=1", hook.read_text())
-                    self.assertIn("set(JPEGIO_ENCODER OFF)", hook.read_text())
-                else:
-                    self.assertIsNone(table)
-                    self.assertEqual(sources[-1], stock_config)
-                    self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
+            gen = root / board
+            sdkconfig = root / "sdkconfig.pydevices"
+            sdkconfig.write_text(fragment)
+            build_mp.esp32_board_dir(gen, product, board, variant, sdkconfig, [module], romfs=False)
+            self.assertIn(f"include({product / 'mpconfigboard.cmake'})",
+                          (gen / "mpconfigboard.cmake").read_text())
+            legacy = build_mp.board_variant_dir("esp32", board, variant)
+            hook = legacy / "mpconfigvariant.cmake"
+            variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
+            self.assertIn(f"include({hook})", variant_cmake)
+            self.assertIn('MICROPY_HW_BOARD_NAME="Generic ESP32 module with SPIRAM"', hook.read_text())
+            self.assertEqual(table, legacy / "partitions.csv")
+            self.assertEqual(sources[-2:], [stock_config, legacy / "sdkconfig"])
+            self.assertNotIn("CONFIG_ETH_USE_ESP32_EMAC", stock_config.read_text())
+            self.assertIn("CONFIG_ETH_USE_ESP32_EMAC=n", fragment)
+            self.assertIn("MICROPY_VFS_ROM=1", hook.read_text())
+            self.assertIn("set(JPEGIO_ENCODER OFF)", hook.read_text())
+
+    def test_the_generic_8mb_variant_keeps_the_release_settings(self):
+        board, variant, flash = "ESP32_GENERIC", "SPIRAM_8MB", "8MB"
+        c = rf.cell("mp-esp32-spiram-8mb")
+        self.assertEqual((c["board"], c["variant"], c["flash"], c["offset"]), (board, variant, flash, 0x1000))
+        self.assertEqual(c["modules"], "all,btclassic")
+        self.assertIn(variant, build_mp.variants("esp32", board))
+        self.assertIsNone(build_mp.esp32_product_board(board, variant))
+        self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), build_mp.REPO / "modules/manifest.py")
+        self.assertIsNone(build_mp.esp32_table(c["chip"], board, variant))
+        variant_dir = build_mp.board_variant_dir("esp32", board, variant)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "module"
+            module.mkdir()
+            module_config = module / "sdkconfig"
+            module_config.write_text("CONFIG_SPIRAM_SPEED_40M=y\n")
+            fragment, sources = build_mp.esp32_fragment(c["chip"], [module], board, variant, flash, None)
+            self.assertEqual(sources[-2:], [module_config, variant_dir / "sdkconfig"])
+            for setting in (
+                'CONFIG_ESPTOOLPY_FLASHSIZE="8MB"', "CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y",
+                "CONFIG_ESPTOOLPY_FLASHFREQ_80M=y", "CONFIG_ESPTOOLPY_FLASHFREQ_40M=n",
+                "CONFIG_SPIRAM_SPEED_80M=y", "CONFIG_SPIRAM_SPEED_40M=n",
+                "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=n", "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y",
+                "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240", "CONFIG_SPIRAM_CACHE_LIBTIME_IN_IRAM=n",
+            ):
+                self.assertIn(setting, fragment.splitlines())
+
+            sdkconfig = root / "sdkconfig.pydevices"
+            sdkconfig.write_text(fragment)
+            base = root / "upstream" / board
+            base.mkdir(parents=True)
+            (base / "mpconfigboard.h").touch()
+            gen = root / board
+            build_mp.esp32_board_dir(gen, base, board, variant, sdkconfig, [module], romfs=True)
+            hook = variant_dir / "mpconfigvariant.cmake"
+            self.assertIn("include(boards/ESP32_GENERIC/mpconfigvariant_SPIRAM.cmake)", hook.read_text())
+            variant_cmake = (gen / f"mpconfigvariant_{variant}.cmake").read_text()
+            self.assertIn(f"include({hook})", variant_cmake)
+            self.assertIn("MICROPY_VFS_ROM=1", variant_cmake)
+            header = variant_dir / "mpconfigboard.h"
+            self.assertIn("#define MICROPY_GC_SPLIT_HEAP_SPIRAM_RESERVE (384 * 1024)", header.read_text())
+            self.assertEqual((gen / "mpconfigboard.h").read_text().splitlines()[1:],
+                             [f'#include "{header}"', f'#include "{base / "mpconfigboard.h"}"'])
 
 
 class Esp32P4ProductBoards(unittest.TestCase):
@@ -2101,7 +2138,7 @@ class Esp32ReleaseRomfs(unittest.TestCase):
         "mp-s3-16mb": (0x8A0000, 7733248),
         "mp-s3": (0x5C0000, 2359296),
         "mp-xiao-c5": (0x5D0000, 2293760),
-        "mp-esp32-pico": (0x610000, 2031616),
+        "mp-esp32-spiram-8mb": (0x610000, 2031616),
         "mp-esp32-audiokit": (0x3DA000, 155648),
     }
 

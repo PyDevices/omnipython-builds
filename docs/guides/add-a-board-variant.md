@@ -24,8 +24,8 @@ A variant directory holds an `mpconfigvariant.cmake`. It can include an
 upstream variant, as `WIFI6_DEV_KIT` does for `ESP32_GENERIC_P4`. The
 `LCD_7` variant uses the Touch-LCD-7 product board folder and retains the
 board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
-`AUDIO_KIT` and `QTPY_PICO` use their product board folders and retain
-`ESP32_GENERIC`'s SPIRAM board name.
+`AUDIO_KIT` uses its product board folder. `SPIRAM_8MB` extends upstream's
+`ESP32_GENERIC` SPIRAM variant with rated clocks and a PSRAM reserve.
 
 It may also hold:
 
@@ -61,7 +61,7 @@ rated for 160.
 
 Flash and PSRAM are usually rated for 80 MHz, which the board's sdkconfig
 sets in two lines
-([QT Py ESP32 Pico](https://github.com/PyDevices/omnipython-builds/blob/main/boards/micropython/esp32/ADAFRUIT_QTPY_ESP32_PICO/sdkconfig.board)).
+([ESP32 with 8 MB flash and PSRAM](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/ESP32_GENERIC/SPIRAM_8MB/sdkconfig)).
 Upstream's generic boards run them at 40 MHz, and at that clock a classic
 ESP32 can fall behind in Bluetooth audio. Read the flash's JEDEC ID with
 `esptool.py flash-id` and check its datasheet first. The flash clock lives in

@@ -145,7 +145,7 @@ class FirmwareCells(unittest.TestCase):
         # that actually builds mdns (not mp-pico) and leaving out stm32.
         self.assert_exact(
             ["modules/mdns/src/mdns_lwip.c"],
-            "mp-esp32-pico", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
+            "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
             "mp-s3", "mp-s31-box", "mp-xiao-c5",
         )
         self.assert_exact(["modules/openthread/a.c"], "mp-s31-box")
@@ -183,9 +183,9 @@ class FirmwareCells(unittest.TestCase):
         self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-pico-plus2-w", head=rp2350_only)
 
     def test_a_patch_reaches_the_ports_it_touches(self):
-        mp_smoke = ("mp-esp32-pico", "mp-giga-shield", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-s3")
+        mp_smoke = ("mp-esp32-spiram-8mb", "mp-giga-shield", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-s3")
         cp_smoke = ("cp-feather-rp2040", "cp-s3-lcd7")
-        esp32 = ("mp-esp32-pico", "mp-p4-devkit", "mp-s3", "mp-s31-box", "mp-xiao-c5")
+        esp32 = ("mp-esp32-spiram-8mb", "mp-p4-devkit", "mp-s3", "mp-s31-box", "mp-xiao-c5")
         rp2 = ("mp-pico", "mp-pico-plus2-w")
         for path, text, cells in (
             ("patches/micropython/0900-x.patch", "diff --git a/ports/rp2/main.c b/ports/rp2/main.c\n", rp2),
@@ -254,6 +254,7 @@ class FirmwareCells(unittest.TestCase):
             ("boards/micropython/stm32/ARDUINO_GIGA_DISPLAY_SHIELD/pins.csv", "mp-giga-shield"),
             ("boards/circuitpython/espressif/waveshare_esp32s3_touch_lcd_43/sdkconfig", "cp-s3-lcd43"),
             ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
+            ("variants/esp32/ESP32_GENERIC/SPIRAM_8MB/sdkconfig", "mp-esp32-spiram-8mb"),
             ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
             ("variants/esp32/ESP32_GENERIC_S3/LCD_7/mpconfigvariant.cmake", "mp-s3-lcd7"),
             ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),

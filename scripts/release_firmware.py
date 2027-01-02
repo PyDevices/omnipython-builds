@@ -27,17 +27,17 @@ on Linux or WSL.
         Print the firmware tag for a set name such as 2026.12.26 or 2026.12.26.2.
 
     release_firmware.py assemble <in-dir> <out-dir> --tag TAG [--pico2]
-                                 [--run-url URL] [--final]
+                                 [--run-url URL] [--final | --prerelease]
         Check every cell in <in-dir> (one directory per cell, as `build`
         wrote them), name the files for the set and write firmware.json
         beside them in <out-dir>. Exits 1 if any check fails. It never
         uploads or publishes anything.
 
-    A final is chosen at draft time with --final (the workflow's final_release),
-    not by unticking pre-release on the Release page: firmware.json would still
-    say preview.
+    Choose the status when drafting. Use --prerelease to mark a set built on
+    final interpreters as a pre-release, or --final to release a set built on
+    preview interpreters as a final.
 
-    release_firmware.py rename <in-dir> <out-dir> --tag TAG [--final]
+    release_firmware.py rename <in-dir> <out-dir> --tag TAG [--final | --prerelease]
         Check every file in an assembled set (<in-dir>, holding firmware.json
         or nightly-firmware.json) against its recorded size and sha256, rename
         its files to TAG's date name and write firmware.json beside them in
@@ -194,10 +194,11 @@ CELLS = [
     # megabytes of heap, and the audio modules take about 8 KB of the heap at boot and more
     # at import. This set is C modules that run from flash and take no heap to import (pygraphics
     # takes 48 bytes), which is what runs in a few hundred KB.
+    # Keep Python frozen to save RAM and publish its module files for app image builders.
     dict(id="mp-s3-8mb", label="ESP32-S3 with no PSRAM, 8 MB flash (QT Py ESP32-S3 with no PSRAM)",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_S3", variant="NO_PSRAM", flash="8MB",
          modules="omnipython,displayif,pygraphics,pngio,palettes,ttfio,icons,svgio,mdns,jpegio,gifio,ulab",
-         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True),
+         chip="esp32s3", offset=0, kind="esp32", deps="idf", autosize=True, frozen_files=True),
     # Octal PSRAM, 8 MB flash: the XIAO ESP32-S3 (and Sense) and Waveshare Touch-LCD-4.3.
     # The 8 MB quad image finds no octal PSRAM, which leaves Home about 56 KB of heap.
     dict(id="mp-s3-octal-8mb", label="ESP32-S3 with octal PSRAM, 8 MB flash (Seeed Studio XIAO ESP32-S3, Waveshare ESP32-S3-Touch-LCD-4.3)",
@@ -207,11 +208,10 @@ CELLS = [
     dict(id="mp-xiao-c5", label="Seeed Studio XIAO ESP32-C5", interpreter="micropython", port="esp32",
          board="SEEED_XIAO_ESP32C5", variant=None, flash="8MB", modules="all",
          chip="esp32c5", offset=0x2000, kind="esp32", deps="idf", fs="2240K", romfs=True),
-    # The ESP32-PICO-V3-02 system in package: the QT Py ESP32 Pico, and the Feather ESP32 V2, whose
-    # ESP32-PICO-MINI-02 module carries the same one. 8 MB flash, 2 MB PSRAM.
-    dict(id="mp-esp32-pico", label="ESP32-PICO-V3-02 boards (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
-         interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="QTPY_PICO", flash="8MB",
-         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True),
+    dict(id="mp-esp32-spiram-8mb", label="ESP32 with PSRAM, 8 MB flash (Adafruit QT Py ESP32 Pico, Feather ESP32 V2)",
+         interpreter="micropython", port="esp32", board="ESP32_GENERIC", variant="SPIRAM_8MB", flash="8MB",
+         modules="all,btclassic", chip="esp32", offset=0x1000, kind="esp32", deps="idf", fs="1984K", romfs=True,
+         stem="esp32_generic-spiram-8mb", asset_aliases=["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"]),
     # The app and Python ROMFS share the space before the kit's 152 KB filesystem.
     # The module list and AUDIODSP_MODULES carry what Bluetooth Receiver uses.
     # ttfio and icons stay out to save room: applibs draws its controls with LVGL's symbols without them.
@@ -326,6 +326,8 @@ def cell_files(c):
         if c["kind"] == "rp2":
             files = [("uf2", "firmware-romfs.uf2", True), *files[1:]]
         files = files + [("romfs", "romfs.img", True), ("romfs-files", "romfs.zip", True)]
+    elif c.get("frozen_files"):
+        files = files + [("romfs-files", "frozen-files.zip", True)]
     return files
 
 
@@ -353,7 +355,7 @@ def asset_extension(c, role):
         return f".romfs-at-{hex8(ROMFS_OFFSET)}.img"
     if c.get("romfs") and role == "romfs":
         return ".romfs.img"
-    if (c["kind"] == "stm32" or c.get("romfs")) and role == "romfs-files":
+    if role == "romfs-files":
         return ".romfs-files.zip"
     return EXTENSION[role]
 
@@ -545,6 +547,24 @@ def build_args(c):
     return args
 
 
+def zip_frozen_files(src):
+    """Archive the bytecode inputs listed in MicroPython's generated frozen module table."""
+    generated = src / "frozen_content.c"
+    if not generated.is_file():
+        raise Failed(f"the build left no {generated}")
+    table = re.search(r"^const char mp_frozen_names\[\] = \{\n(.*?)^\};", generated.read_text(), re.M | re.S)
+    names = re.findall(r'^[ \t]*"([^"\n]+)\\0"$', table[1], re.M) if table else []
+    if not names or any(not name.endswith(".py") for name in names):
+        raise Failed(f"{generated}: expected a frozen module table of Python files")
+    paths = [Path(name).with_suffix(".mpy") for name in sorted(names)]
+    for path in paths:
+        if not (src / "frozen_mpy" / path).is_file():
+            raise Failed(f"the build left no frozen bytecode for {path.as_posix()}")
+    with zipfile.ZipFile(src / "frozen-files.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in paths:
+            archive.write(src / "frozen_mpy" / path, path.as_posix())
+
+
 def build(cell_id, out):
     c = cell(cell_id)
     out = Path(out) / c["id"]
@@ -568,7 +588,9 @@ def build(cell_id, out):
     if not record.get("complete"):
         raise Failed(f"{src / 'omnipython-build.json'} says the build is not complete")
 
-    if (src / "romfs").is_dir():
+    if c.get("frozen_files"):
+        zip_frozen_files(src)
+    elif (src / "romfs").is_dir():
         # The modules in romfs.img as files, for anyone who deploys a ROMFS of their own.
         (src / "romfs.zip").unlink(missing_ok=True)
         shutil.make_archive(str(src / "romfs"), "zip", src / "romfs")
@@ -981,8 +1003,16 @@ def _pin_version(pins, key):
     return p["tag"].lstrip("v") if p.get("tag") else p.get("version") or (p["commit"][:12] if p.get("commit") else None)
 
 
-def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
+def _date_prerelease(reasons, final, force_prerelease):
+    if final and force_prerelease:
+        raise Failed("Choose either --final or --prerelease.")
+    return (force_prerelease or bool(reasons)) and not final
+
+
+def assemble(indir, out, pico2, tag, run_url, now=None, final=False, *, force_prerelease=False):
     version, suffix_pre = parse_firmware_tag(tag)
+    if force_prerelease and not FINAL_TAG.fullmatch(tag):
+        raise Failed("--prerelease requires a firmware date tag.")
     check_cells()
     indir, out = Path(indir), Path(out)
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -1011,10 +1041,7 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
     cp_version = next(iter(cp_versions)) if len(cp_versions) == 1 else None
     reasons = preview_reasons(mp_version, cp_versions)
     if FINAL_TAG.fullmatch(tag):
-        # A date set built on preview interpreters is drafted as a pre-release
-        # unless the draft says it is a final: then it is one, and the reasons
-        # stay as a note.
-        prerelease = bool(reasons) and not final
+        prerelease = _date_prerelease(reasons, final, force_prerelease)
     else:
         prerelease = suffix_pre
         check_preview_pins(tag, prerelease, reasons)
@@ -1063,7 +1090,7 @@ def assemble(indir, out, pico2, tag, run_url, now=None, final=False):
     return doc
 
 
-def rename(indir, out, tag, final=False):
+def rename(indir, out, tag, final=False, *, force_prerelease=False):
     """Check every file of an assembled set against its manifest and write it under a date tag."""
     if not FINAL_TAG.fullmatch(tag):
         raise Failed(f"{tag!r} must be a firmware date tag in the form firmware-YYYY.MM.DD (or .N, N>=2)")
@@ -1110,8 +1137,9 @@ def rename(indir, out, tag, final=False):
 
     doc = json.loads(json.dumps(src))
     reasons = list(doc.get("preview_reasons") or [])
+    prerelease = _date_prerelease(reasons, final, force_prerelease)
     doc.update(tag=tag, version=new_version, renamed_from=old_tag,
-               preview=bool(reasons) and not final, prerelease=bool(reasons) and not final, builds=new_builds)
+               preview=prerelease, prerelease=prerelease, builds=new_builds)
     if not doc.get("omnipython") and (ov := _pin_version(doc.get("pins"), "omnipython-lib")):
         doc["omnipython"] = ov
 
@@ -1197,6 +1225,8 @@ def notes(doc, previous=None):
         lines += ["> **Built on preview interpreters.** " + "; ".join(doc["preview_reasons"]) +
                   (", so mcuctl counts this set as a preview and takes it with `--preview`." if doc["preview"]
                    else "."), ""]
+    elif doc["preview"]:
+        lines += ["> **Pre-release.** Download this set with `mcuctl firmware download --source omnipython --preview`.", ""]
     lines += [f"OmniPython firmware {tag.removeprefix('firmware-')}: MicroPython {doc['micropython']}"
               + (f" and CircuitPython-compatible {doc['circuitpython']}" if doc.get("circuitpython") else "")
               + f", built by [this run]({doc['run']}) on {doc['built'][:10]}.", ""]
@@ -1256,16 +1286,21 @@ def notes(doc, previous=None):
                   "because a deploy replaces the whole partition: "
                   f"[the flash guide](https://github.com/{REPO_SLUG}/blob/main/docs/guides/flash-a-board.md"
                   "#stm32-arduino-giga-r1-wifi) has the steps."]
-    if any(b["id"] == "mp-s3-8mb" for b in doc["builds"]):
+    no_psram = next((b for b in doc["builds"] if b["id"] == "mp-s3-8mb"), None)
+    if no_psram:
         lines += ["",
                   "Some QT Py ESP32-S3 boards have no PSRAM, and they need the no-PSRAM image: on the quad-PSRAM one "
                   "they boot but can't join a WPA2 network. Run `esptool chip-id` with the board plugged in. A board "
                   "with PSRAM has an `Embedded PSRAM` entry on its Features line (take the quad-PSRAM image); one "
-                  "without it has none (take the no-PSRAM image)."]
+                  "without it has none (take the no-PSRAM image). The no-PSRAM image freezes Python into the app "
+                  "to save RAM and has no ROMFS partition."]
+        if any(f["role"] == "romfs-files" for f in no_psram["files"]):
+            lines += ["", "Use its `.romfs-files.zip` to see which Python modules are already frozen into the app."]
     if any(b["chip"].startswith("esp32") and b.get("romfs_offset") for b in doc["builds"]):
         lines += ["",
-                  "Use the merged MicroPython ESP32 image for updates. It writes the app, partition table and matching "
-                  "Python libraries in ROMFS together. The `.app.bin` file alone leaves out those libraries."]
+                  "Use the merged MicroPython ESP32 image for updates. For builds with ROMFS, it writes the app, "
+                  "partition table and matching Python libraries together. The `.app.bin` file alone leaves out those "
+                  "libraries."]
     if any(b["id"] == "mp-esp32-audiokit" for b in doc["builds"]):
         lines += ["",
                   "An Audio Kit whose filesystem is already at `0x3DA000` keeps its files. The images in "
@@ -1313,8 +1348,11 @@ def main(argv=None):
     rn.add_argument("out")
     rn.add_argument("--tag", required=True)
     for sp_ in (a, rn):
-        sp_.add_argument("--final", action="store_true",
-                         help="a date set built on preview interpreters goes out as a final, not a pre-release")
+        status = sp_.add_mutually_exclusive_group()
+        status.add_argument("--final", action="store_true",
+                            help="release a date set as a final even with preview interpreters")
+        status.add_argument("--prerelease", action="store_true",
+                            help="release a date set as a pre-release even with final interpreters")
     n = sub.add_parser("notes")
     n.add_argument("firmware_json")
     n.add_argument("--previous", help="the firmware.json of the last set people could download")
@@ -1369,8 +1407,11 @@ def main(argv=None):
         elif args.cmd == "build":
             build(args.cell, args.out)
         elif args.cmd in ("assemble", "rename"):
-            doc = (assemble(args.indir, args.out, args.pico2, args.tag, args.run_url, final=args.final)
-                   if args.cmd == "assemble" else rename(args.indir, args.out, args.tag, final=args.final))
+            if args.cmd == "assemble":
+                doc = assemble(args.indir, args.out, args.pico2, args.tag, args.run_url,
+                               final=args.final, force_prerelease=args.prerelease)
+            else:
+                doc = rename(args.indir, args.out, args.tag, final=args.final, force_prerelease=args.prerelease)
             text = summary(doc)
             print(text)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
