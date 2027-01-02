@@ -55,7 +55,7 @@ class Stage(unittest.TestCase):
             for f in b["files"]:
                 self.assertIn(URL + f["name"], text)
         self.assertIn('id="mp-p4-panel"', text)
-        self.assertIn("<td>ESP32_GENERIC_P4-PRE_REV3_C6_WIFI</td>", text)
+        self.assertIn("<td>ESP32-P4 before revision 3 with C6 Wi-Fi, 32 MB flash (Waveshare ESP32-P4-WIFI6-Touch-LCD-4B)</td>", text)
         self.assertIn("https://github.com/PyDevices/omnipython/tree/main/board_configs", text)
         self.assertIn("docs/reference/boards.md#download-with-mcuctl", text)
         self.assertNotIn("esp32-p4-wifi6-touch-lcd-4b", text)
