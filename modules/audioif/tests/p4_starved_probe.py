@@ -13,13 +13,16 @@ others to `run()` for another board. Nothing is powered on the codec side, so
 the probe is silent: the count is the DMA's business, not the speaker's.
 
 Every leg prints PASS or FAIL and the last line is the tally.
-`run_join_timeout()` and `run_deinit_timeout()` force one native I2S write
-to outlast the five-second join, even with a chunking pump.
+`run_join_timeout()` and `run_deinit_timeout()` hold one native I2S write
+for seven seconds with a pump the probe spawns itself. An output never stops
+or joins a pump it didn't start, so `play()` and `deinit()` must return at
+once and leave that writer, its channel and the starved count alone until
+the probe joins it.
 `run_stop_slow_park()` holds the pump's task after its loop ends with
 `_audioif.task_exit_delay()`, so `stop()` releases it in that gap.
 
 A soft reset under a writer that is still writing takes two calls with a
-Ctrl-D between them, typed at the REPL while the writer still writes:
+Ctrl-D between them, typed at the REPL within ten seconds:
 
     >>> import p4_starved_probe as p; p.arm_soft_reset()
     (Ctrl-D)
@@ -217,16 +220,16 @@ TIMEOUT_BYTES = 7 * RATE * FRAME
 TIMEOUT_PUMP_RATE = 100 * TIMEOUT_BYTES // FRAME
 
 
-def fixture_sample(size):
+def fixture_sample(size, rate=TIMEOUT_PUMP_RATE):
     return audiocore.RawSample(array.array("h", bytes(size)),
-                               sample_rate=TIMEOUT_PUMP_RATE, channel_count=2)
+                               sample_rate=rate, channel_count=2)
 
 
 def replace_writer(out, fixture, blocks, loop):
     out.play(tone(), loop=True)
     out.pause()
-    # Replace only the pump task. The output still owns its channel and its
-    # next play() or deinit() still has to stop and join the writer there.
+    # Replace only the pump task. The output keeps its channel, but the new
+    # writer is ours: the output won't stop or join it, so the caller must.
     audiopump.stop()
     if not audiopump.join(1000):
         raise RuntimeError("the setup writer did not stop")
@@ -237,9 +240,12 @@ def replace_writer(out, fixture, blocks, loop):
     return sink
 
 
-def start_timeout_writer(out, prime=False):
-    short = fixture_sample(RATE * FRAME // 1000)
-    long = fixture_sample(TIMEOUT_BYTES)
+def start_timeout_writer(out, prime=False, size=TIMEOUT_BYTES):
+    # The pump's chunk is a hundredth of its rate, so the whole block is one
+    # native write whatever its size.
+    rate = 100 * size // FRAME
+    short = fixture_sample(RATE * FRAME // 1000, rate)
+    long = fixture_sample(size, rate)
     replace_writer(out, short, 2000, loop=True)
     time.sleep_ms(100)
     primed = park_gap(out, "prime the old performance with a real gap") if prime else 0
@@ -261,39 +267,57 @@ def start_timeout_writer(out, prime=False):
 
 
 def wait_for_writer():
-    # Observe the loop finish without releasing its slot ourselves.
-    deadline = time.ticks_add(time.ticks_ms(), 4000)
+    # Observe the loop finish without releasing its slot ourselves. The
+    # fixture write lasts seven seconds from its start.
+    deadline = time.ticks_add(time.ticks_ms(), 8000)
     while audiopump.running() and time.ticks_diff(deadline, time.ticks_ms()) > 0:
         time.sleep_ms(10)
     return not audiopump.running()
 
 
+def play_refused(out, sample):
+    try:
+        out.play(sample, loop=True)
+    except ValueError as exc:
+        if "already spawned" not in str(exc):
+            raise
+        return True
+    return False
+
+
+def new_output_refused(bclk, ws, data, mclk):
+    try:
+        nxt = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
+    except RuntimeError as exc:
+        if str(exc) != "Peripheral in use":
+            raise
+        return True, None
+    return False, nxt
+
+
 def run_join_timeout(bclk=12, ws=10, data=9, mclk=13, retune=False):
+    # A writer the probe spawned keeps the slot until the probe joins it.
+    # play() refuses it at once, with the channel, the wire and the count
+    # as they were, and starts once the probe has joined it.
     FAILS.clear()
     out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     try:
-        sample = tone()
         next_rate = 2 * RATE if retune else RATE
-        next_sample = tone(rate=next_rate) if retune else sample
+        next_sample = tone(rate=next_rate)
         sink, clocked, primed = start_timeout_writer(out, prime=True)
         held = out.starved()
         state = _audioif.i2s_state()
         wire = _audioif.i2s_dma_bytes()
         start = time.ticks_ms()
-        refused = False
-        try:
-            out.play(next_sample, loop=True)
-        except ValueError as exc:
-            if "already spawned" not in str(exc):
-                raise
-            refused = True
+        refused = play_refused(out, next_sample)
         elapsed = time.ticks_diff(time.ticks_ms(), start)
         failed_play = out.starved()
         after_state = _audioif.i2s_state()
+        time.sleep_ms(50)
         writing = audiopump.running() and _audioif.i2s_sink_bytes() == sink
         advanced = _audioif.i2s_dma_bytes() - wire
-        check("timed-out play leaves the I2S channel running",
-              elapsed >= 4900 and refused and writing and state == after_state
+        check("play() refuses another writer without waiting",
+              elapsed < 100 and refused and writing and state == after_state
               and advanced > 0,
               "%d ms, %s -> %s, refused=%s, blocked=%s, DMA +%d then +%d bytes"
               % (elapsed, state, after_state, refused, writing, clocked, advanced))
@@ -302,32 +326,31 @@ def run_join_timeout(bclk=12, ws=10, data=9, mclk=13, retune=False):
         after_writer = out.starved()
         written = _audioif.i2s_sink_bytes() - sink
         new_gap = after_writer - held
-        check("timed-out play preserves the gap from the last write",
+        check("the refused play preserves the gap from the last write",
               finished and written == TIMEOUT_BYTES
               and held >= primed > 0 and held == failed_play
               and RATE * FRAME * 50 // 1000 <= new_gap <= RATE * FRAME * 150 // 1000,
               "%d -> %d -> %d, writer returned %d bytes"
               % (held, failed_play, after_writer, written))
 
+        # Finished is not joined: the output leaves that to the probe.
+        kept = finished and play_refused(out, next_sample)
+        joined = kept and audiopump.join(0)
         restarted = False
-        if refused and finished:
-            try:
-                out.play(next_sample, loop=True)
-            except ValueError as exc:
-                if "already spawned" not in str(exc):
-                    raise
-            else:
-                restarted = out.playing
+        if joined:
+            out.play(next_sample, loop=True)
+            restarted = out.playing
         state = _audioif.i2s_state()
         reset = out.starved()
         sink = _audioif.i2s_sink_bytes()
         time.sleep_ms(50)
         written = _audioif.i2s_sink_bytes() - sink
-        check("play retries after the old writer finishes without join()",
-              restarted and state is not None and state[0] == next_rate
-              and reset == 0 and written > 0,
-              "restarted=%s, state %s, %d -> %d, wrote %d bytes"
-              % (restarted, state, after_writer, reset, written))
+        check("play() starts once the probe joins the finished writer",
+              kept and joined and restarted and state is not None
+              and state[0] == next_rate and reset == 0 and written > 0,
+              "refused until joined=%s, joined=%s, restarted=%s, state %s, "
+              "%d -> %d, wrote %d bytes"
+              % (kept, joined, restarted, state, after_writer, reset, written))
     finally:
         audiopump.stop()
         audiopump.join(8000)
@@ -336,8 +359,9 @@ def run_join_timeout(bclk=12, ws=10, data=9, mclk=13, retune=False):
 
 
 def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
-    # deinit() keeps the channel while a writer it could not join still
-    # writes. A later deinit(), or the next output when `reopen`, closes it.
+    # deinit() returns at once past a writer the probe spawned, and keeps
+    # the channel while that writer holds the slot. Once the probe joins it,
+    # a later deinit(), or the next output when `reopen`, closes the channel.
     FAILS.clear()
     out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     nxt = None
@@ -352,31 +376,31 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
         time.sleep_ms(50)
         writing = audiopump.running() and _audioif.i2s_sink_bytes() == sink
         advanced = _audioif.i2s_dma_bytes() - wire
-        check("timed-out deinit leaves the channel to the writer",
-              elapsed >= 4900 and state is not None and state == before_state
+        check("deinit() leaves the channel to another writer",
+              elapsed < 100 and state is not None and state == before_state
               and writing and advanced > 0,
               "%d ms, %s -> %s, blocked=%s, DMA +%d then +%d bytes"
               % (elapsed, before_state, state, writing, clocked, advanced))
 
-        try:
-            nxt = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
-        except RuntimeError as exc:
-            if str(exc) != "Peripheral in use":
-                raise
-            busy = True
-        else:
-            busy = False
+        busy, nxt = new_output_refused(bclk, ws, data, mclk)
         check("a new output waits for that writer", busy and audiopump.running())
 
         finished = wait_for_writer()
         written = _audioif.i2s_sink_bytes() - sink
         left = _audioif.i2s_state()
+        if nxt is None:
+            busy, nxt = new_output_refused(bclk, ws, data, mclk)
+        joined = finished and audiopump.join(0)
+        check("the finished writer holds the channel until it is joined",
+              finished and busy and left is not None and joined,
+              "refused=%s, state %s, joined=%s" % (busy, left, joined))
+
         if reopen:
-            if nxt is None and finished:
+            if nxt is None and joined:
                 nxt = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
             reopened = False
             refused = ""
-            if nxt is not None and finished:
+            if nxt is not None and joined:
                 try:
                     nxt.play(tone(), loop=True)
                 except ValueError as exc:
@@ -386,14 +410,14 @@ def run_deinit_timeout(bclk=12, ws=10, data=9, mclk=13, reopen=False):
                     sink = _audioif.i2s_sink_bytes()
                     time.sleep_ms(50)
                     reopened = nxt.playing and _audioif.i2s_sink_bytes() > sink
-            check("the next output takes the channel once it is done",
-                  busy and finished and left is not None and reopened,
+            check("the next output takes the channel once it is joined",
+                  joined and reopened,
                   "state %s -> %s %s" % (left, _audioif.i2s_state(), refused))
             if nxt is not None:
                 nxt.deinit()
         else:
             out.deinit()
-        check("the channel closes after the writer finishes",
+        check("the channel closes after the writer is joined",
               finished and written == TIMEOUT_BYTES and left is not None
               and _audioif.i2s_state() is None,
               "state %s -> %s, writer returned %d bytes"
@@ -438,31 +462,40 @@ _KEPT = []
 
 def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10,
                    fade=False):
-    # Leave a writer inside one long write and return, for a soft reset to
-    # land while it still writes. With `deinit`, deinit()'s join has timed
-    # out first, so the output is finished but still owns the channel. With
-    # `fade`, the long block fades in, which the pump writes as many short
-    # writes with no stop check between them.
+    # Leave a writer inside a long block and return, for a soft reset to
+    # land while it still writes. With `deinit`, the writer is a pump the
+    # probe spawned: deinit() returns at once and leaves it the channel, so
+    # the output is finished but still owns the channel. Without `fade` that
+    # block is one native write. With `fade`, the long block fades in, which
+    # the pump writes as many short writes with no stop check between them.
     FAILS.clear()
     out = audioutility.I2SOut(bclk, ws, data, main_clock=mclk)
     _KEPT.append(out)
-    out.play(tone(), loop=True)
-    time.sleep_ms(100)
-    samples = array.array("h", bytes(int(seconds * RATE) * FRAME))
-    sample = audiocore.RawSample(samples, sample_rate=RATE, channel_count=2)
-    _KEPT.append(sample)
-    if fade:
-        fades = audiopump.fades()
-        parked = audiopump.retarget(sample, loop=True, fade=True,
-                                    timeout_us=500000)
-        time.sleep_ms(250)
-        parked = parked and audiopump.fades() > fades
+    frames = int(seconds * RATE)
+    if deinit and not fade:
+        start_timeout_writer(out, size=frames * FRAME)
+        parked = True
     else:
-        parked = audiopump.park(200000)
-        out.retarget(sample, loop=True)
+        if deinit:
+            replace_writer(out, tone(), 1 << 30, loop=True)
+        else:
+            out.play(tone(), loop=True)
         time.sleep_ms(100)
-        audiopump.unpark()
-        time.sleep_ms(150)
+        samples = array.array("h", bytes(frames * FRAME))
+        sample = audiocore.RawSample(samples, sample_rate=RATE, channel_count=2)
+        _KEPT.append(sample)
+        if fade:
+            fades = audiopump.fades()
+            parked = audiopump.retarget(sample, loop=True, fade=True,
+                                        timeout_us=500000)
+            time.sleep_ms(250)
+            parked = parked and audiopump.fades() > fades
+        else:
+            parked = audiopump.park(200000)
+            out.retarget(sample, loop=True)
+            time.sleep_ms(100)
+            audiopump.unpark()
+            time.sleep_ms(150)
     elapsed = 0
     if deinit:
         start = time.ticks_ms()
@@ -470,7 +503,7 @@ def arm_soft_reset(bclk=12, ws=10, data=9, mclk=13, deinit=True, seconds=10,
         elapsed = time.ticks_diff(time.ticks_ms(), start)
     check("a writer is still writing for the soft reset",
           parked and audiopump.running() and _audioif.i2s_state() is not None
-          and (elapsed >= 4900 if deinit else out.playing),
+          and (elapsed < 100 if deinit else out.playing),
           "deinit=%s fade=%s took %d ms" % (deinit, fade, elapsed))
     return not FAILS
 
@@ -558,6 +591,10 @@ def resume_before_first_write_returns(out):
           and no_new_write and silent > 6 * 128 * FRAME and counted == 0,
           "pause timed out=%s, blocked=%s, wrote %d, parked sink held=%s, DMA +%d, starved %d"
           % (expired, still_writing, written, no_new_write, silent, counted))
+    # The writer is ours, so stop and join it before the output plays again.
+    audiopump.stop()
+    if not audiopump.join(2000):
+        raise RuntimeError("the fixture writer did not stop")
 
 
 def run(bclk=12, ws=10, data=9, mclk=13, din=11):
