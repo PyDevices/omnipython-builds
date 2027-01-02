@@ -1,0 +1,9 @@
+# usbhost on the ESP32-S31 only.
+# The host's descriptor lists and transfer buffers come from PSRAM: the
+# S31's USB controller can DMA to and from external RAM, and only the 128-byte
+# frame list stays in internal RAM. Internal DMA-capable RAM is what
+# Bluetooth Classic leaves short (about 19.5 KB free after boot with it on),
+# and a host restart needs about 29 KB of it, so usb.core.start() after
+# usb.core.stop() could fail with ESP_ERR_NO_MEM. The cost is the minor
+# slowdown of reaching external RAM.
+CONFIG_USB_HOST_DWC_DMA_CAP_MEMORY_IN_PSRAM=y
