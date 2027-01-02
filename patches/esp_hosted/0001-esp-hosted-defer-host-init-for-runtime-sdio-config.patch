@@ -5,6 +5,9 @@ so esp_hosted_init() does not run before app_main(), NVS, or Python. The
 public esp_hosted_init() and esp_hosted_deinit() APIs remain exported and
 callable once runtime transport configuration has been applied.
 
+Return link setup errors from esp_hosted_connect_to_slave() so callers can
+stop startup before allocating radio resources.
+
 Based-on: espressif/esp-hosted-mcu 0e8d0e3f0 (v2.13.1)
 
 diff --git a/host/port/esp/freertos/src/port_esp_hosted_host_init.c b/host/port/esp/freertos/src/port_esp_hosted_host_init.c
@@ -29,3 +32,11 @@ index c0d3921..1acd64c 100644
  	esp_hosted_deinit();
  }
 +#endif
+diff --git a/host/api/src/esp_hosted_api.c b/host/api/src/esp_hosted_api.c
+--- a/host/api/src/esp_hosted_api.c
++++ b/host/api/src/esp_hosted_api.c
+@@ -184,3 +184,2 @@ static inline esp_err_t esp_hosted_reconfigure(void)
+-	ESP_ERROR_CHECK_WITHOUT_ABORT(transport_drv_reconfigure());
+-	return ESP_OK;
++	return transport_drv_reconfigure();
+ }

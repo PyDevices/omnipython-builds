@@ -24,6 +24,11 @@ namespace "omnipython", key "hosted_sdio", on demand:
   marking hosted init done, so default pins are never driven after a read
   or configuration failure.
 
+For SDIO, bring up the link before registering Wi-Fi handlers and netifs
+or starting the NimBLE controller. Once hosted initialization has started, a failure leaves the
+transport config locked and driver resources owned until a hardware reset.
+Latch the failure across Python soft resets and report it to both radios.
+
 Guard all code with CONFIG_ESP_HOSTED_ENABLED (and
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE for SDIO config) so non-hosted and
 radio-free targets are unchanged.
@@ -51,7 +56,7 @@ index 16e1def..f1f60ca 100644
  
  #include "py/cstack.h"
  #include "py/nlr.h"
-@@ -112,27 +122,176 @@ static time_t platform_mbedtls_time(time_t *timer) {
+@@ -112,27 +122,197 @@ static time_t platform_mbedtls_time(time_t *timer) {
  }
  #endif
  
@@ -64,6 +69,12 @@ index 16e1def..f1f60ca 100644
 +
 +#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +// Read and validate an 8-byte runtime SDIO pin map
++static bool hosted_sdio_init_failed;
++
++bool esp_hosted_sdio_init_needs_reset(void) {
++    return __atomic_load_n(&hosted_sdio_init_failed, __ATOMIC_RELAXED);
++}
++
 +// {slot, clk, cmd, d0, d1, d2, d3, reset} from NVS ("omnipython"/"hosted_sdio").
 +// Returns ESP_OK when a valid override is loaded into *out_cfg,
 +// ESP_ERR_NVS_NOT_FOUND when no override is stored, or another esp_err_t on
@@ -199,6 +210,12 @@ index 16e1def..f1f60ca 100644
 +
 +    xSemaphoreTake(hosted_init_mutex, portMAX_DELAY);
 +    esp_err_t err = ESP_OK;
++    #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++    if (esp_hosted_sdio_init_needs_reset()) {
++        xSemaphoreGive(hosted_init_mutex);
++        return ESP_ERR_INVALID_STATE;
++    }
++    #endif
 +    if (!hosted_init_done) {
 +        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
 +        struct esp_hosted_sdio_config cfg;
@@ -216,6 +233,15 @@ index 16e1def..f1f60ca 100644
 +        #endif
 +        if (err == ESP_OK) {
 +            err = esp_hosted_init();
++            #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++            if (err == ESP_OK) {
++                err = esp_hosted_connect_to_slave();
++            }
++            if (err != ESP_OK) {
++                // Deinit is unsafe while transport workers may still be using the bus.
++                __atomic_store_n(&hosted_sdio_init_failed, true, __ATOMIC_RELAXED);
++            }
++            #endif
 +            if (err == ESP_OK) {
 +                hosted_init_done = true;
 +            }
@@ -237,13 +263,17 @@ diff --git a/ports/esp32/modesp32.h b/ports/esp32/modesp32.h
 index a128f01..d27404c 100644
 --- a/ports/esp32/modesp32.h
 +++ b/ports/esp32/modesp32.h
-@@ -93,4 +93,9 @@ void esp32_pcnt_deinit_all(void);
+@@ -93,4 +93,13 @@ void esp32_pcnt_deinit_all(void);
  
  void esp32_partition_romfs_flash_written(uint32_t offset, size_t len);
  
 +#if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
 +#include "esp_err.h"
 +esp_err_t esp_hosted_ensure_init(void);
++#if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++#define ESP_HOSTED_SDIO_RESET_MESSAGE MP_ERROR_TEXT("ESP-Hosted SDIO startup failed. Reset the board to retry.")
++bool esp_hosted_sdio_init_needs_reset(void);
++#endif
 +#endif
 +
  #endif // MICROPY_INCLUDED_ESP32_MODESP32_H
@@ -261,13 +291,19 @@ index e1d2a86..a08517c 100644
  
  // On a target with no Bluetooth controller of its own (the ESP32-P4, which
  // reaches a C6 over ESP-Hosted), ESP-IDF v5.5.4's esp_nimble_deinit() frees
-@@ -114,6 +117,12 @@ int mp_bluetooth_nimble_port_init(void) {
+@@ -114,6 +117,18 @@ int mp_bluetooth_nimble_port_init(void) {
          return MP_ENOMEM;
      }
      #endif
 +    #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
 +    esp_err_t hosted_err = esp_hosted_ensure_init();
 +    if (hosted_err != ESP_OK) {
++        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++        if (esp_hosted_sdio_init_needs_reset()) {
++            mp_bluetooth_deinit();
++            mp_raise_msg(&mp_type_RuntimeError, ESP_HOSTED_SDIO_RESET_MESSAGE);
++        }
++        #endif
 +        return hosted_err == ESP_ERR_NO_MEM ? MP_ENOMEM : MP_EIO;
 +    }
 +    #endif
@@ -287,12 +323,18 @@ index 8c0f91d..ef5c1d5 100644
  #endif
  
  #ifndef NO_QSTR
-@@ -222,6 +224,9 @@ static void require_if(mp_obj_t wlan_if, int if_no) {
+@@ -222,6 +224,15 @@ static void require_if(mp_obj_t wlan_if, int if_no) {
  void esp_initialise_wifi(void) {
      static int wifi_initialized = 0;
      if (!wifi_initialized) {
 +        #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
-+        esp_exceptions(esp_hosted_ensure_init());
++        esp_err_t hosted_err = esp_hosted_ensure_init();
++        #if defined(CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE) && CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE
++        if (hosted_err != ESP_OK && esp_hosted_sdio_init_needs_reset()) {
++            mp_raise_msg(&mp_type_RuntimeError, ESP_HOSTED_SDIO_RESET_MESSAGE);
++        }
++        #endif
++        esp_exceptions(hosted_err);
 +        #endif
          esp_exceptions(esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_wlan_wifi_event_handler, NULL, NULL));
          esp_exceptions(esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID, network_wlan_ip_event_handler, NULL, NULL));
