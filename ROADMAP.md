@@ -23,8 +23,8 @@ or missing for you, open an
   peripherals, and check its README for firmware compatibility.
 - **Generic firmware for the ESP32-S3-Touch-LCD-7.** Use the 8 MB octal-PSRAM
   ESP32-S3 image and install the board config for the panel and peripherals.
-- **One classic ESP32 image with PSRAM, at rated clocks.** It replaces the
-  QT Py ESP32 Pico and Audio Kit builds.
+- **A generic classic ESP32 image for the Audio Kit.** Run the CPU, flash
+  and PSRAM at their rated clocks.
 - **Dev Kit and Pico on the generic C6 image.** Move the 32 KB task stack,
   SD power pin and drive strength into settings the image takes at run time.
 - **Builds that stay.** The Pico Plus 2 W and Giga keep builds of their own.

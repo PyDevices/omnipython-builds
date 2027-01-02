@@ -267,7 +267,7 @@ class Table(unittest.TestCase):
 
     def test_each_chip_flashes_from_its_bootloader(self):
         offsets = {c["id"]: c["offset"] for c in rf.CELLS}
-        self.assertEqual(offsets["mp-esp32-pico"], 0x1000)
+        self.assertEqual(offsets["mp-esp32-spiram-8mb"], 0x1000)
         self.assertEqual(offsets["mp-esp32-audiokit"], 0x1000)
         self.assertEqual(offsets["mp-xiao-c5"], 0x2000)
         self.assertEqual(offsets["mp-s31-box"], 0x2000)
@@ -522,7 +522,15 @@ class Assemble(unittest.TestCase):
             "mp-p4-c6": ["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye"],
             "mp-s3-octal": ["lilygo_t_embed_s3", "esp32_generic_s3-t_embed"],
             "mp-s3-octal-8mb": ["waveshare_esp32_s3_touch_lcd_4_3", "esp32_generic_s3-lcd_4_3"],
+            "mp-esp32-spiram-8mb": ["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"],
         })
+
+    def test_classic_esp32_catalog_publishes_the_generic_name_and_old_aliases(self):
+        builds = {build["id"]: build for build in self.run_assemble()["builds"]}
+        build = builds["mp-esp32-spiram-8mb"]
+        self.assertEqual(build["asset_aliases"], ["adafruit_qtpy_esp32_pico", "esp32_generic-qtpy_pico"])
+        flash = next(file["name"] for file in build["files"] if file["role"] == "flash")
+        self.assertEqual(flash, "omnipython-0.9.1rc15-esp32_generic-spiram-8mb.bin")
 
     def test_the_giga_ships_three_images_named_for_where_they_go(self):
         doc = self.run_assemble()
