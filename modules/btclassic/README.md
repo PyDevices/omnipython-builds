@@ -335,8 +335,8 @@ sends the board's line in.
 
 On an ESP32-S31, `connect()` turns the board's inquiry and page scans off
 until the link is up or has failed, then restores what `config()` says. Its
-closed Bluetooth controller asserts, and the board resets, if a scan changes
-while it is calling a receiver. A device that calls the board in that moment
+closed Bluetooth controller can assert, and the board reset, if those scans
+are on while it is calling a receiver. A device that calls the board in that moment
 doesn't get through, and tries again.
 
 The receiver's display gets the title, artist, album, play status and

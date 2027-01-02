@@ -175,10 +175,10 @@ void btc_radio_hold_unlisted(bool unlisted) {
 }
 
 // A link the board starts keeps both scans off until it is up or has
-// failed. The controller asserts if a scan turns on or off while it pages,
-// and the Class of Device restart (apply_class) does exactly that a moment
-// after a profile starts, which is when a first connect() is paging. A
-// profile that hears nothing back can't leave the scans off for good, so a
+// failed. The ESP32-S31's controller can assert while it pages with its scans
+// on. Holding them off also keeps the Class of Device restart (apply_class)
+// from switching them a moment after a profile starts, which is when a first
+// connect() is paging. A profile that hears nothing back can't leave the scans off for good, so a
 // timer ends the hold after the page timeout and the service search.
 
 #define LINKING_SLACK_US 10000000

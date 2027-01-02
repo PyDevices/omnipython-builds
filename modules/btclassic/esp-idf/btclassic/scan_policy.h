@@ -6,10 +6,10 @@
 // program asked for and what the profiles hold. A header on its own so the
 // desktop can test it: tests/test_scan_policy.c.
 //
-// The ESP32-S31's Bluetooth controller asserts (olc_iscan.c, olc_pscan.c)
-// when the scan mode changes while it pages a device, so a link the board
-// starts (an outgoing A2DP connection) holds both scans off until it is up
-// or has failed.
+// The ESP32-S31's Bluetooth controller can assert (olc_iscan.c, olc_pscan.c)
+// while it pages a device with its inquiry and page scans on, so a link the
+// board starts (an outgoing A2DP connection) holds both scans off until it is
+// up or has failed.
 
 #pragma once
 

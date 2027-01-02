@@ -916,8 +916,8 @@ class AudioSource:
         On the ESP32-S31, the board stops answering searches and connection
         attempts from the moment you call this until the link is up or has
         failed, and is found again afterwards, as `config(discoverable=,
-        connectable=)` says. Its Bluetooth controller asserts if those scans
-        change while it is calling a receiver. A receiver that calls the
+        connectable=)` says. Its Bluetooth controller can assert if those scans
+        are on while it is calling a receiver. A receiver that calls the
         board at the same moment doesn't get through, so it tries again."""
     def disconnect(self) -> None: ...
     def start(self) -> None:
