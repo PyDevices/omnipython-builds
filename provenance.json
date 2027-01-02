@@ -388,6 +388,9 @@
   },
   "0133-micropython-rp2-optimize-lvgl-at-link-time-on-pico.patch": {
    "sha256": "c407b68ef4ffe830418b4526ac3a97de70fdca49a9020ebe05c50c44ce7e5378"
+  },
+  "0134-micropython-esp32-load-p4-board-settings-at-boot.patch": {
+   "sha256": "22d3d8b1d7bccaa8a23d59dc91b7f1b3a3021a015b9624948f68c62d94fa0f8d"
   }
  },
  "tinyusb_patches": {

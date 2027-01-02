@@ -21,8 +21,7 @@ this order:
    `variants/esp32/<BOARD>/<VARIANT>/sdkconfig`: settings specific to the board.
 
 A variant directory holds an `mpconfigvariant.cmake`. It can include an
-upstream variant, as `WIFI6_DEV_KIT` does for `ESP32_GENERIC_P4`. The
-`LCD_7` variant uses the Touch-LCD-7 product board folder and retains the
+upstream variant. The `LCD_7` variant uses the Touch-LCD-7 product board folder and retains the
 board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
 `AUDIO_KIT` uses its product board folder. `SPIRAM_8MB` extends upstream's
 `ESP32_GENERIC` SPIRAM variant with rated clocks and a PSRAM reserve.
@@ -30,13 +29,9 @@ board name from `ESP32_GENERIC_S3`'s octal-PSRAM variant.
 It may also hold:
 
 - An `mpconfigboard.h`, included before the board's own, for C defines the
-  port's ESP-IDF components must see too. `WIFI6_DEV_KIT`'s sets
-  `MICROPY_HW_USB_HS (0)`, which moves the USB device to the P4's full-speed
-  controller, so other P4 boards keep theirs on the high-speed one.
+  port's ESP-IDF components must see too.
 - C sources, through `MICROPY_SOURCE_BOARD` in its `mpconfigvariant.cmake`, the
-  way upstream's `ESP32_GENERIC_C2` does. `WIFI6_DEV_KIT_H2` builds on
-  `WIFI6_DEV_KIT` and adds a board startup hook that swaps the P4's two
-  full-speed PHYs, so the USB device comes out on the kit's USB-C marked "USB".
+  way upstream's `ESP32_GENERIC_C2` does.
 
 The partition table is found the same way, the most specific `partitions.csv`
 winning ([`variants/esp32/partitions.esp32s3.csv`](https://github.com/PyDevices/omnipython-builds/blob/main/variants/esp32/partitions.esp32s3.csv)

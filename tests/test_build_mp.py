@@ -1812,10 +1812,11 @@ class Esp32KeepFs(unittest.TestCase):
         return {r[0]: (int(r[3], 0), int(r[4], 0)) for r in build_mp.esp32_table_rows(dest)}
 
     def test_a_table_kept_at_its_own_size_is_unchanged(self):
-        for variant, fs, mb in (("ESP32_GENERIC_P4/WIFI6_DEV_KIT_H2", 0x9F0000, 16), ("ESP32_GENERIC/AUDIO_KIT", 0x26000, 4)):
-            src = build_mp.VARIANTS_DIR / "esp32" / variant / "partitions.csv"
+        p4 = build_mp.esp32_table("esp32p4", "ESP32_GENERIC_P4", "C6_WIFI")
+        audio_kit = build_mp.esp32_table("esp32", "ESP32_GENERIC", "AUDIO_KIT")
+        for src, fs, mb in ((p4, 0xE00000, 16), (audio_kit, 0x26000, 4)):
             before = {r[0]: (int(r[3], 0), int(r[4], 0)) for r in build_mp.esp32_table_rows(src)}
-            self.assertEqual(self.keep(fs, mb, src=src), before, variant)
+            self.assertEqual(self.keep(fs, mb, src=src), before, src)
 
     def test_partitions_after_the_app_follow_it(self):
         parts = self.keep(2688 * 1024, table=self.TABLE + "coredump, data, coredump, 0x200000, 0x10000\n")
@@ -2043,12 +2044,12 @@ class Esp32ClassicBoards(unittest.TestCase):
                              [f'#include "{header}"', f'#include "{base / "mpconfigboard.h"}"'])
 
 
-class Esp32P4ProductBoards(unittest.TestCase):
-    """Stock P4 board folders also supply the legacy release builds."""
+class Esp32P4ReleaseBoards(unittest.TestCase):
+    """The P4 C6 releases use generic board definitions."""
 
     def test_release_variants_keep_their_selectors_and_board_defaults(self):
         for cell_id, variant, flash, seed, override in (
-            ("mp-p4-devkit", "WIFI6_DEV_KIT_H2", "16MB", "partitions.csv", None),
+            ("mp-p4-c6", "C6_WIFI", "16MB", "partitions.esp32p4.csv", None),
             ("mp-p4-panel", "PRE_REV3_C6_WIFI", "32MB", "partitions.esp32p4.csv",
              "CONFIG_CACHE_L2_CACHE_256KB=y"),
         ):
@@ -2057,13 +2058,10 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 board = "ESP32_GENERIC_P4"
                 self.assertEqual((c["board"], c["variant"], c["flash"]), (board, variant, flash))
                 self.assertEqual(rf.asset_stem(c), f"esp32_generic_p4-{variant.lower()}")
-                product = build_mp.esp32_product_board(board, variant)
-                if cell_id == "mp-p4-panel":
-                    self.assertIsNone(product)
-                    self.assertEqual(rf.product(c), "esp32_generic_p4-pre_rev3_c6_wifi")
-                base = product or build_mp.board_dir("esp32", board)
+                self.assertIsNone(build_mp.esp32_product_board(board, variant))
+                self.assertEqual(rf.product(c), f"esp32_generic_p4-{variant.lower()}")
+                base = build_mp.board_dir("esp32", board)
                 self.assertEqual(build_mp.esp32_chip(base), "esp32p4")
-                self.assertIsNone(build_mp.esp32_product_board(board, "C6_WIFI"))
 
                 root = Path(tmp)
                 module_config = root / "sdkconfig"
@@ -2093,17 +2091,15 @@ class Esp32P4ProductBoards(unittest.TestCase):
                     hook = legacy / "mpconfigvariant.cmake"
                 self.assertIn(f"include({hook})\nlist(APPEND SDKCONFIG_DEFAULTS {frag})",
                               (gen / f"mpconfigvariant_{variant}.cmake").read_text())
-                if variant == "WIFI6_DEV_KIT_H2":
-                    self.assertIn("board_init.c", hook.read_text())
-                    self.assertIn(str(legacy / "mpconfigboard.h"), (gen / "mpconfigboard.h").read_text())
-                    self.assertEqual(build_mp.frozen_manifest("esp32", board, variant), legacy / "manifest.py")
-                else:
-                    self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
-                                     build_mp.MODULES_DIR / "manifest.py")
+                header = (gen / "mpconfigboard.h").read_text()
+                self.assertIn("#define MICROPY_HW_USB_RUNTIME_PORT 1", header)
+                self.assertIn("#define MICROPY_HW_P4_RUNTIME_SETTINGS 1", header)
+                self.assertEqual(build_mp.frozen_manifest("esp32", board, variant),
+                                 build_mp.MODULES_DIR / "manifest.py")
 
     def test_only_radio_free_p4_variants_disable_wifi_remote_and_hosted(self):
         for variant in (None, "PRE_REV3", "C5_WIFI", "C6_WIFI",
-                        "PRE_REV3_C5_WIFI", "PRE_REV3_C6_WIFI", "WIFI6_DEV_KIT_H2"):
+                        "PRE_REV3_C5_WIFI", "PRE_REV3_C6_WIFI"):
             with self.subTest(variant=variant):
                 fragment, _ = build_mp.esp32_fragment(
                     "esp32p4", [], "ESP32_GENERIC_P4", variant, None, None)
@@ -2111,23 +2107,19 @@ class Esp32P4ProductBoards(unittest.TestCase):
                 self.assertEqual("CONFIG_ESP_WIFI_REMOTE_ENABLED=n" in fragment, no_radio)
                 self.assertEqual("CONFIG_ESP_HOSTED_ENABLED=n" in fragment, no_radio)
 
-    def test_devkit_full_speed_selectors_share_the_stock_board(self):
+    def test_devkit_selectors_are_retired(self):
         board = "ESP32_GENERIC_P4"
-        h2 = build_mp.esp32_product_board(board, "WIFI6_DEV_KIT_H2")
-        self.assertEqual(build_mp.esp32_product_board(board, "WIFI6_DEV_KIT"), h2)
-        self.assertIn("WIFI6_DEV_KIT", build_mp.variants("esp32", board))
-        self.assertIn("WIFI6_DEV_KIT_H2", build_mp.variants("esp32", board))
-        self.assertNotIn("MICROPY_HW_USB_HS", (h2 / "mpconfigboard.h").read_text())
-        self.assertNotIn("MICROPY_BOARD_STARTUP", (h2 / "mpconfigboard.h").read_text())
-        self.assertEqual(build_mp.frozen_manifest("esp32", board, "WIFI6_DEV_KIT"),
-                         build_mp.MODULES_DIR / "manifest.py")
+        for legacy in ("WIFI6_DEV_KIT", "WIFI6_DEV_KIT_H2"):
+            with self.subTest(variant=legacy):
+                self.assertIsNone(build_mp.esp32_product_board(board, legacy))
+                self.assertNotIn(legacy, build_mp.variants("esp32", board))
 
 
 class Esp32ReleaseRomfs(unittest.TestCase):
     """ESP32 releases share the old app slot with ROMFS and keep the filesystem."""
 
     FILESYSTEMS = {
-        "mp-p4-devkit": (0x9C0000, 6553600),
+        "mp-p4-c6": (0x9C0000, 6553600),
         "mp-p4-panel": (0x9C0000, 23330816),
         "mp-s31-box": (0x810000, 8323072),
         "mp-s31-zero": (0x810000, 25100288),

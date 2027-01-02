@@ -133,12 +133,12 @@ CELLS = [
     dict(id="mp-p4-c5", label="ESP32_GENERIC_P4-C5_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C5_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
-    # The ESP32-P4X-EYE has no image of its own: this one runs on it, with the board config from
-    # `mcuctl omip esp32-p4x-eye`. The aliases are the names its old image went by.
+    # The ESP32-P4X-EYE and the Waveshare P4 WIFI6 DEV-KIT use this image with their board configs.
     dict(id="mp-p4-c6", label="ESP32_GENERIC_P4-C6_WIFI", interpreter="micropython", port="esp32",
          board="ESP32_GENERIC_P4", variant="C6_WIFI", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True,
-         asset_aliases=["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye"]),
+         asset_aliases=["espressif_esp32_p4x_eye", "esp32_generic_p4-p4x_eye",
+                        "waveshare_esp32_p4_wifi6_dev_kit", "esp32_generic_p4-wifi6_dev_kit_h2"]),
     dict(id="mp-p4-pre-rev3", label="ESP32_GENERIC_P4-PRE_REV3",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3",
          flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
@@ -146,11 +146,6 @@ CELLS = [
     dict(id="mp-p4-pre-rev3-c5", label="ESP32_GENERIC_P4-PRE_REV3_C5_WIFI",
          interpreter="micropython", port="esp32", board="ESP32_GENERIC_P4", variant="PRE_REV3_C5_WIFI",
          flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
-         chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
-    # The H2 compatibility image uses the 16 MB layout.
-    # Its 32 MB chip can boot the 16 MB image, with the files starting at the same offset.
-    dict(id="mp-p4-devkit", label="ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2", interpreter="micropython", port="esp32",
-         board="ESP32_GENERIC_P4", variant="WIFI6_DEV_KIT_H2", flash="16MB", modules="all,btclassic,openthread,tflite,vision,picotts,pdwidgets",
          chip="esp32p4", offset=0x2000, kind="esp32", deps="idf", fs="6400K", romfs=True),
     # A P4 before chip revision 3: the bootloader refuses a revision 3 image on it, and a revision 3
     # chip refuses this one.

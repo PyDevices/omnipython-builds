@@ -106,7 +106,7 @@ class FirmwareCells(unittest.TestCase):
 
     def test_the_cells_parse(self):
         cells, rest = ci_scope.cells_of(SOURCE)
-        self.assertEqual(len(cells), 34)
+        self.assertEqual(len(cells), 33)
         self.assertIn("cp-twatch", cells)
         self.assertTrue(rest)
         self.assertEqual(set(ci_scope.SMOKE_CELLS) - set(cells), set())
@@ -145,13 +145,13 @@ class FirmwareCells(unittest.TestCase):
         # that actually builds mdns (not mp-pico) and leaving out stm32.
         self.assert_exact(
             ["modules/mdns/src/mdns_lwip.c"],
-            "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-devkit", "mp-pico-plus2-w",
+            "mp-esp32-spiram-8mb", "mp-feather-rp2040", "mp-p4-c6", "mp-pico-plus2-w",
             "mp-s3", "mp-s31-box", "mp-xiao-c5",
         )
         self.assert_exact(["modules/openthread/a.c"], "mp-s31-box")
-        self.assert_exact(["modules/tflite/src/a.c"], "mp-p4-devkit", "mp-s3-16mb", "mp-s31-box")
-        self.assert_exact(["modules/vision/src/vision_revision.c"], "mp-p4-devkit", "mp-s3-16mb")
-        self.assert_exact(["modules/vision/esp-vision-patches/0001-x.patch"], "mp-p4-devkit", "mp-s3-16mb")
+        self.assert_exact(["modules/tflite/src/a.c"], "mp-p4-c6", "mp-s3-16mb", "mp-s31-box")
+        self.assert_exact(["modules/vision/src/vision_revision.c"], "mp-p4-c6", "mp-s3-16mb")
+        self.assert_exact(["modules/vision/esp-vision-patches/0001-x.patch"], "mp-p4-c6", "mp-s3-16mb")
         # h264enc and its esp_h264 component patches reach only the P4 cells.
         h264_pr = [
             "modules/h264enc/README.md",
@@ -160,7 +160,7 @@ class FirmwareCells(unittest.TestCase):
             "patches/esp_h264/0001-esp-h264-reference-rows-in-psram.patch",
             "patches/esp_h264/0001-esp-h264-reference-rows-internal-first.patch",
         ]
-        self.assert_exact(h264_pr, "cp-p4-devkit", "mp-p4-devkit")
+        self.assert_exact(h264_pr, "cp-p4-devkit", "mp-p4-c6")
         # Every chip returned for a module compiles it.
         _, _, got = self.scope(["modules/mdns/src/mdns_lwip.c"])
         rp2_chips = {cells[i]["chip"] for i in got if cells[i]["port"] == "rp2"}
@@ -183,9 +183,9 @@ class FirmwareCells(unittest.TestCase):
         self.assert_exact(["modules/audiovorbis/src/a.c"], "mp-pico-plus2-w", head=rp2350_only)
 
     def test_a_patch_reaches_the_ports_it_touches(self):
-        mp_smoke = ("mp-esp32-spiram-8mb", "mp-giga-shield", "mp-p4-devkit", "mp-pico", "mp-pico-plus2-w", "mp-s3")
+        mp_smoke = ("mp-esp32-spiram-8mb", "mp-giga-shield", "mp-p4-c6", "mp-pico", "mp-pico-plus2-w", "mp-s3")
         cp_smoke = ("cp-feather-rp2040", "cp-s3-lcd7")
-        esp32 = ("mp-esp32-spiram-8mb", "mp-p4-devkit", "mp-s3", "mp-s31-box", "mp-xiao-c5")
+        esp32 = ("mp-esp32-spiram-8mb", "mp-p4-c6", "mp-s3", "mp-s31-box", "mp-xiao-c5")
         rp2 = ("mp-pico", "mp-pico-plus2-w")
         for path, text, cells in (
             ("patches/micropython/0900-x.patch", "diff --git a/ports/rp2/main.c b/ports/rp2/main.c\n", rp2),
@@ -222,12 +222,12 @@ class FirmwareCells(unittest.TestCase):
     def test_component_patches_build_their_cells(self):
         for path, cells in (
             ("patches/audiodsp/0001-x.patch", ("cp-p4-devkit", "cp-s3-lcd7", "mp-esp32-spiram-8mb",
-                                                "mp-feather-rp2040", "mp-giga-shield", "mp-p4-devkit",
+                                                "mp-feather-rp2040", "mp-giga-shield", "mp-p4-c6",
                                                 "mp-pico-plus2-w", "mp-s3", "mp-s31-box", "mp-xiao-c5")),
-            ("patches/esp_h264/0001-x.patch", ("mp-p4-devkit",)),
-            ("patches/esp_hosted/0001-x.patch", ("mp-p4-devkit",)),
-            ("patches/tinyusb/0001-x.patch", ("mp-p4-devkit", "mp-s3")),
-            ("patches/usb/0001-x.patch", ("mp-p4-devkit", "mp-s31-box")),
+            ("patches/esp_h264/0001-x.patch", ("mp-p4-c6",)),
+            ("patches/esp_hosted/0001-x.patch", ("mp-p4-c6",)),
+            ("patches/tinyusb/0001-x.patch", ("mp-p4-c6", "mp-s3")),
+            ("patches/usb/0001-x.patch", ("mp-p4-c6", "mp-s31-box")),
             ("patches/lib-btstack/0001-x.patch", ("mp-pico", "mp-pico-plus2-w")),
             ("patches/lib-tinyusb/0001-x.patch", ("mp-giga-shield", "mp-pico", "mp-pico-plus2-w")),
         ):
@@ -259,7 +259,6 @@ class FirmwareCells(unittest.TestCase):
             ("boards/circuitpython/raspberrypi/feather_rp2040_lvgl/pins.c", "cp-feather-rp2040"),
             ("variants/esp32/ESP32_GENERIC/SPIRAM_8MB/sdkconfig", "mp-esp32-spiram-8mb"),
             ("variants/esp32/ESP32_GENERIC_P4/PRE_REV3_C6_WIFI/sdkconfig", "mp-p4-panel"),
-            ("variants/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT/mpconfigvariant.cmake", "mp-p4-devkit"),
             ("variants/esp32/ESP32_GENERIC_S3/LCD_7/mpconfigvariant.cmake", "mp-s3-lcd7"),
             ("variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/manifest.py", "mp-giga-shield"),
         ):

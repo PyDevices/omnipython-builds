@@ -12,7 +12,7 @@ their Python there. Write it where the bootloader goes, at 0x2000 on the P4 or
 bootloader's offset. A merged write can clear NVS, which holds Bluetooth pairings.
 
 ```bash
-esptool --chip esp32p4 --baud 460800 write-flash 0x2000 builds/esp32/ESP32_GENERIC_P4/WIFI6_DEV_KIT_H2/firmware.bin
+esptool --chip esp32p4 --baud 460800 write-flash 0x2000 builds/esp32/ESP32_GENERIC_P4/C6_WIFI/firmware.bin
 esptool --chip esp32s3 --baud 460800 write-flash 0x0 builds/esp32/ESP32_GENERIC_S3/SPIRAM_OCT/firmware.bin
 ```
 

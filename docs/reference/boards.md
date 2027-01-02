@@ -104,7 +104,35 @@ filesystem at `0x9c0000` used by recent OmniPython releases. To build it
 yourself, use `--variant PRE_REV3_C6_WIFI --flash 32MB`. The firmware
 catalog also lists the older product-specific name as an alias.
 
-The `ESP32_GENERIC_P4-WIFI6_DEV_KIT_H2` compatibility image remains available.
+### Waveshare ESP32-P4-WIFI6-DEV-KIT
+
+Flash the 16 MB `esp32_generic_p4-c6_wifi` image at `0x2000`. It keeps the
+6,400 KiB filesystem at `0x9c0000` used by the previous 16 MB DEV-KIT image.
+
+Open the REPL through the USB-C marked **USB TO UART** (H1). On the first
+boot with blank NVS, H2 still runs USB Serial/JTAG. To put the TinyUSB device
+on H2, give LVGL callbacks a 32 KiB main task stack, and restore the microSD
+card's electrical settings, run this at the H1 REPL:
+
+```python
+import esp32
+import machine
+
+nvs = esp32.NVS("omnipython")
+nvs.set_i32("usb_mode", 2)
+nvs.set_i32("task_stack_kb", 32)
+nvs.set_i32("sdmmc_power_pin", 45)
+nvs.set_i32("sdmmc_drive", 1)
+nvs.commit()
+machine.reset()
+```
+
+After the reset, H1 still provides the UART REPL and H2 provides the
+TinyUSB CDC REPL when CDC is enabled. Use H1 to reapply the settings after
+a flash write that clears NVS.
+
+### ESP32-P4X-EYE
+
 The ESP32-P4X-EYE runs `ESP32_GENERIC_P4-C6_WIFI`: flash it, then run
 `mcuctl omip esp32-p4x-eye` for the board's pins and peripherals. Tools that
 pick an image by the EYE's old names get that image.
@@ -165,7 +193,6 @@ Our variants, in [`variants/`](https://github.com/PyDevices/omnipython-builds/tr
 | esp32 | `ESP32_GENERIC_S3` `NO_PSRAM` | An S3 with no PSRAM: upstream's generic build without its PSRAM settings, TLS in internal RAM, and the caches and Wi-Fi buffers at sizes internal RAM can spare. |
 | esp32 | `ESP32_GENERIC_S3` `LCD_7` | The Waveshare ESP32-S3-Touch-LCD-7. |
 | esp32 | `ESP32_GENERIC_S31` `LCD_4_3C`, `ZERO` | The S31 boards in the table above. `ZERO` puts the REPL on the chip's USB Serial/JTAG and reads 32 MB of flash. |
-| esp32 | `ESP32_GENERIC_P4` `WIFI6_DEV_KIT`, `WIFI6_DEV_KIT_H2` | The P4 DEV-KIT, with the USB device on the two different connectors in the table above. The Pico-sized ESP32-P4-WIFI6 has the same C6 wiring, and `WIFI6_DEV_KIT_H2` puts its USB device on header pins 19 and 20. |
 | esp32 | `ESP32_GENERIC` `SPIRAM_8MB` | ESP32 with PSRAM and 8 MB flash. The CPU runs at 240 MHz, and flash and PSRAM run at 80 MHz to keep up with Bluetooth audio. |
 | rp2 | `RPI_PICO2_W` `PIMORONI_PICO_PLUS2_W` | The Pimoroni Pico Plus 2 W. |
 | stm32 | `ARDUINO_GIGA` `DISPLAY_SHIELD` | The GIGA R1 WiFi with room for LVGL and the shield's MIPI DSI panel: the Wi-Fi and Bluetooth firmware moved to QSPI flash as a second image, its Python modules in a ROMFS image instead of frozen, Bluetooth LE through NimBLE, a one-dimensional ulab with numpy's array core and elementwise maths only ([what's out](https://github.com/PyDevices/omnipython-builds/blob/main/variants/stm32/ARDUINO_GIGA/DISPLAY_SHIELD/ulab_config.h)), LVGL's 40 px font left out, and USB through TinyUSB: `machine.USBDevice` on the USB-C port and a USB host on the USB-A port, where bus-powered devices that draw more than about 500 mA may not run; use a powered hub. |

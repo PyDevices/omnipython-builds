@@ -19,24 +19,12 @@ Output lands in `builds/<port>/[<board>/]<variant>/`, beside
 on the desktop ports. [Flash a board](flash-a-board.md) says where
 `firmware.bin` goes.
 
-## Build stock MicroPython for an ESP32-P4 product
+## Build for an ESP32-P4 with an ESP32-C6
 
-Set up ESP-IDF and `mpy-cross` as for a stock ESP32 build. From MicroPython's
-`ports/esp32` directory, run the command for your board.
-
-```bash
-# Waveshare ESP32-P4-WIFI6-DEV-KIT
-make BOARD_DIR=/path/to/omnipython-builds/boards/micropython/esp32/WAVESHARE_ESP32_P4_WIFI6_DEV_KIT
-```
-
-Open the UART console on the DEV-KIT. The ESP32-P4X-EYE has
-no build of its own: flash the `ESP32_GENERIC_P4-C6_WIFI` image, then run
-`mcuctl omip esp32-p4x-eye` to add its board config. Back up your files
-before you switch images. Stock MicroPython starts the filesystem at
-`0x200000`. The OmniPython releases start it at `0x9c0000`.
-
-For the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B, use the
-[generic P4 build with 32 MB flash](../reference/boards.md#generic-esp32-p4).
+Use the [generic P4 build](../reference/boards.md#generic-esp32-p4) that
+matches your chip revision. The DEV-KIT and ESP32-P4X-EYE use
+`--variant C6_WIFI --flash 16MB`. The Waveshare ESP32-P4-WIFI6-Touch-LCD-4B
+uses `--variant PRE_REV3_C6_WIFI --flash 32MB`.
 
 ## Build stock MicroPython for an ESP32-S3 product
 

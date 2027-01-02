@@ -1,0 +1,139 @@
+Subject: [PATCH] esp32: load P4 main task and SD card defaults from NVS
+
+Read optional signed 32-bit settings after board startup initializes NVS.
+Use the selected stack for the task allocation, thread and C stack tracking.
+Apply the SD defaults through the existing per-card electrical settings.
+
+diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
+index f452f160f..d8cb0b26e 100644
+--- a/ports/esp32/machine_sdcard.c
++++ b/ports/esp32/machine_sdcard.c
+@@ -182,6 +182,26 @@ static const sdspi_device_config_t spi_dev_defaults[NUM_SD_SPI_BUS] = {
+ #ifndef MICROPY_HW_SDMMC_POWER_PIN
+ #define MICROPY_HW_SDMMC_POWER_PIN GPIO_NUM_NC
+ #endif
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++static int sdcard_default_drive = MICROPY_HW_SDMMC_DRIVE_STRENGTH;
++static gpio_num_t sdcard_default_power_pin = MICROPY_HW_SDMMC_POWER_PIN;
++
++void sdcard_load_settings(nvs_handle_t nvs) {
++    int32_t value;
++    if (nvs_get_i32(nvs, "sdmmc_drive", &value) == ESP_OK
++        && value >= 0 && value < GPIO_DRIVE_CAP_MAX) {
++        sdcard_default_drive = value;
++    }
++    if (nvs_get_i32(nvs, "sdmmc_power_pin", &value) == ESP_OK
++        && value >= 0 && value < SOC_GPIO_PIN_COUNT && GPIO_IS_VALID_OUTPUT_GPIO(value)) {
++        sdcard_default_power_pin = value;
++    }
++}
++#else
++#define sdcard_default_drive MICROPY_HW_SDMMC_DRIVE_STRENGTH
++#define sdcard_default_power_pin MICROPY_HW_SDMMC_POWER_PIN
++#endif
++
+ // The pins an SDMMC slot uses, CLK, CMD and then the data lines, into pins[10].
+ // Returns how many there are.
+ static size_t sdcard_slot_pins(int slot, const sdmmc_slot_config_t *config, gpio_num_t *pins) {
+@@ -519,9 +539,9 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+     }
+
+     #if SOC_SDMMC_HOST_SUPPORTED
+-    int drive_strength = MICROPY_HW_SDMMC_DRIVE_STRENGTH;
++    int drive_strength = sdcard_default_drive;
+     gpio_num_t power_pin = !is_spi && slot_num == MICROPY_HW_SDMMC_POWER_SLOT
+-        ? MICROPY_HW_SDMMC_POWER_PIN : GPIO_NUM_NC;
++        ? sdcard_default_power_pin : GPIO_NUM_NC;
+     #if CONFIG_IDF_TARGET_ESP32P4
+     mp_obj_t drive_arg = arg_vals[ARG_drive_strength].u_obj;
+     mp_obj_t power_arg = arg_vals[ARG_power_pin].u_obj;
+diff --git a/ports/esp32/machine_sdcard.h b/ports/esp32/machine_sdcard.h
+index 9cdf7a038..6a261eb89 100644
+--- a/ports/esp32/machine_sdcard.h
++++ b/ports/esp32/machine_sdcard.h
+@@ -26,6 +26,11 @@
+ #ifndef MICROPY_INCLUDED_ESP32_MACHINE_SDCARD_H
+ #define MICROPY_INCLUDED_ESP32_MACHINE_SDCARD_H
+
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS) && MICROPY_PY_MACHINE_SDCARD && SOC_SDMMC_HOST_SUPPORTED
++#include "nvs.h"
++void sdcard_load_settings(nvs_handle_t nvs);
++#endif
++
+ // Default slot and bus width for a native SD/MMC machine.SDCard(). These are
+ // conservative defaults (the historically usable slot 1, 1-bit); which slot is
+ // wired and how many data lines are routed is board specific, so a board should
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 1c3441c76..50ce36b4c 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -78,6 +78,10 @@
+ #include "usb.h"
+ #include "usb_serial_jtag.h"
+ #include "modesp32.h"
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++#include "nvs.h"
++#include "machine_sdcard.h"
++#endif
+ #include "modmachine.h"
+ #if MICROPY_PY_NETWORK
+ #include "modnetwork.h"
+@@ -320,13 +324,34 @@ esp_err_t esp_hosted_ensure_init(void) {
+ }
+ #endif
+
++#if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++static size_t mp_task_stack_size = MICROPY_TASK_STACK_SIZE;
++
++static void p4_load_settings(void) {
++    nvs_handle_t nvs;
++    if (nvs_open("omnipython", NVS_READONLY, &nvs) == ESP_OK) {
++        int32_t stack_kb;
++        if (nvs_get_i32(nvs, "task_stack_kb", &stack_kb) == ESP_OK
++            && stack_kb >= 16 && stack_kb <= 32) {
++            mp_task_stack_size = stack_kb * 1024;
++        }
++        #if MICROPY_PY_MACHINE_SDCARD && SOC_SDMMC_HOST_SUPPORTED
++        sdcard_load_settings(nvs);
++        #endif
++        nvs_close(nvs);
++    }
++}
++#else
++#define mp_task_stack_size MICROPY_TASK_STACK_SIZE
++#endif
++
+ void mp_task(void *pvParameter) {
+     volatile uint32_t sp = (uint32_t)esp_cpu_get_sp();
+     #if defined(CONFIG_ESP_HOSTED_ENABLED) && CONFIG_ESP_HOSTED_ENABLED
+     esp_hosted_release_reset_hold();
+     #endif
+     #if MICROPY_PY_THREAD
+-    mp_thread_init(pxTaskGetStackStart(NULL), MICROPY_TASK_STACK_SIZE / sizeof(uintptr_t));
++    mp_thread_init(pxTaskGetStackStart(NULL), mp_task_stack_size / sizeof(uintptr_t));
+     #endif
+     #if MICROPY_HW_ESP_USB_SERIAL_JTAG
+     usb_serial_jtag_init();
+@@ -373,7 +398,7 @@ void mp_task(void *pvParameter) {
+
+ soft_reset:
+     // initialise the stack pointer for the main thread
+-    mp_cstack_init_with_top((void *)sp, MICROPY_TASK_STACK_SIZE);
++    mp_cstack_init_with_top((void *)sp, mp_task_stack_size);
+     gc_init(mp_task_heap, mp_task_heap + MICROPY_GC_INITIAL_HEAP_SIZE);
+     mp_init();
+     mp_obj_list_append(mp_sys_path, MP_OBJ_NEW_QSTR(MP_QSTR__slash_lib));
+@@ -548,8 +573,12 @@ void MICROPY_ESP_IDF_ENTRY(void) {
+     usb_load_mode();
+     #endif
+
++    #if defined(MICROPY_HW_P4_RUNTIME_SETTINGS)
++    p4_load_settings();
++    #endif
++
+     // Create and transfer control to the MicroPython task.
+-    xTaskCreatePinnedToCore(mp_task, "mp_task", MICROPY_TASK_STACK_SIZE / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
++    xTaskCreatePinnedToCore(mp_task, "mp_task", mp_task_stack_size / sizeof(StackType_t), NULL, MP_TASK_PRIORITY, &mp_main_task_handle, MP_TASK_COREID);
+ }
+
+ MP_WEAK void nlr_jump_fail(void *val) {

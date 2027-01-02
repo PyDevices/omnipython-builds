@@ -85,6 +85,7 @@ def series(*, s31=False):
         patches.remove(OVERLAY / "0127-micropython-esp32-select-p4-usb-device-controller-at-boot.patch")
         patches.remove(OVERLAY / "0128-micropython-esp32p4-configure-sdmmc-electrical-settings-per-slot.patch")
         patches.remove(OVERLAY / "0129-micropython-esp32-configure-esp-hosted-sdio-at-runtime.patch")
+        patches.remove(OVERLAY / "0134-micropython-esp32-load-p4-board-settings-at-boot.patch")
     if MODULES.is_dir():
         for module in sorted(MODULES.iterdir()):
             patches += sorted((module / "patches").glob("*.patch"))
