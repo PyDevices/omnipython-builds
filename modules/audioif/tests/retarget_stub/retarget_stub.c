@@ -19,6 +19,38 @@ bool __real_audiopump_c_join_generation(uint32_t generation, uint32_t timeout_ms
     __attribute__((weak));
 bool __wrap_audiopump_c_join_generation(uint32_t generation, uint32_t timeout_ms);
 
+bool __real_audiopump_i2s_have(void);
+bool __wrap_audiopump_i2s_have(void);
+void __real_audiopump_i2s_shutdown(void);
+void __wrap_audiopump_i2s_shutdown(void);
+
+static bool fake_i2s;
+static unsigned shutdowns;
+
+bool __wrap_audiopump_i2s_have(void) {
+    return fake_i2s || __real_audiopump_i2s_have();
+}
+
+void __wrap_audiopump_i2s_shutdown(void) {
+    if (fake_i2s) {
+        shutdowns++;
+    } else {
+        __real_audiopump_i2s_shutdown();
+    }
+}
+
+static mp_obj_t set_fake_i2s(mp_obj_t enabled) {
+    fake_i2s = mp_obj_is_true(enabled);
+    shutdowns = 0;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(set_fake_i2s_obj, set_fake_i2s);
+
+static mp_obj_t i2s_shutdowns(void) {
+    return MP_OBJ_NEW_SMALL_INT(shutdowns);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(i2s_shutdowns_obj, i2s_shutdowns);
+
 static bool park_timeout;
 
 MP_REGISTER_ROOT_POINTER(mp_obj_t retarget_stub_error);
@@ -79,6 +111,8 @@ bool __wrap_audiopump_c_park_in_write(uint32_t timeout_us) {
 
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_retarget_stub) },
+    { MP_ROM_QSTR(MP_QSTR_set_fake_i2s), MP_ROM_PTR(&set_fake_i2s_obj) },
+    { MP_ROM_QSTR(MP_QSTR_i2s_shutdowns), MP_ROM_PTR(&i2s_shutdowns_obj) },
     { MP_ROM_QSTR(MP_QSTR_arm_join), MP_ROM_PTR(&arm_join_obj) },
     { MP_ROM_QSTR(MP_QSTR_arm), MP_ROM_PTR(&arm_obj) },
     { MP_ROM_QSTR(MP_QSTR_arm_park_timeout), MP_ROM_PTR(&arm_park_timeout_obj) },

@@ -87,7 +87,7 @@ jobs:
 
       - name: I2SOut preserves pump ownership across join callbacks
         run: |
-          for case in free stop deinit exception; do
+          for case in free stop deinit exception deinit-reentry; do
             timeout 15 ./builds/unix/standard/micropython modules/audioif/tests/i2sout_ownership_probe.py "$case"
           done
 

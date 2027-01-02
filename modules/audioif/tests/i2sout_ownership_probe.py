@@ -62,6 +62,30 @@ def run(case):
             replace()
             getattr(out, case)()
             check_running(case + " stopped a foreign pump")
+        elif case == "deinit-reentry":
+            def during_deinit():
+                assert audiopump.join(1000), "stopped output did not join"
+                try:
+                    out.play(sample, loop=True)
+                except RuntimeError as exc:
+                    assert "output is stopping" in str(exc), exc
+                else:
+                    raise AssertionError("play re-entered deinit on the same output")
+                # Raw callers can still spawn against the existing channel.
+                start_foreign()
+                retarget_stub.set_fake_i2s(True)
+
+            retarget_stub.arm_join(during_deinit)
+            out.deinit()
+            try:
+                check_running("deinit stopped the replacement spawned during its wait")
+                assert retarget_stub.i2s_shutdowns() == 0, "deinit closed the replacement's channel"
+                audiopump.stop()
+                assert audiopump.join(1000), "replacement did not join"
+                out.deinit()
+                assert retarget_stub.i2s_shutdowns() == 1, "deinit failed to close the idle channel"
+            finally:
+                retarget_stub.set_fake_i2s(False)
         elif case == "exception":
             retarget_stub.arm_join(replace_and_raise)
             try:

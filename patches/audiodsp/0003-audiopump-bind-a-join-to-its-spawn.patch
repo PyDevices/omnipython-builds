@@ -52,12 +52,14 @@ diff --git a/src/audiopump/audiopump.h b/src/audiopump/audiopump.h
 index 9c0692a..4bd416e 100644
 --- a/src/audiopump/audiopump.h
 +++ b/src/audiopump/audiopump.h
-@@ -78,6 +78,9 @@ void audiopump_c_stop(void);
+@@ -78,6 +78,11 @@ void audiopump_c_stop(void);
  bool audiopump_c_join(uint32_t timeout_ms);
  // Changes on each successful spawn, including service mode.
  uint32_t audiopump_c_generation(void);
 +// True when the requested spawn has been reaped, including by another
-+// caller. Never releases a replacement that started during the wait.
++// caller. The generation check protects against replacement by callbacks.
++// Calling from multiple interpreter threads requires the GIL or external
++// serialization of pump lifecycle operations.
 +bool audiopump_c_join_generation(uint32_t generation, uint32_t timeout_ms);
  bool audiopump_c_park(uint32_t timeout_us);
  // As audiopump_c_park(), but the pump may stop between the chunks of a block
@@ -66,13 +68,15 @@ diff --git a/src/shared/audiodsp_port.h b/src/shared/audiodsp_port.h
 index 5da0cf9..97451c1 100644
 --- a/src/shared/audiodsp_port.h
 +++ b/src/shared/audiodsp_port.h
-@@ -222,7 +222,7 @@ typedef struct {
+@@ -222,7 +222,9 @@ typedef struct {
      // the engine has given up waiting for it), and safe when none started.
      void (*worker_release)(void);
 
 -    // ESP32 shutdown only, after stop is set and before waiting for the loop.
 -    // Interrupt a hardware sink that would otherwise hold up the join.
-+    // Interrupt a blocked hardware sink after requesting stop and before
-+    // waiting for the pump task during teardown. Optional.
++    // Optional. Called after requesting stop and before waiting for the pump.
++    // Unblock an in-flight write and make any write that starts after this
++    // hook returns return promptly. Keep writes unblocked until sink_close
++    // or teardown releases the sink.
      void (*thread_unblock_sink)(void);
  } audiodsp_port_ops_t;
