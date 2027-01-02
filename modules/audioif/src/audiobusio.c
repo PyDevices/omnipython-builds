@@ -417,6 +417,9 @@ static void audiobusio_arm(audiobusio_i2sout_obj_t *self) {
 #endif
 #endif
 
+// A write that enters ESP-IDF after disable can wait its full sink timeout.
+#define AUDIOBUSIO_WRITE_TIMEOUT_MS (200)
+
 // --- the lifecycle --------------------------------------------------------
 
 static bool audiobusio_owns_pump(const audiobusio_i2sout_obj_t *self) {
@@ -550,10 +553,10 @@ void audiobusio_release_for_capture(void) {
     }
     // RX begin has established there's no live capture holder. Disabling
     // this pair lets the stopped writer return from its current DMA write.
-    // ESP-IDF's semaphore drain has no separate deadline. The 500 ms
-    // below bounds only the subsequent engine join.
+    // ESP-IDF's semaphore drain has no separate deadline. The join after
+    // it allows for a late write's full timeout plus scheduler time.
     audiopump_i2s_unblock_writer();
-    if (!audiopump_c_join_generation(generation, 500)) {
+    if (!audiopump_c_join_generation(generation, 500 + AUDIOBUSIO_WRITE_TIMEOUT_MS)) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("I2S writer did not stop"));
     }
     // A nested caller may already have closed this output and opened a
@@ -764,7 +767,7 @@ static void audiobusio_start_direct(audiobusio_i2sout_obj_t *self,
     // is, and pacing twice would be a stall (audiobusio_pace above).
     // `core = -1` lets the driver pin the task itself.
     (void)audiopump_c_spawn(sample, self->status, UINT64_MAX, sink, loop,
-        audiobusio_pace(self, board), -1, 200, NULL);
+        audiobusio_pace(self, board), -1, AUDIOBUSIO_WRITE_TIMEOUT_MS, NULL);
 }
 
 // The converted path: the same spawn, plus a scratch the pump converts each
@@ -801,7 +804,7 @@ static void audiobusio_start_converted(audiobusio_i2sout_obj_t *self,
     mp_obj_t sink = board ? mp_const_true
         : (self->sink != NULL ? self->sink_obj : mp_const_none);
     (void)audiopump_c_spawn(sample, self->status, UINT64_MAX, sink, loop,
-        audiobusio_pace(self, board), -1, 200, &cfg);
+        audiobusio_pace(self, board), -1, AUDIOBUSIO_WRITE_TIMEOUT_MS, &cfg);
 }
 
 static void audiobusio_start_fed(audiobusio_i2sout_obj_t *self,

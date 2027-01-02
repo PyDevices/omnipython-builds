@@ -28,17 +28,12 @@ def sample(frames, rate):
 
 
 def start_writer(out, seconds):
-    # Keep I2SOut's clock at RATE. The raw pump sees the whole one-shot
-    # as one 10 ms chunk, so the driver is inside a single write.
-    long = sample(seconds * RATE, seconds * RATE * 100)
-    out.play(sample(RATE // 100, RATE), loop=True)
-    out.pause()
-    audiopump.stop()
-    assert audiopump.join(1000), "setup writer did not stop"
-    out.resume()
+    # Build the P4 firmware with AUDIOIF_TEARDOWN_PROBE=1. The probe-only
+    # negative argument extends the next write without replacing the pump.
+    _audioif.task_exit_delay(-seconds)
     sink = _audioif.i2s_sink_bytes()
     wire = _audioif.i2s_dma_bytes()
-    audiopump.spawn(long, 1, bytearray(audiopump.STATUS_BYTES), sink=True)
+    out.play(sample(RATE // 100, RATE), loop=True)
     time.sleep_ms(150)
     clocked = _audioif.i2s_dma_bytes() - wire
     written = _audioif.i2s_sink_bytes() - sink

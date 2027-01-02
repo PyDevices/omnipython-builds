@@ -529,6 +529,9 @@ static void audiopump_starved_finish(void);
 // A test hook: how long the task waits between its loop ending and parking,
 // as a task preempted there would. 0, the default, is no wait.
 static uint32_t audiopump_task_exit_delay_ms;
+#if defined(AUDIOIF_TEARDOWN_PROBE)
+static uint32_t audiopump_probe_write_seconds;
+#endif
 
 static int audiopump_default_core(void) {
     // The core the interpreter is NOT on. MP_TASK_COREID is 1 on every
@@ -1494,8 +1497,26 @@ static uint32_t audiopump_sink_write(const uint8_t *buffer, uint32_t length,
     portENTER_CRITICAL(&audiopump_starved_mux);
     const bool settling = audioif_starved_write_begin(&audiopump_starved);
     portEXIT_CRITICAL(&audiopump_starved_mux);
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    // Consume the fixture once. The PCM is native PSRAM, apart from the VM
+    // heap, and 96,000 bytes is one second at the probe's 24 kHz stereo rate.
+    const uint32_t seconds = __atomic_exchange_n(&audiopump_probe_write_seconds, 0, __ATOMIC_RELAXED);
+    const uint32_t probe_length = seconds * 96000;
+    uint8_t *probe = seconds ? heap_caps_calloc(1, probe_length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (probe != NULL) {
+        buffer = probe;
+        length = probe_length;
+    }
+    #endif
     const esp_err_t err = i2s_channel_write(audiopump_i2s_tx, buffer, length,
         &written, pdMS_TO_TICKS(timeout_ms));
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    if (probe != NULL) {
+        heap_caps_free(probe);
+        // Give a scheduled recorder a chance to run inside the capture join.
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+    #endif
     *timed_out = (err == ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&audiopump_starved_mux);
     audiopump_sink_bytes += written;
@@ -2359,6 +2380,12 @@ static MP_DEFINE_CONST_FUN_OBJ_0(audiopump_i2s_sink_bytes_obj,
 // parks, so a test can release it in that gap.
 static mp_obj_t audiopump_task_exit_delay(mp_obj_t ms_in) {
     const mp_int_t ms = mp_obj_get_int(ms_in);
+    #if defined(AUDIOIF_TEARDOWN_PROBE)
+    if (ms < 0 && ms >= -10) {
+        __atomic_store_n(&audiopump_probe_write_seconds, (uint32_t)-ms, __ATOMIC_RELAXED);
+        return mp_const_none;
+    }
+    #endif
     audiopump_task_exit_delay_ms = ms > 0 ? (uint32_t)ms : 0;
     return mp_const_none;
 }

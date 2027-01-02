@@ -71,6 +71,11 @@ endif()
 
 add_library(usermod_audiopump INTERFACE)
 
+# Opt in only on a P4 bench image. The fixture extends one native sink write.
+if(DEFINED ENV{AUDIOIF_TEARDOWN_PROBE} AND IDF_TARGET STREQUAL "esp32p4")
+    target_compile_definitions(usermod_audiopump INTERFACE AUDIOIF_TEARDOWN_PROBE)
+endif()
+
 target_sources(usermod_audiopump INTERFACE
     ${AUDIOPUMP_MOD_DIR}/src/_audioif.c
     ${AUDIOPUMP_MOD_DIR}/src/audiobusio.c
